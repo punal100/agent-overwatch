@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-11
+
+Full release notes: [`docs/releases/v1.0.1.md`](docs/releases/v1.0.1.md)
+
+### Added
+
+- **Remote MCP & Windows UTF-8 operational hygiene (`orchestrator/skills/pc-dev-workspace/SKILL.md`, `docs/how-to/supervise-from-web-ai.md`):** Codified workspace-scoped `allowedDirectories` + `fileWriteLineLimit: 1000` setup for zero-prompt `readOnlyHint: true` file inspection, `< 2.5s` consolidated checks and negative-offset `read_process_output` tail polling under the `3000ms` synchronous timeout cap, Windows PowerShell `$PROFILE` UTF-8 + `PYTHONUTF8=1` console/pipe initialization, disk-first context recovery over `4 KiB`-truncated tool history, PowerShell/`winreg` alternatives to blocklisted Windows diagnostic binaries, and stable version-managed CLI resolution.
+
 ## [1.0.0] - 2026-12-11
 
 Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
@@ -29,5 +37,6 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/punal100/agent-overwatch/releases/tag/v1.0.1
 [1.0.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.0.0
