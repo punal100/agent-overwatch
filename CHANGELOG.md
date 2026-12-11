@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-12
+
+Full release notes: [`docs/releases/v1.1.0.md`](docs/releases/v1.1.0.md)
+
+### Changed
+
+- **Standardized Orchestrator Plane on Self-Hosted Remote MCP (`gemini-pc-agent` / `LocalPC`):** Replaced third-party Desktop Commander references across all four Web Orchestrator skills (`pc-dev-workspace`, `opencode-agent`, `antigravity-agent`, `project-drive-sync`), `orchestrator/README.md`, `orchestrator/workflows/scheduled-wakeup.md`, `docs/how-to/supervise-from-web-ai.md`, `docs/how-to/rotate-sessions-safely.md`, and `README.md` with self-hosted Remote MCP (`custom_mcp__*:get_system_info`, zero monthly call quota, `120s` sync / `900s` background `start_job`, native `git_*` / `edit_file` / `search_files` / `read_image` / `take_screenshot` / `inspect_ui`, and OAuth 2.1 + PKCE S256 with concurrent-refresh grace window).
+- **Mandatory Windows PowerShell Backtick-Quoting Safety:** Codified single-quoted literals (`'...' ` / `@'...'@`) for all OpenCode CLI dispatches, Antigravity `CreateConversation` PowerShell calls, and Remote MCP commands containing Markdown inline-code backticks so PowerShell never strips backticks or injects control characters.
+- **Native Visual Spot-Checks & `gws` Reliability:** Added `read_image` / `take_screenshot` guidance for rapid 1-2 image local spot-checks alongside `gws drive +upload` for archived full-resolution `results/` bundles, plus Windows `tar.exe -xf` recovery guidance for `@googleworkspace/cli` antivirus extraction rollbacks.
+
 ## [1.0.1] - 2026-12-11
 
 Full release notes: [`docs/releases/v1.0.1.md`](docs/releases/v1.0.1.md)
@@ -37,6 +47,7 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.0
 [1.0.1]: https://github.com/punal100/agent-overwatch/releases/tag/v1.0.1
 [1.0.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.0.0

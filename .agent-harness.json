@@ -1,6 +1,6 @@
 {
   "maxOperatorWordsBytes": 14800,
-  "minSystemFreeGiB": 25.0,
+  "minSystemFreeGiB": 25,
   "docScanDirs": [
     "docs",
     "orchestrator",
@@ -13,6 +13,7 @@
     "CHANGELOG.md",
     "SECURITY.md",
     "docs/README.md",
+    "docs/releases/v1.1.0.md",
     "docs/releases/v1.0.1.md",
     "docs/releases/v1.0.0.md",
     "docs/tutorials/quickstart.md",
