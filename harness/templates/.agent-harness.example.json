@@ -1,0 +1,27 @@
+{
+  "maxOperatorWordsBytes": 14800,
+  "minSystemFreeGiB": 25.0,
+  "docScanDirs": [
+    "docs"
+  ],
+  "extraSpecDocs": [],
+  "forbiddenArtifactExts": [
+    ".onnx",
+    ".pt",
+    ".safetensors",
+    ".db",
+    ".sqlite",
+    ".log",
+    ".mp4",
+    ".mkv",
+    ".avi"
+  ],
+  "forbiddenPathRegexes": [],
+  "allowedArtifactExceptions": [],
+  "uiTokensFile": null,
+  "uiScanDirs": [],
+  "uiCssDiffRegex": null,
+  "minUiFontPx": 12,
+  "extraLeakRegexes": [],
+  "cmakeGateScripts": []
+}
