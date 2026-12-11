@@ -1,0 +1,73 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { installOverwatch, doctorOverwatch, PACKAGE_VERSION } from "./install.mjs";
+import { runCli } from "./cli.mjs";
+
+test("installOverwatch scaffolds all runtime adapters, backs up overwritten files on --force, refuses symlinks, and passes doctorOverwatch", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-installer-"));
+  try {
+    const first = installOverwatch({ targetDir: tmp, harness: "all", withDocs: true });
+    assert.equal(first.version, PACKAGE_VERSION);
+    assert.ok(first.copied.includes("scripts/agent/inbox-watchdog.mjs"));
+    assert.ok(first.copied.includes(".opencode/agents/verifier.md"));
+    assert.ok(first.copied.includes(".agents/antigravity-self-rotate.ps1"));
+    assert.ok(first.copied.includes(".agents/antigravity-self-rotate.sh"));
+    assert.ok(first.copied.includes(".claude/agents/explorer.md"));
+    assert.ok(first.copied.includes(".claude/agents/verifier.md"));
+    assert.ok(first.copied.includes(".kilo/agent/explorer.md"));
+    assert.ok(first.copied.includes(".kilo/agent/verifier.md"));
+    assert.equal(first.backupDir, null);
+
+    fs.appendFileSync(path.join(tmp, "AGENTS.md"), "\n## Custom Local Note\n", "utf8");
+    const second = installOverwatch({ targetDir: tmp, harness: "codex" });
+    assert.ok(second.skipped.includes("AGENTS.md"));
+    assert.match(fs.readFileSync(path.join(tmp, "AGENTS.md"), "utf8"), /Custom Local Note/);
+
+    const forced = installOverwatch({ targetDir: tmp, harness: "generic", force: true });
+    assert.ok(forced.backupDir && forced.backupDir.startsWith(".temp/agent-overwatch-backups/"));
+    assert.equal(forced.backedUp.length >= 1, true);
+
+    const doc = doctorOverwatch({ targetDir: tmp, minSystemFreeGiB: 0.01 });
+    assert.equal(doc.version, PACKAGE_VERSION);
+    assert.equal(doc.healthy, true);
+    assert.deepEqual(doc.missingTools, []);
+    assert.deepEqual(doc.docs.encodingIssues, []);
+
+    const symOutside = path.join(os.tmpdir(), `overwatch-outside-${process.pid}-${Date.now()}.md`);
+    fs.writeFileSync(symOutside, "outside-secret", "utf8");
+    const symAgents = path.join(tmp, "AGENTS.md");
+    fs.unlinkSync(symAgents);
+    let symlinkCreated = false;
+    try {
+      fs.symlinkSync(symOutside, symAgents);
+      symlinkCreated = true;
+    } catch {}
+    if (symlinkCreated) {
+      assert.throws(() => installOverwatch({ targetDir: tmp, harness: "generic", force: true }), /symbolic link/);
+      assert.equal(fs.readFileSync(symOutside, "utf8"), "outside-secret");
+    }
+    fs.rmSync(symOutside, { force: true });
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("runCli supports --version, -v, version --json, and rejects unknown flags before modifying disk", () => {
+  const out = [];
+  const log = (msg) => out.push(msg);
+  assert.equal(runCli(["--version"], { log }), 0);
+  assert.equal(out.at(-1), "1.0.0");
+  assert.equal(runCli(["-v"], { log }), 0);
+  assert.equal(out.at(-1), "1.0.0");
+  assert.equal(runCli(["version", "--json"], { log }), 0);
+  assert.equal(JSON.parse(out.at(-1)).version, "1.0.0");
+
+  assert.throws(() => runCli(["unknown-cmd"], { log }), /Unknown command/);
+  assert.throws(() => runCli(["init", "--unknown-flag"], { log }), /Unknown or unsupported option/);
+  assert.throws(() => runCli(["init", "--min-free-gib", "5"], { log }), /Unknown or unsupported option/);
+  assert.throws(() => runCli(["doctor", "--min-free-gib", "not-a-number"], { log }), /Invalid --min-free-gib/);
+  assert.throws(() => runCli(["init", "--target"], { log }), /Missing value for --target/);
+});

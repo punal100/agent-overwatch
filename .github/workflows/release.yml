@@ -1,0 +1,46 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  publish-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Verify tests, docs audit, and tag-version parity
+        run: |
+          npm test
+          npm run audit:docs
+          node scripts/verify-release.mjs --tag "${GITHUB_REF_NAME}"
+      - name: Build release tarball and SHA-256 checksums
+        run: |
+          mkdir -p .temp/release
+          TARBALL="$(npm pack --pack-destination .temp/release | tail -n 1)"
+          cd .temp/release
+          sha256sum "${TARBALL}" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          NOTES_FILE="docs/releases/${GITHUB_REF_NAME}.md"
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release edit "${GITHUB_REF_NAME}" --title "Agent Overwatch ${GITHUB_REF_NAME}" --notes-file "${NOTES_FILE}"
+            gh release upload "${GITHUB_REF_NAME}" .temp/release/*.tgz .temp/release/SHA256SUMS.txt --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" .temp/release/*.tgz .temp/release/SHA256SUMS.txt \
+              --verify-tag \
+              --title "Agent Overwatch ${GITHUB_REF_NAME}" \
+              --notes-file "${NOTES_FILE}"
+          fi

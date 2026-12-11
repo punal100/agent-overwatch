@@ -1,0 +1,28 @@
+{
+  "maxOperatorWordsBytes": 14800,
+  "minSystemFreeGiB": 25.0,
+  "docScanDirs": [
+    "docs",
+    "orchestrator",
+    "harness"
+  ],
+  "standingPureDocs": [
+    "README.md",
+    "AGENTS.md",
+    "CONTRIBUTING.md",
+    "CHANGELOG.md",
+    "SECURITY.md",
+    "docs/README.md",
+    "docs/releases/v1.0.0.md",
+    "docs/tutorials/quickstart.md",
+    "docs/how-to/supervise-from-web-ai.md",
+    "docs/how-to/rotate-sessions-safely.md",
+    "docs/reference/cli-tools.md",
+    "docs/reference/configuration.md",
+    "docs/explanation/context-engineering.md",
+    "docs/explanation/recovery-taxonomy.md",
+    "orchestrator/README.md",
+    "harness/README.md"
+  ],
+  "autoIncludeRequirementDocsAsStanding": false
+}

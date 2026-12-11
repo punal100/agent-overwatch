@@ -1,0 +1,27 @@
+# Agent Overwatch Documentation
+
+Documentation follows the four-quadrant layout: **tutorials** walk through setup step-by-step, **how-to guides** solve operational tasks, **reference** specifies exact CLI flags and schemas, and **explanation** covers the context-engineering architecture.
+
+## Releases
+
+- [Agent Overwatch v1.0.0 Release Notes](releases/v1.0.0.md)
+- [Changelog (`CHANGELOG.md`)](../CHANGELOG.md)
+
+## Tutorials
+
+- [Quickstart — Onboard a New or Existing Repository](tutorials/quickstart.md)
+
+## How-To Guides
+
+- [Supervise Local Coding Harnesses from a Web AI](how-to/supervise-from-web-ai.md)
+- [Rotate Sessions Safely Without Losing Context or Violating ToS](how-to/rotate-sessions-safely.md)
+
+## Reference
+
+- [CLI Tools & Exit Codes (`scripts/agent/*.mjs` & `agent-overwatch`)](reference/cli-tools.md)
+- [Repository Configuration (`.agent-harness.json`)](reference/configuration.md)
+
+## Explanation
+
+- [Context Engineering, Thin Coordinators & Why Pre-Compaction Rotation Beats `/compact`](explanation/context-engineering.md)
+- [The 5-Scenario Failure & Drift Recovery Taxonomy](explanation/recovery-taxonomy.md)

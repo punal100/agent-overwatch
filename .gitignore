@@ -1,0 +1,13 @@
+node_modules/
+.cache/
+.temp/
+*.log
+*.tgz
+.DS_Store
+/_handoff/*
+!/_handoff/inbox/
+/_handoff/inbox/*
+!/_handoff/inbox/.gitkeep
+!/_handoff/archive/
+/_handoff/archive/*
+!/_handoff/archive/.gitkeep
