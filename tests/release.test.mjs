@@ -17,13 +17,15 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
   assert.equal(mismatchRes.ok, false);
   assert.match(mismatchRes.errors.join(" "), /does not match package\.json version/);
 
-  // Full-tree zero private / GSD / Blender / local-PC leak invariant
+  // Full-tree zero hardcoded private config / local-PC / tool-leak invariant
   const forbiddenPatterns = [
     { label: "gsd reference", re: /\bgsd\b|open-gsd|gsd-core/i },
     { label: "blender reference", re: /\bblender\b/i },
     { label: "local Windows path", re: /[A-Z]:\\(?:Projects|Users|Program Files|Windows)\\/i },
     { label: "workstation hostname", re: /\bDESKTOP-[A-Z0-9]{4,}\b/ },
-    { label: "private repo or model endpoint", re: /VisionMonitor|HardwareDefect|PortableVision|MiniCPM|jewelguard|9router|deepseek-v4|Dev_Punal|30\s*TB/i },
+    { label: "hardcoded provider/model flag", re: /-m\s+['"]?(?!<)[a-z0-9._-]+\/[a-z0-9._-]+(?:#[a-z0-9._-]+)?['"]?/i },
+    { label: "hardcoded cloud folder ID", re: /(?:parentId\s*=\s*['"]|--parent\s+)(?!<)[A-Za-z0-9_-]{25,}/ },
+    { label: "hardcoded secret or OAuth client ID", re: /(?:ghp_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,}|[0-9]{6,}-[a-z0-9]{16,}\.apps\.googleusercontent\.com)/i },
   ];
 
   function scanTree(dir) {
