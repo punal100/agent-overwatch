@@ -1,6 +1,6 @@
 ---
 name: opencode-agent
-description: Web Orchestrator skill for supervising and steering OpenCode Desktop (v2) via its official local shared background service, Thin-Coordinator subagents, WAL-safe CLI inspection, and direct 1.5-3h HANDOFF.md session rotation.
+description: Web Orchestrator skill for supervising and steering OpenCode Desktop (v2) via its official local shared background service over self-hosted Remote MCP (run_command / start_job), Thin-Coordinator subagents, WAL-safe CLI inspection, single-quoted PowerShell dispatch, and direct 1.5-3h HANDOFF.md session rotation.
 ---
 # OpenCode Agent (Web Orchestrator Skill)
 
@@ -8,20 +8,36 @@ Tool-specific instructions for **OpenCode Desktop** (v2). Combine with `pc-dev-w
 
 ## Direct Live Dispatch & Session Rotation
 
-OpenCode Desktop runs against an official local shared background service (`opencode service status` → `http://127.0.0.1:<port>`). CLI prompts stream live into the Desktop window without manual copy-paste:
+OpenCode Desktop runs against an official local shared background service (`opencode service status` → `http://127.0.0.1:<port>`). CLI prompts dispatched over self-hosted Remote MCP (`run_command` / `start_job`) stream live into the Desktop window with zero ToS issues and zero manual copy-paste.
+
+- **CLI resolution & auth:** Resolve `opencode` on `PATH` first, falling back to OpenCode Desktop's bundled CLI sidecar (`opencode-cli.exe` / `opencode-cli`). Verify configured providers read-only with `& $cli auth list`; if missing, ask the user to connect them in **OpenCode Desktop Settings → Providers** (or `/connect`).
+- **PowerShell quoting rule (mandatory):** Always pass prompts in single-quoted literals (`'...'`) or single-quoted here-strings (`@'...'@`)—never double-quoted `"..."`—so Markdown inline-code backticks are preserved and never corrupted into control characters.
 
 1. **Launch a fresh focused session** from the repository directory (always pipe `"" |` in non-TTY shells so `run` receives immediate stdin EOF):
    ```powershell
-   "" | & $cli run -m "<PROVIDER/MODEL#VARIANT>" --auto --title "<STEP-ID>: <short goal>" "<prompt>"
+   $prompt = @'
+   <prompt>
+   '@
+   "" | & $cli run -m '<PROVIDER/MODEL#VARIANT>' --auto --title '<STEP-ID>: <short goal>' $prompt
    ```
-2. **Steer in-place (`-s <session_id>`)** *only* for `< 3`-strike nudges or transient stream-drop recovery within the same step:
+2. **Steer in-place (`-s <session_id>`)** *only* for `< 3`-strike nudges or transient stream-drop recovery within the same healthy step:
    ```powershell
-   "" | & $cli run -s <session_id> -m "<PROVIDER/MODEL#VARIANT>" --auto "<prompt>"
+   $prompt = @'
+   <prompt>
+   '@
+   "" | & $cli run -s '<session_id>' -m '<PROVIDER/MODEL#VARIANT>' --auto $prompt
    ```
-3. **Direct 1.5–3h / `~200K`-token rotation:** Check live token usage via `& $cli session export <session_id>`. At a verified commit boundary, write `_handoff/HANDOFF.md` (`node scripts/agent/inbox-watchdog.mjs --write-handoff`) and launch a brand-new `--title` session reading `_handoff/HANDOFF.md`. Never reuse `-s <session_id>` after `/goal` rule drift or multi-try context poisoning.
+3. **Direct 1.5–3h / `~200K`-token rotation:** Check live token usage via `& $cli session export <session_id>`. At a verified commit boundary, write `_handoff/HANDOFF.md` (`node scripts/agent/inbox-watchdog.mjs --write-handoff`) and launch a brand-new `--title` session reading `_handoff/HANDOFF.md`. Never reuse `-s <session_id>` after `/goal` rule drift or multi-try context poisoning. Treat `/compact` only as an emergency fallback.
+4. **Useful dispatch flags:** `-w` / `--worktree[=<name>]` for isolated git worktrees, `--format json`, `--thinking`, and `--auto`.
 
-## Subagents & WAL-Safe Live Inspection
+## Thin-Coordinator Subagents, 5-Scenario Steering & WAL-Safe Inspection
 
-- **Thin Coordinator:** Primary `build` delegates scouting to `@explore` (`2–4` parallel), single-writer implementation slices to `@implementer` (or isolated `-w` git worktrees), and adversarial read-only verification (`edit: deny`) to `@verifier`. (Note: OpenCode v2 removed `@scout`.)
-- **WAL-safe inspection:** Always inspect live turns via `& $cli session list` and `& $cli session export <session_id>` inside the repo working directory rather than raw `sqlite3 ?mode=ro` on `opencode.db` (because active turns reside in `opencode.db-wal` until checkpointed).
-- **Security:** Never read `auth.json` or secret tables (`credential`, `env_secret`, `account`), and never open `opencode.db` read-write.
+- **Thin Coordinator:** Primary `build` delegates scouting (`> 2` files) to `@explore` (`2–4` parallel), single-writer implementation slices to `@implementer` / `general` (or isolated `-w` git worktrees), and adversarial read-only verification (`edit: deny`) to `@verifier`. (Note: OpenCode v2 removed `@scout`.)
+- **5-scenario CLI steering:**
+  1. *Thrashing:* `< 3` tries & clean context -> `run -s <id>` with exact root cause & `git checkout -- <bad-file>`; `>= 3` tries -> reset bad hunks and launch a **fresh session**.
+  2. *Local brute-force / missed clue:* Research docs externally -> `run -s <id>` citing the exact log warning + canonical versioned fix, ordering hacks reverted.
+  3. *`/goal` rule drift:* Revert frozen-file edits / restored thresholds -> **immediately launch a fresh session**.
+  4. *Partial win / yak-shave:* Revert out-of-scope edits; dispatch a delta-only prompt (`run -s <id>` if context `< 100K`, else fresh session) for remaining gates.
+  5. *Abrupt stop / crash:* Inspect `service status`, orphaned PIDs, disk headroom, `git diff`, and `opencode.log`; resume `-s <id>` on transient drops if diff is clean, rotate on overflow, or pause wakeups + alert user on hard blockers.
+- **WAL-safe live inspection:** Always inspect live turns via `& $cli session list` and `& $cli session export <session_id>` inside the repo working directory rather than raw `sqlite3 ?mode=ro` on `opencode.db` (active v2 turns stay in `opencode.db-wal` until checkpointed). Additional read-only commands: `service status`, `stats` (`--days`, `--models`, `--cost`, `--tools`), `debug agents`, `debug config`, `models`, `auth list`, `mcp list`.
+- **Security:** Never run `opencode uninstall`, never read `auth.json` or secret tables (`credential`, `env_secret`, `account`), and never open `opencode.db` read-write.

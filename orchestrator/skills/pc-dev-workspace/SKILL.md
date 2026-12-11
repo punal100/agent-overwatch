@@ -1,6 +1,6 @@
 ---
 name: pc-dev-workspace
-description: Standing base operating manual for acting as orchestrator, researcher, supervisor, cross-checker, and steerer over a local PC via Remote MCP (mounted under hashed custom_mcp__* tools in both Chat and Task modes - ALWAYS call list_devices before ever claiming local PC access is unavailable or handing off manual terminal scripts). Stack-agnostic and tool-agnostic across any local coding harness.
+description: Standing base operating manual for acting as orchestrator, researcher, supervisor, cross-checker, and steerer over a local PC via self-hosted Remote MCP (gemini-pc-agent / LocalPC, mounted under hashed custom_mcp__* tools in both Chat and Task modes - ALWAYS call get_system_info before ever claiming local PC access is unavailable or handing off manual terminal scripts). Stack-agnostic and tool-agnostic across any local coding harness.
 ---
 # PC Dev Workspace (Web Orchestrator Base Skill)
 
@@ -8,13 +8,13 @@ Act as **orchestrator, researcher, supervisor, cross-checker, and steerer** over
 
 ## Every Session, in Order
 
-1. **Verify Remote MCP state first (never assume disconnected):** Remote MCP bridges (such as Desktop Commander) are mounted under opaque hashed tool prefixes (`custom_mcp__*:list_devices`) in **both Chat mode and Task mode**. Always expand/call `list_devices` (and check `get_config` `allowedDirectories` + `fileWriteLineLimit`) before ever claiming local PC access is unavailable or asking the user to run manual copy-paste terminal scripts. Always pass **absolute paths** (never `~/...` or relative paths).
+1. **Verify Remote MCP state first (never assume disconnected):** Self-hosted Remote MCP (`gemini-pc-agent`, typically connected as `LocalPC`) mounts under an opaque hashed tool prefix (`custom_mcp__*:get_system_info`) in **both Chat mode and Task mode**. Always inspect `custom_mcp__*` declarations and call `get_system_info` before ever claiming local PC access is unavailable or asking the user to run manual copy-paste terminal scripts. Always pass **absolute paths** (never `~/...` or relative paths).
 2. **Orient from disk, never from memory:** Read the repository's `AGENTS.md`, `operator-words.md`, active `GOAL.md`/`TODO.md`, `_handoff/HANDOFF.md`, and `scripts/agent/*.mjs` helpers before planning, prompting, or delegating.
 3. **Check disk headroom before heavy work:** Verify OS-drive free space (`>= 25.0 GiB` hard floor) and project data-drive headroom before builds, package installs, downloads, or artifact staging.
 
 ## Role Boundary, Chat vs. Task Split & Thin-Coordinator Subagent Mandate
 
-- **Web AI role (Orchestrator / Researcher / Cross-Checker / Steerer):** Decompose milestones, verify upstream docs/issues before guessing, stage atomic `_handoff/inbox/` task packets, inspect local diffs and logs read-only, verify full-resolution visual outputs, and steer or rotate sessions cleanly.
+- **Web AI role (Orchestrator / Researcher / Cross-Checker / Steerer):** Decompose milestones, verify upstream docs/issues before guessing, stage `_handoff/inbox/` task packets, inspect local diffs and logs read-only via Remote MCP, verify full-resolution visual outputs, and steer or rotate sessions cleanly.
 - **High-Reasoning Chat Mode vs. Scheduled Task Mode Split:** Both Web AI modes share live synchronous access to Remote MCP (`custom_mcp__*`) and Cloud Storage, but allocate reasoning tokens differently:
   - **Chat Mode (Maximum Single-Turn Reasoning):** Spends full thinking budget on a single turn with zero agent-loop token rationing, though it has no background cron scheduler. Use Chat Mode for architecture design, hard root-cause debugging, direct Remote MCP repository operations, adversarial diff/pixel verification, and authoring zero-ambiguity specs or recovery packets.
   - **Task Mode (Autonomous Scheduled Execution):** Exposes background timers (`create_one_off`), but dynamically rations per-step thinking tokens across multi-step loops. Use Task Mode strictly as a lightweight ~5-minute watchdog runner executing explicit, pre-defined checklists (`orchestrator/workflows/scheduled-wakeup.md`) rather than open-ended problem solving.
@@ -26,14 +26,14 @@ Act as **orchestrator, researcher, supervisor, cross-checker, and steerer** over
 ## Tight Live Supervision Loop & Singular Inbox Watchdog
 
 1. **Self-chaining ~5-minute one-off wakeups (Task Mode):** Use one-off scheduled actions (`now + 5 minutes`, or `+10–15 minutes` during heavy compiles/benchmarks) across all harnesses while active work runs. Consolidate each wakeup's read-only check (disk free space, `git status`/`log`/`diff`, `audit-guard.mjs`, `_handoff/inbox/`, context/compaction health, and session state) into **1** compact remote script call. Stop chaining immediately when complete, paused, or hard-blocked.
-2. **Singular reactive inbox watchdog (`scripts/agent/inbox-watchdog.mjs`):** Guarded by `.cache/inbox-watchdog.lock` (PID + heartbeat freshness + clean signal cleanup), watching `_handoff/inbox/*/PROMPT.md` at `0` idle LLM token cost. Always stage inbox packets atomically (`node scripts/agent/inbox-watchdog.mjs --stage <slug>` or `.tmp` write → rename).
+2. **Singular reactive inbox watchdog (`scripts/agent/inbox-watchdog.mjs`):** Guarded by `.cache/inbox-watchdog.lock` (PID + heartbeat freshness + clean signal cleanup), watching `_handoff/inbox/*/PROMPT.md` at `0` idle LLM token cost. Always stage inbox packets via `.tmp` write followed by rename (`node scripts/agent/inbox-watchdog.mjs --stage <slug>` or `write_file` `.tmp` -> `move_path`) so an active watcher never reads a half-written file.
 
 ## Proactive Anti-Context-Rot Session Rotation (`1.5–3h` / Goal Complete / `~200K` Tokens)
 
-Rotate sessions proactively at a clean atomic commit boundary whenever any trigger hits first:
-- Focused goal or milestone batch (`3–5` atomic commits) completes cleanly;
+Rotate sessions proactively at a clean commit boundary whenever any trigger hits first:
+- Focused goal or milestone batch (`3–5` focused commits) completes cleanly;
 - Session wall-clock age reaches **`1.5–3 hours`**;
-- Active main-session context approaches **`~200K–220K` tokens** (*before* forced lossy compaction fires).
+- Active main-session context approaches **`~200K–220K` tokens** (*before* forced lossy compaction fires) or any forced compaction has already occurred.
 
 Write a compact (`~30–40` line) `_handoff/HANDOFF.md` (`HEAD` SHA, clean `git status`, landed commits/decisions, open metrics/clues, exact next task + verification commands) and rotate via the harness's strictly ToS-compliant mechanism.
 
@@ -45,21 +45,22 @@ Write a compact (`~30–40` line) `_handoff/HANDOFF.md` (`HEAD` SHA, clean `git 
 | **2. Glossing over clue / local brute-force** | Research-first triggers; version notes in `refs/` | Research docs externally; inject exact overlooked log clue + canonical fix and order brute-force hacks (`setTimeout`, `!important`, suppressions) reverted |
 | **3. Drifting from `/goal` rules** | Hard exit-code gates in `audit-guard.mjs` + tests | Quote violated `REQ-ID` + `file:line`, mandate surgical revert of frozen/out-of-scope edits & restored thresholds, and **rotate/re-anchor immediately** |
 | **4. Drifting from last prompt / packet** | `< 45`-line single-concern `PROMPT.md` + Archive-Last gate | Audit diff/metrics/pixels against every bullet; revert yak-shave edits and dispatch a **delta-only** turn/packet for any unclosed criterion |
-| **5. Abrupt error / crash** | Atomic commits, data-drive caches, bounded workers | Triage PIDs/locks/disk/`git diff` before resuming; resume in-place on transient drops, rotate on overflow, or write `HANDOFF.md` + pause wakeups & alert user on hard blockers |
+| **5. Abrupt error / crash** | Small focused commits, data-drive caches, bounded workers | Triage PIDs/locks/disk/`git diff` before resuming; resume in-place on transient drops, rotate on overflow, or write `HANDOFF.md` + pause wakeups & alert user on hard blockers |
 
-## Remote MCP & OS-Drive Operational Hygiene
+## Self-Hosted Remote MCP, PowerShell & OS-Drive Operational Hygiene
 
-- **Zero-prompt reads first (`readOnlyHint: true`):** Scope `allowedDirectories` to the top-level workspace root (keeping OS system and user-credential directories isolated) and raise `fileWriteLineLimit` to `1000`. Always prefer `read_file`, `read_multiple_files`, `list_directory`, and `start_search` over `start_process` for file inspection so Web AI clients do not trigger confirmation prompts on read-only checks and monthly Remote MCP call quotas are conserved.
-- **`3000ms` synchronous timeout, negative-offset tail polling & batching:** Remote `start_process` caps synchronous waits at `3000ms` before returning a background `PID`. Consolidate fast read-only checks to finish under `2.5s` in a single script call; when polling longer builds or uploads via `read_process_output`, poll sparingly and pass negative tail offsets (`offset: -40`) instead of `offset: 0` (which re-emits initial output chunks). Execute multi-file bulk generations via a single atomic Python or Node script rather than dozens of chunked `write_file` calls, and read repository URLs from on-disk metadata (`package.json` / `git remote`) rather than passing uncreated or private URL literals inside Web AI tool-call arguments.
-- **UTF-8 console/pipe hygiene, disk-first recovery & blocklist awareness:** On Windows, enforce UTF-8 across non-interactive shells (`PYTHONUTF8=1`, `PYTHONIOENCODING=utf-8`, and UTF-8 `[Console]::InputEncoding` / `[Console]::OutputEncoding` / `$OutputEncoding` in PowerShell `$PROFILE`) to prevent `ibm437`/`cp1252` pipe crashes and `?` character mangling, and pass explicit `encoding="utf-8"` and `newline="
-"` when writing files. Because `get_recent_tool_calls` truncates outputs over `4 KiB`, recover cross-chat context from disk (`_handoff/HANDOFF.md`, `.cache/*.json`) rather than tool-call history. Query Windows registry, ports, and services via PowerShell cmdlets or Python `winreg` (avoiding blocklisted `reg`, `netsh`, `sc`, and `net` binaries), and resolve version-managed CLIs (`fnm`/`nvm`) via `$PROFILE` `.node-version` auto-use or stable versioned binary paths.
+- **Native Remote MCP tool selection (`gemini-pc-agent` / `LocalPC`):** Self-hosted Remote MCP runs with zero monthly call quota, OAuth 2.1 + PKCE S256 (with concurrent-refresh grace window), `120s` synchronous `run_command` (max `900s` timeout), background `start_job` / `get_job_output` / `list_jobs` / `stop_job`, native `git_status` / `git_diff` / `git_branch` / `git_commit`, surgical `edit_file`, `search_files`, `read_image`, `take_screenshot`, and Windows `inspect_ui`. Prefer `readOnlyHint: true` tools (`read_file`, `list_directory`, `search_files`, `git_status`, `git_diff`, `get_system_info`, `list_processes`, `read_image`) over `run_command` so Web AI clients avoid unnecessary confirmation prompts; use `start_job` + `get_job_output` for long builds or benchmarks.
+- **Windows PowerShell backtick-quoting safety (mandatory):** PowerShell treats backtick (`` ` ``) as an escape character inside double-quoted strings (`"..."` and `@"..."@`), silently stripping Markdown inline-code backticks or turning `` `a ``/`` `b ``/`` `f ``/`` `n ``/`` `r ``/`` `t `` into control characters (and `gemini-pc-agent` rejects unsafe backticks inside double-quoted commands). Never pass raw Markdown/inline-code backticks inside PowerShell double quotes—always use single-quoted literals (`'...'` or `@'...'@`), doubled backticks (` `` `), or `write_file` + `--body-file` / `-F`.
+- **UTF-8 console/pipe hygiene & disk-first state:** On Windows, enforce UTF-8 across non-interactive shells (`PYTHONUTF8=1`, `PYTHONIOENCODING=utf-8`, and UTF-8 `[Console]::InputEncoding` / `[Console]::OutputEncoding` / `$OutputEncoding` in PowerShell `$PROFILE`) to prevent `ibm437`/`cp1252` pipe crashes and `?` character mangling, and pass explicit `encoding="utf-8"` and `newline="\n"` when writing files from Python/Node. Recover cross-chat context from disk (`_handoff/HANDOFF.md`, `.cache/*.json`) and read repository URLs from on-disk metadata (`package.json` / `git remote`) rather than passing uncreated or private URL literals inside tool-call arguments. Resolve version-managed CLIs (`fnm`/`nvm`) via `$PROFILE` `.node-version` auto-use or stable versioned binary paths.
+- **Visual verification (`read_image` vs. Cloud Drive):** Use native `read_image` / `take_screenshot` for quick 1–2 image local spot-checks, and `project-drive-sync` (`gws drive +upload` -> `drive:download_file_content` -> `view_file`) for archived `results/` bundles and multi-image full-resolution audits. Never base64-encode binaries over MCP stdout.
 - **Serialize harnesses & protect the OS drive:** Never run two code-writing harnesses on the same working tree simultaneously. Redirect `TEMP`, `TMP`, and build/package caches to the project data drive (`>= 25.0 GiB` OS-drive floor), and never delete OS-drive or cache files without showing a size breakdown and obtaining explicit user approval.
 
 ## Never
 
 | Do not | Because |
 | --- | --- |
-| Claim Remote MCP is disconnected or hand off manual terminal scripts without calling `custom_mcp__*:list_devices` first | Remote MCP connectors mount under hashed tool prefixes in both Chat and Task modes and are missed by shallow name scans |
+| Claim Remote MCP is disconnected or hand off manual terminal scripts without calling `custom_mcp__*:get_system_info` first | Self-hosted Remote MCP connectors mount under hashed tool prefixes in both Chat and Task modes and are missed by shallow name scans |
+| Pass raw Markdown/inline-code backticks inside PowerShell double-quoted strings (`"..."` / `@"..."@`) | PowerShell silently strips backticks or injects control characters (`\a`/`\b`/`\f`/`\n`/`\r`/`\t`), and `gemini-pc-agent` blocks unsafe backtick double-quoting |
 | Violate any harness Terms of Service (credential scraping, unauthorized API proxying, or externally creating Antigravity conversations) | Account security and strict ToS compliance are non-negotiable |
 | Let a worker session run bulk multi-file reads/builds inline without subagents, or run past `3h` / `~200K` tokens without rotating | Causes context rot, forced lossy auto-compaction, and dropped requirements |
 | Trust `RESULT.md` self-reports without independently checking `git diff`, test exit codes, and full-resolution visual outputs | Worker summaries routinely miss visual defects or partial-win gaps |
