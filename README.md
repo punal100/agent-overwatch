@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/punal100/agent-overwatch/releases/tag/v1.0.1"><img alt="Release v1.0.1" src="https://img.shields.io/github/v/release/punal100/agent-overwatch?label=release"></a>
+  <a href="https://github.com/punal100/agent-overwatch/releases/tag/v1.1.0"><img alt="Release v1.1.0" src="https://img.shields.io/github/v/release/punal100/agent-overwatch?label=release"></a>
   <a href="https://github.com/punal100/agent-overwatch/actions/workflows/test.yml"><img alt="Tests" src="https://img.shields.io/github/actions/workflow/status/punal100/agent-overwatch/test.yml?branch=main&label=tests"></a>
   <a href="https://github.com/punal100/agent-overwatch/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <img alt="Node 20+" src="https://img.shields.io/badge/node-%3E%3D20.0.0-brightgreen">
@@ -36,7 +36,7 @@ Long coding-agent sessions fail in three predictable ways:
 
 **Agent Overwatch** separates autonomous software engineering into two purpose-built planes:
 
-- **[`orchestrator/`](orchestrator/README.md) — Web AI Supervisor Plane:** Portable `SKILL.md` manuals and recovery workflows for Web-based AI assistants (**Gemini Web**, **Claude Web**, **ChatGPT Web**) connected to a workstation via Remote MCP (such as Desktop Commander) and Cloud Storage (Google Drive). Runs external doc research, ~5-minute self-chaining one-off supervision wakeups, adversarial `git diff` and full-resolution pixel audits, and 5-scenario recovery steering.
+- **[`orchestrator/`](orchestrator/README.md) — Web AI Supervisor Plane:** Portable `SKILL.md` manuals and recovery workflows for Web-based AI assistants (**Gemini Web**, **Claude Web**, **ChatGPT Web**) connected to a workstation via self-hosted Remote MCP (`gemini-pc-agent` / `LocalPC`) and Cloud Storage (Google Drive). Runs external doc research, ~5-minute self-chaining one-off supervision wakeups, adversarial `git diff` and full-resolution pixel audits, and 5-scenario recovery steering.
 - **[`harness/`](harness/README.md) — Local PC Coding Harness Plane:** Six zero-dependency, **100% harness-agnostic Node `.mjs` CLI tools**, Thin-Coordinator subagent definitions, `_handoff/` governance templates, and native adapters for **OpenCode**, **Antigravity**, **Claude Code**, **Codex CLI**, **Kilo**, **Cursor**, and generic harnesses.
 
 ---
@@ -76,7 +76,7 @@ Long coding-agent sessions fail in three predictable ways:
 | [`harness/adapters/`](harness/README.md) | Runtime projections for `opencode`, `antigravity`, `claude-code`, `kilo`, and `generic` |
 | [`harness/templates/`](harness/README.md) | Lean `AGENTS.md`, `.agent-harness.example.json`, `HANDOFF.template.md`, `PROMPT.template.md`, and `docs-scaffold/` |
 | [`scripts/verify-release.mjs`](scripts/verify-release.mjs) | SemVer, `CHANGELOG.md`, release-notes, and `100%` CLI/config documentation coverage gate |
-| [`docs/`](docs/README.md) | Four-quadrant documentation (`tutorials/`, `how-to/`, `reference/`, `explanation/`) and [`releases/`](docs/releases/v1.0.1.md) |
+| [`docs/`](docs/README.md) | Four-quadrant documentation (`tutorials/`, `how-to/`, `reference/`, `explanation/`) and [`releases/`](docs/releases/v1.1.0.md) |
 
 ---
 
@@ -85,7 +85,7 @@ Long coding-agent sessions fail in three predictable ways:
 Clone a tagged release (or `main`) and scaffold any target repository:
 
 ```bash
-git clone --branch v1.0.1 https://github.com/punal100/agent-overwatch.git
+git clone --branch v1.1.0 https://github.com/punal100/agent-overwatch.git
 cd agent-overwatch
 
 # Check installed version:
