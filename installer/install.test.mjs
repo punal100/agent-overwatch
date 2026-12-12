@@ -63,11 +63,11 @@ test("runCli supports --version, -v, version --json, and rejects unknown flags b
   const out = [];
   const log = (msg) => out.push(msg);
   assert.equal(runCli(["--version"], { log }), 0);
-  assert.equal(out.at(-1), "1.1.6");
+  assert.equal(out.at(-1), PACKAGE_VERSION);
   assert.equal(runCli(["-v"], { log }), 0);
-  assert.equal(out.at(-1), "1.1.6");
+  assert.equal(out.at(-1), PACKAGE_VERSION);
   assert.equal(runCli(["version", "--json"], { log }), 0);
-  assert.equal(JSON.parse(out.at(-1)).version, "1.1.6");
+  assert.equal(JSON.parse(out.at(-1)).version, PACKAGE_VERSION);
 
   assert.throws(() => runCli(["unknown-cmd"], { log }), /Unknown command/);
   assert.throws(() => runCli(["init", "--unknown-flag"], { log }), /Unknown or unsupported option/);

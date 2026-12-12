@@ -651,7 +651,7 @@ test("v1.1.5 hardening: minimal Remote MCP, six-part Drive layout with Freshness
   assert.match(recoveryWf, /operator-words|Freshness Gate|Active Sessions/i, "recovery playbooks must add pre-rotation gates");
 });
 
-test("v1.1.6 hardening: lean 9-tool profile, git_* single-writer rationale, 1-call-per-turn / no-polling budget, and initial + in-between operator-words archival", () => {
+test("v1.1.7 hardening: ultra-minimal 3-tool profile, job-quartet removal, 0-1 call-per-turn / no-polling budget, and initial + in-between operator-words archival", () => {
   const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
   const agentsTpl = read("harness/templates/AGENTS.md");
   const promptTpl = read("harness/templates/PROMPT.template.md");
@@ -662,21 +662,12 @@ test("v1.1.6 hardening: lean 9-tool profile, git_* single-writer rationale, 1-ca
   const recoveryWf = read("orchestrator/workflows/recovery-playbooks.md");
   const superviseDoc = read("docs/how-to/supervise-from-web-ai.md");
   const readme = read("README.md");
-  const releaseNotes = read("docs/releases/v1.1.6.md");
+  const releaseNotes = read("docs/releases/v1.1.7.md");
 
-  const coreTools = [
-    "`start_job`",
-    "`get_job_output`",
-    "`list_jobs`",
-    "`stop_job`",
-    "`run_command`",
-    "`read_file`",
-    "`write_file`",
-    "`read_image`",
-    "`notify_user`",
-  ];
+  const coreTools = ["`run_command`", "`read_image`", "`write_file`"];
+  const removedTools = ["`start_job`", "`get_job_output`", "`list_jobs`", "`stop_job`", "`read_file`", "`notify_user`"];
 
-  // Requirement 1: lean 9-tool profile with git_* disabled for single-writer safety.
+  // Requirement 1: ultra-minimal 3-tool profile with the job quartet and git_* removed.
   for (const [label, text] of [
     ["orchestrator/skills/pc-dev-workspace/SKILL.md", pcSkill],
     ["orchestrator/README.md", orchestratorReadme],
@@ -684,39 +675,51 @@ test("v1.1.6 hardening: lean 9-tool profile, git_* single-writer rationale, 1-ca
     ["README.md", readme],
   ]) {
     for (const tool of coreTools) {
-      assert.equal(text.includes(tool), true, `${label} must document the lean core tool ${tool}`);
+      assert.equal(text.includes(tool), true, `${label} must document the core tool ${tool}`);
     }
-    assert.match(text, /9-tool|9 core|nine core/i, `${label} must name the lean 9-tool profile`);
+    assert.match(text, /3-tool/i, `${label} must name the ultra-minimal 3-tool profile`);
+    assert.match(text, /job quartet/i, `${label} must explain the removed job quartet`);
     assert.match(text, /git_\*/, `${label} must explain the disabled git_* surface`);
     assert.match(text, /single-writer/i, `${label} must preserve single-writer safety`);
-    assert.match(text, /80%/, `${label} must state the ~80% schema-bloat reduction`);
+    assert.match(text, /95%/, `${label} must state the ~95% schema-bloat reduction`);
+    assert.match(text, /2-tool/i, `${label} must mention the viable 2-tool variant`);
+  }
+  for (const [label, text] of [
+    ["orchestrator/skills/pc-dev-workspace/SKILL.md", pcSkill],
+    ["orchestrator/README.md", orchestratorReadme],
+    ["docs/how-to/supervise-from-web-ai.md", superviseDoc],
+  ]) {
+    for (const tool of removedTools) {
+      assert.equal(text.includes(tool), true, `${label} must list the disabled tool ${tool}`);
+    }
   }
   for (const category of [/GUI/i, /browser/i, /obsidian/i, /take_screenshot/, /prevent_sleep/]) {
     assert.match(pcSkill, category, `pc-dev-workspace must name the disabled category ${category}`);
   }
-  assert.match(pcSkill, /normal `git` commands run in the local coding harness or inside one batched `run_command`/);
+  assert.match(pcSkill, /normal `git` read commands run inside the same batched `run_command`/);
+  assert.match(pcSkill, /auto-promoted to tracked background jobs/, "the skill must document run_command job auto-promotion");
   assert.doesNotMatch(pcSkill, /always call get_system_info/i, "the skill must not require an always-call get_system_info probe");
 
-  // Requirement 2: strict 1-call-per-turn, zero-probe, no-polling discipline.
+  // Requirement 2: strict 0-1 call-per-turn, zero-probe, no-polling discipline.
   for (const [label, text] of [
     ["orchestrator/skills/pc-dev-workspace/SKILL.md", pcSkill],
     ["orchestrator/workflows/scheduled-wakeup.md", wakeupWf],
     ["docs/how-to/supervise-from-web-ai.md", superviseDoc],
   ]) {
-    assert.match(text, /1-call-per-turn|1 call|one batched|one call|exactly 1 call/i, `${label} must state the per-turn call budget`);
+    assert.match(text, /0-1 call-per-turn|exactly 1 call|one batched|at most one Remote MCP call/i, `${label} must state the per-turn call budget`);
     assert.match(text, /get_system_info/, `${label} must address the removed get_system_info probe`);
     assert.match(text, /never poll|not poll|no-polling/i, `${label} must forbid polling`);
     assert.match(text, /\.cache\//, `${label} must keep dispatch scratch files in repo-local .cache/`);
   }
   assert.match(wakeupWf, /ONE batched read-only `run_command`/, "scheduled wakeup must consolidate into one batched run_command");
-  assert.match(wakeupWf, /return the `job_id`/, "scheduled wakeup must return job_id after start_job");
+  assert.match(wakeupWf, /return the `job_id`/, "scheduled wakeup must return the auto-promoted job_id");
   assert.match(wakeupWf, /0 Remote MCP calls while planning/, "scheduled wakeup must allow zero calls while drafting");
   assert.match(wakeupWf, /never both and never back-to-back polls/, "scheduled wakeup must forbid back-to-back polls");
-  assert.match(recoveryWf, /Lean supervision budget/, "recovery playbooks must gate on the lean supervision budget");
+  assert.match(recoveryWf, /Ultra-minimal supervision budget/, "recovery playbooks must gate on the ultra-minimal supervision budget");
   assert.match(recoveryWf, /four gates/, "recovery playbooks must enumerate four pre-rotation gates");
   assert.match(recoveryWf, /no standalone `get_system_info` probe/, "recovery playbooks must forbid standalone get_system_info");
   assert.match(releaseNotes, /No standalone `get_system_info` probe/, "release notes must document the zero-probe rule");
-  assert.match(releaseNotes, /trust clean `exit_code: 0` harness output/i, "release notes must document trusted exit-code output");
+  assert.match(releaseNotes, /forbid immediate or back-to-back polling/i, "release notes must document the no-polling rule");
 
   // Requirement 3: initial AND in-between verbatim operator words, archived before the 15 KB cap.
   for (const [label, text] of [
@@ -737,6 +740,6 @@ test("v1.1.6 hardening: lean 9-tool profile, git_* single-writer rationale, 1-ca
   assert.match(handoffTpl, /archived verbatim under `operator-words-archive\//, "HANDOFF template must record the archive state");
   assert.match(superviseDoc, /\/btw/, "supervision doc must include /btw notes in the capture rule");
   assert.match(releaseNotes, /Initial \+ In-Between Verbatim Operator-Words Capture/, "release notes must title the operator-words standard");
-  assert.match(readme, /v1\.1\.6/, "README must point at v1.1.6");
+  assert.match(readme, /v1\.1\.7/, "README must point at v1.1.7");
 });
 

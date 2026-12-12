@@ -1,6 +1,6 @@
 {
   "name": "agent-overwatch",
-  "version": "1.1.6",
+  "version": "1.1.7",
   "description": "Two-plane context engineering, autonomous supervision, thin-coordinator subagent delegation, and harness-agnostic CLI tools for Web AI orchestrators and PC coding harnesses.",
   "type": "module",
   "bin": {
