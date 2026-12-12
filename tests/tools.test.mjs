@@ -306,3 +306,44 @@ test("recordPrompt handles nested markdown headings/fences without splitting ent
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("antigravity self-rotation adapter enforces [/goal](slashCommand;goal) syntax and audit-guard ignores slashCommand targets", () => {
+  const bootstrap = fs.readFileSync(
+    path.join(REPO_ROOT, "harness", "adapters", "antigravity", "antigravity-goal-bootstrap.md"),
+    "utf8",
+  );
+  const ps1 = fs.readFileSync(
+    path.join(REPO_ROOT, "harness", "adapters", "antigravity", "antigravity-self-rotate.ps1"),
+    "utf8",
+  );
+  const sh = fs.readFileSync(
+    path.join(REPO_ROOT, "harness", "adapters", "antigravity", "antigravity-self-rotate.sh"),
+    "utf8",
+  );
+
+  assert.match(bootstrap, /\[\/goal\]\(slashCommand;goal\) Complete the active milestone/);
+  assert.match(ps1, /\[\/goal\]\(slashCommand;goal\)/);
+  assert.match(sh, /\[\/goal\]\(slashCommand;goal\)/);
+
+  const normalize = (s) => s.replace(/^(\s*)\/goal(?=\s|$)/, "$1[/goal](slashCommand;goal)");
+  assert.equal(normalize("/goal Resume STEP-2"), "[/goal](slashCommand;goal) Resume STEP-2");
+  assert.equal(normalize("  /goal\nResume"), "  [/goal](slashCommand;goal)\nResume");
+  assert.equal(
+    normalize("[/goal](slashCommand;goal) Already formatted"),
+    "[/goal](slashCommand;goal) Already formatted",
+  );
+  assert.equal(normalize("/goals/plan.md stay literal"), "/goals/plan.md stay literal");
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-slashcmd-"));
+  try {
+    fs.mkdirSync(path.join(tmp, "docs"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, "docs", "note.md"),
+      "Use `[/goal](slashCommand;goal) Resume` or [/goal](slashCommand;goal) Resume.\n",
+      "utf8",
+    );
+    assert.deepEqual(auditDocs(tmp).brokenLinks, []);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

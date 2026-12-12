@@ -13,12 +13,14 @@ fi
 
 PAYLOAD="$(node -e '
   const fs = require("node:fs");
+  const raw = fs.readFileSync(process.argv[3], "utf8");
+  const normalizedPrompt = raw.replace(/^(\s*)\/goal(?=\s|$)/, "$1[/goal](slashCommand;goal)");
   console.log(JSON.stringify({
     projectId: process.env.ANTIGRAVITY_PROJECT_ID,
     title: process.argv[1],
     model: process.argv[2],
     tags: ["handoff-rotation"],
-    prompt: [{ text: fs.readFileSync(process.argv[3], "utf8") }]
+    prompt: [{ text: normalizedPrompt }]
   }));
 ' "$TITLE" "$MODEL" "$PROMPT_FILE")"
 

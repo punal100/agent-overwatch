@@ -19,6 +19,10 @@ Full release notes: [`docs/releases/v1.1.1.md`](docs/releases/v1.1.1.md)
 
 - **Gemini Web Recurring 1-Hour (Minimum) Never-Expiring Schedule Default (`orchestrator/skills/`, `orchestrator/workflows/`, `docs/how-to/supervise-from-web-ai.md`):** Documented the **Gemini Web**-specific scheduler constraint—Gemini Web cannot self-chain schedulers from inside a scheduled run and only supports either a single one-time schedule or a never-expiring recurring schedule with a `1`-hour minimum interval—making a recurring `1`-hour never-expiring schedule the default on Gemini Web while keeping shorter intervals available on hosts that support them.
 
+### Fixed
+
+- **Antigravity `/goal` Slash-Command Registration on Session Rotation (`harness/adapters/antigravity/`, `orchestrator/skills/antigravity-agent/SKILL.md`, `docs/how-to/rotate-sessions-safely.md`, `harness/tools/audit-guard.mjs`):** Updated Antigravity self-rotation prompts and templates to emit `[/goal](slashCommand;goal) <Instructions>` instead of plain `/goal <Instructions>` (which Antigravity treats as literal text instead of activating `/goal`), added automatic leading-`/goal` normalization in both `antigravity-self-rotate.ps1` and `antigravity-self-rotate.sh`, and taught `audit-guard.mjs` to skip inline-code link examples and `slashCommand;` targets.
+
 ## [1.1.0] - 2026-12-12
 
 Full release notes: [`docs/releases/v1.1.0.md`](docs/releases/v1.1.0.md)
