@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/punal100/agent-overwatch/releases/tag/v1.1.1"><img alt="Release v1.1.1" src="https://img.shields.io/github/v/release/punal100/agent-overwatch?label=release"></a>
+  <a href="https://github.com/punal100/agent-overwatch/releases/tag/v1.1.2"><img alt="Release v1.1.2" src="https://img.shields.io/github/v/release/punal100/agent-overwatch?label=release"></a>
   <a href="https://github.com/punal100/agent-overwatch/actions/workflows/test.yml"><img alt="Tests" src="https://img.shields.io/github/actions/workflow/status/punal100/agent-overwatch/test.yml?branch=main&label=tests"></a>
   <a href="https://github.com/punal100/agent-overwatch/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <img alt="Node 20+" src="https://img.shields.io/badge/node-%3E%3D20.0.0-brightgreen">
@@ -76,7 +76,7 @@ Long coding-agent sessions fail in three predictable ways:
 | [`harness/adapters/`](harness/README.md) | Runtime projections for `opencode`, `antigravity`, `claude-code`, `kilo`, and `generic` |
 | [`harness/templates/`](harness/README.md) | Lean `AGENTS.md`, `.agent-harness.example.json`, `HANDOFF.template.md`, `PROMPT.template.md`, and `docs-scaffold/` |
 | [`scripts/verify-release.mjs`](scripts/verify-release.mjs) | SemVer, `CHANGELOG.md`, release-notes, and `100%` CLI/config documentation coverage gate |
-| [`docs/`](docs/README.md) | Four-quadrant documentation (`tutorials/`, `how-to/`, `reference/`, `explanation/`) and [`releases/`](docs/releases/v1.1.1.md) |
+| [`docs/`](docs/README.md) | Four-quadrant documentation (`tutorials/`, `how-to/`, `reference/`, `explanation/`) and [`releases/`](docs/releases/v1.1.2.md) |
 
 ---
 
@@ -85,7 +85,7 @@ Long coding-agent sessions fail in three predictable ways:
 Clone a tagged release (or `main`) and scaffold any target repository:
 
 ```bash
-git clone --branch v1.1.1 https://github.com/punal100/agent-overwatch.git
+git clone --branch v1.1.2 https://github.com/punal100/agent-overwatch.git
 cd agent-overwatch
 
 # Check installed version:
@@ -135,7 +135,7 @@ Every script under [`harness/tools/`](harness/README.md) runs on Node.js `>= 20`
 
 Full documentation lives in [`docs/README.md`](docs/README.md):
 
-- **Releases:** [Agent Overwatch v1.1.1 Release Notes](docs/releases/v1.1.1.md) · [Changelog](CHANGELOG.md)
+- **Releases:** [Agent Overwatch v1.1.2 Release Notes](docs/releases/v1.1.2.md) · [Changelog](CHANGELOG.md)
 - **Tutorials:** [Quickstart — Onboard a Repository](docs/tutorials/quickstart.md)
 - **How-To Guides:** [Supervise from a Web AI](docs/how-to/supervise-from-web-ai.md) · [Rotate Sessions Safely](docs/how-to/rotate-sessions-safely.md)
 - **Reference:** [CLI Tools Reference](docs/reference/cli-tools.md) · [Configuration (`.agent-harness.json`)](docs/reference/configuration.md)

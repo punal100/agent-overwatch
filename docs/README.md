@@ -4,6 +4,7 @@ Documentation follows the four-quadrant layout: **tutorials** walk through setup
 
 ## Releases
 
+- [Agent Overwatch v1.1.2 Release Notes](releases/v1.1.2.md)
 - [Agent Overwatch v1.1.1 Release Notes](releases/v1.1.1.md)
 - [Agent Overwatch v1.1.0 Release Notes](releases/v1.1.0.md)
 - [Agent Overwatch v1.0.1 Release Notes](releases/v1.0.1.md)
