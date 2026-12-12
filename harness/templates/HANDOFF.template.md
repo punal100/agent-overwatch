@@ -9,9 +9,9 @@
 ## Completed This Session
 - `<sha>` — `<REQ-ID> <summary>` (`<files touched>`)
 
-## Verified Evidence (Raw Command -> Observed Output)
+## Verified Evidence (Raw Command -> Observed Coupled Metrics & Round Delta)
 - `node scripts/agent/audit-guard.mjs --strict-diff` -> `exit 0` (`broken=0, leaks=0, encoding=0`)
-- `<project test command>` -> `exit 0` (`<pass/fail counts & key metrics>`)
+- `<project benchmark/test command>` -> `exit 0` (`primary: X->Y, guardrail: A->B, runtime: Ts, util: U%`)
 
 ## Key Findings & Ruled-Out Paths
 - `<concise verified fact or ruled-out dead end with exact file:line so the next session never repeats it>`
@@ -21,4 +21,4 @@
 - **Target Files:** `<exact paths>` (Frozen / Out-of-Scope: `<frozen paths>`)
 - **Verification Commands (Name the Evidence):**
   - `node scripts/agent/audit-guard.mjs --strict-diff`
-  - `<project build, test, or visual verification commands>`
+  - `<fast-subset preflight (< 2 min) followed by project build, test, or visual verification commands>`

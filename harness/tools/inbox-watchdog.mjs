@@ -9,6 +9,7 @@ import { isMainModule, loadHarnessConfig } from "./harness-config.mjs";
 const DEFAULT_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const STAGING_DIR_NAME = "_staging";
 export const DEFAULT_MIN_PACKET_AGE_SEC = 30;
+export const DEFAULT_STALE_READY_SEC = 300;
 const TEMP_FILE_PATTERNS = [/\.tmp$/i, /\.part$/i, /\.swp$/i, /^~/, /^\.writing$/i];
 
 function isPidAlive(pid) {
@@ -286,7 +287,38 @@ function driveFreeGiB(targetPath) {
   }
 }
 
-export function collectHealth(repoRoot = DEFAULT_REPO_ROOT, { minSystemFreeGiB } = {}) {
+export function inspectWatchLock(repoRoot = DEFAULT_REPO_ROOT, { maxStaleMs = 120000, nowMs } = {}) {
+  const lockPath = path.join(repoRoot, ".cache", "inbox-watchdog.lock");
+  const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+  try {
+    const st = fs.lstatSync(lockPath);
+    if (!st.isFile() || st.isSymbolicLink()) {
+      return { lockPresent: false, alive: false, pid: null, lockAgeSec: null, heartbeatFresh: false, startedAt: null };
+    }
+  } catch {
+    return { lockPresent: false, alive: false, pid: null, lockAgeSec: null, heartbeatFresh: false, startedAt: null };
+  }
+  try {
+    const existing = JSON.parse(fs.readFileSync(lockPath, "utf8"));
+    const pid = Number.isInteger(existing.pid) ? existing.pid : null;
+    const beatMs = Number(existing.heartbeatMs) || Date.parse(existing.startedAt || "") || 0;
+    const ageMs = beatMs > 0 ? Math.max(0, now - beatMs) : null;
+    const heartbeatFresh = maxStaleMs <= 0 || (ageMs !== null && ageMs <= maxStaleMs);
+    const alive = Boolean(pid && heartbeatFresh && isPidAlive(pid));
+    return {
+      lockPresent: true,
+      alive,
+      pid,
+      lockAgeSec: ageMs !== null ? Number((ageMs / 1000).toFixed(2)) : null,
+      heartbeatFresh,
+      startedAt: typeof existing.startedAt === "string" ? existing.startedAt : null,
+    };
+  } catch {
+    return { lockPresent: true, alive: false, pid: null, lockAgeSec: null, heartbeatFresh: false, startedAt: null };
+  }
+}
+
+export function collectHealth(repoRoot = DEFAULT_REPO_ROOT, { minSystemFreeGiB, nowMs } = {}) {
   const cfg = loadHarnessConfig(repoRoot);
   const floorGiB = minSystemFreeGiB ?? cfg.minSystemFreeGiB ?? 25.0;
   const sysRoot = process.platform === "win32" ? `${process.env.SystemDrive || "C:"}\\` : "/";
@@ -309,7 +341,8 @@ export function collectHealth(repoRoot = DEFAULT_REPO_ROOT, { minSystemFreeGiB }
   } catch {}
   const handoffExists = fs.existsSync(path.join(repoRoot, "_handoff", "HANDOFF.md"));
   const diskLow = systemFreeGiB !== null && systemFreeGiB < floorGiB;
-  return { systemFreeGiB, repoFreeGiB, diskLow, headSha, trackedDirty, handoffExists };
+  const watcher = inspectWatchLock(repoRoot, { nowMs });
+  return { systemFreeGiB, repoFreeGiB, diskLow, headSha, trackedDirty, handoffExists, watcher };
 }
 
 function atomicWriteMarkdown(targetPath, content) {
@@ -707,8 +740,23 @@ if (isMainModule(import.meta.url)) {
       const res = writeHandoffAtomically({ repoRoot, content: readInputContent(opts), maxLines: opts.maxLines });
       console.log(JSON.stringify({ status: "handoff_written", ...res }));
     } else if (opts.mode === "check") {
+      const cfg = loadHarnessConfig(repoRoot);
+      const staleThresholdSec = typeof cfg.stalePacketWarnSec === "number" &&
+        Number.isFinite(cfg.stalePacketWarnSec) &&
+        cfg.stalePacketWarnSec >= 0
+        ? cfg.stalePacketWarnSec
+        : DEFAULT_STALE_READY_SEC;
       const scan = scanInboxDetailed(repoRoot, { minAgeSec: opts.minAgeSec });
       const health = collectHealth(repoRoot, { minSystemFreeGiB: opts.minSystemFreeGiB });
+      const stalePackets = scan.ready.filter((p) => p.ageSec >= staleThresholdSec);
+      const maxReadyAgeSec = scan.ready.length > 0 ? Math.max(...scan.ready.map((p) => p.ageSec)) : 0;
+      const staleReady = {
+        thresholdSec: staleThresholdSec,
+        count: stalePackets.length,
+        maxAgeSec: maxReadyAgeSec,
+        packetIds: stalePackets.map((p) => p.id),
+        watcherMissing: stalePackets.length > 0 && !health.watcher.alive,
+      };
       const reason = scan.ready.length > 0
         ? "inbox_ready"
         : health.diskLow
@@ -723,6 +771,8 @@ if (isMainModule(import.meta.url)) {
         packets: scan.ready,
         settling: scan.settling,
         staged: scan.staged,
+        watcher: health.watcher,
+        staleReady,
         health,
       }));
     } else {
