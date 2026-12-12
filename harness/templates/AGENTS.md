@@ -17,7 +17,8 @@ Standing instructions for local coding agents across any harness (OpenCode, Anti
 
 ## Operator Words & Atomic Requirements Commit Gate (Priority #0)
 
-- Every genuine human operator prompt introducing requirements, constraints, preferences, corrections, or scope changes MUST be recorded verbatim into `docs/reference/requirements/operator-words.md` via `node scripts/agent/record-prompt.mjs`, and committed atomically as `docs(requirements): record P<NN> verbatim operator directive` BEFORE any code edit (or as the turn/milestone's first commit) - never skipped, paraphrased, or left uncommitted.
+- Every genuine human operator prompt introducing requirements, constraints, preferences, corrections, scope changes, or refinements MUST be recorded verbatim into `docs/reference/requirements/operator-words.md` via `node scripts/agent/record-prompt.mjs`, and committed atomically as `docs(requirements): record P<NN> verbatim operator directive` BEFORE any code edit (or as the turn/milestone's first commit) - never skipped, paraphrased, or left uncommitted.
+- **Capture initial AND in-between words:** Record the first operator prompt AND every substantive in-between follow-up, correction, `/btw` note, and refinement - not just the opening message. When the active file nears its `< 15 KB` cap, move older completed/superseded entries **verbatim** into the `operator-words-archive/` shards (or `operator-words-archive.md` shards); never trim, summarize, or delete operator wording to make room.
 - Keep `operator-words.md` strictly human-only (`< 15 KB`): never AI `/goal` walls or supervisor packets. Verify commit freshness on scheduled wakeups and pre-rotation audits. If the file is missing in a target repository, stop and scaffold it before any work - never proceed without Rank-1 capture.
 - **Zero magic numbers:** No magic number enters code or tests unless justified by documented physical/geometric invariants, calibration, or a named specification setting.
 

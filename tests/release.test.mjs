@@ -9,23 +9,33 @@ import { PACKAGE_VERSION } from "../installer/version.mjs";
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 test("release integrity, SemVer tag parity, 100% CLI/config documentation coverage, and zero private/GSD/Blender references pass", () => {
-  assert.equal(PACKAGE_VERSION, "1.1.5");
+  assert.equal(PACKAGE_VERSION, "1.1.6");
   const okRes = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: `v${PACKAGE_VERSION}` });
   assert.equal(okRes.ok, true, `release errors: ${okRes.errors.join("; ")}`);
 
-  const releaseNotes = fs.readFileSync(path.join(REPO_ROOT, "docs", "releases", "v1.1.5.md"), "utf8");
+  const releaseNotes = fs.readFileSync(path.join(REPO_ROOT, "docs", "releases", "v1.1.6.md"), "utf8");
   for (const token of [
-    "Minimal Remote-MCP",
-    "`code/`",
-    "`snapshots/`",
-    "Freshness Gate",
-    "docs(requirements): record P<NN> verbatim operator directive",
-    "`rclone sync` is the primary",
-    "`gws` CLI is fallback only",
-    "dual-harness",
-    "Main Coordinator Session",
+    "Lean 9-Tool Remote MCP Profile",
+    "`start_job`",
+    "`get_job_output`",
+    "`list_jobs`",
+    "`stop_job`",
+    "`run_command`",
+    "`read_file`",
+    "`write_file`",
+    "`read_image`",
+    "`notify_user`",
+    "`git_*`",
+    "`80%`",
+    "1-Call-Per-Turn Budget",
+    "Zero-Probe / No-Polling Discipline",
+    "No standalone `get_system_info` probe",
+    "`.cache/`",
+    "Initial + In-Between Verbatim Operator-Words Capture",
+    "`operator-words-archive/`",
+    "`< 15 KB`",
   ]) {
-    assert.equal(releaseNotes.includes(token), true, `v1.1.5 release notes missing required token: ${token}`);
+    assert.equal(releaseNotes.includes(token), true, `v1.1.6 release notes missing required token: ${token}`);
   }
 
   const mismatchRes = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: "v9.9.9" });

@@ -41,7 +41,7 @@ Stay strictly within `<target files>`, close the remaining criterion via a singl
 
 ## Scenario 5 — Abrupt Error, Crash, or Dead Watchdog Stopping Work
 
-1. **Triage first (read-only):** Inspect `node scripts/agent/inbox-watchdog.mjs --check` (`watcher.alive` and `staleReady.watcherMissing`), running processes (wedged build/test PIDs), system and project drive free space, `git status`, `git diff`, and last harness log error.
+1. **Triage first (read-only, exactly one batched `run_command`):** Fold `node scripts/agent/inbox-watchdog.mjs --check` (`watcher.alive` and `staleReady.watcherMissing`), running processes (wedged build/test PIDs), system and project drive free space, `git status`, `git diff`, and the last harness log error into the single batched check. Do not spend separate `get_system_info` or polling calls.
 2. **Dead watcher with stale inbox packet (`watcher.alive: false` and `staleReady.count > 0`):** Confirm whether the worker session exited cleanly or stalled; if stalled/dead, write `_handoff/HANDOFF.md`, alert the operator (or dispatch a fresh OpenCode session), and re-arm `inbox-watchdog.mjs --wait`.
 3. **Transient stream/API drop with valid partial diff:** Resume in-place summarizing the exact uncommitted files already on disk so work finishes without duplicating edits.
 4. **Context overflow or corrupted tool loop:** Clean orphaned child test/build PIDs, preserve valid diff (or reset half-written file), write `_handoff/HANDOFF.md`, and start a fresh session.
@@ -49,8 +49,9 @@ Stay strictly within `<target files>`, close the remaining criterion via a singl
 
 ## Cross-Cutting Pre-Rotation Gates
 
-Before dispatching work or rotating a session, confirm all three gates:
+Before dispatching work or rotating a session, confirm all four gates:
 
-1. **Operator words freshness:** `docs/reference/requirements/operator-words.md` holds the latest genuine human directives verbatim (recorded via `node scripts/agent/record-prompt.mjs`) and the newest commit is `docs(requirements): record P<NN> verbatim operator directive`; never rotate over a missing, paraphrased, or uncommitted requirement.
+1. **Operator words freshness (initial + in-between):** `docs/reference/requirements/operator-words.md` holds every genuine human directive verbatim - the initial prompt AND all substantive in-between follow-ups, corrections, `/btw` notes, and refinements (recorded via `node scripts/agent/record-prompt.mjs`) - and the newest commit is `docs(requirements): record P<NN> verbatim operator directive`; never rotate over a missing, paraphrased, or uncommitted requirement. Older completed/superseded entries must be moved verbatim into `operator-words-archive/` when the active file nears its 15 KB cap; never trim or delete operator wording.
 2. **Drive freshness:** Drive `INDEX`, the live `code/` copy, and the newest `results/` bundle match local `HEAD`; dispatch the local harness refresh (`rclone sync` for `code/` and `rclone copy` for `results/`/`data/`/`snapshots/` as primary; `gws` CLI fallback only when `rclone` or the remote is unavailable) before dispatch or rotation, since the Web AI never runs the sync itself.
 3. **Active Sessions topology:** `_handoff/HANDOFF.md` lists every active session, role, harness, and worktree under `Active Sessions & Harness Topology`, and no two writers share a working tree (use read-only companion lanes or isolated `git worktree` checkouts).
+4. **Lean supervision budget:** the declared tools match the lean 9-tool profile (`start_job`, `get_job_output`, `list_jobs`, `stop_job`, `run_command`, `read_file`, `write_file`, `read_image`, `notify_user`), `git_*`/GUI/browser/Obsidian/redundant OS tools are disabled, and the turn will spend at most `1` call - a single `start_job`, or a single batched `run_command`/`get_job_output`; no standalone `get_system_info` probe, no polling, and dispatch scratch files live in repo-local `.cache/`.

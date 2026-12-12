@@ -24,8 +24,8 @@
   - `<fast-subset preflight (< 2 min) followed by project build, test, or visual verification commands>`
 
 ## Operator Words Commit Check
-- [ ] This turn's genuine human directives are recorded verbatim in `docs/reference/requirements/operator-words.md` via `node scripts/agent/record-prompt.mjs`.
-- [ ] Commit `docs(requirements): record P<NN> verbatim operator directive` landed before code edits (or as the turn/milestone's first commit); the file stays human-only (`< 15 KB`) with no AI `/goal` walls or supervisor packets.
+- [ ] This turn's genuine human directives - **initial prompt plus every substantive in-between follow-up, correction, `/btw` note, and refinement** - are recorded verbatim in `docs/reference/requirements/operator-words.md` via `node scripts/agent/record-prompt.mjs`.
+- [ ] Commit `docs(requirements): record P<NN> verbatim operator directive` landed before code edits (or as the turn/milestone's first commit); the file stays human-only (`< 15 KB`) with no AI `/goal` walls or supervisor packets, and older completed/superseded entries are archived verbatim under `operator-words-archive/` when nearing the cap.
 
 ## Active Sessions & Harness Topology
 | Session | Role | Harness | Worktree / Branch | Status |
