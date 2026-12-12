@@ -461,3 +461,44 @@ test("inbox-watchdog --check reports live watcher lock state and flags stale unc
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("templates, explorer adapters, and orchestrator skills enforce Context7/research verification, confidence tiers, and RESEARCH_NEEDED", () => {
+  const agentsTpl = fs.readFileSync(path.join(REPO_ROOT, "harness", "templates", "AGENTS.md"), "utf8");
+  const promptTpl = fs.readFileSync(path.join(REPO_ROOT, "harness", "templates", "PROMPT.template.md"), "utf8");
+  const pcSkill = fs.readFileSync(path.join(REPO_ROOT, "orchestrator", "skills", "pc-dev-workspace", "SKILL.md"), "utf8");
+  const ocSkill = fs.readFileSync(path.join(REPO_ROOT, "orchestrator", "skills", "opencode-agent", "SKILL.md"), "utf8");
+
+  for (const [label, text] of [
+    ["harness/templates/AGENTS.md", agentsTpl],
+    ["harness/templates/PROMPT.template.md", promptTpl],
+    ["orchestrator/skills/pc-dev-workspace/SKILL.md", pcSkill],
+    ["orchestrator/skills/opencode-agent/SKILL.md", ocSkill],
+  ]) {
+    assert.match(text, /resolve-library-id/, `${label} must mention resolve-library-id`);
+    assert.match(text, /query-docs/, `${label} must mention query-docs`);
+    assert.match(text, /ctx7/, `${label} must document ctx7 CLI fallback`);
+    assert.match(text, /npx --yes/, `${label} must forbid npx --yes`);
+    assert.match(text, /RESEARCH_NEEDED/, `${label} must include RESEARCH_NEEDED rule`);
+    assert.match(text, /HIGH/, `${label} must include HIGH confidence tier`);
+    assert.match(text, /MEDIUM/, `${label} must include MEDIUM confidence tier`);
+    assert.match(text, /LOW/, `${label} must include LOW confidence tier`);
+  }
+
+  assert.match(ocSkill, /@upstash\/context7-opencode/, "opencode-agent skill must document OpenCode Context7 plugin option");
+  assert.match(ocSkill, /mcp\.servers/, "opencode-agent skill must document mcp.servers option");
+
+  for (const rel of [
+    "harness/agents/explorer.md",
+    "harness/adapters/opencode/agents/explorer.md",
+    "harness/adapters/claude-code/agents/explorer.md",
+    "harness/adapters/kilo/agent/explorer.md",
+  ]) {
+    const eText = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+    assert.match(eText, /resolve-library-id/, `${rel} must reference resolve-library-id`);
+    assert.match(eText, /query-docs/, `${rel} must reference query-docs`);
+    assert.match(eText, /ctx7/, `${rel} must reference ctx7 fallback`);
+    assert.match(eText, /npx --yes/, `${rel} must forbid npx --yes`);
+    assert.match(eText, /RESEARCH_NEEDED/, `${rel} must reference RESEARCH_NEEDED`);
+    assert.match(eText, /Pitfalls \/ Don't Hand-Roll/, `${rel} must specify compact brief fields`);
+  }
+});
