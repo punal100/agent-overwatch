@@ -1,6 +1,9 @@
-# Hourly (Minimum) Non-Expiring Supervision Schedule Workflow
+# Scheduled Supervision Wakeup Workflow
 
-Use this prompt inside a **recurring 1-hour (minimum interval), never-expiring scheduled action** as the default autonomous supervision cadence while an unattended local coding session runs. Shorter one-off timers (such as 5- or 15-minute schedules) cannot be self-chained reliably from inside a scheduled run, so keep one recurring hourly schedule active for the duration of the milestone and pause or disable it cleanly when finished.
+Use this prompt inside a scheduled Web AI supervision task while an unattended local coding session runs:
+
+- **Gemini Web (default):** Use a **recurring 1-hour (minimum interval), never-expiring schedule**. Gemini Web does not allow self-chaining schedulers from inside a scheduled run—it only offers either a single one-time schedule or a never-expiring recurring schedule with a 1-hour minimum. Leave it active for the milestone and pause/disable it cleanly once done or blocked.
+- **Other Web AI hosts / external cron runners:** Use the shortest reliable recurring or self-chained interval supported by your platform (e.g., 5–15 minutes) and stop chaining once the milestone finishes or hits a blocker.
 
 ```text
 Objective: Supervise my active coding session on `<REPO_PATH>` via @pc-dev-workspace and @<opencode-agent|antigravity-agent>.
@@ -16,5 +19,5 @@ Steps:
    - Cross-check any new commits, test logs, and visual outputs (`read_image` for quick local spot-checks or Drive `results/` full-res PNGs via `gws drive +upload`) independently against `docs/reference/requirements/`.
    - If thrashing, brute-forcing locally, drifting from `/goal` or packet rules, or stopped on an error, execute the matching playbook in `orchestrator/workflows/recovery-playbooks.md`.
    - If the focused goal completed, wall-clock age reached 1.5-3h, or active context reached ~200K tokens, trigger clean `_handoff/HANDOFF.md` session rotation (direct CLI for OpenCode; in-session `conversations` self-rotation packet for Antigravity).
-4. Leave the recurring 1-hour non-expiring schedule running while active milestone work remains; once all gates pass or a human sign-off blocker is reached, pause/disable the schedule (or post a clear alert asking the operator to pause it) and stop taking further edits.
+4. Continue on the active supervision cadence while milestone work remains (on Gemini Web, leave the recurring 1-hour never-expiring schedule running; on platforms supporting self-chaining, schedule at most ONE next wakeup). Once all gates pass or a human sign-off blocker is reached, pause/disable the recurring schedule (or stop chaining) and alert the operator cleanly.
 ```

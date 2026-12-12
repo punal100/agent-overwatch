@@ -1,6 +1,6 @@
 # 5-Scenario Preemptive & Reactive Recovery Playbooks
 
-Concrete steering templates for the Web AI Orchestrator when a scheduled hourly wakeup detects trouble.
+Concrete steering templates for the Web AI Orchestrator when a scheduled supervision wakeup detects trouble.
 
 ## Scenario 1 — Session Is Struggling / Thrashing (2+ Identical Failures)
 
@@ -44,4 +44,4 @@ Stay strictly within `<target files>`, close the remaining criterion via a singl
 1. **Triage first (read-only):** Inspect running processes (wedged build/test PIDs), system and project drive free space, `git status`, `git diff`, and last harness log error.
 2. **Transient stream/API drop with valid partial diff:** Resume in-place summarizing the exact uncommitted files already on disk so work finishes without duplicating edits.
 3. **Context overflow or corrupted tool loop:** Clean orphaned child test/build PIDs, preserve valid diff (or reset half-written file), write `_handoff/HANDOFF.md`, and start a fresh session.
-4. **Hard external blocker (expired auth, provider outage, disk floor hit, dead UI host):** Write `_handoff/HANDOFF.md`, **pause or disable the recurring hourly supervision schedule**, and send the operator a 2-line actionable alert.
+4. **Hard external blocker (expired auth, provider outage, disk floor hit, dead UI host):** Write `_handoff/HANDOFF.md`, **pause or disable the recurring supervision schedule** (on Gemini Web, the recurring 1-hour schedule; or stop chaining on platforms that self-chain), and send the operator a 2-line actionable alert.

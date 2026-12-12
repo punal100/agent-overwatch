@@ -15,7 +15,7 @@ Tool-specific instructions for **Antigravity Desktop** (plus read-only `agy` dis
     - `"projectId"` = `$env:ANTIGRAVITY_PROJECT_ID` / `$ANTIGRAVITY_PROJECT_ID` (required because `ConversationService` does not auto-infer the project);
     - `"model"` = explicit active high-reasoning model ID or `"pro"` (**never omit `"model"`**, which defaults to `"flash"`);
     - `"title"` and `"prompt"` bootstrapping the successor Thin-Coordinator session from `_handoff/HANDOFF.md`.
-  - **If the Antigravity UI thread already crashed or stopped:** Never try to launch a session externally. Stage `_handoff/HANDOFF.md` (or draft/promote a recovery `_handoff/inbox/` packet), pause the recurring hourly supervision schedule, and give the operator a 1-line copy-paste `/goal` prompt.
+  - **If the Antigravity UI thread already crashed or stopped:** Never try to launch a session externally. Stage `_handoff/HANDOFF.md` (or draft/promote a recovery `_handoff/inbox/` packet), pause or stop your active supervision schedule (on Gemini Web, pause the recurring 1-hour schedule), and give the operator a 1-line copy-paste `/goal` prompt.
 
 ## Thin Coordinator (`invoke_subagent`) & Reactive Watchdog
 

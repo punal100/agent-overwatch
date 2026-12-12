@@ -17,7 +17,7 @@ Full release notes: [`docs/releases/v1.1.1.md`](docs/releases/v1.1.1.md)
 
 ### Changed
 
-- **Default Recurring 1-Hour (Minimum) Non-Expiring Supervision Schedule (`orchestrator/skills/`, `orchestrator/workflows/`, `docs/how-to/supervise-from-web-ai.md`):** Replaced self-chaining ~5-minute one-off wakeup assumptions with a **recurring 1-hour (minimum interval), never-expiring schedule** as the default Task-mode supervision cadence, since shorter one-off schedules (such as 5- or 15-minute timers) cannot be reliably self-chained from inside a scheduled run.
+- **Gemini Web Recurring 1-Hour (Minimum) Never-Expiring Schedule Default (`orchestrator/skills/`, `orchestrator/workflows/`, `docs/how-to/supervise-from-web-ai.md`):** Documented the **Gemini Web**-specific scheduler constraint—Gemini Web cannot self-chain schedulers from inside a scheduled run and only supports either a single one-time schedule or a never-expiring recurring schedule with a `1`-hour minimum interval—making a recurring `1`-hour never-expiring schedule the default on Gemini Web while keeping shorter intervals available on hosts that support them.
 
 ## [1.1.0] - 2026-12-12
 
