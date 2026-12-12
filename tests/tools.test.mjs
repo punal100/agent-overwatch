@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { installOverwatch } from "../installer/install.mjs";
+import { PACKAGE_VERSION } from "../installer/version.mjs";
 import { queryRequirements } from "../harness/tools/query-reqs.mjs";
 import { outlineFile, checkUiTokenHygiene } from "../harness/tools/code-outline.mjs";
 import { recordPrompt, sanitizePromptText } from "../harness/tools/record-prompt.mjs";
@@ -740,6 +741,65 @@ test("v1.1.7 hardening: ultra-minimal 3-tool profile, job-quartet removal, 0-1 c
   assert.match(handoffTpl, /archived verbatim under `operator-words-archive\//, "HANDOFF template must record the archive state");
   assert.match(superviseDoc, /\/btw/, "supervision doc must include /btw notes in the capture rule");
   assert.match(releaseNotes, /Initial \+ In-Between Verbatim Operator-Words Capture/, "release notes must title the operator-words standard");
-  assert.match(readme, /v1\.1\.7/, "README must point at v1.1.7");
+  assert.equal(readme.includes(`v${PACKAGE_VERSION}`), true, `README must point at v${PACKAGE_VERSION}`);
+});
+
+test("v1.1.8 hardening: native opencode api control surface, single-flight rclone, and colliding-session recovery", () => {
+  const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+  const opencodeSkill = read("orchestrator/skills/opencode-agent/SKILL.md");
+  const driveSkill = read("orchestrator/skills/project-drive-sync/SKILL.md");
+  const wakeupWf = read("orchestrator/workflows/scheduled-wakeup.md");
+  const recoveryWf = read("orchestrator/workflows/recovery-playbooks.md");
+  const superviseDoc = read("docs/how-to/supervise-from-web-ai.md");
+  const readme = read("README.md");
+
+  // Requirement 1: native /api/... control surface, anti-collision and anti-stuck.
+  for (const [label, text] of [
+    ["orchestrator/skills/opencode-agent/SKILL.md", opencodeSkill],
+    ["orchestrator/workflows/scheduled-wakeup.md", wakeupWf],
+    ["docs/how-to/supervise-from-web-ai.md", superviseDoc],
+  ]) {
+    assert.equal(text.includes("/api/session/active"), true, `${label} must check /api/session/active before dispatch`);
+    assert.equal(text.includes("/interrupt"), true, `${label} must document the interrupt route`);
+    assert.match(text, /HTTP 405/, `${label} must warn that legacy v1 routes answer HTTP 405`);
+  }
+  for (const token of [
+    "/api/...",
+    "/api/session/active",
+    "/api/session/<id>/interrupt",
+    "/api/session",
+    "/api/session/<id>/prompt",
+    "/api/experimental/session/<id>/context/usage",
+    "/api/session/<id>/inbox",
+    "/api/session/<id>/permission",
+    "/api/session/<id>/form",
+    "/api/session/<id>/background",
+  ]) {
+    assert.equal(opencodeSkill.includes(token), true, `opencode-agent skill missing control-surface route ${token}`);
+  }
+  assert.match(opencodeSkill, /colliding duplicate/i, "the skill must explain the colliding-duplicate risk");
+  assert.match(opencodeSkill, /orphaned child PIDs/i, "the skill must gate PID cleanup behind interrupt");
+  assert.match(wakeupWf, /opencode api GET \/api\/session\/active/, "scheduled wakeup must run the anti-collision check");
+  assert.match(wakeupWf, /\/background/, "scheduled wakeup must document the blocking-call hand-off");
+
+  // Requirement 2: single-flight rclone across every operational doc.
+  for (const [label, text] of [
+    ["orchestrator/skills/project-drive-sync/SKILL.md", driveSkill],
+    ["orchestrator/workflows/scheduled-wakeup.md", wakeupWf],
+    ["orchestrator/workflows/recovery-playbooks.md", recoveryWf],
+    ["docs/how-to/supervise-from-web-ai.md", superviseDoc],
+    ["README.md", readme],
+  ]) {
+    assert.match(text, /single-flight/i, `${label} must state the single-flight rclone rule`);
+    assert.equal(text.includes("--transfers 4 --checkers 8 --fast-list"), true, `${label} must document the tuned rclone flags`);
+    assert.equal(text.includes("403 userRateLimitExceeded"), true, `${label} must document Drive back-pressure handling`);
+  }
+  assert.match(driveSkill, /zero active `rclone` processes/, "the drive skill must require a pre-flight process check");
+  assert.match(driveSkill, /sequentially/i, "the drive skill must require sequential per-repo syncs");
+
+  // Requirement 3: colliding-session recovery playbook.
+  assert.match(recoveryWf, /Colliding duplicate session/, "recovery playbooks must add the colliding-session scenario");
+  assert.match(recoveryWf, /verify it actually stopped/, "recovery playbooks must verify the interrupt landed");
+  assert.equal(readme.includes(`v${PACKAGE_VERSION}`), true, `README must point at v${PACKAGE_VERSION}`);
 });
 
