@@ -80,6 +80,9 @@ function ensureGitignoreBlock(targetRoot) {
       "!/_handoff/inbox/",
       "/_handoff/inbox/*",
       "!/_handoff/inbox/.gitkeep",
+      "!/_handoff/inbox/_staging/",
+      "/_handoff/inbox/_staging/*",
+      "!/_handoff/inbox/_staging/.gitkeep",
       "!/_handoff/archive/",
       "/_handoff/archive/*",
       "!/_handoff/archive/.gitkeep",
@@ -116,7 +119,7 @@ export function installOverwatch({
     copyManagedFile(path.join(toolsSrc, fn), path.join(toolsDst, fn), { ...ctx, alwaysUpdate: true });
   }
 
-  for (const sub of ["inbox", "archive"]) {
+  for (const sub of ["inbox", path.join("inbox", "_staging"), "archive"]) {
     const kp = path.join(targetRoot, "_handoff", sub, ".gitkeep");
     fs.mkdirSync(path.dirname(kp), { recursive: true });
     assertNoSymlinkTarget(kp);
@@ -175,6 +178,7 @@ export function doctorOverwatch({ targetDir = process.cwd(), minSystemFreeGiB } 
   const targetRoot = path.resolve(targetDir);
   const missingTools = TOOL_FILES.filter((fn) => !fs.existsSync(path.join(targetRoot, "scripts", "agent", fn)));
   const hasInbox = fs.existsSync(path.join(targetRoot, "_handoff", "inbox"));
+  const hasStaging = fs.existsSync(path.join(targetRoot, "_handoff", "inbox", "_staging"));
   const hasAgentsMd = fs.existsSync(path.join(targetRoot, "AGENTS.md"));
   const health = collectHealth(targetRoot, { minSystemFreeGiB });
   const docs = auditDocs(targetRoot);
@@ -187,5 +191,5 @@ export function doctorOverwatch({ targetDir = process.cwd(), minSystemFreeGiB } 
     docs.brokenLinks.length === 0 &&
     docs.leaks.length === 0 &&
     docs.encodingIssues.length === 0;
-  return { version: PACKAGE_VERSION, healthy, targetRoot, missingTools, hasInbox, hasAgentsMd, health, docs };
+  return { version: PACKAGE_VERSION, healthy, targetRoot, missingTools, hasInbox, hasStaging, hasAgentsMd, health, docs };
 }

@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/punal100/agent-overwatch/releases/tag/v1.1.0"><img alt="Release v1.1.0" src="https://img.shields.io/github/v/release/punal100/agent-overwatch?label=release"></a>
+  <a href="https://github.com/punal100/agent-overwatch/releases/tag/v1.1.1"><img alt="Release v1.1.1" src="https://img.shields.io/github/v/release/punal100/agent-overwatch?label=release"></a>
   <a href="https://github.com/punal100/agent-overwatch/actions/workflows/test.yml"><img alt="Tests" src="https://img.shields.io/github/actions/workflow/status/punal100/agent-overwatch/test.yml?branch=main&label=tests"></a>
   <a href="https://github.com/punal100/agent-overwatch/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <img alt="Node 20+" src="https://img.shields.io/badge/node-%3E%3D20.0.0-brightgreen">
@@ -76,7 +76,7 @@ Long coding-agent sessions fail in three predictable ways:
 | [`harness/adapters/`](harness/README.md) | Runtime projections for `opencode`, `antigravity`, `claude-code`, `kilo`, and `generic` |
 | [`harness/templates/`](harness/README.md) | Lean `AGENTS.md`, `.agent-harness.example.json`, `HANDOFF.template.md`, `PROMPT.template.md`, and `docs-scaffold/` |
 | [`scripts/verify-release.mjs`](scripts/verify-release.mjs) | SemVer, `CHANGELOG.md`, release-notes, and `100%` CLI/config documentation coverage gate |
-| [`docs/`](docs/README.md) | Four-quadrant documentation (`tutorials/`, `how-to/`, `reference/`, `explanation/`) and [`releases/`](docs/releases/v1.1.0.md) |
+| [`docs/`](docs/README.md) | Four-quadrant documentation (`tutorials/`, `how-to/`, `reference/`, `explanation/`) and [`releases/`](docs/releases/v1.1.1.md) |
 
 ---
 
@@ -85,7 +85,7 @@ Long coding-agent sessions fail in three predictable ways:
 Clone a tagged release (or `main`) and scaffold any target repository:
 
 ```bash
-git clone --branch v1.1.0 https://github.com/punal100/agent-overwatch.git
+git clone --branch v1.1.1 https://github.com/punal100/agent-overwatch.git
 cd agent-overwatch
 
 # Check installed version:
@@ -112,7 +112,7 @@ Every script under [`harness/tools/`](harness/README.md) runs on Node.js `>= 20`
 
 | Script | Purpose |
 | --- | --- |
-| `inbox-watchdog.mjs` | Single-instance PID+heartbeat-locked reactive `_handoff/inbox/` & health watcher (`--check`, `--wait`, `--stage` atomic `.tmp` rename, `--write-handoff`) |
+| `inbox-watchdog.mjs` | Single-instance PID+heartbeat-locked reactive `_handoff/inbox/` & health watcher with `30s` settle queue (`--min-age-sec`), `_handoff/inbox/_staging/` workspace (`--draft`, `--send`, `--recall`), `--stage`, `--check`, `--wait`, and `--write-handoff` |
 | `query-reqs.mjs` | Ranked spec lookup: Rank 1 `operator-words.md` → Rank 2 requirement rows → Rank 3 specs → Rank 4 `GOAL`/`TODO`/`HANDOFF` → Rank 5 `AGENTS.md` |
 | `code-outline.mjs` | Bounded symbol & `start..end` line-range outliner for TS/JS, CSS, C/C++/CUDA, Go, Rust, Python, and CMake, plus `--tokens-check` |
 | `record-prompt.mjs` | Numbered `/goal` provenance (`GP-NN`) and verbatim operator prompt (`P-NN`) recorder with dynamic identity redaction and `< 15 KB` auto-archiving |
@@ -135,7 +135,7 @@ Every script under [`harness/tools/`](harness/README.md) runs on Node.js `>= 20`
 
 Full documentation lives in [`docs/README.md`](docs/README.md):
 
-- **Releases:** [Agent Overwatch v1.0.1 Release Notes](docs/releases/v1.0.1.md) · [Changelog](CHANGELOG.md)
+- **Releases:** [Agent Overwatch v1.1.1 Release Notes](docs/releases/v1.1.1.md) · [Changelog](CHANGELOG.md)
 - **Tutorials:** [Quickstart — Onboard a Repository](docs/tutorials/quickstart.md)
 - **How-To Guides:** [Supervise from a Web AI](docs/how-to/supervise-from-web-ai.md) · [Rotate Sessions Safely](docs/how-to/rotate-sessions-safely.md)
 - **Reference:** [CLI Tools Reference](docs/reference/cli-tools.md) · [Configuration (`.agent-harness.json`)](docs/reference/configuration.md)

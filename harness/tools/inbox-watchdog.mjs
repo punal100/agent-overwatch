@@ -7,6 +7,9 @@ import { fileURLToPath } from "node:url";
 import { isMainModule, loadHarnessConfig } from "./harness-config.mjs";
 
 const DEFAULT_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+export const STAGING_DIR_NAME = "_staging";
+export const DEFAULT_MIN_PACKET_AGE_SEC = 30;
+const TEMP_FILE_PATTERNS = [/\.tmp$/i, /\.part$/i, /\.swp$/i, /^~/, /^\.writing$/i];
 
 function isPidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -28,36 +31,250 @@ function assertNotSymlink(p) {
   }
 }
 
+function sleepSync(ms) {
+  const sab = new SharedArrayBuffer(4);
+  Atomics.wait(new Int32Array(sab), 0, 0, Math.max(1, ms));
+}
+
+function renameSyncWithRetry(src, dest, retries = 5) {
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    try {
+      fs.renameSync(src, dest);
+      return;
+    } catch (err) {
+      const retryable = err && (err.code === "EPERM" || err.code === "EBUSY" || err.code === "EACCES");
+      if (!retryable || attempt === retries) throw err;
+      sleepSync(attempt * 80);
+    }
+  }
+}
+
 function writeJsonAtomically(targetPath, obj) {
   fs.mkdirSync(path.dirname(targetPath), { recursive: true });
   assertNotSymlink(targetPath);
   const tmpPath = path.join(path.dirname(targetPath), `.${path.basename(targetPath)}.${process.pid}.${Date.now()}.tmp`);
   fs.writeFileSync(tmpPath, JSON.stringify(obj), "utf8");
-  fs.renameSync(tmpPath, targetPath);
+  renameSyncWithRetry(tmpPath, targetPath);
 }
 
-export function scanInbox(repoRoot = DEFAULT_REPO_ROOT) {
-  const inboxDir = path.join(repoRoot, "_handoff", "inbox");
-  if (!fs.existsSync(inboxDir)) return [];
-  const packets = [];
-  for (const entry of fs.readdirSync(inboxDir, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
-    const dir = path.join(inboxDir, entry.name);
-    const promptPath = path.join(dir, "PROMPT.md");
-    if (!fs.existsSync(promptPath)) continue;
-    try {
-      const st = fs.lstatSync(promptPath);
-      if (!st.isFile() || st.isSymbolicLink() || st.size === 0) continue;
-      packets.push({
-        id: entry.name,
-        promptPath: path.relative(repoRoot, promptPath).replace(/\\/g, "/"),
-        bytes: st.size,
-        mtimeMs: Math.round(st.mtimeMs),
-      });
-    } catch {}
+function validateSlug(slug, baseDir, label) {
+  if (!slug || typeof slug !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(slug) || slug.includes("..")) {
+    throw new Error(`Invalid packet slug "${slug}". Slug must start with an alphanumeric character and stay inside ${label}.`);
   }
-  packets.sort((a, b) => a.id.localeCompare(b.id));
-  return packets;
+  const resolvedBase = path.resolve(baseDir);
+  const packetDir = path.resolve(resolvedBase, slug);
+  const rel = path.relative(resolvedBase, packetDir);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw new Error(`Packet slug "${slug}" resolves outside ${label}.`);
+  }
+  return packetDir;
+}
+
+function resolveMinAgeSec(repoRoot, overrideMinAgeSec) {
+  if (overrideMinAgeSec !== undefined && overrideMinAgeSec !== null) {
+    const n = Number(overrideMinAgeSec);
+    if (!Number.isFinite(n) || n < 0) {
+      throw new Error(`Invalid minAgeSec "${overrideMinAgeSec}". Expected a non-negative number.`);
+    }
+    return n;
+  }
+  const cfg = loadHarnessConfig(repoRoot);
+  const cfgVal = Number(cfg.minPacketAgeSec);
+  return Number.isFinite(cfgVal) && cfgVal >= 0 ? cfgVal : DEFAULT_MIN_PACKET_AGE_SEC;
+}
+
+function inspectPacketDir(packetDir) {
+  let fileCount = 0;
+  let totalBytes = 0;
+  let latestMtimeMs = 0;
+  let latestBirthtimeMs = 0;
+  let promptBytes = 0;
+  let hasTempFiles = false;
+  let hasSymlink = false;
+  let dirBirthtimeMs = 0;
+
+  try {
+    const rootStat = fs.lstatSync(packetDir);
+    if (rootStat.isSymbolicLink()) {
+      return {
+        fileCount: 0,
+        totalBytes: 0,
+        latestMtimeMs: 0,
+        latestActivityMs: 0,
+        promptBytes: 0,
+        hasTempFiles: false,
+        hasSymlink: true,
+      };
+    }
+    if (Number.isFinite(rootStat.birthtimeMs) && rootStat.birthtimeMs > 0) {
+      dirBirthtimeMs = rootStat.birthtimeMs;
+    }
+  } catch {
+    return {
+      fileCount: 0,
+      totalBytes: 0,
+      latestMtimeMs: 0,
+      latestActivityMs: 0,
+      promptBytes: 0,
+      hasTempFiles: false,
+      hasSymlink: false,
+    };
+  }
+
+  function walk(current) {
+    let entries;
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(current, entry.name);
+      let st;
+      try {
+        st = fs.lstatSync(full);
+      } catch {
+        continue;
+      }
+      if (st.isSymbolicLink()) {
+        hasSymlink = true;
+        continue;
+      }
+      if (TEMP_FILE_PATTERNS.some((rx) => rx.test(entry.name))) {
+        hasTempFiles = true;
+        continue;
+      }
+      if (st.isDirectory()) {
+        if (Number.isFinite(st.birthtimeMs) && st.birthtimeMs > latestBirthtimeMs) {
+          latestBirthtimeMs = st.birthtimeMs;
+        }
+        walk(full);
+      } else if (st.isFile()) {
+        if (current === packetDir && entry.name === ".ready.json") continue;
+        fileCount++;
+        totalBytes += st.size;
+        if (st.mtimeMs > latestMtimeMs) latestMtimeMs = st.mtimeMs;
+        if (Number.isFinite(st.birthtimeMs) && st.birthtimeMs > latestBirthtimeMs) {
+          latestBirthtimeMs = st.birthtimeMs;
+        }
+        if (current === packetDir && entry.name === "PROMPT.md") {
+          promptBytes = st.size;
+        }
+      }
+    }
+  }
+
+  walk(packetDir);
+  const latestActivityMs = Math.round(Math.max(latestMtimeMs, latestBirthtimeMs, dirBirthtimeMs));
+  return {
+    fileCount,
+    totalBytes,
+    latestMtimeMs: Math.round(latestMtimeMs),
+    latestActivityMs,
+    promptBytes,
+    hasTempFiles,
+    hasSymlink,
+  };
+}
+
+function readReadyManifest(packetDir) {
+  const manifestPath = path.join(packetDir, ".ready.json");
+  try {
+    const st = fs.lstatSync(manifestPath);
+    if (!st.isFile() || st.isSymbolicLink()) return null;
+    const parsed = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function scanStaging(repoRoot = DEFAULT_REPO_ROOT) {
+  const stagingDir = path.join(repoRoot, "_handoff", "inbox", STAGING_DIR_NAME);
+  if (!fs.existsSync(stagingDir)) return [];
+  const drafts = [];
+  for (const entry of fs.readdirSync(stagingDir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name.startsWith("_")) continue;
+    const dir = path.join(stagingDir, entry.name);
+    const stats = inspectPacketDir(dir);
+    if (stats.hasSymlink) continue;
+    drafts.push({
+      id: entry.name,
+      stagingDir: path.relative(repoRoot, dir).replace(/\\/g, "/"),
+      hasPrompt: stats.promptBytes > 0,
+      bytes: stats.promptBytes,
+      totalBytes: stats.totalBytes,
+      fileCount: stats.fileCount,
+      hasTempFiles: stats.hasTempFiles,
+      mtimeMs: stats.latestMtimeMs,
+    });
+  }
+  drafts.sort((a, b) => a.id.localeCompare(b.id));
+  return drafts;
+}
+
+export function scanInboxDetailed(repoRoot = DEFAULT_REPO_ROOT, { minAgeSec, nowMs } = {}) {
+  const effectiveMinAgeSec = resolveMinAgeSec(repoRoot, minAgeSec);
+  const inboxDir = path.join(repoRoot, "_handoff", "inbox");
+  const staged = scanStaging(repoRoot);
+  if (!fs.existsSync(inboxDir)) {
+    return { ready: [], settling: [], staged, minAgeSec: effectiveMinAgeSec };
+  }
+
+  const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const ready = [];
+  const settling = [];
+
+  for (const entry of fs.readdirSync(inboxDir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name.startsWith("_")) continue;
+    const dir = path.join(inboxDir, entry.name);
+    const stats = inspectPacketDir(dir);
+    if (stats.hasSymlink || stats.promptBytes === 0) continue;
+
+    const manifest = readReadyManifest(dir);
+    const hasExplicitMinAge = manifest && Number.isFinite(Number(manifest.minAgeSec)) && Number(manifest.minAgeSec) >= 0;
+    const requiredAgeSec = manifest && manifest.immediate
+      ? 0
+      : (minAgeSec !== undefined && minAgeSec !== null
+        ? effectiveMinAgeSec
+        : (hasExplicitMinAge ? Number(manifest.minAgeSec) : effectiveMinAgeSec));
+    const requiredAgeMs = Math.max(0, Math.round(requiredAgeSec * 1000));
+    const manifestSentAtMs = manifest && Number.isFinite(Number(manifest.sentAtMs)) ? Number(manifest.sentAtMs) : 0;
+    const referenceMs = Math.max(stats.latestActivityMs, manifestSentAtMs);
+    const ageMs = Math.max(0, now - referenceMs);
+    const promptPath = path.join(dir, "PROMPT.md");
+
+    const record = {
+      id: entry.name,
+      promptPath: path.relative(repoRoot, promptPath).replace(/\\/g, "/"),
+      bytes: stats.promptBytes,
+      totalBytes: stats.totalBytes,
+      fileCount: stats.fileCount,
+      mtimeMs: referenceMs,
+      ageSec: Number((ageMs / 1000).toFixed(2)),
+      source: manifest ? (manifest.source || "cli") : "manual",
+    };
+
+    if (stats.hasTempFiles || ageMs < requiredAgeMs) {
+      const remainingMs = stats.hasTempFiles ? requiredAgeMs : Math.max(0, requiredAgeMs - ageMs);
+      settling.push({
+        ...record,
+        reason: stats.hasTempFiles ? "temp_files_present" : "settling",
+        readyInSec: Math.ceil(remainingMs / 1000),
+        readyInMs: remainingMs,
+      });
+    } else {
+      ready.push(record);
+    }
+  }
+
+  ready.sort((a, b) => a.id.localeCompare(b.id));
+  settling.sort((a, b) => a.id.localeCompare(b.id));
+  return { ready, settling, staged, minAgeSec: effectiveMinAgeSec };
+}
+
+export function scanInbox(repoRoot = DEFAULT_REPO_ROOT, opts = {}) {
+  return scanInboxDetailed(repoRoot, opts).ready;
 }
 
 function driveFreeGiB(targetPath) {
@@ -103,26 +320,124 @@ function atomicWriteMarkdown(targetPath, content) {
   const tmpPath = path.join(parentDir, `.${path.basename(targetPath)}.${process.pid}.${Date.now()}.tmp`);
   const normalized = content.replace(/\r\n/g, "\n");
   fs.writeFileSync(tmpPath, normalized.endsWith("\n") ? normalized : `${normalized}\n`, "utf8");
-  fs.renameSync(tmpPath, targetPath);
+  renameSyncWithRetry(tmpPath, targetPath);
 }
 
-export function stagePacketAtomically({ repoRoot = DEFAULT_REPO_ROOT, slug, content }) {
-  if (!slug || typeof slug !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(slug) || slug.includes("..")) {
-    throw new Error(`Invalid packet slug "${slug}". Slug must start with an alphanumeric character and stay inside _handoff/inbox/.`);
-  }
+export function draftPacketAtomically({ repoRoot = DEFAULT_REPO_ROOT, slug, content }) {
   if (!content || !content.trim()) throw new Error("Packet content cannot be empty.");
   const inboxRoot = path.resolve(repoRoot, "_handoff", "inbox");
-  const packetDir = path.resolve(inboxRoot, slug);
-  const relToInbox = path.relative(inboxRoot, packetDir);
-  if (!relToInbox || relToInbox.startsWith("..") || path.isAbsolute(relToInbox)) {
-    throw new Error(`Packet slug "${slug}" resolves outside _handoff/inbox/.`);
-  }
+  const stagingRoot = path.resolve(inboxRoot, STAGING_DIR_NAME);
+  assertNotSymlink(inboxRoot);
+  assertNotSymlink(stagingRoot);
+  fs.mkdirSync(stagingRoot, { recursive: true });
+  const packetDir = validateSlug(slug, stagingRoot, "_handoff/inbox/_staging/");
   const finalPath = path.join(packetDir, "PROMPT.md");
   atomicWriteMarkdown(finalPath, content);
   return {
     id: slug,
+    stagingDir: path.relative(repoRoot, packetDir).replace(/\\/g, "/"),
     promptPath: path.relative(repoRoot, finalPath).replace(/\\/g, "/"),
     bytes: fs.statSync(finalPath).size,
+  };
+}
+
+export function sendStagedPacket({ repoRoot = DEFAULT_REPO_ROOT, slug, immediate = false, minAgeSec } = {}) {
+  const effectiveMinAgeSec = immediate ? 0 : resolveMinAgeSec(repoRoot, minAgeSec);
+  const inboxRoot = path.resolve(repoRoot, "_handoff", "inbox");
+  const stagingRoot = path.resolve(inboxRoot, STAGING_DIR_NAME);
+  assertNotSymlink(inboxRoot);
+  assertNotSymlink(stagingRoot);
+  const srcDir = validateSlug(slug, stagingRoot, "_handoff/inbox/_staging/");
+  const destDir = validateSlug(slug, inboxRoot, "_handoff/inbox/");
+
+  if (!fs.existsSync(srcDir)) throw new Error(`Staged packet not found: _handoff/inbox/_staging/${slug}`);
+  if (fs.existsSync(destDir)) throw new Error(`Destination packet already exists in inbox: _handoff/inbox/${slug}`);
+  assertNotSymlink(srcDir);
+
+  const stats = inspectPacketDir(srcDir);
+  if (stats.hasSymlink) throw new Error(`Refusing to send "${slug}": symbolic links found inside staged packet.`);
+  if (stats.hasTempFiles) throw new Error(`Refusing to send "${slug}": temporary files still present in staging.`);
+  if (stats.promptBytes === 0) throw new Error(`Refusing to send "${slug}": PROMPT.md is missing or empty.`);
+
+  const sentAtMs = Date.now();
+  const manifest = {
+    id: slug,
+    sentAt: new Date(sentAtMs).toISOString(),
+    sentAtMs,
+    fileCount: stats.fileCount,
+    totalBytes: stats.totalBytes,
+    minAgeSec: effectiveMinAgeSec,
+    immediate: Boolean(immediate),
+    source: "inbox-watchdog",
+  };
+  writeJsonAtomically(path.join(srcDir, ".ready.json"), manifest);
+  renameSyncWithRetry(srcDir, destDir);
+
+  return {
+    id: slug,
+    inboxDir: path.relative(repoRoot, destDir).replace(/\\/g, "/"),
+    promptPath: path.relative(repoRoot, path.join(destDir, "PROMPT.md")).replace(/\\/g, "/"),
+    immediate: Boolean(immediate),
+    minAgeSec: effectiveMinAgeSec,
+    eligibleAt: new Date(sentAtMs + effectiveMinAgeSec * 1000).toISOString(),
+  };
+}
+
+export function recallQueuedPacket({ repoRoot = DEFAULT_REPO_ROOT, slug } = {}) {
+  const inboxRoot = path.resolve(repoRoot, "_handoff", "inbox");
+  const stagingRoot = path.resolve(inboxRoot, STAGING_DIR_NAME);
+  assertNotSymlink(inboxRoot);
+  assertNotSymlink(stagingRoot);
+  fs.mkdirSync(stagingRoot, { recursive: true });
+  const srcDir = validateSlug(slug, inboxRoot, "_handoff/inbox/");
+  const destDir = validateSlug(slug, stagingRoot, "_handoff/inbox/_staging/");
+
+  if (!fs.existsSync(srcDir)) throw new Error(`Queued packet not found: _handoff/inbox/${slug}`);
+  if (fs.existsSync(destDir)) throw new Error(`Staging folder already exists: _handoff/inbox/_staging/${slug}`);
+  assertNotSymlink(srcDir);
+
+  const manifestPath = path.join(srcDir, ".ready.json");
+  if (fs.existsSync(manifestPath)) {
+    assertNotSymlink(manifestPath);
+    fs.unlinkSync(manifestPath);
+  }
+  renameSyncWithRetry(srcDir, destDir);
+
+  return {
+    id: slug,
+    stagingDir: path.relative(repoRoot, destDir).replace(/\\/g, "/"),
+  };
+}
+
+export function stagePacketAtomically({ repoRoot = DEFAULT_REPO_ROOT, slug, content, immediate = false, minAgeSec } = {}) {
+  if (!content || !content.trim()) throw new Error("Packet content cannot be empty.");
+  const inboxRoot = path.resolve(repoRoot, "_handoff", "inbox");
+  assertNotSymlink(inboxRoot);
+  const packetDir = validateSlug(slug, inboxRoot, "_handoff/inbox/");
+  const finalPath = path.join(packetDir, "PROMPT.md");
+  atomicWriteMarkdown(finalPath, content);
+
+  const effectiveMinAgeSec = immediate ? 0 : resolveMinAgeSec(repoRoot, minAgeSec);
+  const sentAtMs = Date.now();
+  const stats = inspectPacketDir(packetDir);
+  writeJsonAtomically(path.join(packetDir, ".ready.json"), {
+    id: slug,
+    sentAt: new Date(sentAtMs).toISOString(),
+    sentAtMs,
+    fileCount: stats.fileCount,
+    totalBytes: stats.totalBytes,
+    minAgeSec: effectiveMinAgeSec,
+    immediate: Boolean(immediate),
+    source: "inbox-watchdog",
+  });
+
+  return {
+    id: slug,
+    promptPath: path.relative(repoRoot, finalPath).replace(/\\/g, "/"),
+    bytes: fs.statSync(finalPath).size,
+    immediate: Boolean(immediate),
+    minAgeSec: effectiveMinAgeSec,
+    eligibleAt: new Date(sentAtMs + effectiveMinAgeSec * 1000).toISOString(),
   };
 }
 
@@ -190,6 +505,7 @@ export async function waitForInboxOrHealth({
   repoRoot = DEFAULT_REPO_ROOT,
   timeoutSec = 1800,
   pollMs = 2500,
+  minAgeSec,
   minSystemFreeGiB,
   replace = false,
   maxStaleMs,
@@ -197,6 +513,7 @@ export async function waitForInboxOrHealth({
 } = {}) {
   const inboxDir = path.join(repoRoot, "_handoff", "inbox");
   fs.mkdirSync(inboxDir, { recursive: true });
+  const effectiveMinAgeSec = resolveMinAgeSec(repoRoot, minAgeSec);
 
   const effectiveStaleMs = maxStaleMs ?? Math.max(15000, pollMs * 8);
   const lock = acquireWatchLock(repoRoot, { replace, maxStaleMs: effectiveStaleMs });
@@ -205,27 +522,31 @@ export async function waitForInboxOrHealth({
   const onExitCleanup = () => releaseWatchLock(lock.lockPath);
   process.once("exit", onExitCleanup);
 
-  const buildResult = (reason, packets, health) => ({
+  const buildResult = (reason, scan, health) => ({
     status: reason === "aborted" ? "aborted" : "wakeup",
     reason,
     timestamp: new Date().toISOString(),
-    packets,
+    minAgeSec: scan.minAgeSec,
+    packets: scan.ready,
+    settling: scan.settling,
+    staged: scan.staged,
     health,
     rotationReminder:
       "Rotate session cleanly via _handoff/HANDOFF.md when focused goal finishes, age >= 1.5-3h, or context >= 200K tokens.",
   });
 
   try {
-    const initialPackets = scanInbox(repoRoot);
+    const initialScan = scanInboxDetailed(repoRoot, { minAgeSec: effectiveMinAgeSec });
     const initialHealth = collectHealth(repoRoot, { minSystemFreeGiB });
-    if (initialPackets.length > 0) return buildResult("inbox_ready", initialPackets, initialHealth);
-    if (initialHealth.diskLow) return buildResult("disk_low", initialPackets, initialHealth);
-    if (signal?.aborted) return buildResult("aborted", initialPackets, initialHealth);
+    if (initialScan.ready.length > 0) return buildResult("inbox_ready", initialScan, initialHealth);
+    if (initialHealth.diskLow) return buildResult("disk_low", initialScan, initialHealth);
+    if (signal?.aborted) return buildResult("aborted", initialScan, initialHealth);
 
     return await new Promise((resolve) => {
       let settled = false;
       let watcher = null;
       let pollTimer = null;
+      let settleTimer = null;
       let timeoutTimer = null;
 
       const finish = (res) => {
@@ -233,20 +554,38 @@ export async function waitForInboxOrHealth({
         settled = true;
         if (watcher) { try { watcher.close(); } catch {} }
         if (pollTimer) clearInterval(pollTimer);
+        if (settleTimer) clearTimeout(settleTimer);
         if (timeoutTimer) clearTimeout(timeoutTimer);
         if (signal) signal.removeEventListener("abort", onAbort);
         resolve(res);
       };
 
-      const onAbort = () => finish(buildResult("aborted", scanInbox(repoRoot), collectHealth(repoRoot, { minSystemFreeGiB })));
+      const onAbort = () => finish(buildResult(
+        "aborted",
+        scanInboxDetailed(repoRoot, { minAgeSec: effectiveMinAgeSec }),
+        collectHealth(repoRoot, { minSystemFreeGiB }),
+      ));
       if (signal) signal.addEventListener("abort", onAbort, { once: true });
+
+      const scheduleNextSettleCheck = (settlingPackets) => {
+        if (settleTimer) {
+          clearTimeout(settleTimer);
+          settleTimer = null;
+        }
+        if (!settlingPackets || settlingPackets.length === 0) return;
+        const nextDelayMs = Math.min(...settlingPackets.map((p) => Math.max(40, Number(p.readyInMs) || 40)));
+        if (Number.isFinite(nextDelayMs)) {
+          settleTimer = setTimeout(checkNow, Math.min(nextDelayMs + 25, Math.max(40, pollMs)));
+        }
+      };
 
       const checkNow = () => {
         touchWatchLock(lock.lockPath);
-        const packets = scanInbox(repoRoot);
+        const scan = scanInboxDetailed(repoRoot, { minAgeSec: effectiveMinAgeSec });
         const health = collectHealth(repoRoot, { minSystemFreeGiB });
-        if (packets.length > 0) finish(buildResult("inbox_ready", packets, health));
-        else if (health.diskLow) finish(buildResult("disk_low", packets, health));
+        if (scan.ready.length > 0) finish(buildResult("inbox_ready", scan, health));
+        else if (health.diskLow) finish(buildResult("disk_low", scan, health));
+        else scheduleNextSettleCheck(scan.settling);
       };
 
       try {
@@ -254,11 +593,12 @@ export async function waitForInboxOrHealth({
         watcher.on("error", () => {});
       } catch {}
 
+      scheduleNextSettleCheck(initialScan.settling);
       pollTimer = setInterval(checkNow, Math.max(40, pollMs));
       timeoutTimer = setTimeout(() => {
-        const packets = scanInbox(repoRoot);
+        const scan = scanInboxDetailed(repoRoot, { minAgeSec: effectiveMinAgeSec });
         const health = collectHealth(repoRoot, { minSystemFreeGiB });
-        finish(buildResult(packets.length > 0 ? "inbox_ready" : "heartbeat", packets, health));
+        finish(buildResult(scan.ready.length > 0 ? "inbox_ready" : "heartbeat", scan, health));
       }, Math.max(50, Math.round(timeoutSec * 1000)));
     });
   } finally {
@@ -274,29 +614,42 @@ function readInputContent(opts) {
   return "";
 }
 
-function requireVal(argv, idx, flag) {
+function requireVal(argv, idx, flag, { allowNegativeNumber = false } = {}) {
   const v = argv[idx + 1];
-  if (v === undefined || v.startsWith("-")) throw new Error(`Missing value for ${flag}.`);
+  const isNegNum = allowNegativeNumber && typeof v === "string" && /^-(?:\d|\.\d)/.test(v);
+  if (v === undefined || (v.startsWith("-") && !isNegNum)) throw new Error(`Missing value for ${flag}.`);
   return v;
 }
 
 function requirePositiveNum(argv, idx, flag) {
-  const raw = requireVal(argv, idx, flag);
+  const raw = requireVal(argv, idx, flag, { allowNegativeNumber: true });
   const n = Number(raw);
   if (!Number.isFinite(n) || n <= 0) throw new Error(`Invalid ${flag} "${raw}". Expected a positive number.`);
   return n;
 }
 
+function requireNonNegativeNum(argv, idx, flag) {
+  const raw = requireVal(argv, idx, flag, { allowNegativeNumber: true });
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) throw new Error(`Invalid ${flag} "${raw}". Expected a non-negative number.`);
+  return n;
+}
+
 export function parseWatchdogArgs(argv) {
-  const opts = { mode: "wait", timeoutSec: 1800, pollMs: 2500, replace: false, maxLines: 60 };
+  const opts = { mode: "wait", timeoutSec: 1800, pollMs: 2500, replace: false, immediate: false, maxLines: 60 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--check") opts.mode = "check";
     else if (a === "--wait") opts.mode = "wait";
     else if (a === "--replace") opts.replace = true;
+    else if (a === "--immediate") opts.immediate = true;
+    else if (a === "--draft") { opts.mode = "draft"; opts.slug = requireVal(argv, i++, "--draft"); }
+    else if (a === "--send" || a === "--promote") { opts.mode = "send"; opts.slug = requireVal(argv, i++, a); }
+    else if (a === "--recall") { opts.mode = "recall"; opts.slug = requireVal(argv, i++, "--recall"); }
     else if (a === "--stage") { opts.mode = "stage"; opts.slug = requireVal(argv, i++, "--stage"); }
     else if (a === "--write-handoff") opts.mode = "handoff";
     else if (a === "--max-lines") opts.maxLines = Math.round(requirePositiveNum(argv, i++, "--max-lines"));
+    else if (a === "--min-age-sec") opts.minAgeSec = requireNonNegativeNum(argv, i++, "--min-age-sec");
     else if (a === "--text") opts.text = requireVal(argv, i++, "--text");
     else if (a === "--from") opts.from = requireVal(argv, i++, "--from");
     else if (a === "--repo") opts.repoRoot = path.resolve(requireVal(argv, i++, "--repo"));
@@ -316,21 +669,62 @@ if (isMainModule(import.meta.url)) {
   try {
     const opts = parseWatchdogArgs(process.argv.slice(2));
     if (opts.help) {
-      console.log("Usage: node scripts/agent/inbox-watchdog.mjs (--check | --wait [--timeout-sec N] [--poll-ms N] [--replace] | --stage <slug> [--text <str> | --from <file>] | --write-handoff [--max-lines N]) [--repo <dir>] [--min-free-gib <N>]");
+      console.log(
+        "Usage: node scripts/agent/inbox-watchdog.mjs " +
+        "(--check | --wait [--timeout-sec N] [--poll-ms N] [--replace] | " +
+        "--draft <slug> [--text <str> | --from <file>] | " +
+        "--send <slug> [--immediate] | --recall <slug> | " +
+        "--stage <slug> [--text <str> | --from <file>] [--immediate] | " +
+        "--write-handoff [--max-lines N]) [--min-age-sec N] [--repo <dir>] [--min-free-gib <N>]",
+      );
       process.exit(0);
     }
     const repoRoot = opts.repoRoot || DEFAULT_REPO_ROOT;
-    if (opts.mode === "stage") {
-      const staged = stagePacketAtomically({ repoRoot, slug: opts.slug, content: readInputContent(opts) });
+    if (opts.mode === "draft") {
+      const drafted = draftPacketAtomically({ repoRoot, slug: opts.slug, content: readInputContent(opts) });
+      console.log(JSON.stringify({ status: "drafted", ...drafted }));
+    } else if (opts.mode === "send") {
+      const sent = sendStagedPacket({
+        repoRoot,
+        slug: opts.slug,
+        immediate: opts.immediate,
+        minAgeSec: opts.minAgeSec,
+      });
+      console.log(JSON.stringify({ status: "queued", ...sent }));
+    } else if (opts.mode === "recall") {
+      const recalled = recallQueuedPacket({ repoRoot, slug: opts.slug });
+      console.log(JSON.stringify({ status: "recalled", ...recalled }));
+    } else if (opts.mode === "stage") {
+      const staged = stagePacketAtomically({
+        repoRoot,
+        slug: opts.slug,
+        content: readInputContent(opts),
+        immediate: opts.immediate,
+        minAgeSec: opts.minAgeSec,
+      });
       console.log(JSON.stringify({ status: "staged", ...staged }));
     } else if (opts.mode === "handoff") {
       const res = writeHandoffAtomically({ repoRoot, content: readInputContent(opts), maxLines: opts.maxLines });
       console.log(JSON.stringify({ status: "handoff_written", ...res }));
     } else if (opts.mode === "check") {
-      const packets = scanInbox(repoRoot);
+      const scan = scanInboxDetailed(repoRoot, { minAgeSec: opts.minAgeSec });
       const health = collectHealth(repoRoot, { minSystemFreeGiB: opts.minSystemFreeGiB });
-      const reason = packets.length > 0 ? "inbox_ready" : health.diskLow ? "disk_low" : "idle";
-      console.log(JSON.stringify({ status: "ok", reason, packets, health }));
+      const reason = scan.ready.length > 0
+        ? "inbox_ready"
+        : health.diskLow
+          ? "disk_low"
+          : scan.settling.length > 0
+            ? "settling"
+            : "idle";
+      console.log(JSON.stringify({
+        status: "ok",
+        reason,
+        minAgeSec: scan.minAgeSec,
+        packets: scan.ready,
+        settling: scan.settling,
+        staged: scan.staged,
+        health,
+      }));
     } else {
       const ac = new AbortController();
       const abortCleanly = () => ac.abort();
@@ -340,6 +734,7 @@ if (isMainModule(import.meta.url)) {
         repoRoot,
         timeoutSec: opts.timeoutSec,
         pollMs: opts.pollMs,
+        minAgeSec: opts.minAgeSec,
         minSystemFreeGiB: opts.minSystemFreeGiB,
         replace: opts.replace,
         signal: ac.signal,
