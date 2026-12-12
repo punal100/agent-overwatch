@@ -323,16 +323,28 @@ test("antigravity self-rotation adapter enforces [/goal](slashCommand;goal) synt
 
   assert.match(bootstrap, /\[\/goal\]\(slashCommand;goal\) Complete the active milestone/);
   assert.match(ps1, /\[\/goal\]\(slashCommand;goal\)/);
+  assert.match(ps1, /\[string\]\$ProjectId/);
+  assert.match(ps1, /\[string\]\$PromptFile/);
+  assert.match(ps1, /\[switch\]\$NoGoal/);
   assert.match(sh, /\[\/goal\]\(slashCommand;goal\)/);
+  assert.match(sh, /--no-goal/);
+  assert.match(sh, /--project-id/);
 
-  const normalize = (s) => s.replace(/^(\s*)\/goal(?=\s|$)/, "$1[/goal](slashCommand;goal)");
+  const normalize = (s, noGoal = false) => {
+    if (noGoal) return s;
+    if (/^\s*\[\/goal\]\(slashCommand;goal\)(?=\s|$)/.test(s)) return s;
+    if (/^(\s*)\/goal(?=\s|$)/.test(s)) return s.replace(/^(\s*)\/goal(?=\s|$)/, "$1[/goal](slashCommand;goal)");
+    return "[/goal](slashCommand;goal) " + s.trimStart();
+  };
   assert.equal(normalize("/goal Resume STEP-2"), "[/goal](slashCommand;goal) Resume STEP-2");
   assert.equal(normalize("  /goal\nResume"), "  [/goal](slashCommand;goal)\nResume");
   assert.equal(
     normalize("[/goal](slashCommand;goal) Already formatted"),
     "[/goal](slashCommand;goal) Already formatted",
   );
-  assert.equal(normalize("/goals/plan.md stay literal"), "/goals/plan.md stay literal");
+  assert.equal(normalize("Resume from HANDOFF.md"), "[/goal](slashCommand;goal) Resume from HANDOFF.md");
+  assert.equal(normalize("/goals/plan.md stay literal"), "[/goal](slashCommand;goal) /goals/plan.md stay literal");
+  assert.equal(normalize("Plain prompt opt-out", true), "Plain prompt opt-out");
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-slashcmd-"));
   try {

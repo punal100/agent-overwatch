@@ -1,6 +1,6 @@
 # Antigravity Thin-Coordinator `/goal` Bootstrap Template
 
-Use `[/goal](slashCommand;goal) <Instructions>` (not plain `/goal <Instructions>`) when handing off or spawning a successor session via `CreateConversation` so Antigravity registers `/goal` as an active slash command instead of literal text. Both `.agents/antigravity-self-rotate.ps1` and `.agents/antigravity-self-rotate.sh` also auto-normalize a leading `/goal` to `[/goal](slashCommand;goal)` as a fallback.
+Use `[/goal](slashCommand;goal) <Instructions>` (not plain `/goal <Instructions>`) when handing off or spawning a successor session via `CreateConversation` so Antigravity registers `/goal` as an active slash command instead of literal text. Always invoke `.agents/antigravity-self-rotate.ps1` (or `.sh`) rather than raw `CreateConversation` calls: both helpers auto-normalize a leading `/goal` **and** auto-prepend `[/goal](slashCommand;goal) ` when omitted (pass `-NoGoal` / `--no-goal` only when intentionally opting out).
 
 ```text
 [/goal](slashCommand;goal) Complete the active milestone in `docs/progress/GOAL.md` and `docs/progress/TODO.md` (resuming from `_handoff/HANDOFF.md` when present) while strictly enforcing `AGENTS.md` and `docs/reference/requirements/operator-words.md`.

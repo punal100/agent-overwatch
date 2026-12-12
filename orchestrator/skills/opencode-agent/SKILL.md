@@ -29,6 +29,7 @@ OpenCode Desktop runs against an official local shared background service (`open
    ```
 3. **Direct 1.5–3h / `~200K`-token rotation:** Check live token usage via `& $cli session export <session_id>`. At a verified commit boundary, write `_handoff/HANDOFF.md` (`node scripts/agent/inbox-watchdog.mjs --write-handoff`) and launch a brand-new `--title` session reading `_handoff/HANDOFF.md`. Never reuse `-s <session_id>` after `/goal` rule drift or multi-try context poisoning. Treat `/compact` only as an emergency fallback.
 4. **Useful dispatch flags:** `-w` / `--worktree[=<name>]` for isolated git worktrees, `--format json`, `--thinking`, and `--auto`.
+5. **Slash commands & `/goal` limitation in OpenCode v2 CLI (`run` vs. `api`):** `opencode run <message>` posts directly to `/api/session/{sessionID}/prompt` and does **not** expand leading slash commands (`--command` was removed in OpenCode v2), and OpenCode v2's local OpenAPI surface (`/openapi.json`) exposes no native `/goal` API endpoint. Never rely on a leading `/goal` string inside `opencode run` to start an autonomous loop—send explicit, self-contained milestone prompts and supervise/rotate externally. To trigger a custom command registered under `.opencode/commands/` programmatically, call `opencode api session.command --param sessionID=<id> --data '{"name":"<cmd>","text":"<args>"}'`.
 
 ## Thin-Coordinator Subagents, 5-Scenario Steering & WAL-Safe Inspection
 
