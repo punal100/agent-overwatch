@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-12
+
+Full release notes: [`docs/releases/v1.1.2.md`](docs/releases/v1.1.2.md)
+
+### Added
+
+- **Prompt-Engineering Hardening in Handoff, Packet & `/goal` Templates (`harness/templates/HANDOFF.template.md`, `harness/templates/PROMPT.template.md`, `harness/adapters/antigravity/antigravity-goal-bootstrap.md`):**
+  - Added an explicit **Authority & Ground-Truth Rule** and **Verified Evidence (Raw Command -> Observed Output)** section to `HANDOFF.template.md` so successor sessions treat handoffs strictly as orientation, reload rules verbatim from `operator-words.md` and `AGENTS.md`, and derive every new handoff from raw git/test state rather than summarizing a prior handoff.
+  - Added **Failure & Escalation Behavior** (`2`-strike stop, revert broken hunks, write `status: blocked` without archiving) and non-instructional `<context_data>...</context_data>` delimiters to `PROMPT.template.md`.
+  - Updated `antigravity-goal-bootstrap.md` with explicit raw-authority re-read, 2-strike failure discipline, and command-backed **Completion Conditions (Name the Evidence)**.
+
 ### Fixed
 
 - **Antigravity Rotation Script Hardening (`harness/adapters/antigravity/`, `harness/templates/AGENTS.md`):** Hardened `antigravity-self-rotate.ps1` and `antigravity-self-rotate.sh` to auto-prepend `[/goal](slashCommand;goal) ` by default when omitted (not only when rewriting leading `/goal`), added explicit `-NoGoal` / `--no-goal` opt-out and optional `-ProjectId` / `--project-id` / `-PromptFile` parameters so callers never fall back to raw `CreateConversation` requests, and added the Antigravity rotation rule to `harness/templates/AGENTS.md`.
@@ -69,7 +80,8 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.1.2...HEAD
+[1.1.2]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.2
 [1.1.1]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.1
 [1.1.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.0
 [1.0.1]: https://github.com/punal100/agent-overwatch/releases/tag/v1.0.1

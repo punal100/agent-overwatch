@@ -322,6 +322,24 @@ test("antigravity self-rotation adapter enforces [/goal](slashCommand;goal) synt
   );
 
   assert.match(bootstrap, /\[\/goal\]\(slashCommand;goal\) Complete the active milestone/);
+  assert.match(bootstrap, /Name the Evidence/);
+  assert.match(bootstrap, /orientation only/);
+
+  const handoffTpl = fs.readFileSync(
+    path.join(REPO_ROOT, "harness", "templates", "HANDOFF.template.md"),
+    "utf8",
+  );
+  const promptTpl = fs.readFileSync(
+    path.join(REPO_ROOT, "harness", "templates", "PROMPT.template.md"),
+    "utf8",
+  );
+  assert.match(handoffTpl, /Authority & Ground-Truth Rule/);
+  assert.match(handoffTpl, /Verified Evidence/);
+  assert.ok(handoffTpl.trim().split(/\r?\n/).length <= 45, "HANDOFF.template.md must stay compact (<= 45 lines)");
+  assert.match(promptTpl, /Failure & Escalation Behavior/);
+  assert.match(promptTpl, /status: blocked/);
+  assert.match(promptTpl, /<context_data>/);
+
   assert.match(ps1, /\[\/goal\]\(slashCommand;goal\)/);
   assert.match(ps1, /\[string\]\$ProjectId/);
   assert.match(ps1, /\[string\]\$PromptFile/);
