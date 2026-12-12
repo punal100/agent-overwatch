@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.4] - 2026-12-12
+
+Full release notes: [`docs/releases/v1.1.4.md`](docs/releases/v1.1.4.md)
+
+### Added
+
+- **External Research, Context7 & Verification Protocol (`harness/templates/AGENTS.md`, `harness/templates/PROMPT.template.md`, `harness/agents/explorer.md`, `harness/adapters/*/explorer.md`, `orchestrator/skills/`):**
+  - Codified **Training Data as Hypothesis** (treating model priors as 6–18 months stale), **Mandatory Research Triggers** (unverified third-party APIs/flags/SDKs/hardware behaviors, 1–2 strike anti-guessing / flatline stop, and architectural/dependency choices), and version-pinned lookups against project manifests (`package.json`, `go.mod`, `CMakeLists.txt`, `Cargo.toml`, `pyproject.toml`).
+  - Standardized **Tier 1 (`HIGH`) / Tier 2 (`MEDIUM`) / Tier 3 (`LOW`)** confidence tagging, the **4 classic research pitfalls** (Configuration Scope Blindness, Deprecated Features, Negative Claims Without Evidence, Single Source Reliance), the **`RESEARCH_NEEDED` no-search rule** (never fabricating URLs or signatures), and compact explorer return briefs (`Verified Answer`, `Target Version`, `Confidence: HIGH/MEDIUM/LOW`, `Sources`, `Pitfalls / Don't Hand-Roll`).
+  - Updated Context7 lookup guidance to `resolve-library-id` -> `query-docs` (replacing legacy `get-library-docs`) with an explicit `ctx7` CLI fallback (`ctx7 library` -> `ctx7 docs`, forbidding `npx --yes`) for subagents lacking MCP server visibility, plus OpenCode v2 setup notes (`opencode plugin add @upstash/context7-opencode` or `mcp.servers` in `opencode.json`) in `orchestrator/skills/opencode-agent/SKILL.md`.
+- **OpenCode Explorer Adapter (`harness/adapters/opencode/agents/explorer.md`, `installer/install.mjs`):** Added a read-only (`edit: deny`) OpenCode `explorer` subagent definition installed to `.opencode/agents/explorer.md` on `--harness opencode` and `--harness all`.
+
 ## [1.1.3] - 2026-12-12
 
 Full release notes: [`docs/releases/v1.1.3.md`](docs/releases/v1.1.3.md)
@@ -91,7 +103,8 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.1.3...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.1.4...HEAD
+[1.1.4]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.4
 [1.1.3]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.3
 [1.1.2]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.2
 [1.1.1]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.1

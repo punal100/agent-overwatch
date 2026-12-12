@@ -12,6 +12,7 @@ test("installOverwatch scaffolds all runtime adapters, backs up overwritten file
     const first = installOverwatch({ targetDir: tmp, harness: "all", withDocs: true });
     assert.equal(first.version, PACKAGE_VERSION);
     assert.ok(first.copied.includes("scripts/agent/inbox-watchdog.mjs"));
+    assert.ok(first.copied.includes(".opencode/agents/explorer.md"));
     assert.ok(first.copied.includes(".opencode/agents/verifier.md"));
     assert.ok(first.copied.includes(".agents/antigravity-self-rotate.ps1"));
     assert.ok(first.copied.includes(".agents/antigravity-self-rotate.sh"));
@@ -62,11 +63,11 @@ test("runCli supports --version, -v, version --json, and rejects unknown flags b
   const out = [];
   const log = (msg) => out.push(msg);
   assert.equal(runCli(["--version"], { log }), 0);
-  assert.equal(out.at(-1), "1.1.3");
+  assert.equal(out.at(-1), "1.1.4");
   assert.equal(runCli(["-v"], { log }), 0);
-  assert.equal(out.at(-1), "1.1.3");
+  assert.equal(out.at(-1), "1.1.4");
   assert.equal(runCli(["version", "--json"], { log }), 0);
-  assert.equal(JSON.parse(out.at(-1)).version, "1.1.3");
+  assert.equal(JSON.parse(out.at(-1)).version, "1.1.4");
 
   assert.throws(() => runCli(["unknown-cmd"], { log }), /Unknown command/);
   assert.throws(() => runCli(["init", "--unknown-flag"], { log }), /Unknown or unsupported option/);

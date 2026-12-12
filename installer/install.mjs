@@ -142,6 +142,7 @@ export function installOverwatch({
   const adpRoot = path.join(HARNESS_ROOT, "adapters");
   if (harness === "opencode" || harness === "all") {
     copyManagedFile(path.join(adpRoot, "opencode", "opencode.json"), path.join(targetRoot, ".opencode", "opencode.json"), ctx);
+    copyManagedFile(path.join(adpRoot, "opencode", "agents", "explorer.md"), path.join(targetRoot, ".opencode", "agents", "explorer.md"), ctx);
     copyManagedFile(path.join(adpRoot, "opencode", "agents", "implementer.md"), path.join(targetRoot, ".opencode", "agents", "implementer.md"), ctx);
     copyManagedFile(path.join(adpRoot, "opencode", "agents", "verifier.md"), path.join(targetRoot, ".opencode", "agents", "verifier.md"), ctx);
   }

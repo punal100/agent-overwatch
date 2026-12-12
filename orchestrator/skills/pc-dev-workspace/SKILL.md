@@ -56,6 +56,14 @@ Write a compact (`~30–40` line) `_handoff/HANDOFF.md` (`HEAD` SHA, clean `git 
 - **Visual verification (`read_image` vs. Cloud Drive):** Use native `read_image` / `take_screenshot` for quick 1–2 image local spot-checks, and `project-drive-sync` (`gws drive +upload` -> `drive:download_file_content` -> `view_file`) for archived `results/` bundles and multi-image full-resolution audits. Never base64-encode binaries over MCP stdout.
 - **Serialize harnesses & protect the OS drive:** Never run two code-writing harnesses on the same working tree simultaneously. Redirect `TEMP`, `TMP`, and build/package caches to the project data drive (`>= 25.0 GiB` OS-drive floor), and never delete OS-drive or cache files without showing a size breakdown and obtaining explicit user approval.
 
+## External Research, Context7 & Verification Discipline
+
+- **Training data as hypothesis (6–18 months stale):** Treat model memory as a hypothesis, never primary truth. Never claim APIs, flags, or capabilities exist (or are impossible) from memory when a lookup can verify them.
+- **Mandatory triggers & 1–2 strike gate:** Research before adopting unverified third-party APIs, SDKs, CLI flags, or hardware/driver behaviors, before architectural or dependency choices, and immediately after 1–2 failed attempts on the same error or a metric flatline.
+- **Context7 lookup order & subagent fallback:** Prefer Context7 MCP (`resolve-library-id` -> `query-docs`, replacing legacy `get-library-docs`). Because spawned subagents may not inherit project-scoped MCP servers, instruct workers to fall back to installed `ctx7` CLI (`ctx7 library <name> <query>` -> `ctx7 docs <libraryId> <query> [--language ...] [--json]`) or local `--help`/headers — never `npx --yes`. Include the exact installed version (`package.json`, `go.mod`, `CMakeLists.txt`, `Cargo.toml`, `pyproject.toml`) and current year in web queries; read primary pages and check publication dates.
+- **Source hierarchy & confidence tags:** **Tier 1 (`HIGH`)**: Context7, local installed source/headers/`--help`, official version-pinned vendor docs/release notes; **Tier 2 (`MEDIUM`)**: official GitHub issues/PRs, technical papers, or benchmarks corroborated by a second source; **Tier 3 (`LOW`)**: blogs, forums, or model memory — never ship blindly; verify via Tier 1 or isolated reproduction.
+- **4 pitfalls & `RESEARCH_NEEDED` resolution:** Guard against **Configuration Scope Blindness** (global/project/local/workspace layers), **Deprecated Features** (changelogs/dates), **Negative Claims Without Evidence** (verify impossibility in primary docs), and **Single Source Reliance**. When a local worker lacks search and emits a `RESEARCH_NEEDED` block, resolve those exact version-pinned questions on the Web AI side and inject a compact brief (`Verified Answer`, `Target Version`, `Confidence: HIGH/MEDIUM/LOW`, `Sources`, `Pitfalls / Don't Hand-Roll`).
+
 ## Never
 
 | Do not | Because |

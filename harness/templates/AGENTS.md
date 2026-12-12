@@ -23,6 +23,18 @@ Standing instructions for local coding agents across any harness (OpenCode, Anti
   - **Verifier subagent** (adversarial read-only, no file edits): independently checks `git diff`, requirement rows, and test outputs before marking a step `review` or `done`.
 - **Proactive rotation (`1.5–3h` / goal complete / `~200K` tokens):** Before auto-compaction fires — or after `2` failed strikes / rule drift — stop at a clean atomic commit boundary, write a `~35`-line `_handoff/HANDOFF.md` (`node scripts/agent/inbox-watchdog.mjs --write-handoff`), and rotate to a fresh session. On Antigravity Desktop, always rotate via `.agents/antigravity-self-rotate.ps1` (or `.sh`) using `[/goal](slashCommand;goal) <Instructions>` wire syntax — never raw `CreateConversation` calls with plain `/goal`.
 
+## External Research, Context7 & Verification Protocol
+
+- **Training data = hypothesis (6–18 months stale):** Never claim APIs, flags, or capabilities exist (or are impossible) from memory when a lookup can verify them.
+- **Mandatory triggers:** Research before coding unverified third-party APIs, SDKs, versions, CLI flags, or compiler/driver/hardware behaviors; on a **1–2 strike anti-guessing gate** (after 1–2 failed attempts on the same error or metric flatline, stop trial-and-error and look up the exact error against the installed version); and before architectural or dependency choices (verify legitimacy before hand-rolling).
+- **Lookup order & subagent fallback:** Prefer Context7 MCP (`resolve-library-id` -> `query-docs`, replacing legacy `get-library-docs`). Because spawned subagents may not inherit project-scoped MCP servers, fall back to installed `ctx7` CLI (`ctx7 library <name> <query>` -> `ctx7 docs <libraryId> <query> [--language ...] [--json]`) — **never** use `npx --yes` to silently auto-download packages. Include the exact installed version (`package.json`, `go.mod`, `CMakeLists.txt`, `Cargo.toml`, `pyproject.toml`) and current year in web queries; read primary pages and check publication dates.
+- **Source hierarchy & confidence tags:**
+  - **Tier 1 (`HIGH`):** Context7, local installed source/headers/`--help`, and official vendor docs/release notes pinned to the installed version.
+  - **Tier 2 (`MEDIUM`):** Official GitHub issues/PRs, technical papers, or benchmarks corroborated by a second source.
+  - **Tier 3 (`LOW`):** Blogs, forums, or model memory — never ship blindly; mark `LOW` and verify via Tier 1 or an isolated reproduction.
+- **4 pitfalls & no-search rule:** Guard against **Configuration Scope Blindness** (inspect global/project/local/workspace layers), **Deprecated Features** (check changelogs/dates), **Negative Claims Without Evidence** (verify impossibility via official docs), and **Single Source Reliance** (corroborate critical claims). If the active runtime lacks web/Context7 search, **never fabricate URLs, signatures, or findings** — emit a compact `RESEARCH_NEEDED` block with exact questions and target versions for the supervising orchestrator.
+- **Context protection:** Run multi-source research inside read-only `explorer` subagents returning a compact brief (`Verified Answer`, `Target Version`, `Confidence: HIGH/MEDIUM/LOW`, `Sources`, `Pitfalls / Don't Hand-Roll`).
+
 ## Atomic Commits
 
 - One concern per commit (`<REQ-ID> <imperative>`, `<= 72` chars, present tense, code + test together, `audit-guard.mjs` green). Never report an unrun check as passing.
