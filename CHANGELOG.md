@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.6] - 2026-12-12
+
+Full release notes: [`docs/releases/v1.1.6.md`](docs/releases/v1.1.6.md)
+
+### Changed
+
+- **Lean 9-Tool Remote MCP Profile (`orchestrator/skills/pc-dev-workspace/SKILL.md`, `orchestrator/README.md`, `docs/how-to/supervise-from-web-ai.md`, `README.md`):** Recommends enabling only `start_job`, `get_job_output`, `list_jobs`, `stop_job`, `run_command`, `read_file`, `write_file`, `read_image`, and `notify_user`, while disabling every other built-in bridge tool - `git_*`, GUI/mouse/keyboard/window/clipboard, `browser_*`, `obsidian_*`, `agent_bootstrap`/`memory_*`/`prompt_*`, redundant filesystem/process/OS helpers, `take_screenshot`, and `prevent_sleep`. The trimmed profile removes roughly `80%` of tool-schema context bloat and creates zero `git_*` single-writer overlap because normal `git` runs in the local harness or inside one batched `run_command`.
+- **Strict 1-Call-Per-Turn Budget & Zero-Probe / No-Polling Discipline (`orchestrator/skills/pc-dev-workspace/SKILL.md`, `orchestrator/workflows/scheduled-wakeup.md`, `orchestrator/workflows/recovery-playbooks.md`, `docs/how-to/supervise-from-web-ai.md`, `README.md`):** Requires `0` Remote MCP calls while planning, discussing, or drafting prompts; exactly `1` `start_job` when dispatching, then stop and return the `job_id` without polling `get_job_output` immediately or back-to-back; and exactly `1` batched `run_command` (or `1` `get_job_output`) for a wakeup/status check, trusting clean `exit_code: 0` output without redundant re-verification. Drops standalone `get_system_info` probes in favor of confirming declared tools in context and folding disk/RAM checks into the single batched command, and keeps dispatch scratch files in repo-local `.cache/` so workspace path guards never reject a `start_job`.
+- **Initial + In-Between Verbatim Operator-Words Capture (`orchestrator/skills/pc-dev-workspace/SKILL.md`, `orchestrator/workflows/recovery-playbooks.md`, `docs/how-to/supervise-from-web-ai.md`, `harness/templates/AGENTS.md`, `harness/templates/PROMPT.template.md`, `harness/templates/HANDOFF.template.md`):** Explicitly mandates recording BOTH initial prompts AND all substantive in-between follow-ups, corrections, `/btw` notes, and refinements verbatim into `operator-words.md`, then moving completed/superseded older entries verbatim into `operator-words-archive/` shards when nearing the `< 15 KB` cap so zero operator words are skipped, trimmed, or summarized.
+
+### Tests
+
+- **`v1.1.6` Regression Assertions (`tests/tools.test.mjs`, `tests/release.test.mjs`):** Adds token and semantics checks for the 9-tool profile, the disabled `git_*` single-writer rationale, the 1-call-per-turn / no-polling / no-standalone-`get_system_info` budget, and initial + in-between verbatim operator-words archival, plus release-note and SemVer tag parity at `v1.1.6`.
+
 ## [1.1.5] - 2026-12-12
 
 Full release notes: [`docs/releases/v1.1.5.md`](docs/releases/v1.1.5.md)
@@ -119,7 +133,8 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.1.5...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.1.6...HEAD
+[1.1.6]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.6
 [1.1.5]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.5
 [1.1.4]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.4
 [1.1.3]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.3

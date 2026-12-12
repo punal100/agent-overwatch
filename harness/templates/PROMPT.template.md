@@ -7,9 +7,9 @@
 - **Out of Scope (Frozen):** `<frozen files - zero edits allowed>`
 
 ## Operator Words & Atomic Commit Gate (Priority #0)
-1. Record every genuine human operator prompt that introduces requirements, constraints, preferences, corrections, or scope changes verbatim in `docs/reference/requirements/operator-words.md` via `node scripts/agent/record-prompt.mjs`.
+1. Record **both the initial prompt and every substantive in-between follow-up, correction, `/btw` note, and refinement** verbatim in `docs/reference/requirements/operator-words.md` via `node scripts/agent/record-prompt.mjs`; never skip a genuine human directive.
 2. Commit it atomically as `docs(requirements): record P<NN> verbatim operator directive` before any code edit (or as the turn/milestone's first commit); never skip, paraphrase, or leave it uncommitted.
-3. Keep `operator-words.md` strictly human-only (`< 15 KB`); it must never hold AI `/goal` walls or supervisor packets, and its commit freshness must be re-verified before rotation.
+3. Keep `operator-words.md` strictly human-only (`< 15 KB`); it must never hold AI `/goal` walls or supervisor packets. When it nears the cap, move older completed/superseded entries **verbatim** into `operator-words-archive/` shards instead of trimming, and re-verify commit freshness before rotation.
 
 ## Acceptance Criteria (Verifiable Evidence)
 1. **Coupled Scorecard (no single-metric gaming):** Report `primary`, `guardrail`, `runtime`, and `utilization` together (never optimize one metric while letting a coupled guardrail regress).
