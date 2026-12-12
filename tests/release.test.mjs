@@ -9,7 +9,7 @@ import { PACKAGE_VERSION } from "../installer/version.mjs";
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 test("release integrity, SemVer tag parity, 100% CLI/config documentation coverage, and zero private/GSD/Blender references pass", () => {
-  assert.equal(PACKAGE_VERSION, "1.1.0");
+  assert.equal(PACKAGE_VERSION, "1.1.1");
   const okRes = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: `v${PACKAGE_VERSION}` });
   assert.equal(okRes.ok, true, `release errors: ${okRes.errors.join("; ")}`);
 

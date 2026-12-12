@@ -21,7 +21,7 @@ Tool-specific instructions for **Antigravity Desktop** (plus read-only `agy` dis
 
 - **Subagent delegation:** Main Antigravity sessions delegate all multi-file scouting (`> 2` files), builds/tests, implementation slices, and audits to `invoke_subagent` (steering via `send_message`; `2–4` parallel read-only scouts/verifiers, `1` writer at a time, returning `<= 15`-bullet verified summaries). Always use `invoke_subagent` rather than `ConversationService` or user-only `/swarm`.
 - **Reactive inbox wakeup:** Arm one background `run_command` running `node scripts/agent/inbox-watchdog.mjs --wait --timeout-sec 1800` (`0` tokens while idle; ~1–2s `<SYSTEM_MESSAGE>` wakeup on packet arrival) plus at most one hourly `0 * * * *` dead-man's `schedule` fallback.
-- **5-scenario steering via `_handoff/inbox/`:** Stage `<YYYY-MM-DD-NN-unblock|course-correction|close-gap>/PROMPT.md` via `.tmp` write -> `move_path` (or `inbox-watchdog.mjs --stage`) over Remote MCP so `inbox-watchdog.mjs` wakes the coordinator immediately to revert bad hunks, inject research clues, or trigger self-rotation.
+- **5-scenario steering via `_handoff/inbox/`:** Prefer drafting packets in `_handoff/inbox/_staging/<YYYY-MM-DD-NN-unblock|course-correction|close-gap>/` (`node scripts/agent/inbox-watchdog.mjs --draft <slug>`) and promoting atomically with `node scripts/agent/inbox-watchdog.mjs --send <slug>` (which enforces the `30s` settle queue + `--recall` safety window, or `--immediate` for zero wait) so `inbox-watchdog.mjs` wakes the coordinator cleanly without ingesting half-written packets.
 
 ## Read-Only Supervision & Telemetry
 

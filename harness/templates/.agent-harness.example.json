@@ -1,6 +1,7 @@
 {
   "maxOperatorWordsBytes": 14800,
   "minSystemFreeGiB": 25.0,
+  "minPacketAgeSec": 30,
   "docScanDirs": [
     "docs"
   ],

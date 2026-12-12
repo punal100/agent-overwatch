@@ -6,6 +6,7 @@ Every field in `.agent-harness.json` is optional; tools fall back to portable de
 | --- | --- | --- |
 | `maxOperatorWordsBytes` | `14800` | Active byte ceiling for `docs/reference/requirements/operator-words.md` before oldest entries auto-archive |
 | `minSystemFreeGiB` | `25.0` | Minimum free GiB on the OS drive before `inbox-watchdog.mjs` raises `disk_low` |
+| `minPacketAgeSec` | `30` | Minimum settle time (seconds) a packet must remain unmodified in `_handoff/inbox/` before `inbox-watchdog.mjs` marks it ready (`--min-age-sec` overrides; `--immediate` bypasses) |
 | `docScanDirs` | `["docs"]` | Directories walked by `audit-guard.mjs` for Markdown link, leak, and encoding checks |
 | `extraSpecDocs` | `[]` | Additional Rank-3 specification Markdown files indexed by `query-reqs.mjs` |
 | `standingPureDocs` | `["AGENTS.md", "CLAUDE.md", "GEMINI.md", "docs/reference/requirements/operator-words.md", "docs/reference/requirements/README.md"]` | Standing Markdown files strictly checked against machine-local path and `extraLeakRegexes` leaks |

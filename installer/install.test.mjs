@@ -33,6 +33,9 @@ test("installOverwatch scaffolds all runtime adapters, backs up overwritten file
     const doc = doctorOverwatch({ targetDir: tmp, minSystemFreeGiB: 0.01 });
     assert.equal(doc.version, PACKAGE_VERSION);
     assert.equal(doc.healthy, true);
+    assert.equal(doc.hasStaging, true);
+    assert.equal(fs.existsSync(path.join(tmp, "_handoff", "inbox", "_staging", ".gitkeep")), true);
+    assert.match(fs.readFileSync(path.join(tmp, ".gitignore"), "utf8"), /!\/_handoff\/inbox\/_staging\/\.gitkeep/);
     assert.deepEqual(doc.missingTools, []);
     assert.deepEqual(doc.docs.encodingIssues, []);
 
@@ -59,11 +62,11 @@ test("runCli supports --version, -v, version --json, and rejects unknown flags b
   const out = [];
   const log = (msg) => out.push(msg);
   assert.equal(runCli(["--version"], { log }), 0);
-  assert.equal(out.at(-1), "1.1.0");
+  assert.equal(out.at(-1), "1.1.1");
   assert.equal(runCli(["-v"], { log }), 0);
-  assert.equal(out.at(-1), "1.1.0");
+  assert.equal(out.at(-1), "1.1.1");
   assert.equal(runCli(["version", "--json"], { log }), 0);
-  assert.equal(JSON.parse(out.at(-1)).version, "1.1.0");
+  assert.equal(JSON.parse(out.at(-1)).version, "1.1.1");
 
   assert.throws(() => runCli(["unknown-cmd"], { log }), /Unknown command/);
   assert.throws(() => runCli(["init", "--unknown-flag"], { log }), /Unknown or unsupported option/);

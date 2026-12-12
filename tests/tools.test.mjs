@@ -12,6 +12,11 @@ import { recordPrompt, sanitizePromptText } from "../harness/tools/record-prompt
 import { auditDocs, detectLineEncodingCorruption } from "../harness/tools/audit-guard.mjs";
 import {
   scanInbox,
+  scanInboxDetailed,
+  scanStaging,
+  draftPacketAtomically,
+  sendStagedPacket,
+  recallQueuedPacket,
   stagePacketAtomically,
   writeHandoffAtomically,
   acquireWatchLock,
@@ -140,7 +145,7 @@ test("inbox-watchdog rejects traversal/hidden slugs, validates CLI args, enforce
     assert.equal(fs.existsSync(lock.lockPath), false, "abort must clean up lockfile");
 
     setTimeout(() => {
-      stagePacketAtomically({ repoRoot: tmp, slug: "2026-12-11-02-task", content: "# Prompt\nRun checks" });
+      stagePacketAtomically({ repoRoot: tmp, slug: "2026-12-11-02-task", content: "# Prompt\nRun checks", immediate: true });
     }, 60);
     const woke = await waitForInboxOrHealth({ repoRoot: tmp, timeoutSec: 3, pollMs: 40, minSystemFreeGiB: 0.01 });
     assert.equal(woke.status, "wakeup");
@@ -151,6 +156,102 @@ test("inbox-watchdog rejects traversal/hidden slugs, validates CLI args, enforce
     assert.equal(ho.lines, 3);
     assert.throws(() => writeHandoffAtomically({ repoRoot: tmp, content: Array(25).fill("line").join("\n"), maxLines: 10 }));
     releaseWatchLock(lock.lockPath);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("inbox-watchdog enforces 30s settle queue, ignores _staging/, and supports draft -> send -> recall -> immediate lifecycle", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-staging-"));
+  try {
+    // CLI arg parsing for new flags
+    const parsedDraft = parseWatchdogArgs(["--draft", "2026-12-12-01-feat", "--text", "# Goal"]);
+    assert.equal(parsedDraft.mode, "draft");
+    assert.equal(parsedDraft.slug, "2026-12-12-01-feat");
+    const parsedSend = parseWatchdogArgs(["--send", "2026-12-12-01-feat", "--immediate", "--min-age-sec", "0"]);
+    assert.equal(parsedSend.mode, "send");
+    assert.equal(parsedSend.immediate, true);
+    assert.equal(parsedSend.minAgeSec, 0);
+    const parsedRecall = parseWatchdogArgs(["--recall", "2026-12-12-01-feat"]);
+    assert.equal(parsedRecall.mode, "recall");
+    assert.throws(() => parseWatchdogArgs(["--min-age-sec", "-5"]), /Invalid --min-age-sec/);
+
+    // 1. Draft in _handoff/inbox/_staging/ is ignored by scanInbox and visible in scanStaging
+    const drafted = draftPacketAtomically({
+      repoRoot: tmp,
+      slug: "2026-12-12-01-feat",
+      content: "# Prompt\nImplement feature cleanly",
+    });
+    assert.equal(drafted.stagingDir, "_handoff/inbox/_staging/2026-12-12-01-feat");
+    assert.deepEqual(scanInbox(tmp), []);
+    assert.equal(scanStaging(tmp).length, 1);
+    assert.equal(scanStaging(tmp)[0].id, "2026-12-12-01-feat");
+
+    // Companion refs/ file inside staging is allowed; .tmp file blocks --send
+    const refsDir = path.join(tmp, "_handoff", "inbox", "_staging", "2026-12-12-01-feat", "refs");
+    fs.mkdirSync(refsDir, { recursive: true });
+    fs.writeFileSync(path.join(refsDir, "spec.txt"), "reference context\n", "utf8");
+    const tmpScratch = path.join(refsDir, "upload.part");
+    fs.writeFileSync(tmpScratch, "partial", "utf8");
+    assert.throws(() => sendStagedPacket({ repoRoot: tmp, slug: "2026-12-12-01-feat" }), /temporary files/);
+    fs.unlinkSync(tmpScratch);
+
+    // 2. --send moves atomically to _handoff/inbox/ and honors default 30s settle queue
+    const sent = sendStagedPacket({ repoRoot: tmp, slug: "2026-12-12-01-feat" });
+    assert.equal(sent.minAgeSec, 30);
+    assert.equal(sent.immediate, false);
+    assert.equal(scanStaging(tmp).length, 0);
+
+    const immediateScan = scanInboxDetailed(tmp);
+    assert.equal(immediateScan.ready.length, 0, "freshly sent packet must wait for 30s settle gate by default");
+    assert.equal(immediateScan.settling.length, 1);
+    assert.equal(immediateScan.settling[0].id, "2026-12-12-01-feat");
+    assert.equal(immediateScan.settling[0].reason, "settling");
+    assert.ok(immediateScan.settling[0].readyInSec >= 25 && immediateScan.settling[0].readyInSec <= 30);
+    assert.equal(immediateScan.settling[0].fileCount, 2, "must count PROMPT.md + refs/spec.txt");
+
+    // Simulated future clock past 30s makes packet ready
+    const after31s = scanInboxDetailed(tmp, { nowMs: Date.now() + 31000 });
+    assert.equal(after31s.ready.length, 1);
+    assert.equal(after31s.ready[0].id, "2026-12-12-01-feat");
+    assert.equal(after31s.settling.length, 0);
+
+    // 3. --recall moves unconsumed packet back to _staging/ during grace window
+    const recalled = recallQueuedPacket({ repoRoot: tmp, slug: "2026-12-12-01-feat" });
+    assert.equal(recalled.stagingDir, "_handoff/inbox/_staging/2026-12-12-01-feat");
+    assert.equal(scanInboxDetailed(tmp).settling.length, 0);
+    assert.equal(scanStaging(tmp).length, 1);
+    assert.equal(
+      fs.existsSync(path.join(tmp, "_handoff", "inbox", "_staging", "2026-12-12-01-feat", ".ready.json")),
+      false,
+      "recall must remove .ready.json manifest",
+    );
+
+    // 4. --send --immediate bypasses settle wait explicitly
+    const sentNow = sendStagedPacket({ repoRoot: tmp, slug: "2026-12-12-01-feat", immediate: true });
+    assert.equal(sentNow.minAgeSec, 0);
+    assert.equal(sentNow.immediate, true);
+    assert.equal(scanInbox(tmp).length, 1);
+    fs.rmSync(path.join(tmp, "_handoff", "inbox", "2026-12-12-01-feat"), { recursive: true, force: true });
+
+    // 5. Real wall-clock settle gate in waitForInboxOrHealth (manual copy-paste packet + minAgeSec: 0.25)
+    const manualDir = path.join(tmp, "_handoff", "inbox", "2026-12-12-02-manual");
+    fs.mkdirSync(manualDir, { recursive: true });
+    fs.writeFileSync(path.join(manualDir, "PROMPT.md"), "# Manual copy-paste task\n", "utf8");
+    const startedMs = Date.now();
+    const settledWake = await waitForInboxOrHealth({
+      repoRoot: tmp,
+      timeoutSec: 3,
+      pollMs: 50,
+      minAgeSec: 0.25,
+      minSystemFreeGiB: 0.01,
+    });
+    const elapsedMs = Date.now() - startedMs;
+    assert.equal(settledWake.status, "wakeup");
+    assert.equal(settledWake.reason, "inbox_ready");
+    assert.equal(settledWake.packets[0].id, "2026-12-12-02-manual");
+    assert.equal(settledWake.packets[0].source, "manual");
+    assert.ok(elapsedMs >= 200, `expected watcher to hold back until settle window elapsed, woke in ${elapsedMs}ms`);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

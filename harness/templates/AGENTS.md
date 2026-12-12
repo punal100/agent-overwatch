@@ -11,7 +11,7 @@ Standing instructions for local coding agents across any harness (OpenCode, Anti
    - `node scripts/agent/query-reqs.mjs <topic>` — ranked requirement & operator-quote search
    - `node scripts/agent/code-outline.mjs <file | --tokens-check>` — exact `start..end` symbol line ranges before bounded reads
    - `node scripts/agent/record-prompt.mjs --kind <operator|goal>` — record verbatim prompts (`< 15 KB` active cap with auto-archiving)
-   - `node scripts/agent/inbox-watchdog.mjs <--check|--wait|--stage|--write-handoff>` — reactive inbox & rotation handoff helper
+   - `node scripts/agent/inbox-watchdog.mjs <--check|--wait|--draft|--send|--recall|--stage|--write-handoff>` — reactive inbox (with `_staging/` workspace & `30s` settle queue) & rotation handoff helper
    - `node scripts/agent/audit-guard.mjs [--staged] [--strict-diff]` — doc links, `< 15 KB` cap, leak/encoding check, and diff hygiene
 5. Protect the OS drive: keep system-drive free space `>= 25 GiB`, redirect heavy `TEMP`/`TMP`/build caches to gitignored scratch directories on the project data drive, and never delete OS-drive files without operator permission.
 

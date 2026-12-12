@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-12
+
+Full release notes: [`docs/releases/v1.1.1.md`](docs/releases/v1.1.1.md)
+
+### Added
+
+- **30-Second Packet Quiescence Queue (`inbox-watchdog.mjs`, `harness-config.mjs`):** Added `minPacketAgeSec` (default `30` seconds, overridable via `--min-age-sec <N>` or bypassed via `--immediate`) with recursive packet-directory scanning (`PROMPT.md` plus companion files such as `refs/`), scratch-file blocking (`*.tmp`, `*.part`, `*.swp`, `~*`, `.writing`), and live `settling` (`readyInSec`) telemetry so newly copied or edited packets are never consumed mid-write.
+- **Same-Volume `_handoff/inbox/_staging/` Draft Workspace & Unified `.mjs` CLI (`inbox-watchdog.mjs`, `installer/install.mjs`):** Reserved `_`-prefixed directories (ignored by `scanInbox` / `--wait`), scaffolded `_handoff/inbox/_staging/.gitkeep` and `.gitignore` rules during `agent-overwatch init`, and added `--draft <slug>`, `--send <slug>` (alias `--promote`, atomic `renameSync` with Windows `EPERM`/`EBUSY` retry backoff and `.ready.json` manifest), and `--recall <slug>` for frictionless draft-edit-promote workflows alongside manual copy-paste fallback.
+
 ## [1.1.0] - 2026-12-12
 
 Full release notes: [`docs/releases/v1.1.0.md`](docs/releases/v1.1.0.md)
@@ -47,7 +56,8 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.1
 [1.1.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.0
 [1.0.1]: https://github.com/punal100/agent-overwatch/releases/tag/v1.0.1
 [1.0.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.0.0

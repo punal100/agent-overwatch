@@ -18,12 +18,19 @@ node bin/agent-overwatch.mjs doctor --target /path/to/your-repo
 
 `doctor` verifies all six `scripts/agent/*.mjs` tools, `_handoff/{inbox,archive}/`, system-drive free space (`>= 25 GiB`), and documentation integrity (`audit-guard.mjs`).
 
-## 3. Stage an Atomic Task Packet & Test Reactive Wakeup
+## 3. Draft, Promote & Test Reactive Watchdog Wakeup
 
 ```bash
 cd /path/to/your-repo
-node scripts/agent/inbox-watchdog.mjs --stage 2026-12-11-01-smoke --text "# Task: Run initial audit"
+# 1. Draft safely in _handoff/inbox/_staging/<slug>/ (ignored by --wait / cron)
+node scripts/agent/inbox-watchdog.mjs --draft 2026-12-12-01-smoke --text "# Task: Run initial audit"
+
+# 2. Promote atomically into _handoff/inbox/<slug>/ (30s settle queue by default; pass --immediate to skip)
+node scripts/agent/inbox-watchdog.mjs --send 2026-12-12-01-smoke
 node scripts/agent/inbox-watchdog.mjs --check
+
+# Optional: Recall back into _staging/ during the 30s grace window if edits are still needed
+node scripts/agent/inbox-watchdog.mjs --recall 2026-12-12-01-smoke
 ```
 
-Because `--stage` writes a hidden `.tmp` file first and atomically renames it to `PROMPT.md`, an active `--wait` watcher wakes immediately without ever seeing a half-written prompt.
+Drafting inside `_handoff/inbox/_staging/` lets users or Web AI sessions edit `PROMPT.md` and attach `refs/` files freely without triggering the watchdog early. Once promoted with `--send` (or manually copy-pasted into `_handoff/inbox/`), packets remain in a `30`-second quiescence queue (`minPacketAgeSec`) so partial copies or follow-up edits never fire a half-finished handoff.
