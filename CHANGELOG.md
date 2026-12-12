@@ -15,6 +15,10 @@ Full release notes: [`docs/releases/v1.1.1.md`](docs/releases/v1.1.1.md)
 - **30-Second Packet Quiescence Queue (`inbox-watchdog.mjs`, `harness-config.mjs`):** Added `minPacketAgeSec` (default `30` seconds, overridable via `--min-age-sec <N>` or bypassed via `--immediate`) with recursive packet-directory scanning (`PROMPT.md` plus companion files such as `refs/`), scratch-file blocking (`*.tmp`, `*.part`, `*.swp`, `~*`, `.writing`), and live `settling` (`readyInSec`) telemetry so newly copied or edited packets are never consumed mid-write.
 - **Same-Volume `_handoff/inbox/_staging/` Draft Workspace & Unified `.mjs` CLI (`inbox-watchdog.mjs`, `installer/install.mjs`):** Reserved `_`-prefixed directories (ignored by `scanInbox` / `--wait`), scaffolded `_handoff/inbox/_staging/.gitkeep` and `.gitignore` rules during `agent-overwatch init`, and added `--draft <slug>`, `--send <slug>` (alias `--promote`, atomic `renameSync` with Windows `EPERM`/`EBUSY` retry backoff and `.ready.json` manifest), and `--recall <slug>` for frictionless draft-edit-promote workflows alongside manual copy-paste fallback.
 
+### Changed
+
+- **Default Recurring 1-Hour (Minimum) Non-Expiring Supervision Schedule (`orchestrator/skills/`, `orchestrator/workflows/`, `docs/how-to/supervise-from-web-ai.md`):** Replaced self-chaining ~5-minute one-off wakeup assumptions with a **recurring 1-hour (minimum interval), never-expiring schedule** as the default Task-mode supervision cadence, since shorter one-off schedules (such as 5- or 15-minute timers) cannot be reliably self-chained from inside a scheduled run.
+
 ## [1.1.0] - 2026-12-12
 
 Full release notes: [`docs/releases/v1.1.0.md`](docs/releases/v1.1.0.md)
