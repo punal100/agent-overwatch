@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { installOverwatch } from "../installer/install.mjs";
@@ -14,6 +15,8 @@ import {
   scanInbox,
   scanInboxDetailed,
   scanStaging,
+  collectHealth,
+  inspectWatchLock,
   draftPacketAtomically,
   sendStagedPacket,
   recallQueuedPacket,
@@ -335,10 +338,23 @@ test("antigravity self-rotation adapter enforces [/goal](slashCommand;goal) synt
   );
   assert.match(handoffTpl, /Authority & Ground-Truth Rule/);
   assert.match(handoffTpl, /Verified Evidence/);
+  assert.match(handoffTpl, /Coupled Metrics/);
   assert.ok(handoffTpl.trim().split(/\r?\n/).length <= 45, "HANDOFF.template.md must stay compact (<= 45 lines)");
-  assert.match(promptTpl, /Failure & Escalation Behavior/);
+  assert.match(promptTpl, /Coupled Scorecard/);
+  assert.match(promptTpl, /Failure, Flatline & Preflight Behavior/);
+  assert.match(promptTpl, /Fast-Subset & Utilization Preflight/);
   assert.match(promptTpl, /status: blocked/);
   assert.match(promptTpl, /<context_data>/);
+
+  for (const rel of [
+    "harness/agents/verifier.md",
+    "harness/adapters/opencode/agents/verifier.md",
+    "harness/adapters/claude-code/agents/verifier.md",
+    "harness/adapters/kilo/agent/verifier.md",
+  ]) {
+    const vText = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+    assert.match(vText, /guard-gaming/i, `${rel} must include anti-guard-gaming check`);
+  }
 
   assert.match(ps1, /\[\/goal\]\(slashCommand;goal\)/);
   assert.match(ps1, /\[string\]\$ProjectId/);
@@ -373,6 +389,74 @@ test("antigravity self-rotation adapter enforces [/goal](slashCommand;goal) synt
       "utf8",
     );
     assert.deepEqual(auditDocs(tmp).brokenLinks, []);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("inbox-watchdog --check reports live watcher lock state and flags stale unconsumed ready packets", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-stale-"));
+  const cliPath = path.join(REPO_ROOT, "harness", "tools", "inbox-watchdog.mjs");
+  try {
+    assert.equal(inspectWatchLock(tmp).alive, false);
+    assert.equal(inspectWatchLock(tmp).lockPresent, false);
+
+    // Stage an immediate packet and configure stalePacketWarnSec: 0 to simulate an overdue ready packet with no watcher
+    fs.writeFileSync(path.join(tmp, ".agent-harness.json"), JSON.stringify({ stalePacketWarnSec: 0 }) + "\n", "utf8");
+    stagePacketAtomically({ repoRoot: tmp, slug: "2026-12-12-09-overdue", content: "# Overdue\n", immediate: true });
+
+    const outNoWatcher = JSON.parse(
+      execFileSync(process.execPath, [cliPath, "--check", "--repo", tmp], { encoding: "utf8" }).trim(),
+    );
+    assert.equal(outNoWatcher.status, "ok");
+    assert.equal(outNoWatcher.reason, "inbox_ready");
+    assert.equal(outNoWatcher.watcher.alive, false);
+    assert.equal(outNoWatcher.staleReady.count, 1);
+    assert.deepEqual(outNoWatcher.staleReady.packetIds, ["2026-12-12-09-overdue"]);
+    assert.equal(outNoWatcher.staleReady.watcherMissing, true);
+
+    // Acquire live lock for current PID -> watcher.alive becomes true and watcherMissing becomes false
+    const lock = acquireWatchLock(tmp);
+    assert.equal(lock.acquired, true);
+    const liveInfo = inspectWatchLock(tmp);
+    assert.equal(liveInfo.lockPresent, true);
+    assert.equal(liveInfo.alive, true);
+    assert.equal(liveInfo.pid, process.pid);
+    assert.equal(collectHealth(tmp).watcher.alive, true);
+
+    const outWithWatcher = JSON.parse(
+      execFileSync(process.execPath, [cliPath, "--check", "--repo", tmp], { encoding: "utf8" }).trim(),
+    );
+    assert.equal(outWithWatcher.watcher.alive, true);
+    assert.equal(outWithWatcher.staleReady.count, 1);
+    assert.equal(outWithWatcher.staleReady.watcherMissing, false);
+
+    // Stale heartbeat lock is detected as not alive
+    fs.writeFileSync(
+      lock.lockPath,
+      JSON.stringify({ pid: process.pid, startedAt: new Date(0).toISOString(), heartbeatMs: 1 }),
+      "utf8",
+    );
+    const staleLock = inspectWatchLock(tmp, { maxStaleMs: 5000 });
+    assert.equal(staleLock.lockPresent, true);
+    assert.equal(staleLock.heartbeatFresh, false);
+    assert.equal(staleLock.alive, false);
+
+    // Corrupt lock JSON still reports lockPresent: true and alive: false
+    fs.writeFileSync(lock.lockPath, "{truncated", "utf8");
+    const corruptLock = inspectWatchLock(tmp);
+    assert.equal(corruptLock.lockPresent, true);
+    assert.equal(corruptLock.alive, false);
+    assert.equal(corruptLock.heartbeatFresh, false);
+    releaseWatchLock(lock.lockPath);
+
+    // Non-numeric / null stalePacketWarnSec falls back to default 300s (never coerces null -> 0)
+    fs.writeFileSync(path.join(tmp, ".agent-harness.json"), JSON.stringify({ stalePacketWarnSec: null }) + "\n", "utf8");
+    const outNullCfg = JSON.parse(
+      execFileSync(process.execPath, [cliPath, "--check", "--repo", tmp], { encoding: "utf8" }).trim(),
+    );
+    assert.equal(outNullCfg.staleReady.thresholdSec, 300);
+    assert.equal(outNullCfg.staleReady.count, 0);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

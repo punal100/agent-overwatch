@@ -25,6 +25,7 @@ export const DEFAULT_HARNESS_CONFIG = {
   maxOperatorWordsBytes: 14800,
   minSystemFreeGiB: 25.0,
   minPacketAgeSec: 30,
+  stalePacketWarnSec: 300,
   docScanDirs: ["docs"],
   extraSpecDocs: [],
   standingPureDocs: [

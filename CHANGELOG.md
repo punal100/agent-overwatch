@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-12-12
+
+Full release notes: [`docs/releases/v1.1.3.md`](docs/releases/v1.1.3.md)
+
+### Added
+
+- **Dead-Watcher & Stale-Inbox Telemetry (`inbox-watchdog.mjs`, `harness-config.mjs`):** Exported `inspectWatchLock` and `DEFAULT_STALE_READY_SEC` (`stalePacketWarnSec: 300`), surfaced live `watcher` lock health (`alive`, `pid`, `lockAgeSec`, `heartbeatFresh`) in `collectHealth()` and `--check`, and added `staleReady` alerting (`count`, `maxAgeSec`, `packetIds`, `watcherMissing`) so supervision wakeups detect stalled/dead sessions leaving packets unconsumed.
+- **Coupled-Metric Flatline Stop, Fast-Subset Preflight & Anti-Guard-Gaming Verification (`harness/templates/`, `harness/agents/verifier.md`, `harness/adapters/*/verifier.md`, `orchestrator/`):**
+  - Updated `PROMPT.template.md` and `HANDOFF.template.md` to track coupled metrics (`primary`, `guardrail`, `runtime`, `utilization`) with round-over-round deltas, stop edits/sweeps after `2` consecutive flatline rounds (`< 2%` movement) or any guardrail regression, and run a `< 2 min` fast-subset + hardware-utilization preflight before `> 10 min` sweeps.
+  - Updated all verifier subagent definitions (`harness/agents/verifier.md` and OpenCode / Claude Code / Kilo adapters) plus `recovery-playbooks.md`, `scheduled-wakeup.md`, and `pc-dev-workspace/SKILL.md` to flag guard-gaming (magic heuristics hidden behind named `const`/`constexpr`/config fields or heuristic-mirroring tests), stale `GOAL.md`/`TODO.md` `HEAD` pointers, and dead-watcher `staleReady` alerts.
+
 ## [1.1.2] - 2026-12-12
 
 Full release notes: [`docs/releases/v1.1.2.md`](docs/releases/v1.1.2.md)
@@ -80,7 +91,8 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.1.2...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.1.3...HEAD
+[1.1.3]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.3
 [1.1.2]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.2
 [1.1.1]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.1
 [1.1.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.0

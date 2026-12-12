@@ -2,16 +2,16 @@
 
 Concrete steering templates for the Web AI Orchestrator when a scheduled supervision wakeup detects trouble.
 
-## Scenario 1 — Session Is Struggling / Thrashing (2+ Identical Failures)
+## Scenario 1 — Session Is Struggling / Thrashing (2+ Identical Failures or 2-Round Metric Flatline)
 
 - **When `< 3` tries & clean context (`< 120K` tokens) — In-Place Unblock:**
   ```text
-  STOP blind retries on `<target>`. Root-cause diagnosis from your failing diff and error log:
-  - Cause: `<exact API/type/config root cause>`
-  - Action: Run `git checkout -- <dead_end_files>`, delegate a single-writer subagent to apply `<verified fix>`, and verify with `<exact test command>`.
+  STOP blind retries or full sweeps on `<target>`. Root-cause diagnosis from your failing diff, coupled metrics, and error log:
+  - Cause: `<exact API/type/config root cause or 2-round flatline/guardrail regression>`
+  - Action: Run `git checkout -- <dead_end_files>`, research upstream docs / inspect raw data & visual outputs before editing, delegate a single-writer subagent to apply `<verified fix>`, and run a `< 2 min` fast-subset + hardware-utilization preflight before any full sweep.
   ```
-- **When `>= 3` tries / poisoned stack-trace context — Clean Session Reset:**
-  Discard broken uncommitted hunks, write a 25-line `_handoff/HANDOFF.md` recording what was ruled out and the verified fix path, and rotate immediately to a fresh session.
+- **When `>= 3` tries, `>= 2` flatline rounds, or poisoned stack-trace context — Clean Session Reset:**
+  Discard broken uncommitted hunks, write a 25-line `_handoff/HANDOFF.md` recording coupled-metric deltas, ruled-out paths, and the verified fix path, and rotate immediately to a fresh session.
 
 ## Scenario 2 — Close to Answer, Glossing Over Clue & Brute-Forcing Locally
 
@@ -30,18 +30,19 @@ COURSE CORRECTION (P0): Your current diff violates `<REQ-ID>` (`<one-line requir
 3. Write `_handoff/HANDOFF.md` and rotate to a fresh Thin-Coordinator session so prior shortcut assumptions do not persist.
 ```
 
-## Scenario 4 — Drifting from Last Prompt / Handoff Packet (Partial Win or Yak-Shave)
+## Scenario 4 — Drifting from Last Prompt / Handoff Packet (Partial Win, Guard-Gaming, or Yak-Shave)
 
 ```text
 Packet `<YYYY-MM-DD-NN-slug>` is NOT complete yet - independent audit found:
-- Unclosed criterion: `<missing metric / visual defect / unrun command>`
-- Out-of-scope edits to revert/stash: `<files>`
-Stay strictly within `<target files>`, close the remaining criterion via a single-writer subagent, re-verify with a read-only verifier subagent, and only then update `RESULT.md`.
+- Unclosed criterion / coupled guardrail regression: `<missing metric / visual defect / unrun command>`
+- Guard-gaming or out-of-scope edits to revert/stash: `<files, renamed magic-number consts, or heuristic-only tests>`
+Stay strictly within `<target files>`, close the remaining criterion via a single-writer subagent, re-verify coupled metrics + end-to-end invariants with a read-only verifier subagent, and only then update `RESULT.md`.
 ```
 
-## Scenario 5 — Abrupt Error / Crash Stopping Work
+## Scenario 5 — Abrupt Error, Crash, or Dead Watchdog Stopping Work
 
-1. **Triage first (read-only):** Inspect running processes (wedged build/test PIDs), system and project drive free space, `git status`, `git diff`, and last harness log error.
-2. **Transient stream/API drop with valid partial diff:** Resume in-place summarizing the exact uncommitted files already on disk so work finishes without duplicating edits.
-3. **Context overflow or corrupted tool loop:** Clean orphaned child test/build PIDs, preserve valid diff (or reset half-written file), write `_handoff/HANDOFF.md`, and start a fresh session.
-4. **Hard external blocker (expired auth, provider outage, disk floor hit, dead UI host):** Write `_handoff/HANDOFF.md`, **pause or disable the recurring supervision schedule** (on Gemini Web, the recurring 1-hour schedule; or stop chaining on platforms that self-chain), and send the operator a 2-line actionable alert.
+1. **Triage first (read-only):** Inspect `node scripts/agent/inbox-watchdog.mjs --check` (`watcher.alive` and `staleReady.watcherMissing`), running processes (wedged build/test PIDs), system and project drive free space, `git status`, `git diff`, and last harness log error.
+2. **Dead watcher with stale inbox packet (`watcher.alive: false` and `staleReady.count > 0`):** Confirm whether the worker session exited cleanly or stalled; if stalled/dead, write `_handoff/HANDOFF.md`, alert the operator (or dispatch a fresh OpenCode session), and re-arm `inbox-watchdog.mjs --wait`.
+3. **Transient stream/API drop with valid partial diff:** Resume in-place summarizing the exact uncommitted files already on disk so work finishes without duplicating edits.
+4. **Context overflow or corrupted tool loop:** Clean orphaned child test/build PIDs, preserve valid diff (or reset half-written file), write `_handoff/HANDOFF.md`, and start a fresh session.
+5. **Hard external blocker (expired auth, provider outage, disk floor hit, dead UI host):** Write `_handoff/HANDOFF.md`, **pause or disable the recurring supervision schedule** (on Gemini Web, the recurring 1-hour schedule; or stop chaining on platforms that self-chain), and send the operator a 2-line actionable alert.
