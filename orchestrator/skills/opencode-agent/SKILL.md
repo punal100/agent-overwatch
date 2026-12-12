@@ -1,6 +1,6 @@
 ---
 name: opencode-agent
-description: Web Orchestrator skill for supervising and steering OpenCode Desktop (v2) via its official local shared background service over self-hosted Remote MCP (run_command / start_job), Thin-Coordinator subagents, WAL-safe CLI inspection, single-quoted PowerShell dispatch, and direct 1.5-3h HANDOFF.md session rotation.
+description: Web Orchestrator skill for supervising and steering OpenCode Desktop (v2) via its official local shared background service over the self-hosted Remote MCP ultra-minimal 3-tool profile (run_command handles every launch and auto-promotes long runs into tracked background jobs; read_image and write_file complete the surface), Thin-Coordinator subagents, WAL-safe CLI inspection, single-quoted PowerShell dispatch, and direct 1.5-3h HANDOFF.md session rotation.
 ---
 # OpenCode Agent (Web Orchestrator Skill)
 
@@ -8,7 +8,7 @@ Tool-specific instructions for **OpenCode Desktop** (v2). Combine with `pc-dev-w
 
 ## Direct Live Dispatch & Session Rotation
 
-OpenCode Desktop runs against an official local shared background service (`opencode service status` → `http://127.0.0.1:<port>`). CLI prompts dispatched over self-hosted Remote MCP (`run_command` / `start_job`) stream live into the Desktop window with zero ToS issues and zero manual copy-paste.
+OpenCode Desktop runs against an official local shared background service (`opencode service status` → `http://127.0.0.1:<port>`). CLI prompts dispatched through the single `run_command` surface (long launches auto-promote into tracked background jobs) stream live into the Desktop window with zero ToS issues and zero manual copy-paste.
 
 - **CLI resolution & auth:** Resolve `opencode` on `PATH` first, falling back to OpenCode Desktop's bundled CLI sidecar (`opencode-cli.exe` / `opencode-cli`). Verify configured providers read-only with `& $cli auth list`; if missing, ask the user to connect them in **OpenCode Desktop Settings → Providers** (or `/connect`).
 - **PowerShell quoting rule (mandatory):** Always pass prompts in single-quoted literals (`'...'`) or single-quoted here-strings (`@'...'@`)—never double-quoted `"..."`—so Markdown inline-code backticks are preserved and never corrupted into control characters.

@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.7] - 2026-12-12
+
+Full release notes: [`docs/releases/v1.1.7.md`](docs/releases/v1.1.7.md)
+
+### Changed
+
+- **Ultra-Minimal 3-Tool Remote MCP Profile (`orchestrator/skills/pc-dev-workspace/SKILL.md`, `orchestrator/README.md`, `orchestrator/workflows/scheduled-wakeup.md`, `orchestrator/workflows/recovery-playbooks.md`, `docs/how-to/supervise-from-web-ai.md`, `docs/README.md`, `README.md`):** Tightens the recommended bridge surface from nine tools to exactly `run_command`, `read_image`, and `write_file`, while disabling the job quartet (`start_job`, `get_job_output`, `list_jobs`, `stop_job`), `read_file`, `notify_user`, `git_*`, GUI/mouse/keyboard/window/clipboard, `browser_*`, `obsidian_*`, `agent_bootstrap`/`memory_*`/`prompt_*`, and redundant filesystem/process/OS helpers - roughly `95%` tool-schema context reduction. `run_command` now carries the whole surface: batched checks, `git`/log reads, and every harness launch, which the bridge auto-promotes into a tracked background job with a `job_id` and log path. `read_image` keeps local visual spot-checks, `write_file` stages packets without shell quoting or PowerShell backtick hazards, and the documented 2-tool `run_command` + `read_image` variant remains viable. Zero `git_*` single-writer overlap is preserved because normal `git` runs locally or inside the single batched `run_command`.
+- **Strict 0-1 Call-Per-Turn Budget & Zero-Probe / No-Polling Discipline:** Restates `0` Remote MCP calls while planning, discussing, or drafting prompts; at most `1` call per turn - either a dispatching `run_command` whose long launch is auto-promoted into a tracked background job, or one batched read-only `run_command` for a wakeup/status check. Forbids immediate and back-to-back polling of a freshly dispatched job, forbids standalone `get_system_info` probes, trusts clean `exit_code: 0` output without redundant re-verification, and keeps dispatch scratch files in repo-local `.cache/`.
+- **Initial + In-Between Verbatim Operator-Words Capture:** Re-verified as the standing standard across the skill, recovery playbooks, supervision how-to, and harness templates - both the initial prompt and every substantive in-between follow-up, correction, `/btw` note, or refinement are recorded verbatim in `operator-words.md`, with superseded entries moved verbatim into `operator-words-archive/` shards as the `< 15 KB` active cap approaches.
+
+### Tests
+
+- **`v1.1.7` Regression Assertions (`tests/tools.test.mjs`, `tests/release.test.mjs`):** Pins the ultra-minimal 3-tool profile (`run_command`, `read_image`, `write_file`) across the skill, both READMEs, the supervision how-to, the scheduled-wakeup workflow, and the recovery playbooks; asserts the `~95%` schema-reduction claim, the 2-tool fallback, `run_command` background-job auto-promotion, the 0-1 call-per-turn / no-immediate-or-back-to-back-polling / no-standalone-`get_system_info` budget, initial + in-between verbatim operator-words archival, and release-note plus SemVer tag parity at `v1.1.7`.
+
+### Security
+
+- No new runtime dependencies, config keys, secrets, personal paths, hostnames, router identifiers, or Drive IDs; release notes and docs remain generic and public.
+
 ## [1.1.6] - 2026-12-12
 
 Full release notes: [`docs/releases/v1.1.6.md`](docs/releases/v1.1.6.md)
@@ -133,7 +151,8 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.1.6...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.1.7...HEAD
+[1.1.7]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.7
 [1.1.6]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.6
 [1.1.5]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.5
 [1.1.4]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.4

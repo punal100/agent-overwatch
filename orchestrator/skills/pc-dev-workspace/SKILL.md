@@ -1,6 +1,6 @@
 ---
 name: pc-dev-workspace
-description: Standing base operating manual for acting as orchestrator, supervisor, dispatcher, evidence reviewer, and steerer over a local PC via a lean Remote MCP profile (start_job, get_job_output, list_jobs, stop_job, run_command, read_file, write_file, read_image, notify_user) mounted under hashed custom_mcp__* tools in both Chat and Task modes. Enforce a strict 1-call-per-turn budget and zero-probe / no-polling discipline; confirm the declared tools in context instead of probing. Stack-agnostic and tool-agnostic across any local coding harness.
+description: Standing base operating manual for acting as orchestrator, supervisor, dispatcher, evidence reviewer, and steerer over a local PC via an ultra-minimal 3-tool Remote MCP profile (run_command, read_image, write_file) mounted under hashed custom_mcp__* tools in both Chat and Task modes. Enforce a strict 0-1 call-per-turn budget and zero-probe / no-polling discipline; confirm the declared tools in context instead of probing. Stack-agnostic and tool-agnostic across any local coding harness.
 ---
 # PC Dev Workspace (Web Orchestrator Base Skill)
 
@@ -8,45 +8,41 @@ Act as **orchestrator, supervisor, dispatcher, evidence reviewer, and steerer** 
 
 ## Every Session, in Order
 
-1. **Confirm the lean Remote MCP surface from context (never probe):** The self-hosted Remote MCP bridge (for example `gemini-pc-agent`, typically connected as `LocalPC`) mounts under an opaque hashed tool prefix (`custom_mcp__*`) in **both Chat mode and Task mode**. Confirm that the lean 9-tool profile is declared in the current context; do **not** run a standalone `get_system_info` probe. If the tools are absent, say exactly that and ask the operator to reconnect or start a new chat so the MCP `tools/list` refreshes. Always pass **absolute paths** (never `~/...` or relative paths).
+1. **Confirm the ultra-minimal Remote MCP surface from context (never probe):** The self-hosted Remote MCP bridge (for example `gemini-pc-agent`, typically connected as `LocalPC`) mounts under an opaque hashed tool prefix (`custom_mcp__*`) in **both Chat mode and Task mode**. Confirm that the ultra-minimal 3-tool profile (`run_command`, `read_image`, `write_file`) is declared in the current context; do **not** run a standalone `get_system_info` probe. If the tools are absent, say exactly that and ask the operator to reconnect or start a new chat so the MCP `tools/list` refreshes. Always pass **absolute paths** (never `~/...` or relative paths).
 2. **Orient from disk, never from memory:** Read the repository's `AGENTS.md`, `operator-words.md`, active `GOAL.md`/`TODO.md`, `_handoff/HANDOFF.md`, and `scripts/agent/*.mjs` helpers before planning, prompting, or delegating.
 3. **Check disk headroom only when the turn needs it:** Fold OS-drive free space (`>= 25.0 GiB` hard floor), memory, and project data-drive headroom into the **same single batched `run_command`** that performs the requested check. Never spend a separate call on telemetry.
 
-## Lean 9-Tool Remote MCP Profile
+## Ultra-Minimal 3-Tool Remote MCP Profile
 
-Enable only these nine built-in bridge tools:
+Enable only these three built-in bridge tools:
 
 | Core tool | Allowed use |
 | --- | --- |
-| `start_job` | Start one long-running local job (build, test sweep, audit) |
-| `get_job_output` | Read that job once it is actually ready |
-| `list_jobs` | Recover job state after a dropped session |
-| `stop_job` | Cancel a wedged job |
-| `run_command` | One synchronous, batched local inspection command |
-| `read_file` | Read an exact small file or log slice |
-| `write_file` | Stage one small packet or scratch file |
-| `read_image` | Spot-check `1-2` local images |
-| `notify_user` | Escalate a genuine human blocker |
+| `run_command` | The single workhorse: one batched read-only inspection (disk headroom, `git status`/`log`/`diff`, guards, inbox, Drive freshness, log tails, exact small file slices) plus harness dispatch. Long harness launches are **auto-promoted to tracked background jobs** that return a `job_id` and a log path, so no separate job tools are needed. |
+| `read_image` | Local visual spot-checks (`1-2` images per turn) of screenshots, plots, and rendered output without piping base64 through MCP. |
+| `write_file` | Stage one small task packet or scratch file in repo-local `.cache/`, avoiding shell quoting, heredoc, and PowerShell backtick hazards entirely. |
 
-Disable every other built-in tool: `git_*`, GUI/mouse/keyboard/window/clipboard, `browser_*`, `obsidian_*`, `agent_bootstrap` / `memory_*` / `prompt_*`, redundant filesystem/process/OS helpers (`get_system_info`, `list_directory`, `search_files`, `edit_file`, `list_processes`, `take_screenshot`, `prevent_sleep`, and similar). This profile removes roughly `80%` of tool-schema context bloat and keeps every turn focused. There is **zero `git_*` single-writer overlap** because normal `git` commands run in the local coding harness or inside one batched `run_command`; the Web AI never becomes a second writer.
+A **2-tool fallback (`run_command` + `read_image`)** is also viable when packets can ride inside the dispatch command itself and no standalone file staging is needed.
+
+Disable every other built-in tool: the job quartet (`start_job`, `get_job_output`, `list_jobs`, `stop_job`), `read_file`, `notify_user`, `git_*`, GUI/mouse/keyboard/window/clipboard, `browser_*`, `obsidian_*`, `agent_bootstrap` / `memory_*` / `prompt_*`, redundant filesystem/process/OS helpers (`get_system_info`, `list_directory`, `search_files`, `edit_file`, `list_processes`, `take_screenshot`, `prevent_sleep`, and similar). This profile removes roughly `95%` of tool-schema context bloat and keeps every turn focused. There is **zero `git_*` single-writer overlap** because normal `git` read commands run inside the same batched `run_command` and every write happens in the local coding harness; the Web AI never becomes a second writer.
 
 After changing the profile, no bridge process restart is required when the server hot-reloads tool policy on the next `tools/list`. Start a **new Web AI chat** (or reconnect the MCP connector) so the trimmed schema is declared before dispatch.
 
-## Strict 1-Call-Per-Turn Budget & Zero-Probe / No-Polling Discipline
+## Strict 0-1 Call-Per-Turn Budget & Zero-Probe / No-Polling Discipline
 
 - **`0` remote MCP calls during planning, discussion, or prompt drafting.** Answer, decide, and write the packet first; touch the bridge only when the turn's outcome requires live local state or an action.
-- **`1` call when dispatching:** call `start_job` once, stop immediately, return the `job_id`, and wait. Never call `get_job_output` right after `start_job`, and never poll it back-to-back.
-- **`1` batched `run_command` (or `1` `get_job_output`) for a wakeup or status check.** Fold disk, RAM, `git status`/`log`/`diff`, guard, inbox, and freshness checks into that single command. Trust clean `exit_code: 0` harness output; do not spend extra calls re-verifying the same fact.
+- **`1` call when dispatching:** call `run_command` once with the harness launch. The bridge **auto-promotes the long launch into a tracked background job** and returns the `job_id` plus a log path, so stop immediately and wait. Never re-check the same job right after dispatch, and never poll it back-to-back.
+- **`1` batched `run_command` for a wakeup or status check.** Fold disk, RAM, `git status`/`log`/`diff`, guard, inbox, log tails, and freshness checks into that single command. Trust clean `exit_code: 0` harness output; do not spend extra calls re-verifying the same fact.
 - **No standalone `get_system_info` probe, ever.** Confirm the declared tools in context. If live capacity data is genuinely needed, include it in the one batched command.
-- **Dispatch scratch files live in repo-local `.cache/`**, never in an out-of-workspace temp directory, so workspace path guards never reject a `start_job`.
+- **Dispatch scratch files live in repo-local `.cache/`**, never in an out-of-workspace temp directory, so workspace path guards never reject a dispatched `run_command` launch.
 - **No speculative calls:** every call must have a named purpose and an expected output the current turn will use.
 
 ## Role Boundary, Chat vs. Task Split & Thin-Coordinator Subagent Mandate
 
-- **Web AI role (Orchestrator / Researcher / Cross-Checker / Steerer):** Decompose milestones, verify upstream docs/issues before guessing, stage `_handoff/inbox/` task packets, inspect local diffs and logs read-only via the lean profile, spot-check `1-2` images only, and steer or rotate sessions cleanly. Delegate full visual audits, cross-checks, and deep verification to local read-only verifier subagents.
+- **Web AI role (Orchestrator / Researcher / Cross-Checker / Steerer):** Decompose milestones, verify upstream docs/issues before guessing, stage `_handoff/inbox/` task packets, inspect local diffs and logs read-only via the ultra-minimal 3-tool profile, spot-check `1-2` images only, and steer or rotate sessions cleanly. Delegate full visual audits, cross-checks, and deep verification to local read-only verifier subagents.
 - **Minimal Remote MCP & harness-first offload:** Use Remote MCP only for minimal essentials: orientation, read-only telemetry, dispatching/steering/rotating sessions, quick `1-2` image spot-checks, and human-blocker triage. Offload ALL heavy lifting to the local coding harness: deep codebase reading, multi-file edits, builds, test loops, planning, external research verification, auditing, cross-checking, and Drive live `code/` sync execution.
 - **One authoritative `Main Coordinator Session` per project:** It rotates proactively at `1.5-3h` / `~200K` tokens / milestone completion via `_handoff/HANDOFF.md`, tracks companion/worker sessions, records active sessions/roles/harnesses/worktrees in `_handoff/HANDOFF.md` under `Active Sessions & Harness Topology`, owns integration/merge order, and hands off the full topology to its successor. This session-level hierarchy never replaces the per-session `subagent swarm`: each session still runs its own `2-4` parallel read-only explorers/verifiers plus `<= 1` scoped writer per worktree.
-- **High-Reasoning Chat Mode vs. Scheduled Task Mode Split:** Both Web AI modes share the same lean live bridge and Cloud Storage, but allocate reasoning tokens differently:
+- **High-Reasoning Chat Mode vs. Scheduled Task Mode Split:** Both Web AI modes share the same ultra-minimal 3-tool live bridge and Cloud Storage, but allocate reasoning tokens differently:
   - **Chat Mode (Maximum Single-Turn Reasoning):** Spends full thinking budget on a single turn with zero agent-loop token rationing, though it has no background cron scheduler. Use Chat Mode for architecture design, hard root-cause debugging, minimal read-only repository inspection/steering, reviewing verifier-produced evidence (`1-2` image spot-checks), and authoring zero-ambiguity specs or recovery packets; dispatch heavy execution, audits, and pixel sweeps to the local harness.
   - **Task Mode (Autonomous Scheduled Execution):** Exposes background schedules, but dynamically rations per-step thinking tokens across multi-step loops. Use Task Mode strictly as a lightweight autonomous supervision runner executing explicit, pre-defined checklists (`orchestrator/workflows/scheduled-wakeup.md`) rather than open-ended problem solving. On **Gemini Web**, default to a **recurring 1-hour (minimum) never-expiring schedule** (Gemini Web does not support self-chaining schedulers - only single one-time schedules or never-expiring recurring schedules with a 1-hour minimum interval).
 - **Local worker sessions must be Thin Coordinators (always use subagents for bulk work):** No coding session in any harness may perform large-quantity work inline in its main thread. Main sessions orient from compact state files (`AGENTS.md`, `operator-words.md`, `GOAL.md`, `TODO.md`, `_handoff/HANDOFF.md`), check gates (`audit-guard.mjs`), and delegate multi-file scouting (`> 2` files), noisy build/test loops, scoped edits, and verification to subagents:
@@ -88,8 +84,8 @@ Write a compact (`~30-40` line) `_handoff/HANDOFF.md` (`HEAD` SHA, clean `git st
 
 ## Remote MCP Operational Hygiene
 
-- **Lean tool selection (the nine core tools):** Use `start_job`/`get_job_output` for long builds or benchmarks (`120s` synchronous `run_command`, `900s` max background timeout) and `run_command` for one batched read-only inspection. Use `read_file` for exact small reads, `read_image` for quick visual spot-checks, `write_file` for one small packet/scratch file in repo-local `.cache/`, and `notify_user` only for a real human decision.
-- **No `git_*`, GUI, browser, Obsidian, memory/prompt, or screenshot tools:** Those are removed from the lean profile on purpose. Run git locally in the coding harness or through one batched `run_command`; never open a second writer path from the Web AI.
+- **Ultra-minimal tool selection (the three core tools):** Use `run_command` for everything executable - one batched read-only inspection (disk, RAM, `git status`/`log`/`diff`, guards, inbox, log tails, exact small file slices via `Get-Content -TotalCount` / `Select-Object -Last`) and every harness dispatch, where long launches are **auto-promoted to tracked background jobs** that return a `job_id` and log path (`120s` synchronous cap, `900s` max background timeout). Use `read_image` for quick visual spot-checks and `write_file` for one small packet/scratch file in repo-local `.cache/` so shell quoting never mangles the payload.
+- **No `git_*`, job quartet, GUI, browser, Obsidian, memory/prompt, or screenshot tools:** Those are removed from the ultra-minimal 3-tool profile on purpose. Run git locally in the coding harness or through one batched `run_command`; never open a second writer path from the Web AI.
 - **Windows PowerShell backtick-quoting safety (mandatory):** PowerShell treats backtick (`` ` ``) as an escape character inside double-quoted strings (`"..."` and `@"..."@`), silently stripping Markdown inline-code backticks or turning `` `a ``/`` `b ``/`` `f ``/`` `n ``/`` `r ``/`` `t `` into control characters (and the bridge rejects unsafe backticks inside double-quoted commands). Never pass raw Markdown/inline-code backticks inside PowerShell double quotes - always use single-quoted literals (`'...'` or `@'...'@`), doubled backticks, or `write_file` + `--body-file` / `-F`.
 - **UTF-8 console/pipe hygiene & disk-first state:** On Windows, enforce UTF-8 across non-interactive shells (`PYTHONUTF8=1`, `PYTHONIOENCODING=utf-8`, and UTF-8 `[Console]::InputEncoding` / `[Console]::OutputEncoding` / `$OutputEncoding` in PowerShell `$PROFILE`) to prevent `ibm437`/`cp1252` pipe crashes and `?` character mangling, and pass explicit `encoding="utf-8"` and `newline="\n"` when writing files from Python/Node. Recover cross-chat context from disk (`_handoff/HANDOFF.md`, `.cache/*.json`) and read repository URLs from on-disk metadata (`package.json` / `git remote`) rather than passing uncreated or private URL literals inside tool-call arguments. Resolve version-managed CLIs (`fnm`/`nvm`) via `$PROFILE` `.node-version` auto-use or stable versioned binary paths.
 - **Visual verification (`read_image` only):** The local harness performs multi-image full-resolution audits, writes the `results/` bundle, and runs `project-drive-sync`; the Web AI reads the bundle `summary.md` and spot-checks `1-2` images with `read_image` (local) or a sampled Drive `results/` image, and never base64-encodes binaries over MCP stdout.
@@ -107,11 +103,11 @@ Write a compact (`~30-40` line) `_handoff/HANDOFF.md` (`HEAD` SHA, clean `git st
 
 | Do not | Because |
 | --- | --- |
-| Probe `get_system_info` or spend more than `1` MCP call in a turn without a new reason | The lean profile exists to remove schema bloat and wasteful probes; declared tools in context already prove connectivity |
-| Poll `get_job_output` immediately after `start_job` or back-to-back | The job has not produced meaningful output yet; return the `job_id` and wait for the next wakeup |
+| Probe `get_system_info` or spend more than `1` MCP call in a turn without a new reason | The ultra-minimal 3-tool profile exists to remove schema bloat and wasteful probes; declared tools in context already prove connectivity |
+| Poll or re-check a dispatched job immediately after `run_command` returns its `job_id`, or back-to-back | The job has not produced meaningful output yet; keep the handle and collect it on the next wakeup |
 | Claim Remote MCP is disconnected without checking the declared `custom_mcp__*` tools | Connectors mount under hashed prefixes in both Chat and Task modes and are missed by shallow name scans |
-| Use `git_*`, GUI, browser, Obsidian, memory/prompt, or screenshot bridge tools | They are disabled by the lean 9-tool profile; git belongs to the local harness or one batched `run_command` |
-| Write dispatch scratch files outside the target repo `.cache/` | Workspace path guards reject out-of-workspace `start_job` inputs |
+| Use `git_*`, the job quartet, GUI, browser, Obsidian, memory/prompt, or screenshot bridge tools | They are disabled by the ultra-minimal 3-tool profile; git belongs to the local harness or one batched `run_command` |
+| Write dispatch scratch files outside the target repo `.cache/` | Workspace path guards reject out-of-workspace `run_command` inputs |
 | Skip, paraphrase, or trim any substantive in-between operator follow-up | Rank-1 authority requires initial and in-between operator words to be captured verbatim and archived without loss |
 | Pass raw Markdown/inline-code backticks inside PowerShell double-quoted strings (`"..."` / `@"..."@`) | PowerShell silently strips backticks or injects control characters (`\a`/`\b`/`\f`/`\n`/`\r`/`\t`), and the bridge blocks unsafe backtick double-quoting |
 | Violate any harness Terms of Service (credential scraping, unauthorized API proxying, or externally creating Antigravity conversations) | Account security and strict ToS compliance are non-negotiable |
