@@ -15,11 +15,29 @@ Standing instructions for local coding agents across any harness (OpenCode, Anti
    - `node scripts/agent/audit-guard.mjs [--staged] [--strict-diff]` — doc links, `< 15 KB` cap, leak/encoding check, and diff hygiene
 5. Protect the OS drive: keep system-drive free space `>= 25 GiB`, redirect heavy `TEMP`/`TMP`/build caches to gitignored scratch directories on the project data drive, and never delete OS-drive files without operator permission.
 
+## Operator Words & Atomic Requirements Commit Gate (Priority #0)
+
+- Every genuine human operator prompt introducing requirements, constraints, preferences, corrections, or scope changes MUST be recorded verbatim into `docs/reference/requirements/operator-words.md` via `node scripts/agent/record-prompt.mjs`, and committed atomically as `docs(requirements): record P<NN> verbatim operator directive` BEFORE any code edit (or as the turn/milestone's first commit) - never skipped, paraphrased, or left uncommitted.
+- Keep `operator-words.md` strictly human-only (`< 15 KB`): never AI `/goal` walls or supervisor packets. Verify commit freshness on scheduled wakeups and pre-rotation audits. If the file is missing in a target repository, stop and scaffold it before any work - never proceed without Rank-1 capture.
+- **Zero magic numbers:** No magic number enters code or tests unless justified by documented physical/geometric invariants, calibration, or a named specification setting.
+
+## Minimal Remote MCP & Harness-First Offload
+
+- **Remote MCP (`LocalPC` / `gemini-pc-agent`) only minimal essentials:** orientation, read-only telemetry, dispatching/steering/rotating sessions, quick `1-2` image spot-checks, and human-blocker triage.
+- **Offload ALL heavy lifting to the local coding harness:** deep codebase reading, multi-file edits, builds, test loops, planning, external research verification, auditing, cross-checking, and Drive live `code/` sync execution never run over the Web AI bridge.
+
+## Main Coordinator Session & Per-Session Subagent Swarms
+
+- **One authoritative `Main Coordinator Session` per project**, rotated proactively at `1.5-3h` / `~200K` tokens / milestone completion via `_handoff/HANDOFF.md`.
+- It tracks companion/worker sessions, records active sessions/roles/harnesses/worktrees in `_handoff/HANDOFF.md` under `Active Sessions & Harness Topology`, owns integration/merge order, and hands off the full topology to its successor.
+- **Session-level control never replaces a per-session subagent swarm:** each session still runs its own `2-4` parallel read-only explorer/verifier subagents plus `<= 1` scoped writer per worktree.
+
 ## Thin-Coordinator Subagent Delegation & Session Rotation
 
 - **Main session = Thin Coordinator:** Never perform bulk multi-file reads (`> 2` files), large edits, or noisy build/test debug loops directly in the main context window.
   - **Scout / Research subagents** (`2–4` in parallel, read-only): map symbols and verify primary docs/forums (1-strike anti-guessing gate: research upstream docs whenever an attempt fails once).
   - **Implementer subagent** (**strictly `1` writer at a time** per working tree unless isolated in separate `git worktree` directories): implements one single-concern slice with tests and returns `<= 15` bullets.
+  - **Dual-harness pairing & operator override:** OpenCode is not only a writer but also a planning, external research verification, adversarial auditing, and cross-checking partner - even when Antigravity is the primary writer. Enforce single-writer safety on any shared working tree with read-only companion lanes or isolated `git worktree` checkouts. Default asymmetry: Antigravity primary -> almost always pair OpenCode alongside planning/research/auditing/cross-checking/isolated-worktree work; OpenCode primary -> pair Antigravity selectively or rarely when its distinct strengths add value. The operator may override to `single-harness` or `dual-harness` at any time.
   - **Verifier subagent** (adversarial read-only, no file edits): independently checks `git diff`, requirement rows, and test outputs before marking a step `review` or `done`.
 - **Proactive rotation (`1.5–3h` / goal complete / `~200K` tokens):** Before auto-compaction fires — or after `2` failed strikes / rule drift — stop at a clean atomic commit boundary, write a `~35`-line `_handoff/HANDOFF.md` (`node scripts/agent/inbox-watchdog.mjs --write-handoff`), and rotate to a fresh session. On Antigravity Desktop, always rotate via `.agents/antigravity-self-rotate.ps1` (or `.sh`) using `[/goal](slashCommand;goal) <Instructions>` wire syntax — never raw `CreateConversation` calls with plain `/goal`.
 

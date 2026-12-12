@@ -22,3 +22,19 @@
 - **Verification Commands (Name the Evidence):**
   - `node scripts/agent/audit-guard.mjs --strict-diff`
   - `<fast-subset preflight (< 2 min) followed by project build, test, or visual verification commands>`
+
+## Operator Words Commit Check
+- [ ] This turn's genuine human directives are recorded verbatim in `docs/reference/requirements/operator-words.md` via `node scripts/agent/record-prompt.mjs`.
+- [ ] Commit `docs(requirements): record P<NN> verbatim operator directive` landed before code edits (or as the turn/milestone's first commit); the file stays human-only (`< 15 KB`) with no AI `/goal` walls or supervisor packets.
+
+## Active Sessions & Harness Topology
+| Session | Role | Harness | Worktree / Branch | Status |
+| --- | --- | --- | --- | --- |
+| `<session>` | `Main Coordinator Session` | `<harness>` | `<branch>` | `<active / handing off>` |
+| `<companion>` | `<explorer / verifier / writer>` | `<harness>` | `<git worktree>` | `<read-only / single-writer>` |
+- Every session still runs its own per-session `subagent swarm`: `2-4` parallel read-only explorers/verifiers plus `<= 1` scoped writer per worktree.
+
+## Drive Sync Status
+- `INDEX` refreshed `<YYYY-MM-DD HH:MM UTC>` against local `HEAD` `<short-sha>`.
+- Live `code/` synced one-way PC -> Drive via `rclone sync` (primary; `gws` CLI fallback only when `rclone` or the remote is unavailable/unconfigured); local git remains the single source of truth.
+- Latest immutable `snapshots/YYYY-MM-DD-<milestone>` and newest `results/` bundle: `<links or none>`.

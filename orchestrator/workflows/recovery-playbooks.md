@@ -46,3 +46,11 @@ Stay strictly within `<target files>`, close the remaining criterion via a singl
 3. **Transient stream/API drop with valid partial diff:** Resume in-place summarizing the exact uncommitted files already on disk so work finishes without duplicating edits.
 4. **Context overflow or corrupted tool loop:** Clean orphaned child test/build PIDs, preserve valid diff (or reset half-written file), write `_handoff/HANDOFF.md`, and start a fresh session.
 5. **Hard external blocker (expired auth, provider outage, disk floor hit, dead UI host):** Write `_handoff/HANDOFF.md`, **pause or disable the recurring supervision schedule** (on Gemini Web, the recurring 1-hour schedule; or stop chaining on platforms that self-chain), and send the operator a 2-line actionable alert.
+
+## Cross-Cutting Pre-Rotation Gates
+
+Before dispatching work or rotating a session, confirm all three gates:
+
+1. **Operator words freshness:** `docs/reference/requirements/operator-words.md` holds the latest genuine human directives verbatim (recorded via `node scripts/agent/record-prompt.mjs`) and the newest commit is `docs(requirements): record P<NN> verbatim operator directive`; never rotate over a missing, paraphrased, or uncommitted requirement.
+2. **Drive freshness:** Drive `INDEX`, the live `code/` copy, and the newest `results/` bundle match local `HEAD`; dispatch the local harness refresh (`rclone sync` for `code/` and `rclone copy` for `results/`/`data/`/`snapshots/` as primary; `gws` CLI fallback only when `rclone` or the remote is unavailable) before dispatch or rotation, since the Web AI never runs the sync itself.
+3. **Active Sessions topology:** `_handoff/HANDOFF.md` lists every active session, role, harness, and worktree under `Active Sessions & Harness Topology`, and no two writers share a working tree (use read-only companion lanes or isolated `git worktree` checkouts).

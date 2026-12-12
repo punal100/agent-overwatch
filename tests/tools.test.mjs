@@ -60,6 +60,7 @@ test("queryRequirements ranks Rank-1 operator-words.md ahead of Rank-2..5 docume
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-query-"));
   try {
     installOverwatch({ targetDir: tmp, harness: "generic", withDocs: true });
+    recordPrompt({ kind: "operator", text: "Thin-Coordinator delegation stays mandatory.", repoRoot: tmp });
     const hits = queryRequirements(["Thin-Coordinator"], { repoRoot: tmp });
     assert.ok(hits.length >= 1);
     assert.equal(hits[0].rank, 1);
@@ -277,25 +278,26 @@ test("recordPrompt handles nested markdown headings/fences without splitting ent
       "Follow this packet structure:",
       "---",
       "## Acceptance Criteria",
+      "Long packet note: " + "y".repeat(300),
       "```bash",
       "npm test",
       "```",
     ].join("\n");
     const p2 = recordPrompt({ kind: "operator", text: trickyPrompt, title: "Nested fence test", repoRoot: tmp });
     assert.equal(p2.status, "recorded");
-    assert.equal(p2.id, "P02");
+    assert.equal(p2.id, "P01");
 
-    // Force archival of P01 AND P02 and ensure neither splits mid-fence
+    // Force archival of P01 and ensure it does not split mid-fence
     const p3 = recordPrompt({
       kind: "operator",
       text: "Keep context clean " + "x".repeat(380),
       repoRoot: tmp,
-      maxBytes: 1120,
+      maxBytes: 1400,
     });
     assert.equal(p3.status, "recorded");
-    assert.equal(p3.id, "P03");
-    assert.ok(p3.archived >= 2);
-    assert.ok(p3.bytes <= 1120);
+    assert.equal(p3.id, "P02");
+    assert.ok(p3.archived >= 1);
+    assert.ok(p3.bytes <= 1400);
 
     const owText = fs.readFileSync(path.join(tmp, "docs/reference/requirements/operator-words.md"), "utf8");
     assert.equal(owText.includes("\u2014"), true);
@@ -501,4 +503,150 @@ test("templates, explorer adapters, and orchestrator skills enforce Context7/res
     assert.match(eText, /RESEARCH_NEEDED/, `${rel} must reference RESEARCH_NEEDED`);
     assert.match(eText, /Pitfalls \/ Don't Hand-Roll/, `${rel} must specify compact brief fields`);
   }
+});
+
+test("v1.1.5 hardening: minimal Remote MCP, six-part Drive layout with Freshness Gate, verbatim operator words gate, dual-harness pairing, and Main Coordinator Session hierarchy", () => {
+  const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+  const agentsTpl = read("harness/templates/AGENTS.md");
+  const handoffTpl = read("harness/templates/HANDOFF.template.md");
+  const promptTpl = read("harness/templates/PROMPT.template.md");
+  const pcSkill = read("orchestrator/skills/pc-dev-workspace/SKILL.md");
+  const ocSkill = read("orchestrator/skills/opencode-agent/SKILL.md");
+  const agSkill = read("orchestrator/skills/antigravity-agent/SKILL.md");
+  const driveSkill = read("orchestrator/skills/project-drive-sync/SKILL.md");
+  const wakeupWf = read("orchestrator/workflows/scheduled-wakeup.md");
+  const recoveryWf = read("orchestrator/workflows/recovery-playbooks.md");
+  const superviseDoc = read("docs/how-to/supervise-from-web-ai.md");
+  const rotateDoc = read("docs/how-to/rotate-sessions-safely.md");
+  const contextDoc = read("docs/explanation/context-engineering.md");
+  const releaseNotes = read("docs/releases/v1.1.5.md");
+  const scaffoldWords = read("harness/templates/docs-scaffold/operator-words.md");
+
+  // Requirement 1: minimal Remote MCP with harness-first offload.
+  for (const [label, text] of [
+    ["harness/templates/AGENTS.md", agentsTpl],
+    ["orchestrator/skills/pc-dev-workspace/SKILL.md", pcSkill],
+    ["docs/how-to/supervise-from-web-ai.md", superviseDoc],
+    ["orchestrator/workflows/scheduled-wakeup.md", wakeupWf],
+  ]) {
+    assert.match(text, /Remote MCP/, `${label} must scope Remote MCP`);
+    assert.match(text, /minimal/i, `${label} must keep Remote MCP minimal`);
+    assert.match(text, /offload/i, `${label} must offload heavy lifting to the local harness`);
+  }
+  for (const [label, text] of [
+    ["orchestrator/skills/pc-dev-workspace/SKILL.md", pcSkill],
+    ["orchestrator/workflows/scheduled-wakeup.md", wakeupWf],
+    ["docs/how-to/supervise-from-web-ai.md", superviseDoc],
+  ]) {
+    assert.match(text, /local harness/i, `${label} must assign heavy lifting to the local harness`);
+  }
+  assert.match(wakeupWf, /dispatch local harness/i, "scheduled wakeup must dispatch local harness jobs");
+  assert.match(driveSkill, /Full-resolution audits:\*\* The local harness runs the multi-image audit/is, "project-drive-sync must assign full-resolution audits to the local harness");
+  assert.doesNotMatch(pcSkill, /verify full-resolution visual outputs/i, "Web AI must not claim full-resolution visual verification");
+  assert.doesNotMatch(driveSkill, /inspect full-resolution pixels directly/i, "Web AI must not inspect full-resolution pixels directly");
+  assert.doesNotMatch(superviseDoc, /full-res pixels/i, "Web AI must spot-check images, not run full-resolution pixel audits");
+
+  // Requirement 2: six-part Drive layout, live code/, immutable snapshots/, Freshness Gate.
+  assert.match(driveSkill, /Six-Part|6-Part/i, "project-drive-sync must define the six-part layout");
+  for (const literal of ["`code/`", "`snapshots/`", "`INDEX`", "`results/`", "`research/`", "`data/`"]) {
+    assert.equal(driveSkill.includes(literal), true, `project-drive-sync must define ${literal}`);
+  }
+  for (const re of [/rclone sync/, /one-way/i, /single source of truth/i, /Freshness Gate/, /immutable/i]) {
+    assert.match(driveSkill, re, `project-drive-sync must document ${re}`);
+  }
+  assert.match(driveSkill, /rclone listremotes/i, "project-drive-sync must verify remotes read-only with rclone listremotes");
+  assert.match(driveSkill, /rclone copy/i, "project-drive-sync must use rclone copy for results/data/snapshots");
+  assert.match(driveSkill, /gws[^.]*fallback only/is, "project-drive-sync must document gws as fallback only");
+  assert.doesNotMatch(driveSkill, /gws[^.]*primary/is, "gws must never be the primary PC-to-Drive transport");
+  for (const [label, text] of [
+    ["harness/templates/HANDOFF.template.md", handoffTpl],
+    ["docs/how-to/supervise-from-web-ai.md", superviseDoc],
+    ["orchestrator/workflows/scheduled-wakeup.md", wakeupWf],
+    ["orchestrator/workflows/recovery-playbooks.md", recoveryWf],
+  ]) {
+    assert.match(text, /rclone[^.]*primary|primary[^.]*rclone/is, `${label} must make rclone the primary transport`);
+    assert.match(text, /gws[^.]*fallback/is, `${label} must document gws as fallback`);
+  }
+  for (const [label, text] of [
+    ["docs/how-to/supervise-from-web-ai.md", superviseDoc],
+    ["orchestrator/workflows/scheduled-wakeup.md", wakeupWf],
+    ["docs/how-to/rotate-sessions-safely.md", rotateDoc],
+  ]) {
+    assert.match(text, /Freshness Gate/i, `${label} must enforce the Drive Freshness Gate`);
+    assert.equal(text.includes("`code/`"), true, `${label} must reference the live code/ copy`);
+  }
+
+  // Requirement 3: verbatim operator words and atomic requirements commit gate.
+  const operatorWordsCommit = "docs(requirements): record P<NN> verbatim operator directive";
+  for (const [label, text] of [
+    ["harness/templates/AGENTS.md", agentsTpl],
+    ["harness/templates/PROMPT.template.md", promptTpl],
+    ["docs/how-to/supervise-from-web-ai.md", superviseDoc],
+    ["docs/how-to/rotate-sessions-safely.md", rotateDoc],
+  ]) {
+    assert.match(text, /operator-words\.md/, `${label} must reference operator-words.md`);
+    assert.match(text, /record-prompt\.mjs/, `${label} must reference record-prompt.mjs`);
+    assert.match(text, /verbatim/i, `${label} must require verbatim operator words`);
+    assert.equal(text.includes(operatorWordsCommit), true, `${label} must include the atomic requirements commit message`);
+  }
+  assert.match(handoffTpl, /Operator Words Commit Check/, "HANDOFF template must include the operator words check");
+  assert.match(agentsTpl, /magic number/i, "AGENTS template must preserve zero-magic-numbers discipline");
+  for (const text of [agentsTpl, promptTpl]) {
+    assert.match(text, /< 15 KB/, "operator-words.md must stay under the 15 KB cap");
+    assert.match(text, /human-only/, "operator-words.md must stay strictly human-only");
+  }
+  assert.match(agentsTpl, /before any code edit/i, "AGENTS template must gate edits on the requirements commit");
+  assert.match(promptTpl, /first commit/i, "PROMPT template must allow the turn/milestone first commit");
+  const firstCommitPhrase = "(or as the turn/milestone's first commit)";
+  for (const [label, text] of [
+    ["harness/templates/AGENTS.md", agentsTpl],
+    ["harness/templates/PROMPT.template.md", promptTpl],
+    ["harness/templates/HANDOFF.template.md", handoffTpl],
+    ["docs/releases/v1.1.5.md", releaseNotes],
+  ]) {
+    assert.equal(text.includes(firstCommitPhrase), true, `${label} must use the exact first-commit parenthetical`);
+  }
+  assert.match(agentsTpl, /missing[^.]*scaffold/i, "AGENTS template must block work when operator-words.md is missing");
+  assert.match(agentsTpl, /never proceed without Rank-1 capture/i, "AGENTS template must enforce Rank-1 capture before work");
+  assert.doesNotMatch(scaffoldWords, /### P\d+/, "operator-words scaffold must not seed synthetic directives");
+  assert.match(scaffoldWords, /No genuine operator directives recorded yet/, "operator-words scaffold must ship a non-authoritative placeholder");
+
+  // Requirement 4: OpenCode planning/research/audit/cross-check and dual-harness override.
+  for (const [label, text] of [
+    ["harness/templates/AGENTS.md", agentsTpl],
+    ["orchestrator/skills/pc-dev-workspace/SKILL.md", pcSkill],
+    ["orchestrator/skills/opencode-agent/SKILL.md", ocSkill],
+    ["orchestrator/skills/antigravity-agent/SKILL.md", agSkill],
+  ]) {
+    for (const re of [/dual-harness/i, /single-harness/i, /single-writer/i, /git worktree/i, /cross-check/i]) {
+      assert.match(text, re, `${label} must document ${re}`);
+    }
+  }
+  for (const re of [/planning/i, /research/i, /audit/i, /override/i]) {
+    assert.match(ocSkill, re, `opencode-agent must document ${re}`);
+  }
+
+  // Requirement 5: one Main Coordinator Session while every session keeps its own subagent swarm.
+  for (const [label, text] of [
+    ["harness/templates/AGENTS.md", agentsTpl],
+    ["orchestrator/skills/pc-dev-workspace/SKILL.md", pcSkill],
+    ["docs/how-to/rotate-sessions-safely.md", rotateDoc],
+    ["docs/explanation/context-engineering.md", contextDoc],
+  ]) {
+    assert.match(text, /Main Coordinator Session/, `${label} must define the Main Coordinator Session`);
+  }
+  for (const [label, text] of [
+    ["harness/templates/AGENTS.md", agentsTpl],
+    ["orchestrator/skills/pc-dev-workspace/SKILL.md", pcSkill],
+    ["harness/templates/HANDOFF.template.md", handoffTpl],
+  ]) {
+    assert.match(text, /subagent swarm/i, `${label} must distinguish per-session subagent swarms`);
+  }
+  for (const text of [agentsTpl, handoffTpl, pcSkill]) {
+    assert.match(text, /2-4/, "session swarm must define parallel reader bounds");
+    assert.match(text, /<= 1/, "session swarm must define the single-writer bound");
+  }
+  assert.match(handoffTpl, /Active Sessions & Harness Topology/, "HANDOFF template must track session topology");
+  assert.match(handoffTpl, /Drive Sync Status/, "HANDOFF template must record Drive sync status");
+  assert.match(recoveryWf, /operator-words|Freshness Gate|Active Sessions/i, "recovery playbooks must add pre-rotation gates");
 });

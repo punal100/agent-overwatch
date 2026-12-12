@@ -31,6 +31,12 @@ OpenCode Desktop runs against an official local shared background service (`open
 4. **Useful dispatch flags:** `-w` / `--worktree[=<name>]` for isolated git worktrees, `--format json`, `--thinking`, and `--auto`.
 5. **Slash commands & `/goal` limitation in OpenCode v2 CLI (`run` vs. `api`):** `opencode run <message>` posts directly to `/api/session/{sessionID}/prompt` and does **not** expand leading slash commands (`--command` was removed in OpenCode v2), and OpenCode v2's local OpenAPI surface (`/openapi.json`) exposes no native `/goal` API endpoint. Never rely on a leading `/goal` string inside `opencode run` to start an autonomous loop—send explicit, self-contained milestone prompts and supervise/rotate externally. To trigger a custom command registered under `.opencode/commands/` programmatically, call `opencode api session.command --param sessionID=<id> --data '{"name":"<cmd>","text":"<args>"}'`.
 
+## Dual-Harness Pairing, Planning, Research & Adversarial Audit
+
+- **Role beyond writer:** Even when Antigravity is the primary writer, pair OpenCode for planning, external research verification (Context7, primary docs, papers, forums), adversarial auditing, and independent cross-checking of diffs, logs, and visual outputs.
+- **Single-writer safety:** Only one writer may edit a shared working tree at a time; keep companion lanes read-only or isolate work in separate `git worktree` checkouts (`-w`), then merge in the order the `Main Coordinator Session` declares.
+- **Default asymmetry & operator override:** Antigravity primary -> almost always pair OpenCode alongside; OpenCode primary -> pair Antigravity selectively or rarely when its distinct strengths add value. The operator may override to `single-harness` or `dual-harness` at any time.
+
 ## Thin-Coordinator Subagents, 5-Scenario Steering & WAL-Safe Inspection
 
 - **Thin Coordinator:** Primary `build` delegates scouting (`> 2` files) and external research to `@explore` / `.opencode/agents/explorer.md` (`2–4` parallel), single-writer implementation slices to `@implementer` / `general` (or isolated `-w` git worktrees), and adversarial read-only verification (`edit: deny`) to `@verifier`. (Note: OpenCode v2 removed `@scout`.)

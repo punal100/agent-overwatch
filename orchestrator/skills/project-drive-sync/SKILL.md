@@ -1,6 +1,6 @@
 ---
 name: project-drive-sync
-description: Stack-agnostic cloud workspace sync procedure for organizing Google Drive project folders, offloading artifacts via gws CLI over self-hosted Remote MCP with zero MCP binary payloads, and inspecting full-resolution visual outputs alongside local read_image spot-checks.
+description: Stack-agnostic cloud workspace sync procedure for organizing Google Drive project folders into a six-part layout (INDEX, research/, results/, data/, one-way live code/, immutable snapshots/), using rclone as the primary PC-to-Drive transport (gws CLI strictly fallback) with zero MCP binary payloads, enforcing a Drive Freshness Gate, routing full-resolution visual audits to the local harness, and keeping Web AI read_image checks to 1-2 spot-check images.
 ---
 # Project Drive Sync (Web Orchestrator Skill)
 
@@ -12,26 +12,38 @@ Standardizes cloud handoffs, heavy-asset offloading, and zero-MCP-payload visual
 2. Mirror the user's top-level grouping on disk (or keep flat under `Projects/`). Never invent domain-specific category names unless the user already uses them.
 3. Read the project's `INDEX` doc first if it exists to recover the local path, active milestone, and latest `research/` / `results/` links in one step.
 
-## 2. Five-Folder Per-Project Layout
+## 2. Six-Part Per-Project Layout
 
 Under your root Drive `Projects` folder (`<DRIVE_PROJECTS_FOLDER_ID>`):
-1. **`INDEX` (Google Doc):** Single-page map of local repo path, stack/toolchain, active branch/`HEAD`, milestone status, and links to latest `research/` and `results/`.
-2. **`research/` (Web AI write → PC agent read):** Dated briefs and specs (`YYYY-MM-DD-<topic>.md`).
-3. **`results/` (PC agent write → Web AI read):** Dated run bundles (`YYYY-MM-DD-<label>/`) containing `summary.md`, JSON benchmarks, and full-resolution visual-audit PNGs.
+1. **`INDEX` (Google Doc):** Single-page map of local repo path, stack/toolchain, active branch/`HEAD`, milestone status, active sessions/topology, and links to latest `research/`, `results/`, live `code/`, and immutable `snapshots/`.
+2. **`research/` (Web AI write -> PC agent read):** Dated briefs and specs (`YYYY-MM-DD-<topic>.md`).
+3. **`results/` (PC agent write -> Web AI read):** Dated run bundles (`YYYY-MM-DD-<label>/`) containing `summary.md`, JSON benchmarks, and full-resolution visual-audit PNGs.
 4. **`data/`:** Heavy datasets, models, media, and distributable builds offloaded from local disks.
-5. **`snapshots/`:** Dated read-only milestone archives (`YYYY-MM-DD-<milestone>`) respecting `.gitignore` and skipping regenerable build/cache directories.
+5. **`code/` (One-Way PC -> Drive Live Sync):** One continuously updated, one-way synced copy of the `.gitignore`-clean repository source. Exclude `.git/`, build outputs, `.cache/`, `node_modules/`, and heavy binaries/datasets; never edit it on Drive. Local git remains the single source of truth, and the local coding harness refreshes this copy after milestones and session rotations with `rclone sync` as the primary default (`gws` sync is fallback only when `rclone` or the remote is unavailable/unconfigured).
+6. **`snapshots/` (Immutable):** Immutable read-only dated milestone backups (`YYYY-MM-DD-<milestone>`) respecting `.gitignore` and skipping regenerable build/cache directories; never edited in place.
 
-## 3. Visual Verification & Direct PC-to-Drive Transport (`gws` CLI)
+## 3. Drive Freshness Gate
+
+Run this gate on every scheduled wakeup and before every session rotation so `INDEX`, `code/`, and the latest `results/` never go stale:
+
+- Compare Drive `code/` and `INDEX` against local `git rev-parse --short HEAD`; if they disagree, dispatch the local harness to refresh one-way PC -> Drive before dispatching new work or rotating.
+- Confirm the newest `results/` bundle matches the latest verified run and that `research/` links still resolve; refresh stale artifacts instead of steering on them.
+- The local harness syncs `code/` with `rclone sync` as the primary default (one-way PC -> Drive only; Drive edits are never pulled back into local git); use the `gws` sync workflow only as fallback when `rclone` or the remote is unavailable/unconfigured.
+- Fail closed: if a refresh cannot complete, report the stale state, pause dispatch/rotation, and escalate to the operator.
+
+## 4. PC-to-Drive Transport: `rclone` Primary, `gws` Fallback
 
 Never base64-encode or stream images/binaries through Remote MCP shell stdout, and never assume local Drive desktop mirroring is enabled:
 
-- **Quick local spot-checks (1–2 images during active debugging):** Use self-hosted Remote MCP's native `read_image` / `take_screenshot` tools to inspect local PNG/JPEG/WebP files directly with zero Drive round-trip.
-- **Archived `results/` bundles & multi-image full-resolution audits (`gws drive +upload`):**
-  1. Run `gws` from the local artifact directory (`cwd` must contain the file for `gws` path-containment checks) via Remote MCP (`run_command` / `start_job`):
-     ```bash
-     gws drive +upload ./<artifact.png> --parent <RESULTS_SUBFOLDER_ID> [--name <target_filename>]
-     ```
-  2. Use `--page-all --page-limit <N>` for NDJSON pagination on `gws drive files list`, `--dry-run` to validate destructive calls, and never print raw OAuth tokens/secrets.
-  3. Download the uploaded file into the Web AI sandbox (`drive:download_file_content`), inspect full-resolution pixels directly (`view_file`), and link the `results/` bundle in `INDEX`.
+- **Quick local spot-checks (`1-2` images during active debugging):** Use self-hosted Remote MCP's native `read_image` / `take_screenshot` tools to inspect local PNG/JPEG/WebP files directly with zero Drive round-trip.
+- **Remote discovery (read-only):** Run `rclone listremotes` to confirm the configured Drive remote; never print, cat, or commit `rclone.conf` or OAuth tokens. If no remote is configured, report the blocker instead of silently switching transports.
+- **Live `code/` sync (`rclone sync` primary):** From the local repo root, sync one-way PC -> Drive with `rclone sync ./ <remote>:<project>/code` plus excludes for `.git/**`, build outputs, `.cache/**`, `node_modules/**`, and heavy binaries/datasets. Never run it Drive -> PC; local git stays authoritative.
+- **`results/`, `data/`, `snapshots/` (`rclone copy` primary):** Use `rclone copy <artifact-or-dir> <remote>:<project>/<results|data|snapshots>/...` for dated uploads and offloads. `snapshots/` are copied once (`rclone copy`, never `sync`/delete) and stay immutable.
+- **Full-resolution audits:** The local harness runs the multi-image audit and writes `summary.md`; the Web AI may fetch `1-2` images for a spot-check with `rclone copy <remote>:<project>/results/... .` (or `gws` fallback where configured) and links the bundle in `INDEX`.
+- **`gws` CLI — fallback only:** Use `gws` solely when `rclone` or the configured remote is unavailable/unconfigured, or for Drive/Docs API metadata operations (`gws drive files list`, sharing/permission metadata). Fallback upload example from the local artifact directory (`cwd` must contain the file for `gws` path-containment checks):
+  ```bash
+  gws drive +upload ./<artifact.png> --parent <RESULTS_SUBFOLDER_ID> [--name <target_filename>]
+  ```
+  Use `--page-all --page-limit <N>` for NDJSON pagination on `gws drive files list`, `--dry-run` to validate destructive calls, and never print raw OAuth tokens/secrets.
 - **Windows `gws` troubleshooting:** If `@googleworkspace/cli` auto-install fails with `gws.exe ENOENT` (PowerShell `Expand-Archive` can roll back on antivirus locks while still writing `bin/.version`), extract the release archive directly into `bin/` using `tar.exe -xf`.
-- **Archive & naming discipline:** Prefix superseded files with `ARCHIVED-YYYY-MM-DD-` or move to `archive/` rather than overwriting dated artifacts in place; keep live code edits strictly in local git repos, never inside Drive `snapshots/`.
+- **Archive & naming discipline:** Prefix superseded files with `ARCHIVED-YYYY-MM-DD-` or move to `archive/` rather than overwriting dated artifacts in place; keep live code edits strictly in local git repos, never inside Drive `code/` or `snapshots/`.
