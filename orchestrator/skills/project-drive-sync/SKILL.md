@@ -47,3 +47,13 @@ Never base64-encode or stream images/binaries through Remote MCP shell stdout, a
   Use `--page-all --page-limit <N>` for NDJSON pagination on `gws drive files list`, `--dry-run` to validate destructive calls, and never print raw OAuth tokens/secrets.
 - **Windows `gws` troubleshooting:** If `@googleworkspace/cli` auto-install fails with `gws.exe ENOENT` (PowerShell `Expand-Archive` can roll back on antivirus locks while still writing `bin/.version`), extract the release archive directly into `bin/` using `tar.exe -xf`.
 - **Archive & naming discipline:** Prefix superseded files with `ARCHIVED-YYYY-MM-DD-` or move to `archive/` rather than overwriting dated artifacts in place; keep live code edits strictly in local git repos, never inside Drive `code/` or `snapshots/`.
+
+### Single-Flight `rclone` Sync (Mandatory)
+
+Google Drive throttles sustained writes to roughly `2-3` files/sec, so two concurrent `rclone sync` runs into the same Drive folder produce `HTTP 403 userRateLimitExceeded` stalls, retry storms, and duplicate uploads that look exactly like corruption.
+
+- **Verify zero active `rclone` processes before starting** (`Get-Process rclone` on Windows, `pgrep -x rclone` on Linux/macOS) and abort the sync if one is already running - never start a second transfer "alongside" the first.
+- **Sync repositories sequentially, one at a time**, confirming `rclone size` for one project before starting the next; never fan out parallel per-repo syncs.
+- **Tune for the Drive write cap:** `--transfers 4 --checkers 8 --fast-list`, keeping concurrency under the throttle instead of retrying into it.
+- **Point `--config` at the standard per-user `rclone.conf`** when the remote is not on the default search path, and never print, cat, or commit that file or its OAuth tokens.
+- **Treat `403 userRateLimitExceeded` as back-pressure, not corruption:** stop the run, keep single-flight, and retry after a cool-down rather than adding workers or deleting the partial destination.

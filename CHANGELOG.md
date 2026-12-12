@@ -6,6 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.8] - 2026-12-12
+
+Full release notes: [`docs/releases/v1.1.8.md`](docs/releases/v1.1.8.md)
+
+### Added
+
+- **OpenCode v2.5+ Native `opencode api` Control Surface (`orchestrator/skills/opencode-agent/SKILL.md`, `orchestrator/workflows/scheduled-wakeup.md`, `orchestrator/workflows/recovery-playbooks.md`, `docs/how-to/supervise-from-web-ai.md`, `README.md`):** Documents the non-blocking control plane that replaces blocking-wrapper timeouts and PID hunting. Every v2.5+ route uses the `/api/...` prefix while legacy v1 `/session/...` and `/abort` answer with HTML or `HTTP 405`; `GET /api/session/active` is checked before dispatching so a timed-out wrapper never leaves a colliding duplicate turn on the shared background service; `POST /api/session/<id>/interrupt` stops a stuck turn cleanly before any orphaned child PID is killed; durable-inbox dispatch (`POST /api/session` then `POST /api/session/<id>/prompt` with JSON `{"text":"..."}`) keeps long runs streaming live in Desktop instead of blocking the `run_command` wrapper into a timeout; `GET /api/experimental/session/<id>/context/usage` provides the live `~200K` token check; `GET /api/session/<id>/inbox`, `/permission`, and `/form` surface queued, blocked, or permission-gated prompts; and `POST /api/session/<id>/background` moves a blocking tool call aside instead of aborting the session.
+- **Single-Flight `rclone` Drive Sync Rule (`orchestrator/skills/project-drive-sync/SKILL.md`, `orchestrator/workflows/scheduled-wakeup.md`, `orchestrator/workflows/recovery-playbooks.md`, `docs/how-to/supervise-from-web-ai.md`, `README.md`):** Google Drive sustains only ~`2-3` files/sec, so concurrent `rclone sync` runs into the same Drive folder cause `HTTP 403 userRateLimitExceeded` stalls, retry storms, and duplicate uploads. The rule requires verifying zero active `rclone` processes before starting, syncing one repository at a time sequentially, tuning with `--transfers 4 --checkers 8 --fast-list`, pointing `--config` at the standard per-user `rclone.conf` without printing it, and treating `403 userRateLimitExceeded` as back-pressure rather than corruption.
+- **Colliding-Session Recovery Playbook (`orchestrator/workflows/recovery-playbooks.md`):** Adds a sixth scenario for a duplicate session left behind by a timed-out wrapper: interrupt the stale turn first, verify it stopped, then dispatch the replacement through the durable inbox, killing orphaned child PIDs only if the subprocess survives the interrupt.
+
+### Changed
+
+- **Release Bump to `v1.1.8`:** `package.json`, `README.md`, `docs/README.md`, `CHANGELOG.md`, and the curated release notes move to `1.1.8`; the v1.1.7 ultra-minimal 3-tool profile work stays intact and historically documented.
+
+### Tests
+
+- **`v1.1.8` Regression Assertions (`tests/tools.test.mjs`, `tests/release.test.mjs`):** Pins the `/api/session/active` anti-collision check, `POST /api/session/<id>/interrupt` before PID hunting, durable-inbox `POST /api/session` + `/prompt` dispatch, `/api/experimental/session/<id>/context/usage` token probe, `/inbox`/`/permission`/`/form`/`/background` probes, the legacy `/session/...` and `/abort` `HTTP 405` warning, and the single-flight `rclone` rule (`--transfers 4 --checkers 8 --fast-list`, `403 userRateLimitExceeded`) across the skill, both workflows, the how-to, and the README, plus release-note and SemVer tag parity at `v1.1.8`.
+
+### Security
+
+- No new runtime dependencies, config keys, secrets, personal paths, hostnames, router identifiers, or Drive IDs; the new guidance is 100% generic and public.
+
 ## [1.1.7] - 2026-12-12
 
 Full release notes: [`docs/releases/v1.1.7.md`](docs/releases/v1.1.7.md)
@@ -151,7 +173,8 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.1.7...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.1.8...HEAD
+[1.1.8]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.8
 [1.1.7]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.7
 [1.1.6]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.6
 [1.1.5]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.5
