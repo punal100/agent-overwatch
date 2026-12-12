@@ -2,6 +2,10 @@
 
 Rotate proactively when a focused milestone completes, session age reaches **1.5–3 hours**, or active context approaches **~200K tokens** (before forced compaction fires):
 
+- **One authority:** A single `Main Coordinator Session` per project owns integration/merge order and the `_handoff/HANDOFF.md` topology, recording active sessions/roles/harnesses/worktrees under `Active Sessions & Harness Topology` and handing the full topology to its successor. Every session still runs its own `2-4` parallel read-only explorer/verifier subagents plus `<= 1` scoped writer per worktree.
+- **Operator words gate (Priority #0):** Confirm the newest human directive is recorded verbatim in `docs/reference/requirements/operator-words.md` via `node scripts/agent/record-prompt.mjs` and committed as `docs(requirements): record P<NN> verbatim operator directive`; the file stays strictly human-only (`< 15 KB`) with no AI `/goal` walls or supervisor packets, and the rotation stops if the record is missing, paraphrased, or uncommitted.
+- **Drive Freshness Gate:** Compare Drive `INDEX`, the live `code/` copy, and the newest `results/` bundle against local `HEAD`, dispatch the local harness to refresh one-way PC -> Drive (the Web AI never runs the sync itself), and only then rotate.
+
 1. Land verified, clean commits (`node scripts/agent/audit-guard.mjs --strict-diff` exits `0`).
 2. Write a compact (`<= 60` line) `_handoff/HANDOFF.md`:
    ```bash

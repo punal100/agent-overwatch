@@ -6,6 +6,11 @@
 - **Scope (Allowed Edits):** `<exact files or directories>`
 - **Out of Scope (Frozen):** `<frozen files - zero edits allowed>`
 
+## Operator Words & Atomic Commit Gate (Priority #0)
+1. Record every genuine human operator prompt that introduces requirements, constraints, preferences, corrections, or scope changes verbatim in `docs/reference/requirements/operator-words.md` via `node scripts/agent/record-prompt.mjs`.
+2. Commit it atomically as `docs(requirements): record P<NN> verbatim operator directive` before any code edit (or as the turn/milestone's first commit); never skip, paraphrase, or leave it uncommitted.
+3. Keep `operator-words.md` strictly human-only (`< 15 KB`); it must never hold AI `/goal` walls or supervisor packets, and its commit freshness must be re-verified before rotation.
+
 ## Acceptance Criteria (Verifiable Evidence)
 1. **Coupled Scorecard (no single-metric gaming):** Report `primary`, `guardrail`, `runtime`, and `utilization` together (never optimize one metric while letting a coupled guardrail regress).
 2. `<permanent unit / integration / visual check + observed pass count>`
@@ -15,7 +20,7 @@
 - **1-Strike / 2-Strike Research Gate & `RESEARCH_NEEDED`:** Treat training memory as a 6–18 month stale hypothesis. Verify unverified third-party APIs, SDKs, CLI flags, and installed library versions (`package.json`, `go.mod`, `CMakeLists.txt`, `Cargo.toml`, `pyproject.toml`) via read-only `explorer` subagents using Context7 (`resolve-library-id` -> `query-docs`, or installed `ctx7` CLI fallback — never `npx --yes`) and version-pinned primary docs (`HIGH`/`MEDIUM`/`LOW` confidence). If the active runtime lacks web/Context7 search, never fabricate URLs or signatures — emit a compact `RESEARCH_NEEDED` block (exact questions + target versions) for the orchestrator.
 - **2-Strike / 2-Round Flatline Stop:** After `2` identical failures, a coupled guardrail regression, or `< 2%` movement on a target metric across `2` consecutive rounds: stop edits/sweeps immediately, revert broken uncommitted hunks, run external research + visual/raw-data root-cause diagnosis, or write `RESULT.md` with `status: blocked` and exact failing output without archiving.
 - **Fast-Subset & Utilization Preflight:** Before any `> 10 min` full sweep, run a `< 2 min` subset check verifying expected CPU/GPU utilization and non-degenerate outputs.
-- **Zero Guard-Gaming:** Never relax thresholds, weaken assertions, hide magic heuristics inside new `const`/config fields, or touch frozen files to force a pass.
+- **Zero Guard-Gaming & Zero Magic Numbers:** Never relax thresholds, weaken assertions, hide magic numbers or heuristics inside new `const`/config fields, or touch frozen files to force a pass. Any numeric constant must be justified by documented physical/geometric invariants, calibration, or a named specification setting.
 
 ## Verification & Archival (Archive Last)
 1. Delegate implementation to a single-writer subagent and independent verification to a read-only verifier subagent.

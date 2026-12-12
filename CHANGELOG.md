@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.5] - 2026-12-12
+
+Full release notes: [`docs/releases/v1.1.5.md`](docs/releases/v1.1.5.md)
+
+### Added
+
+- **Minimal Remote-MCP & Harness-First Offload (`harness/templates/AGENTS.md`, `orchestrator/skills/pc-dev-workspace/SKILL.md`, `orchestrator/workflows/scheduled-wakeup.md`, `docs/how-to/supervise-from-web-ai.md`):** Scopes the Web AI bridge (`LocalPC` / `gemini-pc-agent`) to orientation, read-only telemetry, session dispatch/steering/rotation, quick `1-2` image spot-checks, and human-blocker triage, and offloads deep codebase reading, multi-file edits, builds, test loops, planning, external research verification, auditing, cross-checking, and Drive live `code/` sync execution to the local coding harness.
+- **Six-Part Drive Layout with Live `code/` and Immutable `snapshots/` (`orchestrator/skills/project-drive-sync/SKILL.md`, `orchestrator/README.md`):** Adds a continuously updated, one-way PC -> Drive `code/` copy (local git stays the single source of truth) beside immutable `snapshots/YYYY-MM-DD-<milestone>` backups, excluding `.git/`, build outputs, `.cache/`, `node_modules/`, and heavy binaries/datasets. `rclone sync`/`rclone copy` are the primary transport; `gws` CLI is fallback only when `rclone` or the remote is unavailable/unconfigured, or for Drive/Docs metadata operations.
+- **Drive Freshness Gate (`project-drive-sync`, `scheduled-wakeup.md`, `rotate-sessions-safely.md`, `supervise-from-web-ai.md`):** Enforces checks on scheduled wakeups and pre-rotation audits so `INDEX`, `code/`, and the latest `results/` are compared against local `HEAD` and refreshed before dispatch or rotation.
+- **Verbatim Operator Words & Atomic Requirements Commit Gate (`harness/templates/AGENTS.md`, `harness/templates/PROMPT.template.md`, `docs/how-to/`):** Requires every genuine human directive to be recorded verbatim into `docs/reference/requirements/operator-words.md` via `node scripts/agent/record-prompt.mjs` and committed atomically as `docs(requirements): record P<NN> verbatim operator directive` before code edits (or as the turn/milestone's first commit), while keeping that file strictly human-only (`< 15 KB`).
+- **Dual-Harness Pairing & `Main Coordinator Session` Hierarchy (`harness/templates/AGENTS.md`, `harness/templates/HANDOFF.template.md`, `orchestrator/skills/`):** Positions OpenCode as planner, external-research verifier, adversarial auditor, and cross-checker alongside Antigravity, enforces single-writer safety via read-only companion lanes or isolated `git worktree` checkouts with `single-harness` / `dual-harness` operator override, and defines one authoritative `Main Coordinator Session` that tracks topology under `Active Sessions & Harness Topology` while every session keeps its own `2-4` parallel explorer/verifier `subagent swarm` and `<= 1` scoped writer per worktree.
+
+### Changed
+
+- **Zero-Magic-Numbers Discipline & Pre-Rotation Gates (`harness/templates/`, `orchestrator/workflows/recovery-playbooks.md`):** Documents that no magic number enters code or tests without documented physical/geometric invariants, calibration, or named specification settings, and adds `## Cross-Cutting Pre-Rotation Gates` covering operator-words commit freshness, Drive `INDEX`/`code/`/`results/` freshness, and Active Sessions topology (no duplicate writers).
+
 ## [1.1.4] - 2026-12-12
 
 Full release notes: [`docs/releases/v1.1.4.md`](docs/releases/v1.1.4.md)
@@ -103,7 +119,8 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.1.4...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.1.5...HEAD
+[1.1.5]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.5
 [1.1.4]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.4
 [1.1.3]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.3
 [1.1.2]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.2

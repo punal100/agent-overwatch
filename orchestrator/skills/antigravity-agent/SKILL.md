@@ -17,6 +17,12 @@ Tool-specific instructions for **Antigravity Desktop** (plus read-only `agy` dis
     - `"title"` and `"prompt"` bootstrapping the successor Thin-Coordinator session from `_handoff/HANDOFF.md`. **Mandatory `/goal` wire syntax:** Always invoke `.agents/antigravity-self-rotate.ps1` (supports `-PromptText` or `-PromptFile`, optional `-ProjectId`, `-NoGoal`, `-ArchiveCurrent`) or `.sh` (supports `--project-id`, `--no-goal`) rather than raw `CreateConversation` calls, and start the prompt with `[/goal](slashCommand;goal) <Instructions>` — **never** plain `/goal <Instructions>`, which Antigravity treats as literal text instead of registering the `/goal` slash command (both helpers auto-normalize leading `/goal` and auto-prepend `[/goal](slashCommand;goal) ` unless `-NoGoal` / `--no-goal` is passed).
   - **If the Antigravity UI thread already crashed or stopped:** Never try to launch a session externally. Stage `_handoff/HANDOFF.md` (or draft/promote a recovery `_handoff/inbox/` packet), pause or stop your active supervision schedule (on Gemini Web, pause the recurring 1-hour schedule), and give the operator a 1-line copy-paste `/goal` prompt.
 
+## Dual-Harness Pairing & Single-Writer Safety
+
+- **OpenCode companion lanes:** Antigravity is typically the primary writer and almost always pairs OpenCode alongside for planning, external research verification, adversarial auditing, and independent cross-checking.
+- **Single-writer safety:** Never let two harnesses edit the same shared working tree at once; keep companion lanes read-only or isolate them in separate `git worktree` checkouts, with the `Main Coordinator Session` owning integration/merge order.
+- **Operator override:** The operator may override the pairing default to `single-harness` or `dual-harness` at any time.
+
 ## Thin Coordinator (`invoke_subagent`) & Reactive Watchdog
 
 - **Subagent delegation:** Main Antigravity sessions delegate all multi-file scouting (`> 2` files), builds/tests, implementation slices, and audits to `invoke_subagent` (steering via `send_message`; `2–4` parallel read-only scouts/verifiers, `1` writer at a time, returning `<= 15`-bullet verified summaries). Always use `invoke_subagent` rather than `ConversationService` or user-only `/swarm`.
