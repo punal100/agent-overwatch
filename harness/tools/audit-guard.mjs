@@ -113,7 +113,7 @@ export function auditDocs(repoRoot = REPO_ROOT) {
 
   const verifyLocalTarget = (md, rel, lineNo, rawTarget) => {
     const target = rawTarget.trim().split(/\s+/)[0];
-    if (!target || /^(?:https?:|mailto:|data:|javascript:)/i.test(target)) return;
+    if (!target || /^(?:https?:|mailto:|data:|javascript:|slashCommand;)/i.test(target)) return;
     const [relPart, hashPart] = target.split("#");
     const resolved = relPart ? path.resolve(path.dirname(md), relPart) : path.resolve(md);
     if (!fs.existsSync(resolved)) {
@@ -152,11 +152,12 @@ export function auditDocs(repoRoot = REPO_ROOT) {
         if (extraLeakRegexes.some((re) => re.test(line))) leaks.push(`${rel}:${i + 1}: machine/project-specific leak`);
       }
       if (inFence) continue;
+      const lineWithoutInlineCode = line.replace(/`[^`]*`/g, "");
       const mdLinkRe = /\[([^\]]*)\]\(([^)]+)\)/g;
       let m;
-      while ((m = mdLinkRe.exec(line)) !== null) verifyLocalTarget(md, rel, i + 1, m[2]);
+      while ((m = mdLinkRe.exec(lineWithoutInlineCode)) !== null) verifyLocalTarget(md, rel, i + 1, m[2]);
       const htmlHrefRe = /<a\b[^>]*\bhref="([^"]+)"/gi;
-      while ((m = htmlHrefRe.exec(line)) !== null) verifyLocalTarget(md, rel, i + 1, m[1]);
+      while ((m = htmlHrefRe.exec(lineWithoutInlineCode)) !== null) verifyLocalTarget(md, rel, i + 1, m[1]);
     }
   }
 

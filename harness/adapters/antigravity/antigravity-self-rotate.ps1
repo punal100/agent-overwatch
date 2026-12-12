@@ -19,12 +19,14 @@ $headers = @{
   "x-antigravity-csrf-token" = $env:ANTIGRAVITY_CSRF_TOKEN
 }
 
+$normalizedPrompt = $PromptText -creplace '^(\s*)/goal(?=\s|$)', '$1[/goal](slashCommand;goal)'
+
 $createBody = @{
   projectId = $env:ANTIGRAVITY_PROJECT_ID
   title     = $Title
   model     = $Model
   tags      = @("handoff-rotation")
-  prompt    = @(@{ text = $PromptText })
+  prompt    = @(@{ text = $normalizedPrompt })
 } | ConvertTo-Json -Depth 6
 
 $created = Invoke-RestMethod -Method Post -Uri "http://$($env:ANTIGRAVITY_LS_ADDRESS)/product.v1.ConversationService/CreateConversation" -Headers $headers -Body $createBody
