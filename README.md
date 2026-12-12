@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>Two-plane context engineering, autonomous supervision, and anti-context-rot tooling for Web AI orchestrators and PC coding harnesses.</strong><br>
-  Recurring 1-hour (minimum) non-expiring Web AI supervision, Thin-Coordinator subagents, reactive inbox watchdogs, ranked spec lookups, and clean pre-compaction session rotation.
+  Scheduled Web AI supervision (1-hour minimum recurring default on Gemini Web), Thin-Coordinator subagents, reactive inbox watchdogs, ranked spec lookups, and clean pre-compaction session rotation.
 </p>
 
 <p align="center">
@@ -36,7 +36,7 @@ Long coding-agent sessions fail in three predictable ways:
 
 **Agent Overwatch** separates autonomous software engineering into two purpose-built planes:
 
-- **[`orchestrator/`](orchestrator/README.md) — Web AI Supervisor Plane:** Portable `SKILL.md` manuals and recovery workflows for Web-based AI assistants (**Gemini Web**, **Claude Web**, **ChatGPT Web**) connected to a workstation via self-hosted Remote MCP (`gemini-pc-agent` / `LocalPC`) and Cloud Storage (Google Drive). Runs external doc research, recurring 1-hour (minimum) non-expiring supervision wakeups, adversarial `git diff` and full-resolution pixel audits, and 5-scenario recovery steering.
+- **[`orchestrator/`](orchestrator/README.md) — Web AI Supervisor Plane:** Portable `SKILL.md` manuals and recovery workflows for Web-based AI assistants (**Gemini Web**, **Claude Web**, **ChatGPT Web**) connected to a workstation via self-hosted Remote MCP (`gemini-pc-agent` / `LocalPC`) and Cloud Storage (Google Drive). Runs external doc research, scheduled supervision wakeups (defaulting to a recurring 1-hour minimum never-expiring schedule on Gemini Web), adversarial `git diff` and full-resolution pixel audits, and 5-scenario recovery steering.
 - **[`harness/`](harness/README.md) — Local PC Coding Harness Plane:** Six zero-dependency, **100% harness-agnostic Node `.mjs` CLI tools**, Thin-Coordinator subagent definitions, `_handoff/` governance templates, and native adapters for **OpenCode**, **Antigravity**, **Claude Code**, **Codex CLI**, **Kilo**, **Cursor**, and generic harnesses.
 
 ---
@@ -46,7 +46,7 @@ Long coding-agent sessions fail in three predictable ways:
 ```text
 +------------------------------------------------------------------------------+
 | ORCHESTRATOR PLANE  (orchestrator/ - Gemini Web / Claude Web + Remote MCP)   |
-|  * Recurring 1-hour (min) non-expiring schedule (1 consolidated check)       |
+|  * Scheduled wakeups (1h min recurring on Gemini Web; 1 consolidated check)  |
 |  * External upstream doc research + adversarial git-diff & pixel verification|
 |  * 5-scenario recovery steering & ToS-clean session lifecycle orchestration  |
 +-------------------+----------------------------------------+-----------------+
@@ -70,7 +70,7 @@ Long coding-agent sessions fail in three predictable ways:
 | [`bin/agent-overwatch.mjs`](bin/agent-overwatch.mjs) | CLI entrypoint (`init`, `doctor`, `version`, `--version`) |
 | [`installer/`](installer/install.mjs) | Idempotent cross-harness installer with symlink refusal and backup protection on `--force` |
 | [`orchestrator/skills/`](orchestrator/README.md) | Web AI skills (`pc-dev-workspace`, `opencode-agent`, `antigravity-agent`, `project-drive-sync`) |
-| [`orchestrator/workflows/`](orchestrator/README.md) | Recurring 1-hour (minimum) non-expiring wakeup template & 5-scenario recovery playbooks |
+| [`orchestrator/workflows/`](orchestrator/README.md) | Scheduled supervision wakeup template (with Gemini Web 1-hour recurring default) & 5-scenario recovery playbooks |
 | [`harness/tools/`](harness/README.md) | Six zero-dependency harness-agnostic `.mjs` CLI helpers installed into `<repo>/scripts/agent/` |
 | [`harness/agents/`](harness/README.md) | Canonical `explorer`, `implementer`, and read-only `verifier` (`edit: deny`) subagent specs |
 | [`harness/adapters/`](harness/README.md) | Runtime projections for `opencode`, `antigravity`, `claude-code`, `kilo`, and `generic` |
