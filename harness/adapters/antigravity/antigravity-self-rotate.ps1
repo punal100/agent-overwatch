@@ -4,13 +4,24 @@
 param(
   [Parameter(Mandatory = $true)][string]$Title,
   [Parameter(Mandatory = $true)][string]$Model,
-  [Parameter(Mandatory = $true)][string]$PromptText,
+  [string]$PromptText = "",
+  [string]$PromptFile = "",
+  [string]$ProjectId = "",
+  [switch]$NoGoal,
   [switch]$ArchiveCurrent
 )
 
 $ErrorActionPreference = "Stop"
-if (-not $env:ANTIGRAVITY_LS_ADDRESS -or -not $env:ANTIGRAVITY_CSRF_TOKEN -or -not $env:ANTIGRAVITY_PROJECT_ID) {
+$resolvedProjectId = if ($ProjectId) { $ProjectId } else { $env:ANTIGRAVITY_PROJECT_ID }
+if (-not $env:ANTIGRAVITY_LS_ADDRESS -or -not $env:ANTIGRAVITY_CSRF_TOKEN -or -not $resolvedProjectId) {
   throw "Missing Antigravity in-session environment variables (ANTIGRAVITY_LS_ADDRESS / ANTIGRAVITY_CSRF_TOKEN / ANTIGRAVITY_PROJECT_ID). Run strictly from inside an active Antigravity session."
+}
+
+if (-not $PromptText -and $PromptFile) {
+  $PromptText = Get-Content -LiteralPath $PromptFile -Raw -Encoding UTF8
+}
+if (-not $PromptText -or -not $PromptText.Trim()) {
+  throw "Missing prompt content. Supply -PromptText or -PromptFile."
 }
 
 $headers = @{
@@ -19,10 +30,19 @@ $headers = @{
   "x-antigravity-csrf-token" = $env:ANTIGRAVITY_CSRF_TOKEN
 }
 
-$normalizedPrompt = $PromptText -creplace '^(\s*)/goal(?=\s|$)', '$1[/goal](slashCommand;goal)'
+$normalizedPrompt = $PromptText
+if (-not $NoGoal) {
+  if ($PromptText -cmatch '^\s*\[/goal\]\(slashCommand;goal\)(?=\s|$)') {
+    $normalizedPrompt = $PromptText
+  } elseif ($PromptText -cmatch '^(\s*)/goal(?=\s|$)') {
+    $normalizedPrompt = $PromptText -creplace '^(\s*)/goal(?=\s|$)', '$1[/goal](slashCommand;goal)'
+  } else {
+    $normalizedPrompt = '[/goal](slashCommand;goal) ' + $PromptText.TrimStart()
+  }
+}
 
 $createBody = @{
-  projectId = $env:ANTIGRAVITY_PROJECT_ID
+  projectId = $resolvedProjectId
   title     = $Title
   model     = $Model
   tags      = @("handoff-rotation")

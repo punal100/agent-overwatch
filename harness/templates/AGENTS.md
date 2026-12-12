@@ -21,7 +21,7 @@ Standing instructions for local coding agents across any harness (OpenCode, Anti
   - **Scout / Research subagents** (`2–4` in parallel, read-only): map symbols and verify primary docs/forums (1-strike anti-guessing gate: research upstream docs whenever an attempt fails once).
   - **Implementer subagent** (**strictly `1` writer at a time** per working tree unless isolated in separate `git worktree` directories): implements one single-concern slice with tests and returns `<= 15` bullets.
   - **Verifier subagent** (adversarial read-only, no file edits): independently checks `git diff`, requirement rows, and test outputs before marking a step `review` or `done`.
-- **Proactive rotation (`1.5–3h` / goal complete / `~200K` tokens):** Before auto-compaction fires — or after `2` failed strikes / rule drift — stop at a clean atomic commit boundary, write a `~35`-line `_handoff/HANDOFF.md` (`node scripts/agent/inbox-watchdog.mjs --write-handoff`), and rotate to a fresh session.
+- **Proactive rotation (`1.5–3h` / goal complete / `~200K` tokens):** Before auto-compaction fires — or after `2` failed strikes / rule drift — stop at a clean atomic commit boundary, write a `~35`-line `_handoff/HANDOFF.md` (`node scripts/agent/inbox-watchdog.mjs --write-handoff`), and rotate to a fresh session. On Antigravity Desktop, always rotate via `.agents/antigravity-self-rotate.ps1` (or `.sh`) using `[/goal](slashCommand;goal) <Instructions>` wire syntax — never raw `CreateConversation` calls with plain `/goal`.
 
 ## Atomic Commits
 

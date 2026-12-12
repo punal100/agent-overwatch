@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **Antigravity Rotation Script Hardening (`harness/adapters/antigravity/`, `harness/templates/AGENTS.md`):** Hardened `antigravity-self-rotate.ps1` and `antigravity-self-rotate.sh` to auto-prepend `[/goal](slashCommand;goal) ` by default when omitted (not only when rewriting leading `/goal`), added explicit `-NoGoal` / `--no-goal` opt-out and optional `-ProjectId` / `--project-id` / `-PromptFile` parameters so callers never fall back to raw `CreateConversation` requests, and added the Antigravity rotation rule to `harness/templates/AGENTS.md`.
+- **OpenCode v2 CLI Slash-Command & `/goal` Documentation (`orchestrator/skills/opencode-agent/SKILL.md`):** Documented that `opencode run` posts directly to `/api/session/{sessionID}/prompt` without expanding slash commands (and OpenCode v2's `/openapi.json` exposes `session.command` for `.opencode/commands/` but no native `/goal` endpoint), preventing wasted leading `/goal` strings in CLI dispatches.
+
 ## [1.1.1] - 2026-12-12
 
 Full release notes: [`docs/releases/v1.1.1.md`](docs/releases/v1.1.1.md)
