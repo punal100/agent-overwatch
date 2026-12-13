@@ -6,7 +6,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { isMainModule, loadHarnessConfig, detectOperatorIdentities } from "./harness-config.mjs";
-import { scanTrackedFilesForPrivacy } from "./privacy-scan.mjs";
+import { scanTrackedFilesForPrivacy, listTrackedFiles } from "./privacy-scan.mjs";
 import { analyzePromptText } from "./record-prompt.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -22,6 +22,14 @@ function gfmSlug(heading) {
 
 function escapeRegex(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function buildForbiddenTermRegex(term) {
+  const trimmed = String(term || "").trim();
+  const body = escapeRegex(trimmed);
+  const startBoundary = /^[A-Za-z0-9_]/.test(trimmed) ? "(?<![A-Za-z0-9_])" : "";
+  const endBoundary = /[A-Za-z0-9_]$/.test(trimmed) ? "(?![A-Za-z0-9_])" : "";
+  return new RegExp(`${startBoundary}${body}${endBoundary}`, "i");
 }
 
 function detectPublicRepoSlug(repoRoot) {
@@ -104,6 +112,11 @@ export function auditDocs(repoRoot = REPO_ROOT) {
   const brokenLinks = [];
   const leaks = [];
   const encodingIssues = [];
+  const forbiddenTerms = [];
+  const forbiddenTermRules = (cfg.forbiddenHarnessTerms || []).map((term) => ({
+    term: String(term).trim(),
+    re: buildForbiddenTermRegex(term),
+  }));
   const identityRegexes = detectOperatorIdentities(repoRoot);
   const publicSlug = detectPublicRepoSlug(repoRoot);
   const publicUrlStripRe = publicSlug
@@ -153,6 +166,11 @@ export function auditDocs(repoRoot = REPO_ROOT) {
         if (standingPathRe.test(line)) leaks.push(`${rel}:${i + 1}: machine-local path leak`);
         if (extraLeakRegexes.some((re) => re.test(line))) leaks.push(`${rel}:${i + 1}: machine/project-specific leak`);
       }
+      for (const rule of forbiddenTermRules) {
+        if (rule.re.test(line)) {
+          forbiddenTerms.push(`${rel}:${i + 1}: forbidden harness term "${rule.term}"`);
+        }
+      }
       if (inFence) continue;
       const lineWithoutInlineCode = line.replace(/`[^`]*`/g, "");
       const mdLinkRe = /\[([^\]]*)\]\(([^)]+)\)/g;
@@ -192,6 +210,18 @@ export function auditDocs(repoRoot = REPO_ROOT) {
     }
   }
 
+  if (forbiddenTermRules.length > 0) {
+    const tracked = listTrackedFiles(repoRoot) || [];
+    for (const rel of tracked) {
+      if (rel === ".agent-harness.json" || rel === ".agent-harness.manifest.json") continue;
+      for (const rule of forbiddenTermRules) {
+        if (rule.re.test(rel)) {
+          forbiddenTerms.push(`${rel}:0: forbidden harness path matching "${rule.term}"`);
+        }
+      }
+    }
+  }
+
   return {
     docsCount: mdFiles.length,
     owExists,
@@ -200,6 +230,7 @@ export function auditDocs(repoRoot = REPO_ROOT) {
     brokenLinks,
     leaks,
     encodingIssues,
+    forbiddenTerms,
     privacy,
     aiPackets,
   };
@@ -296,11 +327,12 @@ if (isMainModule(import.meta.url)) {
     const docRes = auditDocs(repoRoot);
     const diffRes = auditDiff({ repoRoot, staged });
     console.log(
-      `Docs audit: files=${docRes.docsCount}, operator-words.md=${docRes.owSize} B (<15KB=${docRes.owUnder15KB}), broken=${docRes.brokenLinks.length}, leaks=${docRes.leaks.length}, encoding=${docRes.encodingIssues.length}, privacyFiles=${docRes.privacy.filesScanned}, aiPackets=${docRes.aiPackets.length}`,
+      `Docs audit: files=${docRes.docsCount}, operator-words.md=${docRes.owSize} B (<15KB=${docRes.owUnder15KB}), broken=${docRes.brokenLinks.length}, leaks=${docRes.leaks.length}, encoding=${docRes.encodingIssues.length}, forbiddenTerms=${docRes.forbiddenTerms.length}, privacyFiles=${docRes.privacy.filesScanned}, aiPackets=${docRes.aiPackets.length}`,
     );
     for (const b of docRes.brokenLinks) console.log(`  BROKEN_LINK: ${b}`);
     for (const l of docRes.leaks) console.log(`  LEAK: ${l}`);
     for (const e of docRes.encodingIssues) console.log(`  ENCODING_CORRUPTION: ${e}`);
+    for (const ft of docRes.forbiddenTerms) console.log(`  FORBIDDEN_HARNESS_TERM: ${ft}`);
     console.log(`Diff audit (${staged ? "staged" : "working-tree"}): files=${diffRes.files}, forbidden=${diffRes.forbiddenArtifacts.length}, uiTokens=${diffRes.uiTokenViolations.length}`);
     for (const f of diffRes.forbiddenArtifacts) console.log(`  FORBIDDEN_ARTIFACT: ${f}`);
     for (const u of diffRes.uiTokenViolations) console.log(`  UI_TOKEN_VIOLATION: ${u}`);
@@ -313,6 +345,7 @@ if (isMainModule(import.meta.url)) {
       docRes.brokenLinks.length > 0 ||
       docRes.leaks.length > 0 ||
       docRes.encodingIssues.length > 0 ||
+      docRes.forbiddenTerms.length > 0 ||
       docRes.aiPackets.length > 0 ||
       diffRes.forbiddenArtifacts.length > 0;
     if (strict && diffRes.uiTokenViolations.length > 0) failed = true;

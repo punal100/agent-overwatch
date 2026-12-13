@@ -1,4 +1,8 @@
 {
+  "cockpit": "t3",
+  "t3": {
+    "mode": "mcp"
+  },
   "t3AutoDetect": true,
   "t3DefaultWorkspaceStrategy": "worktree",
   "swarmEnabled": true,

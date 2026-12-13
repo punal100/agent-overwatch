@@ -1,44 +1,69 @@
 #!/usr/bin/env node
-// Unified, versioned wakeup / doctor CLI for Agent Overwatch (zero dependencies).
+// Unified, versioned wakeup / doctor / verify / adoption CLI for Agent Overwatch (zero dependencies).
 //
 // One deterministic command replaces fragile inline shell one-liners across Windows,
-// macOS, and Linux: disk headroom, git + worktree state, audit-guard, inbox watchdog,
-// repo-scoped OpenCode telemetry, Antigravity composite liveness, rclone lock state, and
-// Drive INDEX freshness. Every probe degrades gracefully and never touches another repo.
+// macOS, and Linux: T3 MCP-first status, disk headroom, git + worktree state, audit-guard,
+// privacy-scan, manifest/managed-block verification, declarative verifyHooks, optional
+// legacy probes, rclone lock state, Drive INDEX freshness, and safe init/adopt/upgrade flows.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { isMainModule, loadHarnessConfig, TOOL_FILES } from "./harness-config.mjs";
-import { auditDocs } from "./audit-guard.mjs";
-import { collectHealth, scanInboxDetailed, DEFAULT_STALE_READY_SEC } from "./inbox-watchdog.mjs";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
-  OpenCodeClient,
-  CliOpenCodeClient,
-  buildScope,
-  describeSession,
-  chooseDedupKeepers,
+  isMainModule,
+  loadHarnessConfig,
+  TOOL_FILES,
+  resolveToolFilesForCockpit,
+  readToolManifest,
+  inspectManagedBlock,
+  sha256File,
   tokenPressure,
-  readTokenCount,
-  sessionAgeMinutes,
-  DEFAULT_BASE_URL,
-  evaluatePermissionDwell,
-  permissionDwellMs,
-  readPermissionDwell,
-  writePermissionDwell,
-} from "./opencode-ctl.mjs";
+  HarnessConfigError,
+} from "./harness-config.mjs";
+import { auditDocs, auditDiff } from "./audit-guard.mjs";
+import { scanTrackedFilesForPrivacy } from "./privacy-scan.mjs";
 import { inspectSyncLock, resolveRcloneConfig } from "./drive-code-sync.mjs";
 import { probeT3, compareT3Versions, T3_STATUS } from "./t3-ctl.mjs";
 
 const DEFAULT_ACTIVE_WINDOW_MIN = 5;
+const DEFAULT_VERIFY_HOOK_TIMEOUT_MS = 120000;
+const AGENT_SCRIPTS_TEST_CANDIDATES = [
+  "tests/agentScripts.test.mjs",
+  "scripts/agent/agentScripts.test.mjs",
+  "test/agentScripts.test.mjs",
+  "agentScripts.test.mjs",
+];
 
 function runGit(args, cwd) {
   try {
-    return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true }).trim();
   } catch {
     return null;
   }
+}
+
+async function tryImportSibling(fileName) {
+  const siblingPath = path.join(path.dirname(fileURLToPath(import.meta.url)), fileName);
+  if (!fs.existsSync(siblingPath)) return null;
+  return import(pathToFileURL(siblingPath).href);
+}
+
+async function loadInstallerModule(sourceDir = null) {
+  const candidates = [];
+  if (sourceDir) {
+    candidates.push(path.join(path.resolve(sourceDir), "installer", "install.mjs"));
+  }
+  const thisDir = path.dirname(fileURLToPath(import.meta.url));
+  candidates.push(path.resolve(thisDir, "..", "..", "installer", "install.mjs"));
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return import(pathToFileURL(candidate).href);
+    }
+  }
+  throw new Error(
+    "Could not locate installer/install.mjs. Run init/adopt/upgrade from the agent-overwatch checkout or pass --source <agent-overwatch-dir>.",
+  );
 }
 
 export function diskReport(targets, { minFreeGiB = 25 } = {}) {
@@ -280,6 +305,7 @@ export async function readNotFullyIdleFromDb(dbPath, { timeoutMs = 4000 } = {}) 
     const listTables = spawnSync("sqlite3", ["-readonly", "-json", dbPath, "SELECT name FROM sqlite_master WHERE type='table'"], {
       encoding: "utf8",
       timeout: timeoutMs,
+      windowsHide: true,
     });
     if (listTables.status === 0 && listTables.stdout) {
       const tables = JSON.parse(listTables.stdout);
@@ -289,6 +315,7 @@ export async function readNotFullyIdleFromDb(dbPath, { timeoutMs = 4000 } = {}) 
         const info = spawnSync("sqlite3", ["-readonly", "-json", dbPath, `PRAGMA table_info("${name}")`], {
           encoding: "utf8",
           timeout: timeoutMs,
+          windowsHide: true,
         });
         if (info.status !== 0 || !info.stdout) continue;
         const columns = JSON.parse(info.stdout);
@@ -297,6 +324,7 @@ export async function readNotFullyIdleFromDb(dbPath, { timeoutMs = 4000 } = {}) 
         const last = spawnSync("sqlite3", ["-readonly", "-json", dbPath, `SELECT not_fully_idle AS v FROM "${name}" ORDER BY rowid DESC LIMIT 1`], {
           encoding: "utf8",
           timeout: timeoutMs,
+          windowsHide: true,
         });
         if (last.status !== 0 || !last.stdout) continue;
         const rows = JSON.parse(last.stdout);
@@ -310,11 +338,11 @@ export async function readNotFullyIdleFromDb(dbPath, { timeoutMs = 4000 } = {}) 
 export function isAntigravityRunning(platform = process.platform) {
   try {
     if (platform === "win32") {
-      const res = spawnSync("tasklist", ["/FI", "IMAGENAME eq Antigravity.exe", "/NH"], { encoding: "utf8", timeout: 4000 });
+      const res = spawnSync("tasklist", ["/FI", "IMAGENAME eq Antigravity.exe", "/NH"], { encoding: "utf8", timeout: 4000, windowsHide: true });
       if (res.error || res.status !== 0) return null;
       return /Antigravity\.exe/i.test(res.stdout || "");
     }
-    const res = spawnSync("pgrep", ["-fl", "Antigravity"], { encoding: "utf8", timeout: 4000 });
+    const res = spawnSync("pgrep", ["-fl", "Antigravity"], { encoding: "utf8", timeout: 4000, windowsHide: true });
     if (res.error) return null;
     if (res.status === 0) return true;
     if (res.status === 1) return false;
@@ -443,26 +471,87 @@ export function redactValue(value, { repoRoot = null, home = os.homedir(), usern
   return value;
 }
 
+function buildMcpT3Report(worktrees, mode = "mcp") {
+  return {
+    status: T3_STATUS.MCP,
+    mode,
+    healthy: true,
+    orchestratedBy: "mcp",
+    bin: null,
+    version: null,
+    reachable: true,
+    projectId: null,
+    threads: { running: 0, needsInput: 0, stale: 0, duplicateWriters: [] },
+    worktrees: (worktrees && Array.isArray(worktrees.worktrees) ? worktrees.worktrees : []).map((wt) => ({
+      path: wt.path,
+      branch: wt.branch,
+      main: wt.main,
+      threadIds: [],
+    })),
+    reason: null,
+  };
+}
+
 export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   const repoRoot = path.resolve(opts.repo || process.cwd());
   const cfg = loadHarnessConfig(repoRoot);
+  const cockpit = cfg.cockpit || "t3";
+  const t3Mode = (cfg.t3 && cfg.t3.mode) || "mcp";
+  const legacyProbesEnabled = opts.includeLegacy === true || cockpit !== "t3";
   const yellow = opts.yellow ?? cfg.tokenPressureYellow ?? 180000;
   const red = opts.red ?? cfg.tokenPressureRed ?? 220000;
   const ageWarnMin = opts.ageWarnMin ?? cfg.agentAgeWarnMin ?? 150;
 
   const git = gitReport(repoRoot);
   const systemRoot = process.platform === "win32" ? `${process.env.SystemDrive || path.parse(repoRoot).root.replace(/\\$/, "")}\\` : "/";
-  const disk = diskReport([systemRoot, repoRoot, os.tmpdir()], { minFreeGiB: cfg.minSystemFreeGiB ?? 25 });
+  const disk = diskReport([systemRoot, repoRoot, os.tmpdir()], { minFreeGiB: opts.minSystemFreeGiB ?? cfg.minSystemFreeGiB ?? 25 });
   const worktrees = worktreeReport(repoRoot);
   const audit = auditDocs(repoRoot);
-  const inbox = scanInboxDetailed(repoRoot, { nowMs });
-  const health = collectHealth(repoRoot, { nowMs });
-  const staleThresholdSec = Number.isFinite(Number(cfg.stalePacketWarnSec)) ? Number(cfg.stalePacketWarnSec) : DEFAULT_STALE_READY_SEC;
-  const staleReady = inbox.ready.filter((packet) => packet.ageSec >= staleThresholdSec);
+
+  let inboxSummary = {
+    skipped: true,
+    reason: "disabled-in-t3-cockpit",
+    ready: 0,
+    settling: 0,
+    staging: 0,
+    staleReady: [],
+    watcherAlive: false,
+  };
+  if (legacyProbesEnabled || opts.probeInbox === true) {
+    const watchdogMod = await tryImportSibling("inbox-watchdog.mjs");
+    if (watchdogMod) {
+      const inbox = watchdogMod.scanInboxDetailed(repoRoot, { nowMs });
+      const health = watchdogMod.collectHealth(repoRoot, { nowMs });
+      const staleThresholdSec = Number.isFinite(Number(cfg.stalePacketWarnSec))
+        ? Number(cfg.stalePacketWarnSec)
+        : watchdogMod.DEFAULT_STALE_READY_SEC;
+      const staleReady = inbox.ready.filter((packet) => packet.ageSec >= staleThresholdSec);
+      inboxSummary = {
+        skipped: false,
+        ready: inbox.ready.length,
+        settling: inbox.settling.length,
+        staging: inbox.staged.length,
+        staleReady: staleReady.map((p) => p.id),
+        watcherAlive: Boolean(health.watcher && health.watcher.alive),
+      };
+    } else {
+      inboxSummary = {
+        skipped: true,
+        reason: "inbox-watchdog-not-installed",
+        ready: 0,
+        settling: 0,
+        staging: 0,
+        staleReady: [],
+        watcherAlive: false,
+      };
+    }
+  }
 
   const report = {
     generatedAt: new Date(nowMs).toISOString(),
     repo: repoRoot,
+    cockpit,
+    t3Mode,
     git,
     disk,
     audit: {
@@ -470,9 +559,11 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
       brokenLinks: audit.brokenLinks.length,
       leaks: audit.leaks.length,
       encodingIssues: audit.encodingIssues.length,
+      forbiddenTerms: Array.isArray(audit.forbiddenTerms) ? audit.forbiddenTerms.length : 0,
       operatorWordsBytes: audit.owSize,
       underCap: audit.owUnder15KB,
       privacyFindings: audit.privacy ? audit.privacy.findings.length : 0,
+      privacyAllowed: audit.privacy ? (audit.privacy.allowedCount || 0) : 0,
       privacyTruncated: Boolean(audit.privacy && audit.privacy.truncated),
       aiPackets: Array.isArray(audit.aiPackets) ? audit.aiPackets.length : 0,
     },
@@ -483,15 +574,9 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
       dirty: worktrees.worktrees.filter((wt) => wt.dirtyTracked > 0 || wt.untracked > 0).map((wt) => wt.path),
       removable: worktrees.worktrees.filter((wt) => wt.removable).map((wt) => wt.path),
     },
-    inbox: {
-      ready: inbox.ready.length,
-      settling: inbox.settling.length,
-      staging: inbox.staged.length,
-      staleReady: staleReady.map((p) => p.id),
-      watcherAlive: Boolean(health.watcher && health.watcher.alive),
-    },
-    opencode: null,
-    antigravity: null,
+    inbox: inboxSummary,
+    opencode: { skipped: true, reachable: null, reason: "disabled-in-t3-cockpit" },
+    antigravity: { status: "SKIPPED", skipped: true, reason: "disabled-in-t3-cockpit" },
     t3: null,
     warnings: [],
     drive: {
@@ -500,92 +585,128 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
     },
   };
 
-  const openCodeTransport = cfg.openCodeTransport || "auto";
-  try {
-    const scope = buildScope(repoRoot);
-    // Read-only wakeup is HTTP-only in auto mode: it must never spawn a stopped OpenCode
-    // daemon. CLI transport runs only when the operator explicitly selects it.
-    const client = opts.openCodeClient || (openCodeTransport === "cli"
-      ? new CliOpenCodeClient({
-          env: process.env,
-          timeoutMs: cfg.openCodeCliTimeoutMs || 60000,
-          cwd: repoRoot,
-        })
-      : new OpenCodeClient({
-          baseUrl: (process.env.OPENCODE_SERVER_URL || DEFAULT_BASE_URL).replace(/\/+$/, ""),
-          password: process.env.OPENCODE_SERVER_PASSWORD || "",
-          timeoutMs: opts.timeoutMs || cfg.openCodeProbeTimeoutMs || 4000,
-        }));
-    const sessions = await client.scopedActive(scope);
-    const described = [];
-    const dwellMs = permissionDwellMs(cfg);
-    const dwellSeen = readPermissionDwell(repoRoot);
-    const dwellState = {};
-    let permissionBlocked = 0;
-    for (const info of sessions) {
-      let usage = null;
+  if (legacyProbesEnabled || Boolean(opts.openCodeClient)) {
+    const ocMod = await tryImportSibling("opencode-ctl.mjs");
+    if (!ocMod && !opts.openCodeClient) {
+      report.opencode = { skipped: true, reachable: null, reason: "opencode-ctl-not-installed" };
+    } else {
+      const openCodeTransport = cfg.openCodeTransport || "auto";
       try {
-        usage = await client.request("GET", `/api/experimental/session/${encodeURIComponent(info.id)}/context/usage`);
-      } catch {}
-      described.push(describeSession(info, { yellow, red, usage, nowMs }));
-      // Dwell-gated: a request seen for the first time is transient, so one instantaneous
-      // poll can never raise PERMISSION_BLOCKED. Failures here never mask liveness.
-      try {
-        const res = await client.request("GET", `/api/session/${encodeURIComponent(info.id)}/permission`);
-        const pending = res && Array.isArray(res.data) ? res.data : [];
-        const dwell = evaluatePermissionDwell(pending, dwellSeen[info.id], { nowMs, dwellMs });
-        dwellState[info.id] = dwell.next;
-        permissionBlocked += dwell.settled.length;
-      } catch {}
+        const scope = ocMod ? ocMod.buildScope(repoRoot) : { dirs: [repoRoot] };
+        const client = opts.openCodeClient || (openCodeTransport === "cli"
+          ? new ocMod.CliOpenCodeClient({
+              env: process.env,
+              timeoutMs: cfg.openCodeCliTimeoutMs || 60000,
+              cwd: repoRoot,
+            })
+          : new ocMod.OpenCodeClient({
+              baseUrl: (process.env.OPENCODE_SERVER_URL || ocMod.DEFAULT_BASE_URL).replace(/\/+$/, ""),
+              password: process.env.OPENCODE_SERVER_PASSWORD || "",
+              timeoutMs: opts.timeoutMs || cfg.openCodeProbeTimeoutMs || 4000,
+            }));
+        const sessions = await client.scopedActive(scope);
+        const described = [];
+        const dwellMs = ocMod ? ocMod.permissionDwellMs(cfg) : 20000;
+        const dwellSeen = ocMod ? ocMod.readPermissionDwell(repoRoot) : {};
+        const dwellState = {};
+        let permissionBlocked = 0;
+        for (const info of sessions) {
+          let usage = null;
+          try {
+            usage = await client.request("GET", `/api/experimental/session/${encodeURIComponent(info.id)}/context/usage`);
+          } catch {}
+          if (ocMod) described.push(ocMod.describeSession(info, { yellow, red, usage, nowMs }));
+          try {
+            const res = await client.request("GET", `/api/session/${encodeURIComponent(info.id)}/permission`);
+            const pending = res && Array.isArray(res.data) ? res.data : [];
+            if (ocMod) {
+              const dwell = ocMod.evaluatePermissionDwell(pending, dwellSeen[info.id], { nowMs, dwellMs });
+              dwellState[info.id] = dwell.next;
+              permissionBlocked += dwell.settled.length;
+            }
+          } catch {}
+        }
+        if (ocMod) ocMod.writePermissionDwell(repoRoot, dwellState);
+        const dedupPlans = ocMod ? ocMod.chooseDedupKeepers(sessions) : [];
+        report.opencode = {
+          skipped: false,
+          reachable: true,
+          transport: client.transport || (openCodeTransport === "cli" ? "cli" : "http"),
+          liveness: described.length === 0 ? "unknown" : "known",
+          scope: scope.dirs,
+          count: described.length,
+          permissionBlocked,
+          sessions: described.map((s) => ({
+            ...s,
+            ageWarning: Number.isFinite(s.ageMinutes) ? s.ageMinutes >= ageWarnMin : false,
+          })),
+          duplicateGroups: dedupPlans,
+        };
+      } catch (err) {
+        report.opencode = { skipped: false, reachable: false, message: err && err.message ? err.message : String(err) };
+      }
     }
-    writePermissionDwell(repoRoot, dwellState);
-    const dedupPlans = chooseDedupKeepers(sessions);
-    report.opencode = {
-      reachable: true,
-      transport: client.transport || (openCodeTransport === "cli" ? "cli" : "http"),
-      liveness: described.length === 0 ? "unknown" : "known",
-      scope: scope.dirs,
-      count: described.length,
-      permissionBlocked,
-      sessions: described.map((s) => ({
-        ...s,
-        ageWarning: Number.isFinite(s.ageMinutes) ? s.ageMinutes >= ageWarnMin : false,
-      })),
-      duplicateGroups: dedupPlans,
-    };
-  } catch (err) {
-    report.opencode = { reachable: false, message: err && err.message ? err.message : String(err) };
   }
 
-  try {
-    report.antigravity = await inspectAntigravity({
-      agHome: opts.agHome,
-      nowMs,
-      activeWindowMin: opts.activeWindowMin || DEFAULT_ACTIVE_WINDOW_MIN,
-      yellow,
-      red,
-      ageWarnMin,
-    });
-  } catch (err) {
-    report.antigravity = { status: "UNKNOWN", reason: err && err.message ? err.message : String(err) };
+  if (legacyProbesEnabled || Boolean(opts.agHome)) {
+    try {
+      report.antigravity = await inspectAntigravity({
+        agHome: opts.agHome,
+        nowMs,
+        activeWindowMin: opts.activeWindowMin || DEFAULT_ACTIVE_WINDOW_MIN,
+        yellow,
+        red,
+        ageWarnMin,
+      });
+    } catch (err) {
+      report.antigravity = { status: "UNKNOWN", reason: err && err.message ? err.message : String(err) };
+    }
   }
 
   try {
     const t3TimeoutMs = cfg.t3CliTimeoutMs || 5000;
-    report.t3 = opts.t3Probe
-      ? await opts.t3Probe({ repoRoot, cfg, timeoutMs: t3TimeoutMs, nowMs })
-      : await probeT3({
-          repoRoot,
-          cfg,
-          timeoutMs: t3TimeoutMs,
-          runner: opts.t3Runner,
-          git: opts.gitRunner,
-          t3Bin: opts.t3Bin,
-          nowMs,
-        });
+    if (opts.t3Probe) {
+      report.t3 = await opts.t3Probe({ repoRoot, cfg, timeoutMs: t3TimeoutMs, nowMs });
+    } else if (t3Mode === "disabled") {
+      report.t3 = {
+        status: T3_STATUS.DISABLED,
+        mode: "disabled",
+        healthy: true,
+        bin: null,
+        version: null,
+        reachable: false,
+        projectId: null,
+        threads: { running: 0, needsInput: 0, stale: 0, duplicateWriters: [] },
+        worktrees: [],
+        reason: "t3-disabled-by-config",
+      };
+    } else if (t3Mode === "mcp" && !opts.t3Bin && !opts.t3Runner) {
+      report.t3 = buildMcpT3Report(worktrees, "mcp");
+    } else {
+      const probed = await probeT3({
+        repoRoot,
+        cfg,
+        timeoutMs: t3TimeoutMs,
+        runner: opts.t3Runner,
+        git: opts.gitRunner,
+        t3Bin: opts.t3Bin,
+        nowMs,
+      });
+      if (
+        t3Mode === "auto" &&
+        !opts.t3Bin &&
+        !cfg.t3Bin &&
+        (probed.status === T3_STATUS.ABSENT || probed.status === T3_STATUS.UNSUPPORTED_SHIM)
+      ) {
+        report.t3 = buildMcpT3Report(worktrees, "auto");
+      } else {
+        report.t3 = { mode: t3Mode, ...probed };
+      }
+    }
   } catch (err) {
     report.t3 = {
       status: T3_STATUS.DEGRADED,
+      mode: t3Mode,
       bin: null,
       version: null,
       reachable: false,
@@ -609,12 +730,13 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   if (report.audit.leaks > 0) critical.push("PRIVACY_LEAKS");
   if (report.audit.brokenLinks > 0) critical.push("BROKEN_LINKS");
   if (report.audit.encodingIssues > 0) critical.push("ENCODING_CORRUPTION");
+  if (report.audit.forbiddenTerms > 0) critical.push("FORBIDDEN_HARNESS_TERMS");
   if (report.audit.aiPackets > 0) critical.push("AI_PACKET_POLLUTION");
-  if (report.opencode && report.opencode.reachable && report.opencode.duplicateGroups.length > 0) critical.push("DUPLICATE_WRITERS");
-  if (report.opencode && report.opencode.reachable && report.opencode.permissionBlocked > 0) critical.push("PERMISSION_BLOCKED");
-  if (report.opencode && report.opencode.reachable && report.opencode.sessions.some((s) => s.pressure === "RED")) critical.push("CONTEXT_RED");
-  if (report.antigravity && report.antigravity.pressure === "RED") critical.push("ANTIGRAVITY_RED");
-  if (report.inbox.staleReady.length > 0 && !report.inbox.watcherAlive) critical.push("STALE_INBOX_NO_WATCHER");
+  if (report.opencode && !report.opencode.skipped && report.opencode.reachable && report.opencode.duplicateGroups.length > 0) critical.push("DUPLICATE_WRITERS");
+  if (report.opencode && !report.opencode.skipped && report.opencode.reachable && report.opencode.permissionBlocked > 0) critical.push("PERMISSION_BLOCKED");
+  if (report.opencode && !report.opencode.skipped && report.opencode.reachable && report.opencode.sessions.some((s) => s.pressure === "RED")) critical.push("CONTEXT_RED");
+  if (report.antigravity && !report.antigravity.skipped && report.antigravity.pressure === "RED") critical.push("ANTIGRAVITY_RED");
+  if (report.inbox && !report.inbox.skipped && report.inbox.staleReady.length > 0 && !report.inbox.watcherAlive) critical.push("STALE_INBOX_NO_WATCHER");
   if (cfg.t3WakeupCritical === true) {
     for (const warning of report.warnings) {
       if (!critical.includes(warning)) critical.push(warning);
@@ -629,33 +751,46 @@ export function formatWakeup(report) {
   const lines = [];
   const g = report.git;
   lines.push(`Agent Overwatch wakeup - ${report.generatedAt}`);
-  lines.push(`Repo: ${report.repo} (${g.branch || "detached"} @ ${g.head || "?"}; dirty ${g.dirtyTracked})`);
+  lines.push(`Repo: ${report.repo} (${g.branch || "detached"} @ ${g.head || "?"}; dirty ${g.dirtyTracked}) [cockpit=${report.cockpit || "t3"}, t3.mode=${report.t3Mode || "mcp"}]`);
   for (const row of report.disk.rows) {
     lines.push(`Disk: ${row.path} free=${row.freeGiB === null ? "?" : row.freeGiB} GiB${row.low ? " LOW" : ""}`);
   }
   const a = report.audit;
-  lines.push(`Audit: docs=${a.docsCount} broken=${a.brokenLinks} leaks=${a.leaks} encoding=${a.encodingIssues} privacyFindings=${a.privacyFindings} aiPackets=${a.aiPackets} operator-words=${a.operatorWordsBytes}B${a.underCap ? "" : " OVER-CAP"}`);
+  lines.push(`Audit: docs=${a.docsCount} broken=${a.brokenLinks} leaks=${a.leaks} encoding=${a.encodingIssues} forbiddenTerms=${a.forbiddenTerms || 0} privacyFindings=${a.privacyFindings} aiPackets=${a.aiPackets} operator-words=${a.operatorWordsBytes}B${a.underCap ? "" : " OVER-CAP"}`);
   const w = report.worktrees;
   lines.push(`Worktrees: ${w.count}${w.superseded.length ? ` | superseded: ${w.superseded.join(", ")}` : ""}${w.dirty.length ? ` | dirty: ${w.dirty.join(", ")}` : ""}${w.removable.length ? ` | removable: ${w.removable.join(", ")}` : ""}`);
   const i = report.inbox;
-  lines.push(`Inbox: ready=${i.ready} settling=${i.settling} staging=${i.staging} watcher=${i.watcherAlive ? "alive" : "down"}${i.staleReady.length ? ` STALE=${i.staleReady.join(",")}` : ""}`);
-  if (report.opencode && report.opencode.reachable) {
-    const o = report.opencode;
-    lines.push(`OpenCode: ${o.count} active${o.duplicateGroups.length ? ` | DUPLICATES: ${o.duplicateGroups.map((d) => d.directory).join(", ")}` : ""}${o.permissionBlocked > 0 ? ` | BLOCKED: ${o.permissionBlocked}` : ""}`);
-    for (const s of o.sessions) {
-      lines.push(`  ${s.id} | ${s.ageMinutes}m${s.ageWarning ? " AGE-WARN" : ""} | ${s.pressure} ${s.tokens === null ? "?" : s.tokens} | ${s.model} | ${s.directory}`);
+  if (i && !i.skipped) {
+    lines.push(`Inbox: ready=${i.ready} settling=${i.settling} staging=${i.staging} watcher=${i.watcherAlive ? "alive" : "down"}${i.staleReady.length ? ` STALE=${i.staleReady.join(",")}` : ""}`);
+  }
+  if (report.opencode && !report.opencode.skipped) {
+    if (report.opencode.reachable) {
+      const o = report.opencode;
+      lines.push(`OpenCode: ${o.count} active${o.duplicateGroups.length ? ` | DUPLICATES: ${o.duplicateGroups.map((d) => d.directory).join(", ")}` : ""}${o.permissionBlocked > 0 ? ` | BLOCKED: ${o.permissionBlocked}` : ""}`);
+      for (const s of o.sessions) {
+        lines.push(`  ${s.id} | ${s.ageMinutes}m${s.ageWarning ? " AGE-WARN" : ""} | ${s.pressure} ${s.tokens === null ? "?" : s.tokens} | ${s.model} | ${s.directory}`);
+      }
+    } else {
+      lines.push(`OpenCode: unreachable (${report.opencode.message})`);
     }
-  } else if (report.opencode) {
-    lines.push(`OpenCode: unreachable (${report.opencode.message})`);
   }
   const ag = report.antigravity;
-  if (ag) {
+  if (ag && !ag.skipped) {
     if (ag.status === "UNKNOWN") lines.push(`Antigravity: UNKNOWN (${ag.reason})`);
     else lines.push(`Antigravity: ${ag.status} composite=${JSON.stringify(ag.composite)} tokens=${ag.tokens === null ? "?" : ag.tokens} ${ag.pressure} lastWrite=${ag.lastWriteMinutes}m`);
   }
+  if (
+    report.inbox && report.inbox.skipped &&
+    report.opencode && report.opencode.skipped &&
+    report.antigravity && report.antigravity.skipped
+  ) {
+    lines.push(`Legacy probes: disabled (cockpit=${report.cockpit || "t3"})`);
+  }
   const t3 = report.t3;
   if (t3) {
-    if (t3.status === T3_STATUS.OK) {
+    if (t3.status === T3_STATUS.MCP) {
+      lines.push(`T3: MCP (healthy; orchestrated via T3 Code MCP, worktrees=${Array.isArray(t3.worktrees) ? t3.worktrees.length : 0})`);
+    } else if (t3.status === T3_STATUS.OK) {
       const threads = t3.threads || { running: 0, needsInput: 0, stale: 0, duplicateWriters: [] };
       lines.push(
         `T3: OK ${t3.version || "?"} running=${threads.running} needsInput=${threads.needsInput} stale=${threads.stale} ` +
@@ -672,52 +807,106 @@ export function formatWakeup(report) {
   return lines.join("\n");
 }
 
-async function resolveDoctorToolFiles() {
-  // TOOL_FILES is canonical in harness-config.mjs, which is always copied into an installed
-  // scripts/agent/. Installed projects therefore detect every missing helper without
-  // importing package-only installer code or silently trusting whatever happens to exist.
-  return TOOL_FILES;
+async function resolveDoctorToolFiles(cockpit = "t3") {
+  return resolveToolFilesForCockpit(cockpit);
 }
 
 export async function runDoctor(opts = {}) {
   const repoRoot = path.resolve(opts.repo || process.cwd());
   const cfg = loadHarnessConfig(repoRoot);
+  const cockpit = cfg.cockpit || "t3";
+  const t3Mode = (cfg.t3 && cfg.t3.mode) || "mcp";
+  const legacyProbesEnabled = opts.includeLegacy === true || cockpit !== "t3";
   const checks = [];
   const add = (name, status, detail) => checks.push({ name, status, detail });
 
   const nodeMajor = Number.parseInt(process.versions.node.split(".")[0], 10);
   add("node>=20", nodeMajor >= 20 ? "PASS" : "FAIL", process.versions.node);
-  add("git", runGit(["--version"], repoRoot) ? "PASS" : "FAIL", runGit(["--version"], repoRoot) || "missing");
+  const gitVer = runGit(["--version"], repoRoot);
+  add("git", gitVer ? "PASS" : "FAIL", gitVer || "missing");
 
   const gitInfo = gitReport(repoRoot);
   add("git-repo", gitInfo.isRepo ? "PASS" : "FAIL", gitInfo.isRepo ? `${gitInfo.branch} @ ${gitInfo.head}` : "not a git repository");
 
-  const rcloneVersion = spawnSync("rclone", ["version"], { encoding: "utf8" });
+  const rcloneVersion = spawnSync("rclone", ["version"], { encoding: "utf8", windowsHide: true });
   add("rclone", !rcloneVersion.error && rcloneVersion.status === 0 ? "PASS" : "WARN", rcloneVersion.stdout ? rcloneVersion.stdout.split(/\r?\n/)[0] : "not found");
   add("rclone-config", resolveRcloneConfig() ? "PASS" : "WARN", "resolved without reading credentials");
 
   const toolDir = fs.existsSync(path.join(repoRoot, "scripts", "agent"))
     ? path.join(repoRoot, "scripts", "agent")
     : path.dirname(fileURLToPath(import.meta.url));
-  const required = await resolveDoctorToolFiles();
+  const required = await resolveDoctorToolFiles(cockpit);
   const missing = required.filter((name) => !fs.existsSync(path.join(toolDir, name)));
-  add("scripts/agent", missing.length === 0 ? "PASS" : "FAIL", missing.length === 0 ? `${required.length} tools present` : `missing ${missing.join(", ")}`);
+  add("scripts/agent", missing.length === 0 ? "PASS" : "FAIL", missing.length === 0 ? `${required.length} tools present (cockpit=${cockpit})` : `missing ${missing.join(", ")}`);
+
+  const manifestState = readToolManifest(repoRoot);
+  if (manifestState.present) {
+    if (!manifestState.valid) {
+      add("tool-manifest", "FAIL", manifestState.error || "invalid manifest");
+    } else {
+      const modified = [];
+      const missingTracked = [];
+      for (const [rel, entry] of Object.entries(manifestState.manifest.files || {})) {
+        const full = path.join(repoRoot, rel);
+        if (!fs.existsSync(full)) missingTracked.push(rel);
+        else if (entry && entry.sha256 && sha256File(full) !== entry.sha256) modified.push(rel);
+      }
+      if (missingTracked.length > 0) {
+        add("tool-manifest", "WARN", `missing ${missingTracked.length}: ${missingTracked.join(", ")}`);
+      } else if (modified.length > 0) {
+        add("tool-manifest", "WARN", `${modified.length} locally modified: ${modified.join(", ")}`);
+      } else {
+        add("tool-manifest", "PASS", `${Object.keys(manifestState.manifest.files || {}).length} core tools verified`);
+      }
+    }
+  }
+
+  const agentsPath = path.join(repoRoot, "AGENTS.md");
+  if (fs.existsSync(agentsPath)) {
+    const block = inspectManagedBlock(fs.readFileSync(agentsPath, "utf8"));
+    if (block.malformed) {
+      add("agents-md", "FAIL", block.reason || "malformed managed block");
+    } else if (block.hasStart && block.hasEnd) {
+      add("agents-md", "PASS", `managed block v${block.version || "?"}`);
+    } else {
+      add("agents-md", "PASS", "unmarked (project-owned)");
+    }
+  }
 
   const handoff = fs.existsSync(path.join(repoRoot, "_handoff", "inbox"));
-  add("handoff-inbox", handoff ? "PASS" : "WARN", handoff ? "_handoff/inbox present" : "run `agent-overwatch init`");
+  if (cockpit === "t3" && !handoff) {
+    add("handoff-inbox", "PASS", "not required in t3 cockpit");
+  } else {
+    add("handoff-inbox", handoff ? "PASS" : "WARN", handoff ? "_handoff/inbox present" : "run `agent-overwatch init`");
+  }
 
-  const disk = diskReport([repoRoot], { minFreeGiB: cfg.minSystemFreeGiB ?? 25 });
+  const disk = diskReport([repoRoot], { minFreeGiB: opts.minSystemFreeGiB ?? cfg.minSystemFreeGiB ?? 25 });
   const low = disk.rows.some((row) => row.low);
   add("disk-headroom", low ? "FAIL" : "PASS", `${disk.rows[0] ? disk.rows[0].freeGiB : "?"} GiB free`);
 
   const lock = inspectSyncLock();
   add("drive-lock", !lock.present ? "PASS" : "WARN", lock.present ? `${lock.alive ? "held" : "stale"} by pid ${lock.pid}` : "free");
 
-  const agHome = resolveAntigravityHome({ agHome: opts.agHome });
-  add("antigravity-data", agHome ? "PASS" : "WARN", agHome || "not found (pass --ag-home)");
+  if (legacyProbesEnabled || Boolean(opts.agHome)) {
+    const agHome = resolveAntigravityHome({ agHome: opts.agHome });
+    add("antigravity-data", agHome ? "PASS" : "WARN", agHome || "not found (pass --ag-home)");
+  } else {
+    add("antigravity-data", "PASS", "disabled in t3 cockpit");
+  }
 
-  let t3 = opts.t3 || null;
-  if (!t3) {
+  if (opts.t3) {
+    const t3 = opts.t3;
+    const t3Usable = Boolean(t3.bin) && t3.status !== T3_STATUS.ABSENT && t3.status !== T3_STATUS.UNSUPPORTED_SHIM;
+    add("t3-cli", t3Usable ? "PASS" : "WARN", t3.bin || t3.reason || "not found (optional)");
+    const t3VersionOk = Boolean(t3.version) && compareT3Versions(t3.version, cfg.t3MinVersion || "0.1.0") >= 0;
+    add("t3-version", t3VersionOk ? "PASS" : "WARN", t3.version ? `${t3.version} (min ${cfg.t3MinVersion || "0.1.0"})` : "not available");
+    add("t3-auth", t3.reachable ? "PASS" : "WARN", t3.reachable ? "local CLI reachable" : t3.reason || "not reachable (optional)");
+  } else if (t3Mode === "mcp" && !opts.t3Bin && !opts.t3Runner) {
+    add("t3-mode", "PASS", "mcp (orchestrated via T3 Code MCP; local CLI shim not required)");
+  } else if (t3Mode === "disabled") {
+    add("t3-mode", "PASS", "disabled by configuration");
+  } else {
+    let t3;
     try {
       t3 = await probeT3({
         repoRoot,
@@ -730,26 +919,297 @@ export async function runDoctor(opts = {}) {
     } catch (err) {
       t3 = { status: T3_STATUS.DEGRADED, bin: null, version: null, reachable: false, reason: err && err.message ? err.message : String(err) };
     }
+    const t3Usable = Boolean(t3.bin) && t3.status !== T3_STATUS.ABSENT && t3.status !== T3_STATUS.UNSUPPORTED_SHIM;
+    add("t3-cli", t3Usable ? "PASS" : "WARN", t3.bin || t3.reason || "not found (optional)");
+    const t3VersionOk = Boolean(t3.version) && compareT3Versions(t3.version, cfg.t3MinVersion || "0.1.0") >= 0;
+    add("t3-version", t3VersionOk ? "PASS" : "WARN", t3.version ? `${t3.version} (min ${cfg.t3MinVersion || "0.1.0"})` : "not available");
+    add("t3-auth", t3.reachable ? "PASS" : "WARN", t3.reachable ? "local CLI reachable" : t3.reason || "not reachable (optional)");
   }
-  const t3Usable = Boolean(t3.bin) && t3.status !== T3_STATUS.ABSENT && t3.status !== T3_STATUS.UNSUPPORTED_SHIM;
-  add("t3-cli", t3Usable ? "PASS" : "WARN", t3.bin || t3.reason || "not found (optional)");
-  const t3VersionOk = Boolean(t3.version) && compareT3Versions(t3.version, cfg.t3MinVersion || "0.1.0") >= 0;
-  add("t3-version", t3VersionOk ? "PASS" : "WARN", t3.version ? `${t3.version} (min ${cfg.t3MinVersion || "0.1.0"})` : "not available");
-  add("t3-auth", t3.reachable ? "PASS" : "WARN", t3.reachable ? "local CLI reachable" : t3.reason || "not reachable (optional)");
 
   const audit = auditDocs(repoRoot);
   add("privacy-audit", audit.leaks.length === 0 ? "PASS" : "FAIL", audit.leaks.length === 0 ? "0 leaks" : `${audit.leaks.length} leaks: ${audit.leaks.slice(0, 5).join(" | ")}`);
   add("doc-links", audit.brokenLinks.length === 0 ? "PASS" : "FAIL", `${audit.brokenLinks.length} broken`);
   add("ai-packets", !audit.aiPackets || audit.aiPackets.length === 0 ? "PASS" : "FAIL", `${audit.aiPackets ? audit.aiPackets.length : 0} polluted operator-words entries`);
+  const forbiddenHits = Array.isArray(audit.forbiddenTerms) ? audit.forbiddenTerms : [];
+  add(
+    "forbidden-harness-terms",
+    forbiddenHits.length === 0 ? "PASS" : "FAIL",
+    forbiddenHits.length === 0
+      ? ((cfg.forbiddenHarnessTerms || []).length > 0 ? `0 hits (${cfg.forbiddenHarnessTerms.length} rule(s))` : "not configured")
+      : `${forbiddenHits.length} violations: ${forbiddenHits.slice(0, 5).join(" | ")}`,
+  );
 
   const failed = checks.filter((c) => c.status === "FAIL");
-  return { status: failed.length === 0 ? "ok" : "failed", repo: repoRoot, checks, failed: failed.map((c) => c.name) };
+  return { status: failed.length === 0 ? "ok" : "failed", cockpit, t3Mode, repo: repoRoot, checks, failed: failed.map((c) => c.name) };
 }
 
 export function formatDoctor(result) {
-  const lines = [`Agent Overwatch doctor - ${result.repo}`];
+  const lines = [`Agent Overwatch doctor - ${result.repo} [cockpit=${result.cockpit || "t3"}, t3.mode=${result.t3Mode || "mcp"}]`];
   for (const check of result.checks) lines.push(`  [${check.status}] ${check.name}: ${check.detail}`);
   lines.push(result.status === "ok" ? "Doctor: OK" : `Doctor: FAILED (${result.failed.join(", ")})`);
+  return lines.join("\n");
+}
+
+function resolveHookInvocation(command, args = []) {
+  const rawArgs = Array.isArray(args) ? args : [];
+  if (command === "node") {
+    return { bin: process.execPath, argv: rawArgs };
+  }
+  if (command === "npm" && process.platform === "win32") {
+    const candidates = [
+      process.env.npm_execpath,
+      path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js"),
+    ].filter((p) => typeof p === "string" && /\.(?:m|c)?js$/i.test(p) && fs.existsSync(p));
+    if (candidates.length > 0) {
+      return { bin: process.execPath, argv: [candidates[0], ...rawArgs] };
+    }
+  }
+  return { bin: command, argv: rawArgs };
+}
+
+function trimSnippet(stdout, stderr, maxLines = 8) {
+  const combined = [stdout, stderr].filter(Boolean).join("\n").trim();
+  if (!combined) return "";
+  const lines = combined.split(/\r?\n/);
+  return lines.slice(-maxLines).join("\n");
+}
+
+function findAgentScriptsTest(repoRoot) {
+  for (const rel of AGENT_SCRIPTS_TEST_CANDIDATES) {
+    const full = path.join(repoRoot, rel);
+    if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+      return { rel, full };
+    }
+  }
+  return null;
+}
+
+export async function runVerify(opts = {}) {
+  const startedAll = Date.now();
+  const repoRoot = path.resolve(opts.repo || process.cwd());
+  const cfg = loadHarnessConfig(repoRoot);
+  const cockpit = cfg.cockpit || "t3";
+  const t3Mode = (cfg.t3 && cfg.t3.mode) || "mcp";
+  const checks = [];
+
+  // 1. audit-guard (docs + diff)
+  {
+    const t0 = Date.now();
+    const docRes = auditDocs(repoRoot);
+    const diffRes = auditDiff({ repoRoot, staged: Boolean(opts.staged) });
+    const reasons = [];
+    if (!docRes.owUnder15KB) reasons.push(`operator-words.md over cap (${docRes.owSize}B)`);
+    if (docRes.brokenLinks.length > 0) reasons.push(`${docRes.brokenLinks.length} broken link(s)`);
+    if (docRes.leaks.length > 0) reasons.push(`${docRes.leaks.length} leak(s)`);
+    if (docRes.encodingIssues.length > 0) reasons.push(`${docRes.encodingIssues.length} encoding issue(s)`);
+    if ((docRes.forbiddenTerms || []).length > 0) reasons.push(`${docRes.forbiddenTerms.length} forbidden harness term(s)`);
+    if ((docRes.aiPackets || []).length > 0) reasons.push(`${docRes.aiPackets.length} AI packet(s)`);
+    if (diffRes.forbiddenArtifacts.length > 0) reasons.push(`${diffRes.forbiddenArtifacts.length} forbidden artifact(s)`);
+    if (opts.strictDiff && diffRes.uiTokenViolations.length > 0) reasons.push(`${diffRes.uiTokenViolations.length} UI token violation(s)`);
+    const ok = reasons.length === 0;
+    checks.push({
+      name: "audit-guard",
+      kind: "builtin",
+      status: ok ? "PASS" : "FAIL",
+      durationMs: Date.now() - t0,
+      detail: ok
+        ? `docs=${docRes.docsCount} broken=0 leaks=0 encoding=0 forbiddenTerms=0`
+        : reasons.join("; "),
+      metrics: {
+        docsCount: docRes.docsCount,
+        brokenLinks: docRes.brokenLinks.length,
+        leaks: docRes.leaks.length,
+        encodingIssues: docRes.encodingIssues.length,
+        forbiddenTerms: (docRes.forbiddenTerms || []).length,
+        aiPackets: (docRes.aiPackets || []).length,
+        forbiddenArtifacts: diffRes.forbiddenArtifacts.length,
+      },
+    });
+  }
+
+  // 2. privacy-scan
+  {
+    const t0 = Date.now();
+    const privacy = scanTrackedFilesForPrivacy(repoRoot, { trackedOnly: true });
+    const ok = privacy.findings.length === 0 && !privacy.truncated;
+    checks.push({
+      name: "privacy-scan",
+      kind: "builtin",
+      status: ok ? "PASS" : "FAIL",
+      durationMs: Date.now() - t0,
+      detail: ok
+        ? `files=${privacy.filesScanned} findings=0 allowed=${privacy.allowedCount || 0}`
+        : `${privacy.findings.length} finding(s): ${privacy.findings.slice(0, 3).map((f) => `${f.kind}@${f.file}:${f.line}`).join(", ")}`,
+      metrics: {
+        filesScanned: privacy.filesScanned,
+        filesSkipped: privacy.filesSkipped,
+        allowedCount: privacy.allowedCount || 0,
+        findings: privacy.findings.length,
+      },
+    });
+  }
+
+  // 3. doctor
+  {
+    const t0 = Date.now();
+    const doctor = await runDoctor({
+      repo: repoRoot,
+      minSystemFreeGiB: opts.minSystemFreeGiB,
+      includeLegacy: opts.includeLegacy,
+      agHome: opts.agHome,
+      t3: opts.t3,
+      t3Bin: opts.t3Bin,
+      t3Runner: opts.t3Runner,
+      gitRunner: opts.gitRunner,
+    });
+    const ok = doctor.status === "ok";
+    checks.push({
+      name: "doctor",
+      kind: "builtin",
+      status: ok ? "PASS" : "FAIL",
+      durationMs: Date.now() - t0,
+      detail: ok
+        ? `${doctor.checks.length} checks ok`
+        : `failed: ${doctor.failed.join(", ")}`,
+      failedChecks: doctor.failed,
+    });
+  }
+
+  // 4. agentScripts.test.mjs (if present)
+  {
+    const t0 = Date.now();
+    const found = findAgentScriptsTest(repoRoot);
+    if (!found) {
+      checks.push({
+        name: "agentScripts.test.mjs",
+        kind: "builtin",
+        status: "SKIP",
+        durationMs: Date.now() - t0,
+        detail: "not present",
+      });
+    } else {
+      const res = spawnSync(process.execPath, ["--test", found.full], {
+        cwd: repoRoot,
+        encoding: "utf8",
+        timeout: DEFAULT_VERIFY_HOOK_TIMEOUT_MS,
+        windowsHide: true,
+      });
+      const timedOut = Boolean(res.error && (res.error.code === "ETIMEDOUT" || res.signal));
+      const ok = !res.error && res.status === 0;
+      checks.push({
+        name: "agentScripts.test.mjs",
+        kind: "builtin",
+        status: ok ? "PASS" : "FAIL",
+        durationMs: Date.now() - t0,
+        exitCode: typeof res.status === "number" ? res.status : 1,
+        timedOut,
+        detail: ok
+          ? `${found.rel} passed`
+          : `${found.rel} failed (exit ${typeof res.status === "number" ? res.status : "error"})`,
+        output: ok ? undefined : trimSnippet(res.stdout, res.stderr),
+      });
+    }
+  }
+
+  // 5. Configured verifyHooks
+  if (!opts.skipHooks) {
+    for (const hook of cfg.verifyHooks || []) {
+      const t0 = Date.now();
+      const hookLabel = `hook:${hook.name}`;
+      if (hook.enabled === false) {
+        checks.push({
+          name: hookLabel,
+          kind: "verifyHook",
+          status: "SKIP",
+          durationMs: 0,
+          detail: "disabled",
+        });
+        continue;
+      }
+      const hookCwd = path.resolve(repoRoot, hook.cwd || ".");
+      const relCwd = path.relative(repoRoot, hookCwd);
+      if (relCwd.startsWith("..") || path.isAbsolute(relCwd)) {
+        checks.push({
+          name: hookLabel,
+          kind: "verifyHook",
+          status: "FAIL",
+          durationMs: Date.now() - t0,
+          detail: `cwd "${hook.cwd}" escapes repository root`,
+        });
+        continue;
+      }
+      const { bin, argv } = resolveHookInvocation(hook.command, hook.args || []);
+      const timeoutMs = hook.timeoutMs || DEFAULT_VERIFY_HOOK_TIMEOUT_MS;
+      const res = spawnSync(bin, argv, {
+        cwd: hookCwd,
+        encoding: "utf8",
+        timeout: timeoutMs,
+        windowsHide: true,
+      });
+      const timedOut = Boolean(res.error && (res.error.code === "ETIMEDOUT" || res.signal));
+      const ok = !res.error && res.status === 0;
+      const required = hook.required !== false;
+      const status = ok ? "PASS" : (required ? "FAIL" : "WARN");
+      const cmdDesc = [hook.command, ...(hook.args || [])].join(" ");
+      checks.push({
+        name: hookLabel,
+        kind: "verifyHook",
+        command: hook.command,
+        args: hook.args || [],
+        cwd: hook.cwd || ".",
+        required,
+        status,
+        exitCode: typeof res.status === "number" ? res.status : 1,
+        timedOut,
+        durationMs: Date.now() - t0,
+        detail: ok
+          ? cmdDesc
+          : `${cmdDesc} failed (${timedOut ? "timeout" : (res.error ? res.error.message : `exit ${res.status}`)})`,
+        output: ok ? undefined : trimSnippet(res.stdout, res.stderr),
+      });
+    }
+  }
+
+  const failed = checks.filter((c) => c.status === "FAIL").map((c) => c.name);
+  const summary = {
+    total: checks.length,
+    passed: checks.filter((c) => c.status === "PASS").length,
+    failed: failed.length,
+    warned: checks.filter((c) => c.status === "WARN").length,
+    skipped: checks.filter((c) => c.status === "SKIP").length,
+  };
+
+  return {
+    ok: failed.length === 0,
+    status: failed.length === 0 ? "ok" : "failed",
+    repo: repoRoot,
+    cockpit,
+    t3Mode,
+    durationMs: Date.now() - startedAll,
+    summary,
+    checks,
+    failed,
+  };
+}
+
+export function formatVerify(result) {
+  const lines = [
+    `Agent Overwatch verify - ${result.repo} [cockpit=${result.cockpit}, t3.mode=${result.t3Mode}]`,
+  ];
+  for (const check of result.checks) {
+    lines.push(`  [${check.status}] ${check.name} (${check.durationMs}ms): ${check.detail}`);
+    if (check.status === "FAIL" && check.output) {
+      for (const outLine of check.output.split(/\r?\n/)) {
+        lines.push(`      ${outLine}`);
+      }
+    }
+  }
+  const s = result.summary;
+  lines.push(
+    result.ok
+      ? `Verify: OK (${s.passed} passed, ${s.failed} failed, ${s.warned} warned, ${s.skipped} skipped in ${result.durationMs}ms)`
+      : `Verify: FAILED (${result.failed.join(", ")}; ${s.passed} passed, ${s.failed} failed, ${s.warned} warned, ${s.skipped} skipped in ${result.durationMs}ms)`,
+  );
   return lines.join("\n");
 }
 
@@ -765,6 +1225,19 @@ function parseArgs(argv) {
     repo: process.cwd(),
     json: false,
     strict: false,
+    strictDiff: false,
+    staged: false,
+    skipHooks: false,
+    skipVerify: false,
+    includeLegacy: false,
+    cockpit: null,
+    harness: null,
+    dryRun: undefined,
+    apply: false,
+    force: false,
+    withDocs: true,
+    withTests: true,
+    source: null,
     agHome: null,
     index: null,
     indexMaxAgeHours: null,
@@ -773,12 +1246,13 @@ function parseArgs(argv) {
     ageWarnMin: null,
     activeWindowMin: DEFAULT_ACTIVE_WINDOW_MIN,
     timeoutMs: null,
+    minSystemFreeGiB: undefined,
     passthrough: [],
   };
   let i = 0;
   for (; i < argv.length; i++) {
     const a = argv[i];
-    if (!opts.commandExplicit && ["wakeup", "doctor", "sync", "oc", "t3", "ag"].includes(a)) {
+    if (!opts.commandExplicit && ["wakeup", "doctor", "verify", "init", "adopt", "upgrade", "sync", "oc", "t3", "ag"].includes(a)) {
       opts.command = a;
       opts.commandExplicit = true;
       if (a === "sync" || a === "oc" || a === "t3") {
@@ -787,9 +1261,24 @@ function parseArgs(argv) {
       }
       continue;
     }
-    if (a === "--repo") opts.repo = path.resolve(requireVal(argv, i++, "--repo"));
+    if (a === "--repo" || a === "--target") opts.repo = path.resolve(requireVal(argv, i++, a));
     else if (a === "--json") opts.json = true;
     else if (a === "--strict") opts.strict = true;
+    else if (a === "--strict-diff") opts.strictDiff = true;
+    else if (a === "--staged") opts.staged = true;
+    else if (a === "--skip-hooks") opts.skipHooks = true;
+    else if (a === "--skip-verify") opts.skipVerify = true;
+    else if (a === "--include-legacy") opts.includeLegacy = true;
+    else if (a === "--cockpit") opts.cockpit = requireVal(argv, i++, "--cockpit");
+    else if (a === "--harness") opts.harness = requireVal(argv, i++, "--harness");
+    else if (a === "--dry-run") opts.dryRun = true;
+    else if (a === "--apply") opts.apply = true;
+    else if (a === "--force") opts.force = true;
+    else if (a === "--with-docs") opts.withDocs = true;
+    else if (a === "--no-docs") opts.withDocs = false;
+    else if (a === "--with-tests") opts.withTests = true;
+    else if (a === "--no-tests") opts.withTests = false;
+    else if (a === "--source") opts.source = path.resolve(requireVal(argv, i++, "--source"));
     else if (a === "--ag-home") opts.agHome = path.resolve(requireVal(argv, i++, "--ag-home"));
     else if (a === "--index") opts.index = requireVal(argv, i++, "--index");
     else if (a === "--index-max-age-h") opts.indexMaxAgeHours = Number(requireVal(argv, i++, "--index-max-age-h"));
@@ -798,6 +1287,7 @@ function parseArgs(argv) {
     else if (a === "--age-warn-min") opts.ageWarnMin = Number(requireVal(argv, i++, "--age-warn-min"));
     else if (a === "--active-window-min") opts.activeWindowMin = Number(requireVal(argv, i++, "--active-window-min"));
     else if (a === "--timeout-ms") opts.timeoutMs = Number(requireVal(argv, i++, "--timeout-ms"));
+    else if (a === "--min-free-gib") opts.minSystemFreeGiB = Number(requireVal(argv, i++, "--min-free-gib"));
     else if (a === "--redact-paths") opts.redactPaths = true;
     else if (a === "-h" || a === "--help") opts.help = true;
     else throw new Error(`Unknown option "${a}". Run with --help for usage.`);
@@ -806,34 +1296,46 @@ function parseArgs(argv) {
 }
 
 export const HELP = [
-  "Usage: node scripts/agent/overwatch.mjs <wakeup|doctor|sync|oc|t3|ag> [flags]",
+  "Usage: node scripts/agent/overwatch.mjs <verify|wakeup|doctor|init|adopt|upgrade|t3|sync|oc|ag> [flags]",
   "",
-  "  wakeup   Full status sweep (disk, git, worktrees, audit, inbox, OpenCode, Antigravity, T3, Drive)",
-  "  doctor   Environment and installation checks",
-  "  sync     Delegate to drive-code-sync.mjs (pass flags after `sync`)",
-  "  oc       Delegate to opencode-ctl.mjs (pass flags after `oc`)",
+  "  verify   Composite verification (audit-guard, privacy-scan, doctor, agentScripts.test.mjs, verifyHooks)",
+  "  wakeup   Full status sweep (T3 MCP-first, disk, git, worktrees, audit, Drive; legacy probes opt-in)",
+  "  doctor   Environment, manifest, managed-block, and governance checks",
+  "  init     Greenfield scaffold (.agent-harness.json, managed AGENTS.md, docs, T3 core tools, manifest, test)",
+  "  adopt    Non-destructive brownfield adoption (defaults to --dry-run; pass --apply to write)",
+  "  upgrade  SHA-256 manifest-checked core tool & managed AGENTS.md upgrade (defaults to --dry-run; runs verify on --apply)",
   "  t3       Delegate to t3-ctl.mjs (pass flags after `t3`)",
+  "  sync     Delegate to drive-code-sync.mjs (pass flags after `sync`)",
+  "  oc       Delegate to opencode-ctl.mjs when installed (pass flags after `oc`)",
   "  ag       Antigravity composite liveness only",
   "",
-  "Flags: --repo <path> --json --strict --ag-home <dir> --index <file>",
-  "       --index-max-age-h <n> --yellow <n> --red <n> --age-warn-min <n>",
-  "       --active-window-min <n> --timeout-ms <n> --redact-paths",
+  "Flags: --repo <path> --cockpit <t3|opencode|antigravity|claude-code|kilo|codex|generic|all>",
+  "       --dry-run --apply --force --json --strict --staged --strict-diff --skip-hooks --skip-verify",
+  "       --include-legacy --with-docs --no-docs --with-tests --no-tests --source <dir>",
+  "       --ag-home <dir> --index <file> --index-max-age-h <n> --yellow <n> --red <n>",
+  "       --age-warn-min <n> --active-window-min <n> --timeout-ms <n> --min-free-gib <n> --redact-paths",
 ].join("\n");
 
-export async function runCli(argv = process.argv.slice(2)) {
+export async function runCli(argv = process.argv.slice(2), io = {}) {
+  const out = io.out || console.log;
+  const errOut = io.err || console.error;
   const opts = parseArgs(argv);
   if (opts.help) {
-    console.log(HELP);
+    out(HELP);
     return 0;
   }
   if (opts.command === "sync") {
     const mod = await import("./drive-code-sync.mjs");
     const syncOpts = mod.parseSyncArgs(opts.passthrough);
-    if (syncOpts.help) { console.log(mod.SYNC_HELP); return 0; }
+    if (syncOpts.help) { out(mod.SYNC_HELP); return 0; }
     return mod.runSync(syncOpts);
   }
   if (opts.command === "oc") {
-    const mod = await import("./opencode-ctl.mjs");
+    const mod = await tryImportSibling("opencode-ctl.mjs");
+    if (!mod) {
+      errOut("Error: opencode-ctl.mjs is not installed in this repository (omitted by default in cockpit=t3; opt in via --include-legacy or --cockpit opencode).");
+      return 1;
+    }
     return mod.runCli(opts.passthrough);
   }
   if (opts.command === "t3") {
@@ -842,16 +1344,100 @@ export async function runCli(argv = process.argv.slice(2)) {
   }
   if (opts.command === "ag") {
     const ag = await inspectAntigravity({ agHome: opts.agHome, activeWindowMin: opts.activeWindowMin });
-    if (opts.json) console.log(JSON.stringify(ag, null, 2));
-    else if (ag.status === "UNKNOWN") console.log(`Antigravity: UNKNOWN (${ag.reason})`);
-    else console.log(`Antigravity: ${ag.status} composite=${JSON.stringify(ag.composite)} tokens=${ag.tokens === null ? "?" : ag.tokens} ${ag.pressure} lastWrite=${ag.lastWriteMinutes}m`);
+    if (opts.json) out(JSON.stringify(ag, null, 2));
+    else if (ag.status === "UNKNOWN") out(`Antigravity: UNKNOWN (${ag.reason})`);
+    else out(`Antigravity: ${ag.status} composite=${JSON.stringify(ag.composite)} tokens=${ag.tokens === null ? "?" : ag.tokens} ${ag.pressure} lastWrite=${ag.lastWriteMinutes}m`);
     return 0;
+  }
+  if (opts.command === "init" || opts.command === "adopt" || opts.command === "upgrade") {
+    if (opts.apply && opts.dryRun) {
+      throw new Error("Cannot combine --apply and --dry-run.");
+    }
+    const installer = await loadInstallerModule(opts.source);
+    try {
+      let result;
+      if (opts.command === "init") {
+        result = installer.initRepo({
+          targetDir: opts.repo,
+          cockpit: opts.cockpit || (opts.harness ? null : "t3"),
+          harness: opts.harness,
+          withDocs: opts.withDocs,
+          withTests: opts.withTests,
+          includeLegacy: opts.includeLegacy,
+          dryRun: Boolean(opts.dryRun),
+          force: opts.force,
+        });
+      } else if (opts.command === "adopt") {
+        result = installer.adoptRepo({
+          targetDir: opts.repo,
+          cockpit: opts.cockpit,
+          harness: opts.harness,
+          withDocs: opts.withDocs,
+          withTests: opts.withTests,
+          includeLegacy: opts.includeLegacy,
+          apply: opts.apply,
+          dryRun: opts.dryRun,
+          force: opts.force,
+        });
+      } else {
+        result = installer.upgradeRepo({
+          targetDir: opts.repo,
+          cockpit: opts.cockpit,
+          harness: opts.harness,
+          includeLegacy: opts.includeLegacy,
+          apply: opts.apply,
+          dryRun: opts.dryRun,
+          force: opts.force,
+        });
+        if (!result.dryRun && !opts.skipVerify) {
+          result.verify = await runVerify({
+            repo: opts.repo,
+            minSystemFreeGiB: opts.minSystemFreeGiB,
+            skipHooks: opts.skipHooks,
+          });
+        }
+      }
+      if (opts.json) {
+        out(JSON.stringify(result, null, 2));
+      } else {
+        out(installer.formatLifecycleResult(result));
+        if (result.verify) out(`\n${formatVerify(result.verify)}`);
+      }
+      if (!result.dryRun && result.conflicts.length > 0) return 2;
+      if (result.verify && !result.verify.ok) return 1;
+      return 0;
+    } catch (e) {
+      if (e && e.name === "GitSafetyError") {
+        if (opts.json) {
+          out(JSON.stringify({ status: "refused", code: e.code, message: e.message, gitSafety: e.safety }, null, 2));
+        } else {
+          errOut(`Error [${e.code}]: ${e.message}`);
+        }
+        return e.exitCode || 2;
+      }
+      if (e instanceof HarnessConfigError && e.code === "MALFORMED_MANAGED_BLOCK") {
+        if (opts.json) {
+          out(JSON.stringify({ status: "refused", code: e.code, message: e.message }, null, 2));
+        } else {
+          errOut(`Error [${e.code}]: ${e.message}`);
+        }
+        return 2;
+      }
+      throw e;
+    }
+  }
+  if (opts.command === "verify") {
+    const result = await runVerify(opts);
+    const visible = opts.redactPaths ? redactValue(result, { repoRoot: result.repo, home: os.homedir() }) : result;
+    if (opts.json) out(JSON.stringify(visible, null, 2));
+    else out(formatVerify(visible));
+    return result.ok ? 0 : 1;
   }
   if (opts.command === "doctor") {
     const result = await runDoctor(opts);
     const visible = opts.redactPaths ? redactValue(result, { repoRoot: result.repo, home: os.homedir() }) : result;
-    if (opts.json) console.log(JSON.stringify(visible, null, 2));
-    else console.log(formatDoctor(visible));
+    if (opts.json) out(JSON.stringify(visible, null, 2));
+    else out(formatDoctor(visible));
     return result.status === "ok" ? 0 : 1;
   }
   const report = await collectWakeup(opts);
@@ -861,10 +1447,10 @@ export async function runCli(argv = process.argv.slice(2)) {
     username: (() => { try { return os.userInfo().username; } catch { return null; } })(),
   };
   const visible = opts.redactPaths ? redactValue(report, redactor) : report;
-  if (opts.json) console.log(JSON.stringify(visible, null, 2));
+  if (opts.json) out(JSON.stringify(visible, null, 2));
   else {
     const text = formatWakeup(visible);
-    console.log(opts.redactPaths ? redactValue(text, redactor) : text);
+    out(opts.redactPaths ? redactValue(text, redactor) : text);
   }
   return opts.strict && !report.ok ? 1 : 0;
 }

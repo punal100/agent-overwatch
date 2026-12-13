@@ -4,6 +4,11 @@ Every field in `.agent-harness.json` is optional; tools fall back to portable de
 
 | Field | Default | Description |
 | --- | --- | --- |
+| `cockpit` | `"t3"` | Active cockpit profile (`t3`, `opencode`, `antigravity`, `claude-code`, `kilo`, `codex`, `generic`, or `all`). When `"t3"`, `init`/`adopt`/`upgrade` install only the 10 T3 core helpers (omitting `opencode-ctl.mjs`, `inbox-watchdog.mjs`, and non-T3 adapters unless opted in) and disable legacy wakeup probes by default |
+| `t3` | `{ "mode": "mcp" }` | T3 orchestration object. `t3.mode` accepts `"mcp"` (default; healthy MCP-orchestrated status without local CLI shim probes), `"cli"` (probe local `t3` executable), `"auto"` (CLI probe with MCP fallback), or `"disabled"` |
+| `verifyHooks` | `[]` | Declarative repo-specific verification commands executed by `overwatch.mjs verify` so downstream repos never patch core `scripts/agent/*.mjs` tools. Each entry is `{ "name", "command", "args"?: string[], "cwd"?: string, "timeoutMs"?: number, "required"?: boolean, "enabled"?: boolean }` (argv-only, `cwd` confined to repo) |
+| `privacyAllow` | `[]` | Declarative allow-list rules for legitimate synthetic/unit-test fixtures (string globs/patterns or `{ "file"?, "pattern"?, "kinds"?, "reason"? }`). Never waives hard zero-tolerance leaks (secrets, real operator identities, workstation hostnames, `*.t3.codes` URLs, or personal model/router flags) |
+| `forbiddenHarnessTerms` | `[]` | Optional list of non-empty terms prohibited in repository Markdown docs and tracked file paths (excluding `.agent-harness.json` and `.agent-harness.manifest.json`), enforced by `audit-guard.mjs`, `overwatch.mjs doctor`, and `overwatch.mjs verify` |
 | `maxOperatorWordsBytes` | `15360` | Active byte ceiling (`15 KiB`) for `docs/reference/requirements/operator-words.md` before oldest entries auto-archive |
 | `archiveHysteresisBytes` | `15360` | Byte trigger for hysteresis archiving; once crossed, oldest entries drain to `archiveWatermarkBytes` instead of stopping a few bytes under the cap |
 | `archiveWatermarkBytes` | `10752` | Low watermark (`10.5 KiB`) that hysteresis draining targets, preventing per-prompt archive churn |
@@ -50,7 +55,9 @@ Every field in `.agent-harness.json` is optional; tools fall back to portable de
 | `swarmInteractiveOnlyProviders` | `["antigravity"]` | Providers allowed only for one human-paced session. Assigning one to an `implementer`/`scout`/`verifier` lane, or to any role whose `maxConcurrent` is not exactly `1`, fails closed with `SWARM_TOS_VIOLATION` |
 | `swarmRequireVerifier` | `true` | Require a verifier gate; the planner emits the verifier lane last and fails closed when no verifier role exists |
 
-All v1.3.0 keys are validated fail-closed by `loadHarnessConfig` and the exported `validateHarnessConfig`: invalid types, enums, role rosters, and numeric bounds throw a `HarnessConfigError` with an explicit code before any tool acts. Unknown keys remain tolerated so existing project files keep loading. `SWARM_TOS_VIOLATION` and `SWARM_BOUNDS` exit `2`.
+All v1.3.0 and v1.3.1 keys are validated fail-closed by `loadHarnessConfig` and the exported `validateHarnessConfig`: invalid types, enums, hook schemas, regex patterns, role rosters, and numeric bounds throw a `HarnessConfigError` with an explicit code before any tool acts. Unknown keys remain tolerated so existing project files keep loading. `SWARM_TOS_VIOLATION` and `SWARM_BOUNDS` exit `2`.
+
+Installed repositories also maintain a deterministic LF-normalized SHA-256 core tool manifest in `.agent-harness.manifest.json` so `overwatch.mjs upgrade` can update unmodified core scripts cleanly while protecting locally modified scripts unless `--force` is passed.
 
 The privacy scanner additionally flags machine paths, home-directory identities, hostnames, RFC1918/link-local addresses, UNC shares, WSL user paths, real cloud folder IDs, and credential-shaped tokens across **every git-tracked text file**, so a project does not need to enumerate them in `extraLeakRegexes`.
 
