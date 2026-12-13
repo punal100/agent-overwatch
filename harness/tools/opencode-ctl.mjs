@@ -346,7 +346,7 @@ function classifyCommand(command, { scope } = {}) {
     }
     // A bare AppData match is a credential-store read unless that exact path is inside the
     // repo scope (a legitimate Windows workspace or T3 worktree can live under AppData).
-    // Check EVERY occurrence: one in-scope path must not laundered a second relative one.
+    // Check EVERY occurrence: one in-scope path must not launder a second relative one.
     APP_DATA_CREDENTIAL_RE.lastIndex = 0;
     let appData;
     while ((appData = APP_DATA_CREDENTIAL_RE.exec(command)) !== null) {
