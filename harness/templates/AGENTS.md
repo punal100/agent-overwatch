@@ -13,8 +13,10 @@ Standing instructions for local coding agents across any harness (OpenCode, Anti
    - `node scripts/agent/record-prompt.mjs --kind <operator|goal>` — record verbatim prompts (`15 KiB` active cap with auto-archiving)
    - `node scripts/agent/inbox-watchdog.mjs <--check|--wait|--draft|--send|--recall|--stage|--write-handoff>` — reactive inbox (with `_staging/` workspace & `30s` settle queue) & rotation handoff helper
    - `node scripts/agent/audit-guard.mjs [--staged] [--strict-diff]` — doc links, `15 KiB` cap, tracked-tree privacy/leak/encoding check, AI-packet pollution, and diff hygiene
-- `node scripts/agent/overwatch.mjs <wakeup|doctor|sync|oc|ag>` — one deterministic status sweep, environment checks, and delegated Drive/OpenCode tools
-- `node scripts/agent/opencode-ctl.mjs <active|spawn|steer|interrupt|approve-safe|dedup|context> --repo <path>` — repo-scoped OpenCode control with single-writer leases and drift checks
+- `node scripts/agent/overwatch.mjs <wakeup|doctor|sync|oc|t3|ag>` — one deterministic status sweep, environment checks, and delegated Drive/OpenCode/T3 tools
+- `node scripts/agent/t3-ctl.mjs <status|threads|launch|send|wait|read|interrupt|worktrees|env> --repo <path>` — host-local T3 Code cockpit control with project/model/dirty-tree guards, `--plan` validation, and shared launch leases (`overwatch t3` delegates)
+- `node scripts/agent/swarm-plan.mjs --repo <path> --tasks <n> --phase <active|feature-complete|turn-end> --pressure <none|elevated|severe>` — dry-run opt-in swarm roster with demand-driven lanes, worktree `workspaceStrategy`, read-only scouts, and a verifier gate; never launches
+- `node scripts/agent/opencode-ctl.mjs <active|spawn|steer|interrupt|approve-safe|dedup|context> --repo <path> [--transport <auto|http|cli>]` — repo-scoped OpenCode control with single-writer leases, drift checks, and CLI fallback for auth-gated Desktop ports
 - `node scripts/agent/drive-code-sync.mjs --repo <path> --remote <name:subdir>` — git-whitelist one-way Drive sync (secrets filtered, anti-wipe guards, machine-wide lock)
 - `node scripts/agent/privacy-scan.mjs [--json]` — tracked-tree privacy scan for paths, identities, hostnames, cloud IDs, and secrets
 5. Protect the OS drive: keep system-drive free space `>= 25 GiB`, redirect heavy `TEMP`/`TMP`/build caches to gitignored scratch directories on the project data drive, and never delete OS-drive files without operator permission.

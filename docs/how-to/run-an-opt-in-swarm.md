@@ -1,0 +1,114 @@
+# Run an Opt-in Swarm
+
+A practical operator guide for enabling the swarm overlay, planning a roster from real demand, launching isolated worktrees through T3 Code, supervising the run, and tearing it down without leaving orphaned writers. Read [`swarm-overlay.md`](../explanation/swarm-overlay.md) first for the architecture and invariants.
+
+## 1. Prerequisites
+
+- Node.js `>= 20` and a repository initialized with `agent-overwatch` (`scripts/agent/*.mjs`, `.agent-harness.json`, `_handoff/`).
+- T3 Code connected through its OAuth MCP endpoint (**Settings → Sharing & access**), or the host-local `t3` CLI when the MCP surface is unavailable. See [`t3-code-agent`](../../orchestrator/skills/t3-code-agent/SKILL.md).
+- A clean `git status` on every branch you intend to fork from. T3 does not copy uncommitted edits into a new worktree.
+- OpenCode or another API-backed provider for every automated lane. Antigravity is interactive-only and is never a swarm worker.
+
+## 2. Enable the Overlay
+
+Add the overlay keys to `.agent-harness.json`; the base stays active whether or not the overlay is enabled:
+
+```json
+{
+  "swarmEnabled": true,
+  "swarmConcurrencyMode": "demand",
+  "swarmMinConcurrentSessions": null,
+  "swarmMaxConcurrentSessions": null,
+  "swarmInteractiveOnlyProviders": ["antigravity"],
+  "swarmRequireVerifier": true
+}
+```
+
+`null` bounds mean **no fixed floor or ceiling**: the roster grows with independent tasks, feature-completion audits, and end-of-turn verification/research bursts, and shrinks under machine pressure or provider limits. Set a number only when you want a deliberate operator cap. The complete key list and validation rules are in [`../reference/configuration.md`](../reference/configuration.md).
+
+## 3. Read Demand and Pressure
+
+Before planning, collect two inputs:
+
+- **Phase:** `active` while independent slices are still being implemented; `feature-complete` when the work is done and needs audit coverage; `turn-end` when the diff, tests, and research gaps need a final verification burst.
+- **Pressure:** call `t3_environment_read` and read `machine.pressure` (`memory`, `cpu`, `io`, `disk` as `none`, `elevated`, or `severe`). Never guess this value.
+
+Pressure changes the plan:
+
+| Pressure | Planner behavior |
+| --- | --- |
+| `none` | Full demand-driven roster, including optional scouts and independent verifier lanes |
+| `elevated` | Trim optional scouts, serialize heavy builds, keep one writer per worktree |
+| `severe` | Start no new lanes; keep coordinator and verifier only; wait or hand off |
+
+## 4. Dry-run the Planner
+
+`swarm-plan.mjs` is deterministic and never launches anything:
+
+```sh
+node scripts/agent/swarm-plan.mjs --repo . --tasks <n> --phase active \
+  --pressure none --provider <provider-id> --model <model-slug> \
+  --base-ref origin/main --json
+```
+
+- `--tasks <n>` is the number of independently deliverable task lanes, not a target fleet size.
+- `--phase` and `--pressure` select the demand profile and throttle level.
+- `--max-sessions <n>` is an optional explicit cap. Omit it to let demand and pressure decide.
+- `--provider` / `--model` pin the automated lanes; never let a lane inherit an unverified model.
+- `--base-ref` sets the worktree base. The planner emits `workspaceStrategy: { type: "worktree", baseRef, startFromOrigin: true }` for every implementer.
+
+The emitted roster contains exactly one coordinator, one implementer per independent task (each with a unique worktree), read-only scouts for unresolved evidence questions, and a verifier lane last when `swarmRequireVerifier` is true. A plan that names an interactive-only provider for an automated lane, or that cannot satisfy its roster, exits `2` with `SWARM_TOS_VIOLATION` or a roster error. Fix the input; do not bypass the gate.
+
+## 5. Launch Isolated Worktrees via T3 Code
+
+Use the plan as the source of truth, then launch through T3 MCP (not the CLI) so worktree strategies and cross-session control are available:
+
+1. **Commit first.** `git status --porcelain` must be empty on the base branch.
+2. **Get a pinned model.** Call `orchestrator_capabilities` and pass `modelSelection: { instanceId, model }` from the live catalog.
+3. **Launch the coordinator:** `t3_thread_launch` with `projectId`, a scoped `title`, a self-contained `message` pointing at the plan and `_handoff/HANDOFF.md`, `modelSelection`, and a reusable `clientRequestId`.
+4. **Launch each implementer lane** with `workspaceStrategy: { type: "worktree", baseRef: "origin/main", branch: "feat/<slice>", startFromOrigin: true }`. One branch and one writer per lane. Use `startFromOrigin: false` only for unpublished or stacked work.
+5. **Launch scouts read-only** in their own worktrees (or read-only sessions) with an explicit no-edit contract.
+6. **Record the roster** (thread ids, branches, worktree paths, model selection) in `_handoff/HANDOFF.md` under `Active Sessions & Harness Topology`.
+
+T3 creates the worktree as part of `t3_thread_launch`; there is no separate `t3_worktree_create`. If a thread reports a dirty-tree or project-resolution error, stop and fix the input instead of binding an existing worktree.
+
+## 6. Supervise and Communicate
+
+- **Wait once, then follow `next`:** call `t3_thread_wait` after each launch or steer. On timeout with `next`, end the turn and follow it on the next wakeup; never poll back-to-back.
+- **Steer cross-session:** `t3_thread_send` (`auto|queue|steer|restart`) reaches any thread, including cross-provider peers. Use `steer` for a correction between tool calls and `restart` only when the current approach is abandoned.
+- **Queue control:** `t3_queue` lists/read/edits/cancels/reorders pending messages and can `promote_to_steer` a queued correction.
+- **Completion callbacks:** launch helpers with `notifyOnCompletion: true` and an `outputSchema`, then wait with `untilDelegatedWorkSettled`/`untilOutput` when the current turn truly needs the result.
+- **Interrupt before force-stop:** `t3_thread_interrupt` stops the running turn. `t3_thread_force_stop` can kill the agent process, so use it only on an explicit operator request.
+- **Wakeups:** prefer `schedule_task` with `bindToCurrentThread: true` and `freshSession: true` so each wakeup rereads `_handoff/HANDOFF.md` and `operator-words.md` without context rot. Add `watch_pull_request` for PR-gated work instead of polling checks.
+- **Host-level check:** `node scripts/agent/overwatch.mjs wakeup --repo . --json` folds disk, git, audit, inbox, T3, and daemon state into one command when T3 MCP is not the active cockpit.
+
+## 7. Verify
+
+1. Each scout's worktree must show an empty `git status --porcelain` before its findings count; discard findings from a scout that wrote files.
+2. The verifier reads the final diff, requirement rows, and test output with `edit: deny`, then records pass/fail per requirement and residual risk.
+3. Run the repository gates: `npm test`, `npm run audit:docs`, `node harness/tools/privacy-scan.mjs --repo .`, and `npm run pack:check` (`npm run release:check` for a release).
+4. Merge only verified lanes, in the recorded order. A feature-completion or turn-end phase may add audit/verification lanes but does not authorize unverified merges.
+
+## 8. Teardown
+
+- Merge or close every lane; delete merged branches.
+- Remove merged worktrees with `git worktree remove <path>` after confirming the branch is merged. T3 threads do not delete the worktree automatically.
+- Archive finished threads (`t3_thread_organize` with `archive`) and clear stale queue entries.
+- Pause or delete the scheduled task (`schedule_task` with `enabled: false`, or `delete_scheduled_task`) when the milestone ends.
+- Set `swarmEnabled: false` when the swarm work is done; the base remains active.
+- Update `_handoff/HANDOFF.md` with the final roster, verification evidence, residual gaps, and the next action.
+
+## 9. Rollback
+
+If the run goes wrong, stop new lanes first: set `swarmEnabled: false`, pause the scheduled task, interrupt active threads, and preserve their commits on the existing branches. Do not delete a worktree with uncommitted changes; commit or export the work first. If a provider violates its ToS or the plan routes outside the matrix, fail closed, reroute to an allowed provider, and record the incident.
+
+## Evidence Checklist
+
+- [ ] Config validates with demand-driven bounds (`null` unless an explicit cap is intended).
+- [ ] Pressure reading came from `t3_environment_read`, and the phase matches the work.
+- [ ] Planner roster has one coordinator, unique implementer worktrees, read-only scouts, and a verifier.
+- [ ] Every automated lane uses an allowed provider; Antigravity is absent from batch roles.
+- [ ] Base branch was clean before launch; no uncommitted edits were expected in a worktree.
+- [ ] Scout worktrees are clean after their runs.
+- [ ] Verifier verdict and repository gates are recorded in `_handoff/HANDOFF.md`.
+- [ ] Threads, queues, schedules, and worktrees are cleaned up or explicitly handed off.
