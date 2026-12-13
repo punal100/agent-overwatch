@@ -1,0 +1,10 @@
+{
+  "t3AutoDetect": false,
+  "openCodeTransport": "auto",
+  "swarmEnabled": true,
+  "swarmConcurrencyMode": "demand",
+  "swarmMinConcurrentSessions": null,
+  "swarmMaxConcurrentSessions": null,
+  "swarmInteractiveOnlyProviders": ["antigravity"],
+  "swarmRequireVerifier": true
+}

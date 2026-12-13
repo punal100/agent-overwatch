@@ -22,3 +22,13 @@ The `orchestrator/` directory equips a **Web-based AI assistant** (such as **Gem
 - **Strict 0-1 Call-Per-Turn Budget:** `0` remote calls during planning, discussion, or prompt drafting; `1` `run_command` when dispatching, then stop and keep the returned `job_id`; `1` batched `run_command` for a wakeup or status check. Never re-check a job immediately after dispatch or back-to-back, trust clean `exit_code: 0` output without redundant re-verification, and keep dispatch scratch files in repo-local `.cache/` so workspace path guards never reject a launch.
 - **Initial + In-Between Verbatim Operator Words:** Record the initial prompt AND every substantive in-between follow-up, correction, `/btw` note, and refinement verbatim via `node scripts/agent/record-prompt.mjs`; when the active file nears its `15 KB` cap, move older completed/superseded entries verbatim into `operator-words-archive/` rather than trimming a single word.
 
+## Ready-to-Use Example Sets
+
+Choose one starting point instead of hand-assembling a stack:
+
+- [**Theo T3 Code (Recommended)**](../examples/theo-t3-recommended/README.md) - native T3 threads, worktrees, cross-session messages, and `schedule_task` wakeups; no blocking inbox loop.
+- [**Single non-T3 harness**](../examples/single-harness-non-t3/README.md) - OpenCode, Antigravity, or a generic CLI with the full `_handoff/inbox/` compatibility bridge.
+- [**Combined non-T3 harnesses**](../examples/combined-harness-non-t3/README.md) - OpenCode + Antigravity with explicit single-writer and ToS separation.
+
+See [`examples/README.md`](../examples/README.md) for the comparison. `inbox-watchdog.mjs` blocking wait loops and `_handoff/inbox/` polling are optional compatibility boilerplate, not required for a pure T3 cockpit; they remain available for standalone and combined non-T3 harnesses.
+
