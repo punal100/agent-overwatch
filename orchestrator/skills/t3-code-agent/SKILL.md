@@ -36,6 +36,14 @@ Tool-specific instructions for **Theo T3 Code**. Use it as the preferred cockpit
 - **Commit before launching:** T3 does **not** copy uncommitted edits or new files into a new worktree. A dirty tree loses that work. Stop, commit, or intentionally choose `root` / `existing_worktree`.
 - One thread per scoped task. Use `interactionMode: "plan"` for read-only recon, and `notifyOnCompletion: true` when the first run's result should wake the caller.
 
+### Per-Session `/goal` Discipline
+
+- **Every launched or rotated T3 thread must declare an explicit per-session `/goal` before its first tool call.** A `/goal` states the scoped Objective, Target Worktree/Files, Hard Constraints, and Evidence-Backed Completion Conditions. Never launch an open-ended prompt, and never mark a `/goal` complete before its verification commands exit `0`.
+- **Provider-aware syntax:**
+  - **Antigravity (interactive or operator-attended T3 thread):** start the prompt with native `/goal <Instructions>`; when rotating through Antigravity's `ConversationService` self-rotate helper, use `[/goal](slashCommand;goal) <Instructions>`.
+  - **OpenCode and providers that do not expand a leading `/goal`:** open the prompt with an explicit structured `Session /goal` block (Objective, Scope, Constraints, Completion Evidence), or invoke a registered custom command through `session.command` when configured. The session must stay anchored to verifiable completion criteria.
+- **Record major numbered `/goal` prompts** with `node scripts/agent/record-prompt.mjs --kind goal`; goals are tracked separately from the human-only `operator-words.md`.
+
 ## Wait, Read & Steer Discipline
 
 1. **Launch, then wait once:** `t3_thread_wait` with no `runId` waits on the latest run; an idle thread returns immediately; `timeoutMs` defaults to `30000` and caps at `45000`. Use `untilDelegatedWorkSettled` when child work must finish, and `untilOutput` when the turn returns a structured `output`.
@@ -66,7 +74,7 @@ Tool-specific instructions for **Theo T3 Code**. Use it as the preferred cockpit
 
 - **Scheduling:** `schedule_task` runs with no turn active. Triggers: `{ type: "interval", everyMs }` (minimum `60000`), `{ type: "fixed_time", timeOfDay, weekdays? }`, `{ type: "once", runAt }`, and `{ type: "webhook" }`. Use it instead of host cron for supervision wakes.
 - **Thread-bound, fresh-context wakeups:** set `bindToCurrentThread: true` so runs post in one visible thread, and `freshSession: true` so every run starts a fresh provider session. The prompt must read `_handoff/HANDOFF.md` and `docs/reference/requirements/operator-words.md` first, then do one bounded wakeup. That keeps the thread visually continuous while avoiding context rot across hours.
-- **Handoff rotation:** a scheduled run can perform the normal rotation: commit at a clean boundary, write `_handoff/HANDOFF.md`, then launch a successor thread (or `t3_thread_transfer` `fork`) and record the new id. `bindToCurrentThread` + `freshSession` is the low-friction variant when a separate thread is unnecessary.
+- **Handoff rotation:** a scheduled run can perform the normal rotation: commit at a clean boundary, write `_handoff/HANDOFF.md`, then launch a successor thread (or `t3_thread_transfer` `fork`) and record the new id. Every successor re-declares its own per-session `/goal`; the previous goal is evidence, not a substitute. `bindToCurrentThread` + `freshSession` is the low-friction variant when a separate thread is unnecessary.
 - **No inbox loop in this cockpit:** blocking `inbox-watchdog.mjs --wait` loops and `_handoff/inbox/` file-drop polling are optional compatibility boilerplate for non-T3 harnesses. In a pure T3 workflow, replace them with one-shot `node scripts/agent/overwatch.mjs wakeup --repo . --json` inside `schedule_task` (`bindToCurrentThread: true`, `freshSession: true`), then follow `next` or stop.
 - **Event-driven PR wakeups:** `watch_pull_request` watches an open PR for this thread (linking it if needed) and wakes on failed checks, passed required checks, new comments or reviews, conflicts, and once on merge/close. End the turn after starting a watch; it stays on across wakes, so do not call it again on a wake. A wake is not a merge decision - re-read checks and reviews. Use `until: "checks"` when handing off, `until: "merged"` when you will act on the result; `unwatch_pull_request` stops it and leaves the PR linked.
 - **Task lifecycle:** pass `scheduledTaskId` to patch only the fields given; `enabled: false` pauses; `delete_scheduled_task` stops at once; `list_scheduled_tasks`, `run_scheduled_task_now`, and `delete_scheduled_task` manage existing tasks. Only creation returns `webhookUrl`.

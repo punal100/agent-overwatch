@@ -9,8 +9,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { isMainModule, loadHarnessConfig } from "./harness-config.mjs";
+import { fileURLToPath } from "node:url";
+import { isMainModule, loadHarnessConfig, TOOL_FILES } from "./harness-config.mjs";
 import { auditDocs } from "./audit-guard.mjs";
 import { collectHealth, scanInboxDetailed, DEFAULT_STALE_READY_SEC } from "./inbox-watchdog.mjs";
 import {
@@ -672,20 +672,11 @@ export function formatWakeup(report) {
   return lines.join("\n");
 }
 
-async function resolveDoctorToolFiles(toolDir) {
-  // Source checkouts share TOOL_FILES with the installer so the required-tool list can
-  // never diverge. Installed projects copy only scripts/agent/*, so fall back to the
-  // installed .mjs set rather than a hardcoded second list.
-  try {
-    const installerUrl = pathToFileURL(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "installer", "install.mjs")).href;
-    const installer = await import(installerUrl);
-    if (Array.isArray(installer.TOOL_FILES) && installer.TOOL_FILES.length > 0) return installer.TOOL_FILES;
-  } catch {}
-  try {
-    return fs.readdirSync(toolDir).filter((name) => name.endsWith(".mjs")).sort();
-  } catch {
-    return [];
-  }
+async function resolveDoctorToolFiles() {
+  // TOOL_FILES is canonical in harness-config.mjs, which is always copied into an installed
+  // scripts/agent/. Installed projects therefore detect every missing helper without
+  // importing package-only installer code or silently trusting whatever happens to exist.
+  return TOOL_FILES;
 }
 
 export async function runDoctor(opts = {}) {
@@ -708,7 +699,7 @@ export async function runDoctor(opts = {}) {
   const toolDir = fs.existsSync(path.join(repoRoot, "scripts", "agent"))
     ? path.join(repoRoot, "scripts", "agent")
     : path.dirname(fileURLToPath(import.meta.url));
-  const required = await resolveDoctorToolFiles(toolDir);
+  const required = await resolveDoctorToolFiles();
   const missing = required.filter((name) => !fs.existsSync(path.join(toolDir, name)));
   add("scripts/agent", missing.length === 0 ? "PASS" : "FAIL", missing.length === 0 ? `${required.length} tools present` : `missing ${missing.join(", ")}`);
 
@@ -740,7 +731,7 @@ export async function runDoctor(opts = {}) {
       t3 = { status: T3_STATUS.DEGRADED, bin: null, version: null, reachable: false, reason: err && err.message ? err.message : String(err) };
     }
   }
-  const t3Usable = t3.status !== T3_STATUS.ABSENT && t3.status !== T3_STATUS.UNSUPPORTED_SHIM;
+  const t3Usable = Boolean(t3.bin) && t3.status !== T3_STATUS.ABSENT && t3.status !== T3_STATUS.UNSUPPORTED_SHIM;
   add("t3-cli", t3Usable ? "PASS" : "WARN", t3.bin || t3.reason || "not found (optional)");
   const t3VersionOk = Boolean(t3.version) && compareT3Versions(t3.version, cfg.t3MinVersion || "0.1.0") >= 0;
   add("t3-version", t3VersionOk ? "PASS" : "WARN", t3.version ? `${t3.version} (min ${cfg.t3MinVersion || "0.1.0"})` : "not available");
@@ -781,7 +772,7 @@ function parseArgs(argv) {
     red: null,
     ageWarnMin: null,
     activeWindowMin: DEFAULT_ACTIVE_WINDOW_MIN,
-    timeoutMs: 4000,
+    timeoutMs: null,
     passthrough: [],
   };
   let i = 0;

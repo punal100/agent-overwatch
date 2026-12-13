@@ -9,6 +9,13 @@ Standing instructions for a repository whose coding work runs through Theo T3 Co
 - One writer per worktree. Read-only scouts report findings; they do not edit. The verifier is `edit: deny`.
 - The main session stays thin: delegate multi-file exploration, long builds, and adversarial review; return `<= 15` verified bullets.
 
+## Per-Session `/goal` (Mandatory)
+
+- Every launched or rotated thread opens with its own `/goal`: Objective, Target Worktree/Files, Hard Constraints, and Evidence-Backed Completion Conditions. Never use an open-ended prompt.
+- **Antigravity (interactive or operator-attended):** native `/goal <Instructions>`; when rotating through Antigravity's `ConversationService` helper use `[/goal](slashCommand;goal) <Instructions>`.
+- **OpenCode and providers that do not expand a leading `/goal`:** open with a structured `Session /goal` block (Objective, Scope, Constraints, Completion Evidence), or invoke a registered command through `session.command` when configured.
+- Record major numbered goals with `node scripts/agent/record-prompt.mjs --kind goal`. Never mark a `/goal` complete before its verification commands exit `0`.
+
 ## Native Communication
 
 - `t3_thread_send` modes: `auto` (start/steer/queue), `queue` (next turn), `steer` (between tool calls), `restart` (interrupt and restart).
@@ -29,7 +36,7 @@ Standing instructions for a repository whose coding work runs through Theo T3 Co
 - **Operator words:** record every genuine human directive verbatim with `node scripts/agent/record-prompt.mjs --kind operator` before edits; never paraphrase or replace it with an AI summary.
 - **Privacy:** never commit real environment IDs, project/thread IDs, T3 Connect URLs, machine hostnames, Drive IDs, or private model flags. Use `<REPO_PATH>`, `<PROJECT_ID>`, `<provider-id>`, `<model-slug>`, and `provider/model#variant` placeholders.
 - **Rotation:** at a clean boundary write `_handoff/HANDOFF.md`, launch a successor thread (new worktree if the tree is shared), and record the new thread id. No PID hunting.
-- **Verification:** `npm test`, `npm run audit:docs`, `node harness/tools/privacy-scan.mjs --repo .`, and `npm run pack:check` (add `npm run release:check` for a release). Mark a step `done` only on clean evidence.
+- **Verification:** `npm test`, `npm run audit:docs`, `node scripts/agent/privacy-scan.mjs --repo .`, and `npm run pack:check` (add `npm run release:check` for a release). Mark a step `done` only on clean evidence.
 - **Fidelity:** never accept a placeholder render, mocked service, trimmed dataset, or synthetic fixture as `DONE`; call it `PARTIAL` until the operator signs off.
 
 ## Helper Commands

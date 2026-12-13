@@ -7,7 +7,13 @@
 // are enforced only when the operator configures them or passes --max-sessions. Host pressure
 // can hold (elevated) or pause (severe) new lanes without changing the deterministic roster.
 import path from "node:path";
-import { DEFAULT_HARNESS_CONFIG, isMainModule, loadHarnessConfig, validateHarnessConfig } from "./harness-config.mjs";
+import {
+  DEFAULT_HARNESS_CONFIG,
+  HarnessConfigError,
+  isMainModule,
+  loadHarnessConfig,
+  validateHarnessConfig,
+} from "./harness-config.mjs";
 
 export const SWARM_PHASES = new Set(["active", "feature-complete", "turn-end"]);
 export const SWARM_PRESSURES = new Set(["none", "elevated", "severe"]);
@@ -104,6 +110,11 @@ export function planSwarm({
     : configuredMax === null
       ? maxSessions
       : Math.min(configuredMax, maxSessions);
+  const boundSource = effectiveMax === null
+    ? "demand"
+    : maxSessions !== null && (configuredMax === null || maxSessions < configuredMax)
+      ? "cli"
+      : "config";
   if (totalSessions < minSessions) {
     fail(
       "SWARM_BOUNDS",
@@ -191,7 +202,7 @@ export function planSwarm({
     phase,
     demand: {
       tasks,
-      scouts: scoutDemand,
+      requestedScouts: scoutDemand,
       queuedTasks,
       coordinator: 1,
       implementers,
@@ -207,7 +218,7 @@ export function planSwarm({
       mode: resolvedCfg.swarmConcurrencyMode,
       min: typeof resolvedCfg.swarmMinConcurrentSessions === "number" ? resolvedCfg.swarmMinConcurrentSessions : null,
       max: effectiveMax,
-      source: maxSessions === null ? "config" : "cli",
+      source: boundSource,
     },
     baseRef,
     provider,
@@ -322,11 +333,18 @@ export function runSwarmCli(argv = [], deps = {}) {
     else out(formatSwarmPlan(plan));
     return 0;
   } catch (nextErr) {
-    const failure = nextErr instanceof SwarmPlanError
-      ? nextErr
-      : new SwarmPlanError("SWARM_ERROR", nextErr && nextErr.message ? nextErr.message : String(nextErr), { exitCode: 1 });
-    err(`ERROR ${failure.code}: ${failure.message}`);
-    return failure.exitCode;
+    if (nextErr instanceof SwarmPlanError) {
+      err(`ERROR ${nextErr.code}: ${nextErr.message}`);
+      return nextErr.exitCode;
+    }
+    if (nextErr instanceof HarnessConfigError) {
+      // Config ToS and bounds violations are release-gating guards, not usage errors.
+      const exitCode = nextErr.code === "SWARM_TOS_VIOLATION" || nextErr.code === "SWARM_BOUNDS" ? 2 : 1;
+      err(`ERROR ${nextErr.code}: ${nextErr.message}`);
+      return exitCode;
+    }
+    err(`ERROR SWARM_ERROR: ${nextErr && nextErr.message ? nextErr.message : String(nextErr)}`);
+    return 1;
   }
 }
 

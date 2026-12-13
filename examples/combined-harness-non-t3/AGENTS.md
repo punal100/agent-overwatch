@@ -11,6 +11,13 @@ Standing instructions for a repository driven by OpenCode plus Antigravity (or a
    `node scripts/agent/record-prompt.mjs --kind operator`.
 5. Keep the main session thin: delegate multi-file exploration, long builds, and adversarial review; return `<= 15` verified bullets.
 
+## Per-Session `/goal` (Mandatory)
+
+- Every new, dispatched, companion, audit, or rotated session in either harness opens with its own `/goal`: Objective, Target Worktree/Files, Hard Constraints, and Evidence-Backed Completion Conditions. Never use an open-ended prompt.
+- **Antigravity (interactive or operator-attended):** native `/goal <Instructions>`; when rotating through Antigravity's `ConversationService` helper use `[/goal](slashCommand;goal) <Instructions>`.
+- **OpenCode and other harnesses that do not expand a leading `/goal`:** open with a structured `Session /goal` block (Objective, Scope, Constraints, Completion Evidence), or invoke a registered command through `session.command` when configured.
+- Record major numbered goals with `node scripts/agent/record-prompt.mjs --kind goal`. Never mark a `/goal` complete before its verification commands exit `0`.
+
 ## Cross-Harness Packet Bridge
 
 - **Packet layout:** `_handoff/inbox/<task-id>/PROMPT.md`, a target harness (`opencode`, `antigravity`, or `scout`), acceptance commands, and optional attachments. The consumer writes `RESULT.md` only after verification exits `0`.
@@ -38,7 +45,7 @@ Standing instructions for a repository driven by OpenCode plus Antigravity (or a
 - A scheduled wakeup spends at most one batched read-only `run_command`, preferably `node scripts/agent/overwatch.mjs wakeup --repo . --json`. Dispatch a long run once and keep its `job_id`/log path; do not immediately re-check or poll it.
 - Rotate at a clean boundary: write `_handoff/HANDOFF.md`, start a fresh session in the same harness, and hand off the packet state. PID hunting is a last resort.
 - **Privacy:** never commit real paths, usernames, hostnames, Drive IDs, environment IDs, or private model/router flags. Use placeholders such as `<REPO_PATH>`, `<provider-id>`, `<model-slug>`, and `provider/model#variant`.
-- **Verification:** `npm test`, `npm run audit:docs`, `node harness/tools/privacy-scan.mjs --repo .`, and `npm run pack:check`; add `npm run release:check` for a release.
+- **Verification:** `npm test`, `npm run audit:docs`, `node scripts/agent/privacy-scan.mjs --repo .`, and `npm run pack:check`; add `npm run release:check` for a release.
 - **Fidelity:** a placeholder render, mocked service, trimmed dataset, or synthetic fixture is `PARTIAL`, not `DONE`, until the operator signs off.
 
 ## Helper Commands

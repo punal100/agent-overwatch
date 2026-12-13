@@ -6,11 +6,9 @@
 // single-writer serialization, and bounded timeouts. A missing T3 binary is reported as
 // ABSENT telemetry instead of crashing read-only wakeup sweeps.
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { createHash } from "node:crypto";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { isMainModule, loadHarnessConfig } from "./harness-config.mjs";
+import { isMainModule, launchLease, loadHarnessConfig } from "./harness-config.mjs";
 import { acquireSyncLock, releaseSyncLock } from "./drive-code-sync.mjs";
 
 export const DEFAULT_T3_TIMEOUT_MS = 5000;
@@ -290,21 +288,25 @@ export async function probeT3({
   t3Bin = null,
   locate = defaultT3Locate,
   nowMs = Date.now(),
+  resolved = null,
 } = {}) {
-  const resolved = resolveT3Bin({ explicit: t3Bin, env, platform, cfg, locate });
-  if (!resolved.bin || !resolved.present) return emptyProbe(T3_STATUS.ABSENT, resolved.bin, "t3-not-found");
-  if (resolved.shim) {
+  const binding = resolved || resolveT3Bin({ explicit: t3Bin, env, platform, cfg, locate });
+  if (!binding.bin || !binding.present) return emptyProbe(T3_STATUS.ABSENT, binding.bin, "t3-not-found");
+  if (binding.shim) {
     return emptyProbe(
       T3_STATUS.UNSUPPORTED_SHIM,
-      resolved.bin,
+      binding.bin,
       "Windows .cmd/.bat shims cannot be executed without a shell; set AGENT_OVERWATCH_T3_BIN to a real executable.",
     );
   }
 
   const bounded = Number.isInteger(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_T3_TIMEOUT_MS;
-  const report = emptyProbe(T3_STATUS.DEGRADED, resolved.bin, null);
+  const report = emptyProbe(T3_STATUS.DEGRADED, binding.bin, null);
+  // Probe the project at the git top-level, not a nested subdirectory the caller passed.
+  // If it is not a git checkout, keep the given path so the failure reason stays accurate.
+  const top = gitTopLevel(repoRoot, { git }) || repoRoot;
   try {
-    const versionResult = await runner({ bin: resolved.bin, argv: ["--version"], timeoutMs: bounded, cwd: repoRoot });
+    const versionResult = await runner({ bin: binding.bin, argv: ["--version"], timeoutMs: bounded, cwd: top });
     if (callTimedOut(versionResult)) return { ...report, reason: "T3_TIMEOUT: t3 --version" };
     if (!versionResult || versionResult.status !== 0) {
       return { ...report, reason: `t3 --version failed (exit ${versionResult ? versionResult.status : "unknown"})` };
@@ -319,10 +321,10 @@ export async function probeT3({
     }
 
     const listResult = await runner({
-      bin: resolved.bin,
-      argv: ["thread", "list", "--json", "--project", repoRoot],
+      bin: binding.bin,
+      argv: ["thread", "list", "--json", "--project", top],
       timeoutMs: bounded,
-      cwd: repoRoot,
+      cwd: top,
     });
     if (callTimedOut(listResult)) return { ...report, reason: "T3_TIMEOUT: thread list" };
     if (!listResult || listResult.status !== 0) {
@@ -343,11 +345,11 @@ export async function probeT3({
     if (!threads) return { ...report, reason: "t3 thread list returned malformed JSON" };
 
     const counts = countThreads(threads, { nowMs, staleMin: cfg.t3StaleThreadMin });
-    const worktrees = attachThreadsToWorktrees(listGitWorktrees(repoRoot, { git }), threads);
+    const worktrees = attachThreadsToWorktrees(listGitWorktrees(top, { git }), threads);
     const first = threads[0] || null;
     return {
       status: T3_STATUS.OK,
-      bin: resolved.bin,
+      bin: binding.bin,
       version,
       reachable: true,
       projectId: first && first.projectId ? String(first.projectId) : null,
@@ -535,12 +537,26 @@ async function loadThreadInScope({ threadId, repoRoot, bin, runner, git, timeout
   }
   const listPayload = parseJson(listResult.stdout, "T3_DEGRADED", "t3 thread list returned malformed JSON");
   const threads = readThreadList(listPayload) || [];
-  const projectId = threads.length > 0 && threads[0].projectId ? String(threads[0].projectId) : null;
-  if (projectId && thread.projectId && String(thread.projectId) !== projectId) {
-    t3Error("CROSS_REPO_REFUSED", `Thread ${threadId} belongs to another T3 project.`, T3_EXIT.GUARD);
+  // Project membership is the primary authorization check. An empty list, a missing
+  // projectId, or a thread that only exists elsewhere must fail closed: the thread id
+  // alone is never proof that this --repo owns it.
+  const wanted = String(threadId);
+  const member = threads.some((entry) => entry && String(entry.threadId || entry.id || "") === wanted);
+  if (!member) {
+    t3Error(
+      "CROSS_REPO_REFUSED",
+      `Thread ${threadId} is not in the T3 thread list for the --repo project (${top}).`,
+      T3_EXIT.GUARD,
+    );
   }
-  if (thread.worktreePath && !isWithinPath(normalizePath(thread.worktreePath), normalizePath(top))) {
-    t3Error("CROSS_REPO_REFUSED", `Thread ${threadId} runs outside the --repo worktree scope.`, T3_EXIT.GUARD);
+  if (thread.worktreePath) {
+    // T3 assigns worktree paths server-side and may place them outside the checkout. Accept
+    // the thread only when its path is the project root or a git worktree registered to it.
+    const allowedRoots = [normalizePath(top), ...listGitWorktrees(top, { git }).map((worktree) => normalizePath(worktree.path))];
+    const worktreePath = normalizePath(thread.worktreePath);
+    if (!allowedRoots.some((root) => isWithinPath(worktreePath, root))) {
+      t3Error("CROSS_REPO_REFUSED", `Thread ${threadId} runs outside the --repo worktree scope.`, T3_EXIT.GUARD);
+    }
   }
   return { thread, payload, top };
 }
@@ -597,7 +613,7 @@ export async function cmdLaunch(opts, deps = {}) {
     }
   }
 
-  const lockKey = createHash("sha256").update(`t3-launch:${normalizePath(top)}`).digest("hex").slice(0, 16);
+  const lease = launchLease(top);
   if (wantsPlan) {
     return {
       status: "planned",
@@ -606,26 +622,29 @@ export async function cmdLaunch(opts, deps = {}) {
       version,
       requested: { provider, model },
       workspace: { strategy, baseRef: strategy === "worktree" ? baseRef : null },
-      leaseKey: lockKey,
+      leaseKey: lease.key,
+      leasePath: lease.lockPath,
       worktree,
       threadCount: threads.length,
     };
   }
   const lock = acquireSyncLock({
-    lockPath: path.join(os.tmpdir(), `agent-overwatch-t3-launch-${lockKey}.lock`),
+    lockPath: lease.lockPath,
     waitSec: Number.isFinite(opts.waitSec) ? opts.waitSec : 0,
     repoRoot: top,
   });
   if (!lock.acquired) {
-    t3Error("T3_LAUNCH_BUSY", `Another T3 launch is in flight for ${top} (pid ${lock.existingPid}).`, T3_EXIT.GUARD);
+    t3Error("T3_LAUNCH_BUSY", `Another cockpit launch is in flight for ${top} (pid ${lock.existingPid}).`, T3_EXIT.GUARD);
   }
 
+  let report;
   try {
     const argv = ["thread", "start", "--json", "--provider", provider, "--model", model];
     if (opts.title) argv.push("--title", opts.title);
     if (strategy === "worktree") argv.push("--worktree", baseRef);
-    if (opts.wait) argv.push("--wait");
-    argv.push(top, message);
+    // Never forward --wait: the shared lease must be released as soon as the thread exists.
+    // Completion waiting happens below through cmdWait with its own --wait-ms budget.
+    argv.push("--", top, message);
     const result = await invoke(runner, { bin, argv, timeoutMs, cwd: top });
     if (!result || result.status !== 0) {
       t3Error("T3_DEGRADED", `t3 thread start failed: ${String((result && result.stderr) || "").trim() || `exit ${result ? result.status : "unknown"}`}`, T3_EXIT.UNAVAILABLE);
@@ -641,7 +660,7 @@ export async function cmdLaunch(opts, deps = {}) {
         T3_EXIT.DRIFT,
       );
     }
-    return {
+    report = {
       status: "launched",
       bin,
       threadId: started.threadId,
@@ -650,11 +669,26 @@ export async function cmdLaunch(opts, deps = {}) {
       requested,
       workspace: { strategy, baseRef: strategy === "worktree" ? baseRef : null },
       version,
+      leaseKey: lease.key,
       threadCountBeforeLaunch: threads.length,
     };
   } finally {
     releaseSyncLock(lock.lockPath);
   }
+
+  if (opts.wait) {
+    const waited = await cmdWait({ ...opts, threadId: report.threadId }, deps);
+    report = {
+      ...report,
+      wait: {
+        status: waited.status,
+        state: waited.state,
+        timedOut: Boolean(waited.timedOut),
+        waitedMs: Number.isInteger(opts.waitMs) && opts.waitMs > 0 ? opts.waitMs : DEFAULT_T3_WAIT_MS,
+      },
+    };
+  }
+  return report;
 }
 
 async function runThreadCommand(opts, deps, { argv, label }) {
@@ -677,8 +711,9 @@ export async function cmdSend(opts, deps = {}) {
   const { result, bin, repoRoot, timeoutMs } = await runThreadCommand(opts, deps, {
     label: "send",
     argv: () => {
-      const args = ["thread", "send", "--json"];
-      if (opts.wait) args.push("--wait");
+      // --wait is intentionally not forwarded: the send CLI returns as soon as the turn is
+      // queued/started, and completion waiting uses the bounded cmdWait path below.
+      const args = ["thread", "send", "--json", "--"];
       args.push(opts.threadId, message);
       return args;
     },
@@ -687,7 +722,17 @@ export async function cmdSend(opts, deps = {}) {
     t3Error("T3_DEGRADED", `t3 thread send failed: ${String((result && result.stderr) || "").trim()}`, T3_EXIT.UNAVAILABLE);
   }
   const payload = parseJson(result.stdout, "T3_DEGRADED", "t3 thread send returned malformed JSON");
-  return { status: "sent", bin, threadId: opts.threadId, delivery: payload && payload.delivery ? payload.delivery : null, payload };
+  const report = { status: "sent", bin, threadId: opts.threadId, delivery: payload && payload.delivery ? payload.delivery : null, payload };
+  if (opts.wait) {
+    const waited = await cmdWait({ ...opts, threadId: opts.threadId }, deps);
+    report.wait = {
+      status: waited.status,
+      state: waited.state,
+      timedOut: Boolean(waited.timedOut),
+      waitedMs: Number.isInteger(opts.waitMs) && opts.waitMs > 0 ? opts.waitMs : DEFAULT_T3_WAIT_MS,
+    };
+  }
+  return report;
 }
 
 export async function cmdRead(opts, deps = {}) {
@@ -747,7 +792,7 @@ export async function cmdStatus(opts, deps = {}) {
   const repoRoot = path.resolve(opts.repo || deps.cwd || process.cwd());
   const cfg = deps.cfg || loadHarnessConfig(repoRoot);
   const timeoutMs = opts.timeoutMs || cfg.t3CliTimeoutMs || DEFAULT_T3_TIMEOUT_MS;
-  const resolved = resolveT3Bin({ explicit: opts.t3Bin, env: deps.env || process.env, platform: deps.platform || process.platform, cfg, locate: deps.locate || defaultT3Locate });
+  const resolved = deps.resolved || resolveT3Bin({ explicit: opts.t3Bin, env: deps.env || process.env, platform: deps.platform || process.platform, cfg, locate: deps.locate || defaultT3Locate });
   const report = await probeT3({
     repoRoot,
     timeoutMs,
@@ -759,6 +804,7 @@ export async function cmdStatus(opts, deps = {}) {
     t3Bin: opts.t3Bin,
     locate: deps.locate || defaultT3Locate,
     nowMs: deps.nowMs,
+    resolved,
   });
   return { ...report, source: resolved.source, repo: repoRoot };
 }
@@ -816,8 +862,8 @@ export async function cmdEnv(opts, deps = {}) {
   const cfg = deps.cfg || loadHarnessConfig(repoRoot);
   const env = deps.env || process.env;
   const platform = deps.platform || process.platform;
-  const resolved = resolveT3Bin({ explicit: opts.t3Bin, env, platform, cfg, locate: deps.locate || defaultT3Locate });
-  const report = await cmdStatus(opts, { ...deps, cfg });
+  const resolved = deps.resolved || resolveT3Bin({ explicit: opts.t3Bin, env, platform, cfg, locate: deps.locate || defaultT3Locate });
+  const report = await cmdStatus(opts, { ...deps, cfg, resolved });
   return {
     status: report.status,
     repo: repoRoot,
@@ -877,14 +923,31 @@ export function parseT3Args(argv = []) {
     index++;
     return value;
   };
+  const requireInteger = (flag, { min = 1 } = {}) => {
+    const value = requireValue(flag);
+    if (!/^\d+$/.test(value)) t3Error("T3_INVALID_ARGS", `${flag} must be a positive integer.`, T3_EXIT.ARGS);
+    const parsed = Number.parseInt(value, 10);
+    if (!Number.isInteger(parsed) || parsed < min) {
+      t3Error("T3_INVALID_ARGS", `${flag} must be a positive integer.`, T3_EXIT.ARGS);
+    }
+    return parsed;
+  };
+  const requireSeconds = (flag) => {
+    const value = requireValue(flag);
+    // Decimals are allowed (for example 0.5s), but NaN/Infinity/negative values are not.
+    if (value.trim() === "" || !Number.isFinite(Number(value)) || Number(value) < 0) {
+      t3Error("T3_INVALID_ARGS", `${flag} must be a non-negative number of seconds.`, T3_EXIT.ARGS);
+    }
+    return Number(value);
+  };
   for (; index < argv.length; index++) {
     const token = argv[index];
     if (token === "--repo") opts.repo = path.resolve(requireValue("--repo"));
     else if (token === "--json") opts.json = true;
     else if (token === "--t3-bin") opts.t3Bin = requireValue("--t3-bin");
-    else if (token === "--timeout-ms") opts.timeoutMs = Number.parseInt(requireValue("--timeout-ms"), 10);
-    else if (token === "--wait-ms") opts.waitMs = Number.parseInt(requireValue("--wait-ms"), 10);
-    else if (token === "--poll-ms") opts.pollMs = Number.parseInt(requireValue("--poll-ms"), 10);
+    else if (token === "--timeout-ms") opts.timeoutMs = requireInteger("--timeout-ms");
+    else if (token === "--wait-ms") opts.waitMs = requireInteger("--wait-ms");
+    else if (token === "--poll-ms") opts.pollMs = requireInteger("--poll-ms");
     else if (token === "--provider") opts.provider = requireValue("--provider");
     else if (token === "--model") opts.model = requireValue("--model");
     else if (token === "--message") opts.message = requireValue("--message");
@@ -895,8 +958,8 @@ export function parseT3Args(argv = []) {
     else if (token === "--allow-dirty") opts.allowDirty = true;
     else if (token === "--plan") opts.plan = true;
     else if (token === "--wait") opts.wait = true;
-    else if (token === "--messages") opts.messages = Number.parseInt(requireValue("--messages"), 10);
-    else if (token === "--wait-sec") opts.waitSec = Number(requireValue("--wait-sec"));
+    else if (token === "--messages") opts.messages = requireInteger("--messages");
+    else if (token === "--wait-sec") opts.waitSec = requireSeconds("--wait-sec");
     else if (token === "-h" || token === "--help") opts.help = true;
     else if (!token.startsWith("-") && !opts.command) opts.command = token;
     else if (!token.startsWith("-") && !opts.threadId) opts.threadId = token;
@@ -917,7 +980,7 @@ export const T3_HELP = [
   "  threads                     List T3 threads for the --repo project as JSON",
   "  launch --repo <path> --provider <id> --model <slug> --message <text>",
   "                              Start a thread with project/clean-tree/model guards",
-  "  send <threadID> --message <text> [--wait]",
+  "  send <threadID> --message <text> [--wait [--wait-ms <n>]]",
   "  wait <threadID> [--wait-ms <n>] [--poll-ms <n>]",
   "  read <threadID> [--messages <n>]",
   "  interrupt <threadID>        Forward-compatible; older CLIs report T3_UNSUPPORTED",
@@ -925,7 +988,10 @@ export const T3_HELP = [
   "  env                         Resolved binary, source, config, and probe status",
   "",
   "Global flags: --repo <path> --t3-bin <path> --timeout-ms <n> --json",
-  "Launch flags: --workspace worktree|root --base-ref <ref> --title <t> --allow-dirty --wait-sec <n>",
+  "Launch flags: --workspace worktree|root --base-ref <ref> --title <t> --allow-dirty",
+  "Launch lock: --wait-sec <n> is only the shared-lease queue timeout (default 0 = fail fast).",
+  "Completion: launch/send --wait polls after the lease/turn starts; --wait-ms <n> bounds it",
+  "            (default 60000). --poll-ms <n> controls the wait poll interval.",
   "Dry run: --plan validates project, model, lease, and clean-tree guards, then prints the",
   "         resolved launch plan without starting a thread.",
 ].join("\n");

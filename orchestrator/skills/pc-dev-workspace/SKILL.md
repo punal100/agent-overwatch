@@ -11,7 +11,7 @@ Act as **orchestrator, supervisor, dispatcher, evidence reviewer, and steerer** 
 When more than one control surface is available, use the highest applicable plane and never duplicate one action across planes in the same turn:
 
 1. **T3 Code MCP (preferred cockpit):** If `t3_thread_*`, `t3_queue`, `t3_workflow`, `t3_environment_*`, `orchestrator_capabilities`, `schedule_task`, or `watch_pull_request` tools are declared, use T3 to launch, steer, wait, read, interrupt, and inventory coding threads and worktrees - including cross-session messaging, queue control, completion callbacks, context transfer, durable workflow signals, and native scheduled wakeups. Follow [`t3-code-agent`](../t3-code-agent/SKILL.md). This is the only plane that sees T3's linked machines, per-thread permission modes, and server-assigned worktree topology.
-2. **Ultra-minimal LocalPC Remote MCP (host-level only):** `run_command`, `read_image`, and `write_file` for operations *outside* T3: OS/service diagnostics, disk/RAM, Drive sync, non-project file moves, and launching a harness-native CLI that T3 does not own. Never use it to poll or duplicate a T3 thread the MCP plane can already read.
+2. **Ultra-minimal self-hosted Remote MCP bridge (host-level only):** `run_command`, `read_image`, and `write_file` for operations *outside* T3: OS/service diagnostics, disk/RAM, Drive sync, non-project file moves, and launching a harness-native CLI that T3 does not own. Never use it to poll or duplicate a T3 thread the MCP plane can already read.
 3. **Harness-native CLI inside local sessions:** OpenCode `run`/`api`, Antigravity in-session commands, and host-local `t3-ctl.mjs` when no T3 MCP is declared. The CLI is the fallback, not a second cockpit.
 
 Spend at most **one control-plane call per wakeup**: either one batched `run_command` (`overwatch.mjs wakeup --json`, which folds the T3 probe) **or** one `t3_thread_list`/`t3_thread_read` when T3 MCP is the active cockpit - never both. A T3 wait that times out with `next` ends the turn; follow `next` on the next wakeup.
@@ -21,6 +21,8 @@ Spend at most **one control-plane call per wakeup**: either one batched `run_com
 1. **Confirm the control surface from context, in cockpit order (never probe):** If T3 Code MCP tools are declared, use the T3 cockpit first. Otherwise, confirm that your self-hosted Remote MCP bridge's ultra-minimal 3-tool profile (`run_command`, `read_image`, `write_file`) is declared; it mounts under an opaque hashed tool prefix (`custom_mcp__*`) in **both Chat mode and Task mode**. Do **not** run a standalone `get_system_info` probe. If no surface is declared, say exactly that and ask the operator to reconnect or start a new chat so the MCP `tools/list` refreshes. Always pass **absolute paths** (never `~/...` or relative paths).
 2. **Orient from disk, never from memory:** Read the repository's `AGENTS.md`, `operator-words.md`, active `GOAL.md`/`TODO.md`, `_handoff/HANDOFF.md`, and `scripts/agent/*.mjs` helpers before planning, prompting, or delegating.
 3. **Check disk headroom only when the turn needs it:** Fold OS-drive free space (`>= 25.0 GiB` hard floor), memory, and project data-drive headroom into the **same single batched `run_command`** that performs the requested check. Never spend a separate call on telemetry.
+
+4. **Declare a per-session `/goal` before dispatch:** Every dispatched, companion, audit, or rotated session in **any** cockpit (T3 Code, OpenCode, Antigravity, or a generic CLI) must open with its own explicit `/goal` - Objective, Scope, Hard Constraints, and Evidence-Backed Completion Conditions. Antigravity uses native `/goal <Instructions>` (or `[/goal](slashCommand;goal) <Instructions>` when rotating through its `ConversationService` helper); OpenCode and other harnesses that do not expand a leading slash command use a structured `Session /goal` block. Never mark a `/goal` complete until the required verification gate exits `0`.
 
 ## Ultra-Minimal 3-Tool Remote MCP Profile
 
@@ -85,7 +87,7 @@ Write a compact (`~30-40` line) `_handoff/HANDOFF.md` (`HEAD` SHA, clean `git st
 2. **Direct harness CLI:** start the harness's own fresh session (`opencode-ctl.mjs spawn`, host-local `t3-ctl.mjs launch`, or the harness-native command).
 3. **Antigravity:** in-session `conversations` self-rotation only (see `antigravity-agent`).
 
-Never hunt or kill PIDs as a rotation mechanism; that is a last-resort recovery step only after the cockpit/daemon interrupt path fails.
+Never hunt or kill PIDs as a rotation mechanism; that is a last-resort recovery step only after the cockpit/daemon interrupt path fails. Every rotated successor re-declares its own per-session `/goal` (native for Antigravity, structured `Session /goal` for OpenCode and other harnesses); the previous goal is evidence, not a substitute.
 
 ## 7-Scenario Preemptive & Reactive Recovery Matrix
 
