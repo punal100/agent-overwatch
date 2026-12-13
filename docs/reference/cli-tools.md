@@ -28,7 +28,7 @@ All tools use Node.js `>= 20.0.0` standard library modules (`0` external npm dep
 
 ## OpenCode Control (`scripts/agent/opencode-ctl.mjs`)
 
-Every command requires `--repo <path>` and refuses to touch sessions outside that repository plus its registered `git worktree` directories. `--url <http://host:port>` (or `OPENCODE_SERVER_URL`) selects the daemon; `OPENCODE_SERVER_PASSWORD` adds Basic auth without ever printing it.
+Every command requires `--repo <path>` and refuses to touch sessions outside that repository plus its registered `git worktree` directories. Selects the control channel with `--transport <auto|http|cli>`: `http` uses `--url <http://host:port>` (or `OPENCODE_SERVER_URL`) with optional Basic auth from `OPENCODE_SERVER_PASSWORD`; `cli` shells out to `opencode api` for dynamic auth-gated Desktop ports; `auto` probes HTTP first and falls back to the CLI on `ECONNREFUSED`, `401`, or a probe timeout. An explicit `--url` or `OPENCODE_SERVER_URL` **disables fallback**; `OPENCODE_BIN` points at a non-PATH CLI. Structured payloads carry `transport: "http" | "cli"`, and both transports re-run the same repo-scope checks without passing the HTTP password to the CLI.
 
 - `active` — Prints repo-scoped active sessions with age, model, and **context-usage percentage** (never cumulative token totals). An empty result is reported as `liveness=unknown` because `/api/session/active` is process-scoped.
 - `spawn --dir <abs-path> [--model provider/model[#variant]] [--title <t>] [--agent <a>] [--prompt <text>] [--allow-shared] [--wait-sec <n>] [--dry-run]` — Requires an explicit absolute workspace inside `--repo`, refuses the user home / filesystem root / ancestors of home, takes a per-worktree single-writer lock, pins the model at create time, then verifies the returned `location.directory` and model/variant (`DIR_DRIFT` / `MODEL_DRIFT`, exit `3`). Missing `--model` emits `MODEL_UNPINNED`.
@@ -37,6 +37,34 @@ Every command requires `--repo <path>` and refuses to touch sessions outside tha
 - `approve-safe [--apply] [--decision once] [--message <m>]` — Dry-run by default. Classifies each pending permission request from **all** of `resources` and `metadata.command`, denies chained/piped commands, credential reads (`.env*`, `auth.json`, SSH/AWS/rclone/browser secrets), destructive deletes, force pushes, traversal, out-of-repo reads/writes, and dangerous flags (`-delete`, `-exec`, `--pre`, `--output`). Only a narrow read/test/git allowlist is approved, always as `"once"` — never `"always"` because `save[]` can persist a blanket rule. Negotiates the live schema reply field (`decision` on v2.1+) and retries once on a 400 key mismatch. Audits every applied reply to `.cache/approve-safe.log`. **Deadlock relief for repositories you own, not a sandbox.**
 - `dedup [--apply] [--keep <sessionID>]` — Detects duplicate active writers per worktree directory and interrupts all but the oldest (or `--keep`).
 - `context <sessionID>` — Read-only context-usage probe (`tokens`, `window`, `percent`, pressure, age). Unavailable experimental usage reports `UNKNOWN`, never a false `OK`.
+
+## T3 Code Cockpit (`scripts/agent/t3-ctl.mjs`)
+
+Host-local T3 control and telemetry wrapper around the `t3` CLI. Every call uses an `execFile` argv array, never a shell string, and is bounded by a timeout. `--t3-bin <path>` wins over `AGENT_OVERWATCH_T3_BIN`, then the `t3Bin` config value, then `where`/`which t3`. On Windows a `.cmd`/`.bat` shim is refused with `UNSUPPORTED_SHIM` (exit `4`) because it cannot be executed without a shell; point `--t3-bin` at the real `t3.exe`. Exit codes separate usage/project guards (`2`), model drift (`3`), and shim/timeout failures (`4`). An absent CLI is reported as `ABSENT` and never throws.
+
+- `status [--json]` — T3 service and environment status; `ABSENT` when the CLI is missing.
+- `threads` — Project-scoped thread inventory, including running and needs-input counts.
+- `launch --repo <path> --provider <id> --model <slug> [--worktree <base>] [--allow-dirty] [--plan]` — Resolves the project by matching the git top-level, refuses an unknown project (`T3_PROJECT_NOT_FOUND`, exit `2`), requires a pinned provider/model and verifies the started thread's `modelSelection` (`T3_MODEL_DRIFT`, exit `3`), and serializes launches on the shared lease. `--worktree` needs a clean tree unless `--allow-dirty` is explicit (`UNCLEAN_WORKTREE`, exit `2`); `--plan` validates and prints the resolved launch plan (project, model, workspace strategy, lease key, dirty-tree verdict) without starting a thread. The CLI always creates a new worktree; it cannot bind an existing worktree path.
+- `send`, `wait`, `read`, `interrupt` — Message, wait on, read incrementally, or interrupt a thread through the host CLI.
+- `worktrees`, `env` — Host-visible branch/worktree inventory and environment load telemetry.
+- `overwatch t3 [flags]` — Delegates to `t3-ctl.mjs` with the remaining flags, exactly like `overwatch oc`/`overwatch sync`.
+
+T3 MCP remains the preferred surface for linked machines and existing-worktree binding; `t3-ctl.mjs` is the host-local fallback. See [`../../orchestrator/skills/t3-code-agent/SKILL.md`](../../orchestrator/skills/t3-code-agent/SKILL.md).
+
+## Swarm Planner (`scripts/agent/swarm-plan.mjs`)
+
+Deterministic dry-run planner for the opt-in swarm overlay. It never launches a thread, writes a file, or changes config.
+
+- `--repo <path>` — Repository whose `.agent-harness.json` and topology the roster uses.
+- `--tasks <n>` — Number of independently deliverable task lanes (demand input, not a fleet-size target).
+- `--phase <active|feature-complete|turn-end>` — Demand profile: implementation lanes, feature-completion audits, or the end-of-turn verification/research burst.
+- `--pressure <none|elevated|severe>` — Live machine pressure from `t3_environment_read`; `elevated` trims optional scouts, `severe` starts no new lanes.
+- `--provider <id>` / `--model <slug>` — Pins automated lanes to a verified provider/model.
+- `--base-ref <ref>` — Base for every implementer worktree (`startFromOrigin: true` unless the plan is explicitly local).
+- `--max-sessions <n>` — Optional explicit cap. Omit it for demand-driven scaling; a numeric cap is an operator policy choice, never a hidden default.
+- `--json` — Machine-readable roster for `_handoff/HANDOFF.md` and launch scripts.
+
+The emitted roster contains exactly one coordinator, an implementer lane per independent task with `workspaceStrategy: { type: "worktree", baseRef, startFromOrigin: true }`, read-only scout lanes for unresolved evidence questions, and a verifier lane last when `swarmRequireVerifier` is true. It fails closed with `SWARM_TOS_VIOLATION` (exit `2`) when an automated lane names an interactive-only provider, and with a roster error when the demand cannot satisfy the configured constraints. See [`../explanation/swarm-overlay.md`](../explanation/swarm-overlay.md) and [`../how-to/run-an-opt-in-swarm.md`](../how-to/run-an-opt-in-swarm.md).
 
 ## Google Drive Sync (`scripts/agent/drive-code-sync.mjs`)
 
@@ -50,11 +78,11 @@ Every command requires `--repo <path>` and refuses to touch sessions outside tha
 
 ## Unified Wakeup / Doctor (`scripts/agent/overwatch.mjs`)
 
-`overwatch.mjs [wakeup|doctor|sync|oc|ag] [--repo <dir>] [--json] [--strict] [--ag-home <dir>] [--index <file>] [--index-max-age-h <n>] [--yellow <n>] [--red <n>] [--age-warn-min <n>] [--active-window-min <n>] [--timeout-ms <n>] [--redact-paths]`
+`overwatch.mjs [wakeup|doctor|sync|oc|t3|ag] [--repo <dir>] [--json] [--strict] [--ag-home <dir>] [--index <file>] [--index-max-age-h <n>] [--yellow <n>] [--red <n>] [--age-warn-min <n>] [--active-window-min <n>] [--timeout-ms <n>] [--redact-paths]`
 
-- `wakeup` — One deterministic status sweep: disk headroom, git branch/HEAD/dirty/untracked, worktrees with merged/superseded evidence and removal preconditions, `audit-guard` counts, inbox readiness/warnings, repo-scoped OpenCode sessions with context-usage pressure, Antigravity composite liveness (`ACTIVE` / `IDLE` / `STOPPED` / `UNKNOWN`), rclone lock state, and Drive `INDEX` staleness (mtime plus a declared `Last updated` timestamp). `--strict` exits `1` on critical findings.
-- `doctor` — PASS/WARN/FAIL environment checks (Node, git, rclone, config resolution, installed tools or source siblings, inbox, disk, lock, Antigravity data dir, privacy, links, AI packets). Exits `1` on a FAIL.
-- `sync` / `oc` — Delegates to `drive-code-sync.mjs` / `opencode-ctl.mjs` with the remaining flags.
+- `wakeup` — One deterministic status sweep: disk headroom, git branch/HEAD/dirty/untracked, worktrees with merged/superseded evidence and removal preconditions, `audit-guard` counts, inbox readiness/warnings, repo-scoped OpenCode sessions with context-usage pressure, Antigravity composite liveness (`ACTIVE` / `IDLE` / `STOPPED` / `UNKNOWN`), an additive `report.t3` probe (`OK` / `ABSENT` / `DEGRADED` / `UNSUPPORTED_SHIM`, running/needs-input/stale counts), rclone lock state, and Drive `INDEX` staleness (mtime plus a declared `Last updated` timestamp). T3 warnings stay in `report.warnings` unless `t3WakeupCritical` promotes them. `--strict` exits `1` on critical findings.
+- `doctor` — PASS/WARN/FAIL environment checks (Node, git, rclone, T3 CLI/version/auth as WARN-only when absent, config resolution, installed tools or source siblings, inbox, disk, lock, Antigravity data dir, privacy, links, AI packets). Exits `1` on a FAIL.
+- `sync` / `oc` / `t3` — Delegates to `drive-code-sync.mjs` / `opencode-ctl.mjs` / `t3-ctl.mjs` with the remaining flags.
 - `ag` — Antigravity liveness only. `--redact-paths` replaces the repo, home, temp, and username with `<repo>`/`<home>`/`<tmp>`/`<user>` before printing, for safe public issue reports.
 
 ## Release & Coverage Gate (`scripts/verify-release.mjs`)

@@ -1,10 +1,18 @@
 ---
 name: antigravity-agent
-description: Web Orchestrator skill for read-only supervision of Antigravity Desktop sessions over self-hosted Remote MCP, Thin-Coordinator invoke_subagent enforcement, reactive inbox-watchdog.mjs wakeups, 7-scenario recovery packets, and strictly ToS-compliant in-session self-rotation via Antigravity's built-in conversations skill.
+description: Web Orchestrator skill for read-only supervision of Antigravity Desktop sessions over self-hosted Remote MCP, Thin-Coordinator invoke_subagent enforcement, reactive inbox-watchdog.mjs wakeups, 7-scenario recovery packets, and strictly ToS-compliant in-session self-rotation via Antigravity's built-in conversations skill. Antigravity is hard-routed to interactive, single-user work only: never an automated batch or swarm lane.
 ---
 # Antigravity Agent (Web Orchestrator Skill)
 
 Tool-specific instructions for **Antigravity Desktop** (plus read-only `agy` discovery checks). Combine with `pc-dev-workspace`.
+
+## Hard ToS Routing Rule: Interactive / Single-User Only
+
+- **Antigravity is an interactive, human-driven desktop harness.** Run **one** thread at a time for **one** human operator. Never use it as an automated batch worker, a swarm implementer, a parallel scout, or a verifier lane.
+- **Allowed:** the operator (or the session's own agent) works one Antigravity conversation; the Web AI may read its telemetry, steer through the operator, and stage `_handoff/` packets. A T3 thread may run Antigravity only as an operator-attended interactive thread.
+- **Forbidden:** `t3_thread_launch` or any cockpit targeting Antigravity as an automated swarm lane; multi-conversation fan-out; automated `/goal` batches; driving Antigravity through T3-linked environments; credential or token scraping.
+- **Routing:** automated swarm, batch, scout, and verifier work goes to OpenCode or another API-backed provider allowed by its ToS. When a plan names Antigravity for such a lane, stop and reroute rather than silently substituting.
+- **Rotation:** in-session self-rotation with Antigravity's built-in `conversations` skill remains the **only** rotation mechanism. Never launch a replacement Antigravity session externally, and never treat a T3 thread as a rotation shortcut.
 
 ## Strict Terms-of-Service Boundary & In-Session Self-Rotation
 
