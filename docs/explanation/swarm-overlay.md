@@ -41,7 +41,7 @@ Concurrency is derived, not declared. The planner counts:
 
 It is throttled by:
 
-- **Live machine pressure** from `t3_environment_read`: `none` allows the full demand-driven plan; `elevated` trims optional scouts and serializes heavy builds; `severe` starts no new lanes and keeps only the coordinator and verifier until pressure drops or the run hands off.
+- **Live machine pressure** from `t3_environment_read`: `none` allows the full demand-driven plan; `elevated` holds new implementer, scout, and verifier lanes while the coordinator continues; `severe` pauses every lane, including the coordinator, until pressure drops or the run hands off. The roster itself is unchanged in both cases.
 - **Provider rate limits** and per-provider concurrency constraints.
 - **An optional numeric operator cap** (`swarmMinConcurrentSessions` / `swarmMaxConcurrentSessions` or `swarm-plan.mjs --max-sessions`). A number here is a deliberate policy bound, not an implicit default or a claim about physics.
 
@@ -104,7 +104,7 @@ The residual gap is explicit: **T3 serializes turns per thread, not writers per 
 | Dirty launch | Uncommitted work missing from the worktree | Stop; commit or stash explicitly; relaunch with a clean base |
 | Scout wrote files | `git status --porcelain` is non-empty in a read-only lane | Discard findings, interrupt the scout, re-audit with the verifier |
 | Verifier backlog | Implementers finish faster than verification | Pause new implementer lanes; add independent verifier lanes only for independent surfaces |
-| Severe pressure | Builds stall, lanes time out | Start no new lanes; keep coordinator and verifier; hand off or wait for pressure to clear |
+| Severe pressure | Builds stall, lanes time out | Pause every lane, including the coordinator; wait for pressure to clear or hand off |
 | ToS violation | Plan names Antigravity for batch work | Fail closed, reroute to OpenCode/API, and record the rejection |
 | Fixed-number drift | A plan assumes a fleet size instead of demand | Replan with `--phase`/`--pressure`; treat any numeric bound as an explicit operator choice |
 

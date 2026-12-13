@@ -38,9 +38,9 @@ Pressure changes the plan:
 
 | Pressure | Planner behavior |
 | --- | --- |
-| `none` | Full demand-driven roster, including optional scouts and independent verifier lanes |
-| `elevated` | Trim optional scouts, serialize heavy builds, keep one writer per worktree |
-| `severe` | Start no new lanes; keep coordinator and verifier only; wait or hand off |
+| `none` | Full demand-driven roster; every lane launches |
+| `elevated` | Coordinator continues; new implementer, scout, and verifier lanes are deferred (held) until pressure drops |
+| `severe` | Every lane, including the coordinator, is deferred (paused); wait or hand off |
 
 ## 4. Dry-run the Planner
 

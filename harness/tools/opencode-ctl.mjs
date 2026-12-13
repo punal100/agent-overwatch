@@ -247,7 +247,7 @@ const DENY_RULES = [
   { reason: "power-state", re: /\b(?:shutdown|reboot|halt|poweroff)\b/i },
   { reason: "destructive-git", re: /\bgit\s+(?:clean\s+-[a-zA-Z]*[xdf]|reset\s+--hard|checkout\s+--\s+\.|branch\s+-D)/i },
   { reason: "deny-flag", re: /(?:^|\s)(?:-delete\b|-exec\b|-execdir\b|--pre(?:=|\s)|--pre-glob\b|--output(?:=|\s)|--no-verify\b)/i },
-  { reason: "credential-read", re: /(?:\.ssh[\\/]|id_rsa|id_ed25519|\.aws[\\/]credentials|\.npmrc|\.netrc|\.git-credentials|rclone\.conf|\.pem\b|\.p12\b|\.pfx\b|\.jks\b|\.keystore\b|\.kdbx\b|keychain|secrets?[\\/]|(?:^|[\s"'=:([\\/])\.env(?:rc)?(?:\b|[.\/])|auth\.json|\.docker[\\/]config\.json|Login Data|Cookies|\.config[\\/](?:opencode|gh)\b|AppData[\\/](?:Roaming|Local)[\\/])/i },
+  { reason: "credential-read", re: /(?:\.ssh[\\/]|id_rsa|id_ed25519|\.aws[\\/]credentials|\.npmrc|\.netrc|\.git-credentials|rclone\.conf|\.pem\b|\.p12\b|\.pfx\b|\.jks\b|\.keystore\b|\.kdbx\b|keychain|secrets?[\\/]|(?:^|[\s"'=:([\\/])\.env(?:rc)?(?:\b|[.\/])|auth\.json|\.docker[\\/]config\.json|Login Data|Cookies|\.config[\\/](?:opencode|gh)\b)/i },
   { reason: "credential-read", re: /(?:\.kube[\\/]+config|\.pgpass|\.htpasswd|\.vault-token|terraform\.tfstate)/i },
   { reason: "force-push", re: /\bgit\s+push\b[^\n]*(?:--force(?:-with-lease)?|-f\b|--delete\b|\+[A-Za-z0-9])/i },
   { reason: "privilege-escalation", re: /\b(?:sudo|doas|runas)\b|\bStart-Process\b[^\n]*-Verb\s+RunAs/i },
@@ -282,44 +282,70 @@ export function commandCandidates(request) {
   return out;
 }
 
+const APP_DATA_CREDENTIAL_RE = /AppData[\\/](?:Roaming|Local)[\\/]/i;
+
+// Git Bash / MSYS spell an absolute Windows path as `/d/Projects/...`; normalize it so an
+// in-repo path still passes while any other drive path is denied as out of scope.
+function toHostPath(value) {
+  return process.platform === "win32" && /^\/[A-Za-z]\//.test(value)
+    ? `${value[1].toUpperCase()}:${value.slice(2).replace(/\//g, "\\")}`
+    : value;
+}
+
+function trimPathToken(value) {
+  return value.replace(/^["'`]+/, "").replace(/["'`.,;:]+$/, "");
+}
+
+// Resolve one absolute-path match, extending it across whitespace and quote boundaries so a
+// workspace path that contains spaces (or is wrapped in quotes) still resolves in scope.
+function probeAbsolutePath(command, match, scope) {
+  const start = match.index;
+  const baseEnd = start + match[0].length;
+  let candidate = trimPathToken(match[0]);
+  if (isScopedDir(toHostPath(candidate), scope)) return { start, end: baseEnd, inScope: true };
+  if (!/\s/.test(command.slice(baseEnd))) return { start, end: baseEnd, inScope: false };
+  // An out-of-scope path followed by an unrelated in-repo path still fails the prefix
+  // check, so extending the candidate cannot widen an allow decision.
+  const rest = command.slice(baseEnd);
+  const wordRe = /\S+/g;
+  let word;
+  while ((word = wordRe.exec(rest)) !== null) {
+    candidate = `${candidate} ${trimPathToken(word[0])}`;
+    if (isScopedDir(toHostPath(candidate), scope)) {
+      return { start, end: baseEnd + word.index + word[0].length, inScope: true };
+    }
+  }
+  return { start, end: baseEnd, inScope: false };
+}
+
 function classifyCommand(command, { scope } = {}) {
   if (!command) return { decision: "review", reason: "no-command-text" };
   for (const rule of DENY_RULES) {
     if (rule.re.test(command)) return { decision: "deny", reason: rule.reason };
   }
-  if (scope) {
+  if (!scope) {
+    // Without a resolved scope there is no way to prove an AppData path is in-repo.
+    if (APP_DATA_CREDENTIAL_RE.test(command)) return { decision: "deny", reason: "credential-read" };
+  } else {
     const writeish = WRITE_VERB_RE.test(command);
     ABSOLUTE_PATH_RE.lastIndex = 0;
+    const spans = [];
     let m;
     while ((m = ABSOLUTE_PATH_RE.exec(command)) !== null) {
-      const token = m[0].replace(/[.,;:]+$/, "");
-      // Git Bash / MSYS spell an absolute Windows path as `/d/Projects/...`; normalize it so
-      // an in-repo path still passes while any other drive path is denied as out of scope.
-      const probeFor = (value) => (process.platform === "win32" && /^\/[A-Za-z]\//.test(value)
-        ? `${value[1].toUpperCase()}:${value.slice(2).replace(/\//g, "\\")}`
-        : value);
-      let inScope = isScopedDir(probeFor(token), scope);
-      if (!inScope && /\s/.test(command.slice(m.index + m[0].length))) {
-        // A real workspace path can contain spaces, while the tokenizer stops at the first
-        // one. Extend the candidate across whitespace until it resolves in scope; an
-        // out-of-scope path followed by an unrelated in-repo path still fails the prefix
-        // check, so this cannot widen the deny decision.
-        const tailWords = command.slice(m.index + m[0].length).split(/\s+/).filter(Boolean);
-        let candidate = token;
-        for (const word of tailWords) {
-          candidate = `${candidate} ${word}`;
-          if (isScopedDir(probeFor(candidate), scope)) {
-            inScope = true;
-            break;
-          }
-        }
-      }
-      if (!inScope) {
+      const span = probeAbsolutePath(command, m, scope);
+      spans.push(span);
+      if (!span.inScope) {
         if (writeish) return { decision: "deny", reason: "out-of-repo-write" };
         // Default-deny: anything path-shaped that resolves outside the scope is refused,
         // rather than allowlisting only a handful of well-known prefixes.
         return { decision: "deny", reason: "out-of-repo-read" };
       }
+    }
+    // A bare AppData match is a credential-store read unless that exact path is inside the
+    // repo scope (a legitimate Windows workspace or T3 worktree can live under AppData).
+    const appData = APP_DATA_CREDENTIAL_RE.exec(command);
+    if (appData && !spans.some((span) => appData.index >= span.start && appData.index < span.end)) {
+      return { decision: "deny", reason: "credential-read" };
     }
   }
   for (const pattern of SAFE_COMMAND_PATTERNS) {
@@ -523,6 +549,10 @@ export function openCodeCliBin({ bin = null, env = process.env } = {}) {
   return "opencode";
 }
 
+export function isOpenCodeWindowsShim(bin, platform = process.platform) {
+  return platform === "win32" && typeof bin === "string" && /\.(?:cmd|bat)$/i.test(bin.trim());
+}
+
 export function openCodeCliEnv(env = process.env) {
   const next = { ...env };
   // Credentials are never forwarded to a child process. `opencode api` discovers the
@@ -555,7 +585,7 @@ export function defaultOpenCodeCliRunner({ bin, argv, timeoutMs = 60000, env = p
 }
 
 export class CliOpenCodeClient extends OpenCodeClient {
-  constructor({ bin = null, env = process.env, timeoutMs = 60000, serverUrl = null, runner = defaultOpenCodeCliRunner, cwd = process.cwd() } = {}) {
+  constructor({ bin = null, env = process.env, timeoutMs = 60000, serverUrl = null, runner = defaultOpenCodeCliRunner, cwd = process.cwd(), platform = process.platform } = {}) {
     super({ timeoutMs });
     this.transport = "cli";
     this.bin = openCodeCliBin({ bin, env });
@@ -563,11 +593,18 @@ export class CliOpenCodeClient extends OpenCodeClient {
     this.serverUrl = serverUrl ? String(serverUrl).replace(/\/+$/, "") : null;
     this.runner = runner;
     this.cwd = cwd;
+    this.platform = platform;
   }
 
   async request(method, route, body) {
     const verb = String(method || "GET").toUpperCase();
     const pathName = String(route || "/");
+    if (isOpenCodeWindowsShim(this.bin, this.platform)) {
+      throw new ApiError(
+        `OpenCode CLI "${this.bin}" is a Windows .cmd/.bat shim, which execFile cannot run without a shell. Set OPENCODE_BIN or --bin to a native opencode executable.`,
+        { code: "UNSUPPORTED_SHIM" },
+      );
+    }
     const argv = ["api", verb, pathName];
     if (body !== undefined) argv.push("--data", JSON.stringify(body));
     if (this.serverUrl) argv.push("--server", this.serverUrl);

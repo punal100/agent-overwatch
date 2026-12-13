@@ -10,51 +10,46 @@ import { listTrackedFiles, scanTrackedFilesForPrivacy, scanTextForPrivacy } from
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 test("release integrity, SemVer tag parity, 100% CLI/config documentation coverage, and tracked-tree privacy pass", () => {
-  assert.equal(PACKAGE_VERSION, "1.2.0");
+  assert.equal(PACKAGE_VERSION, "1.3.0");
   const okRes = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: `v${PACKAGE_VERSION}` });
   assert.equal(okRes.ok, true, `release errors: ${okRes.errors.join("; ")}`);
   assert.equal(okRes.privacy.findings.length, 0);
   assert.equal(okRes.privacy.truncated, false);
 
-  const releaseNotes = fs.readFileSync(path.join(REPO_ROOT, "docs", "releases", "v1.2.0.md"), "utf8");
+  const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
+  assert.equal(pkg.files.includes("examples/"), true, "package files must ship the example sets");
+
+  const releaseNotes = fs.readFileSync(path.join(REPO_ROOT, "docs", "releases", "v1.3.0.md"), "utf8");
   for (const token of [
-    "Schema-Aware OpenCode Control",
-    "`active`",
-    "`spawn --dir <abs-path>`",
-    "`steer`",
-    "`interrupt`",
-    "`approve-safe`",
-    "`dedup`",
-    "`context`",
-    "`DIR_DRIFT`",
-    "`MODEL_DRIFT`",
-    "`MODEL_UNPINNED`",
-    "Git-Whitelist Drive Sync",
-    "--files-from-raw",
-    "`--prune-remote`",
-    "`EMPTY_LIST_ABORT`",
-    "`--min-files 10`",
-    "`--max-mib 250`",
-    "--transfers 3 --checkers 6 --fast-list",
-    "--drive-pacer-min-sleep 100ms",
-    "--tpslimit=8",
-    "Unified Wakeup / Doctor",
-    "Antigravity Composite Liveness",
-    "Anti-Substitution Fidelity Gate",
-    "Multi-Project Compute Policy",
-    "OpenCode Workspace Isolation",
-    "Safe Permission Unblock",
-    "Drive INDEX Freshness",
-    "clean_expiry",
-    "`archiveHysteresisBytes`",
-    "`archiveWatermarkBytes`",
-    "`--redact-paths`",
-    "`15360`",
-    "`10752`",
-    "`15 KiB`",
-    "`10.5 KiB`",
+    "Theo T3 Code Cockpit",
+    "`t3-ctl.mjs`",
+    "`report.t3`",
+    "`overwatch t3 <flags>`",
+    "`t3-code-agent`",
+    "OpenCode CLI Transport Fallback",
+    "`--transport <auto|http|cli>`",
+    "`OPENCODE_BIN`",
+    "`UNSUPPORTED_SHIM`",
+    "Generic Opt-In Swarm Overlay",
+    "`swarmEnabled: false`",
+    `\`swarmConcurrencyMode: "demand"\``,
+    "`swarmMinConcurrentSessions: null`",
+    "`swarmMaxConcurrentSessions: null`",
+    "`swarm-plan.mjs --phase <active|feature-complete|turn-end> --pressure <none|elevated|severe>`",
+    "`SWARM_TOS_VIOLATION`",
+    "`schedule_task`",
+    "`freshSession: true`",
+    "`watch_pull_request`",
+    "`theo-t3-recommended/`",
+    "`single-harness-non-t3/`",
+    "`combined-harness-non-t3/`",
+    "`inbox-watchdog.mjs --wait`",
+    "`launch --plan`",
+    "`AppData/Local`",
+    "`examples/README.md`",
+    "Carried-Forward Invariants",
   ]) {
-    assert.equal(releaseNotes.includes(token), true, `v1.2.0 release notes missing required token: ${token}`);
+    assert.equal(releaseNotes.includes(token), true, `v1.3.0 release notes missing required token: ${token}`);
   }
 
   const mismatchRes = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: "v9.9.9" });

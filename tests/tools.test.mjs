@@ -34,6 +34,7 @@ import {
   OpenCodeClient,
   ApiError,
   isTransportFallbackEligible,
+  isOpenCodeWindowsShim,
   DEFAULT_PERMISSION_DWELL_SEC,
 } from "../harness/tools/opencode-ctl.mjs";
 import {
@@ -924,6 +925,25 @@ test("v1.2.0 hardening: repo-scoped OpenCode control, safe permissions, git-whit
     : p);
   assert.equal(verdict(`cat ${msys(REPO_ROOT)}/package.json`), "allow", "an in-repo MSYS path must stay allowlisted");
   assert.equal(verdict(`cat ${msys(REPO_ROOT)}/../secrets.txt`), "deny", "an MSYS path escaping the repo must deny");
+  // A workspace can legitimately live under `AppData` (a spaced Windows profile or T3
+  // worktree). Scope must win over the credential-store pattern for in-repo paths only.
+  const appDataRoot = process.platform === "win32"
+    ? "C:\\Users\\Runner User\\AppData\\Local\\Temp\\wt 2"
+    : "/home/runner/AppData/Local/wt 2";
+  const appDataScope = { root: normalizeDir(appDataRoot), dirs: [normalizeDir(appDataRoot)] };
+  const appDataVerdict = (cmd) => classifyPermission({ action: "bash", resources: [cmd] }, { scope: appDataScope }).decision;
+  assert.equal(
+    appDataVerdict(`cat ${msys(appDataRoot)}/package.json`),
+    "allow",
+    "an in-repo AppData path must not be mistaken for a credential store",
+  );
+  assert.equal(
+    appDataVerdict(`cat "${msys(appDataRoot)}/package.json"`),
+    "allow",
+    "a quoted spaced path must still resolve in scope",
+  );
+  assert.equal(appDataVerdict(`cat ${msys(appDataRoot)}/../other/secret.txt`), "deny", "an escaping AppData path must deny");
+  assert.equal(appDataVerdict("cat AppData/Local/secret.txt"), "deny", "a relative AppData read must stay denied");
   assert.equal(verdict("node harness/tools/privacy-scan.mjs --repo ."), "allow", "the repo tool layout must be allowlisted");
   assert.equal(verdict("node scripts/agent/privacy-scan.mjs --repo ."), "allow", "the installed tool layout must stay allowlisted");
 
@@ -1177,6 +1197,50 @@ test("v1.3.0 config validates T3 transport and demand-driven swarm bounds fail-c
   }
 });
 
+test("v1.3.0 shipped example sets validate against the runtime harness schema", () => {
+  const examplesDir = path.join(REPO_ROOT, "examples");
+  const sets = fs
+    .readdirSync(examplesDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+  assert.deepEqual(sets, ["combined-harness-non-t3", "single-harness-non-t3", "theo-t3-recommended"]);
+
+  const loaded = new Map();
+  for (const name of sets) {
+    const dir = path.join(examplesDir, name);
+    const file = path.join(dir, ".agent-harness.json");
+    assert.equal(fs.existsSync(file), true, `${name} must ship .agent-harness.json`);
+    const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+    assert.doesNotThrow(
+      () => validateHarnessConfig({ ...DEFAULT_HARNESS_CONFIG, ...raw }),
+      `${name}/.agent-harness.json must validate against validateHarnessConfig()`,
+    );
+    const cfg = loadHarnessConfig(dir);
+    assert.equal(cfg.t3AutoDetect, raw.t3AutoDetect, `${name} must preserve t3AutoDetect`);
+    assert.equal(cfg.swarmEnabled, raw.swarmEnabled === true, `${name} must preserve swarmEnabled`);
+    loaded.set(name, cfg);
+  }
+
+  const theo = loaded.get("theo-t3-recommended");
+  assert.equal(theo.t3DefaultWorkspaceStrategy, "worktree");
+  assert.equal(theo.swarmConcurrencyMode, "demand");
+  assert.equal(theo.swarmMinConcurrentSessions, null);
+  assert.equal(theo.swarmMaxConcurrentSessions, null);
+  assert.equal(theo.swarmRequireVerifier, true);
+  assert.deepEqual(theo.swarmInteractiveOnlyProviders, ["antigravity"]);
+
+  for (const name of ["single-harness-non-t3", "combined-harness-non-t3"]) {
+    const cfg = loaded.get(name);
+    assert.equal(cfg.t3AutoDetect, false);
+    assert.equal(cfg.openCodeTransport, "auto");
+  }
+  assert.equal(loaded.get("single-harness-non-t3").swarmEnabled, false);
+  assert.equal(loaded.get("combined-harness-non-t3").swarmEnabled, true);
+  assert.equal(loaded.get("combined-harness-non-t3").swarmConcurrencyMode, "demand");
+  assert.match(fs.readFileSync(path.join(examplesDir, "README.md"), "utf8"), /inbox-watchdog\.mjs/);
+});
+
 test("v1.3.0 t3-ctl probes absent/degraded/shim binaries and enforces launch guards with bounded timeouts", async () => {
   const flag = resolveT3Bin({ explicit: "t3-flag", env: { AGENT_OVERWATCH_T3_BIN: "t3-env" }, cfg: { t3Bin: "t3-config" }, locate: () => "/opt/t3" });
   assert.equal(flag.source, "flag");
@@ -1297,6 +1361,81 @@ test("v1.3.0 t3-ctl probes absent/degraded/shim binaries and enforces launch gua
     const code = await runT3Cli(base, { cfg, runner: okRunner, git, env: {}, platform: "linux", locate: () => "t3", out: (line) => out.push(line), err: (line) => errors.push(line) });
     assert.equal(code, 0, errors.join("\n"));
     assert.equal(JSON.parse(out.at(-1)).threadId, "thread-1");
+
+    // --plan validates the same guards without acquiring the lease or starting a thread.
+    const planOut = [];
+    const planErrors = [];
+    const planCode = await runT3Cli([...base, "--plan"], {
+      cfg,
+      runner: async ({ argv }) => {
+        if (argv[0] === "--version") return { status: 0, stdout: "t3 v0.1.16\n", stderr: "" };
+        if (argv[0] === "thread" && argv[1] === "list") return { status: 0, stdout: "[]", stderr: "" };
+        return { status: 1, stdout: "", stderr: `plan must not mutate: ${argv.join(" ")}` };
+      },
+      git,
+      env: {},
+      platform: "linux",
+      locate: () => "t3",
+      out: (line) => planOut.push(line),
+      err: (line) => planErrors.push(line),
+    });
+    assert.equal(planCode, 0, planErrors.join("\n"));
+    const plan = JSON.parse(planOut.at(-1));
+    assert.equal(plan.status, "planned");
+    assert.equal(plan.repo, tmp);
+    assert.deepEqual(plan.requested, { provider: "opencode", model: "acme/rocket" });
+    assert.deepEqual(plan.workspace, { strategy: "worktree", baseRef: "HEAD" });
+    assert.match(plan.leaseKey, /^[0-9a-f]{16}$/);
+    assert.deepEqual(plan.worktree, { clean: true, changed: 0, skipped: null });
+    assert.equal(plan.threadCount, 0);
+
+    const dirtyGit = ({ args }) => (args[0] === "status"
+      ? { status: 0, stdout: " M package.json\n", stderr: "" }
+      : git({ args }));
+    const dirtyPlanErrors = [];
+    const dirtyPlanCode = await runT3Cli([...base, "--plan"], {
+      cfg,
+      runner: okRunner,
+      git: dirtyGit,
+      env: {},
+      platform: "linux",
+      locate: () => "t3",
+      out: () => {},
+      err: (line) => dirtyPlanErrors.push(line),
+    });
+    assert.equal(dirtyPlanCode, 2);
+    assert.match(dirtyPlanErrors.join("\n"), /UNCLEAN_WORKTREE/);
+
+    const allowedOut = [];
+    const allowedCode = await runT3Cli([...base, "--plan", "--allow-dirty"], {
+      cfg,
+      runner: okRunner,
+      git: dirtyGit,
+      env: {},
+      platform: "linux",
+      locate: () => "t3",
+      out: (line) => allowedOut.push(line),
+      err: () => {},
+    });
+    assert.equal(allowedCode, 0);
+    assert.equal(JSON.parse(allowedOut.at(-1)).worktree.skipped, "allow-dirty");
+
+    const textOut = [];
+    await runT3Cli([...base.filter((arg) => arg !== "--json"), "--plan"], {
+      cfg,
+      runner: okRunner,
+      git,
+      env: {},
+      platform: "linux",
+      locate: () => "t3",
+      out: (line) => textOut.push(line),
+      err: () => {},
+    });
+    assert.match(textOut.at(-1), /Launch plan: planned/);
+    assert.match(textOut.at(-1), /no thread started/);
+
+    const misplacedPlan = await runT3Cli(["status", "--plan"], { out: () => {}, err: () => {} });
+    assert.equal(misplacedPlan, 1);
 
     const drift = await runT3Cli(base, {
       cfg,
@@ -1458,6 +1597,24 @@ test("v1.3.0 opencode-ctl falls back HTTP to CLI in auto mode and keeps repo sco
   await withUrl.request("GET", "/api/info");
   assert.ok(seen[0].includes("--server"));
   assert.ok(seen[0].includes("http://127.0.0.1:59999"));
+
+  assert.equal(isOpenCodeWindowsShim("opencode.cmd", "win32"), true);
+  assert.equal(isOpenCodeWindowsShim("/usr/local/bin/opencode", "linux"), false);
+  let shimRunnerCalls = 0;
+  await assert.rejects(
+    new CliOpenCodeClient({
+      bin: "opencode.cmd",
+      platform: "win32",
+      env: {},
+      timeoutMs: 10,
+      runner: async () => {
+        shimRunnerCalls++;
+        return { status: 0, stdout: "{}", stderr: "" };
+      },
+    }).request("GET", "/api/info"),
+    (err) => err instanceof ApiError && err.code === "UNSUPPORTED_SHIM",
+  );
+  assert.equal(shimRunnerCalls, 0, "a Windows shim must fail before spawning anything");
 
   await assert.rejects(
     new CliOpenCodeClient({ env: {}, timeoutMs: 10, runner: async () => ({ status: 1, timedOut: true, stdout: "", stderr: "" }) }).request("GET", "/api/session/active"),
