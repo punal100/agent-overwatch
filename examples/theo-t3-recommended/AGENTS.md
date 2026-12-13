@@ -1,3 +1,4 @@
+<!-- overwatch:managed:start version="1.3.1" -->
 # AGENTS.md — T3 Code Cockpit
 
 Standing instructions for a repository whose coding work runs through Theo T3 Code. This is the lean T3 set: use native threads, worktrees, messaging, and schedules. Do **not** arm a blocking `inbox-watchdog.mjs --wait` loop or poll `_handoff/inbox/` in this set.
@@ -12,8 +13,7 @@ Standing instructions for a repository whose coding work runs through Theo T3 Co
 ## Per-Session `/goal` (Mandatory)
 
 - Every launched or rotated thread opens with its own `/goal`: Objective, Target Worktree/Files, Hard Constraints, and Evidence-Backed Completion Conditions. Never use an open-ended prompt.
-- **Antigravity (interactive or operator-attended):** native `/goal <Instructions>`; when rotating through Antigravity's `ConversationService` helper use `[/goal](slashCommand;goal) <Instructions>`.
-- **OpenCode and providers that do not expand a leading `/goal`:** open with a structured `Session /goal` block (Objective, Scope, Constraints, Completion Evidence), or invoke a registered command through `session.command` when configured.
+- For interactive threads that expand a leading `/goal` slash command, start with `/goal <Instructions>`; for providers that do not expand slash commands, open with a structured `Session /goal` block (Objective, Scope, Constraints, Completion Evidence).
 - Record major numbered goals with `node scripts/agent/record-prompt.mjs --kind goal`. Never mark a `/goal` complete before its verification commands exit `0`.
 
 ## Native Communication
@@ -36,14 +36,14 @@ Standing instructions for a repository whose coding work runs through Theo T3 Co
 - **Operator words:** record every genuine human directive verbatim with `node scripts/agent/record-prompt.mjs --kind operator` before edits; never paraphrase or replace it with an AI summary.
 - **Privacy:** never commit real environment IDs, project/thread IDs, T3 Connect URLs, machine hostnames, Drive IDs, or private model flags. Use `<REPO_PATH>`, `<PROJECT_ID>`, `<provider-id>`, `<model-slug>`, and `provider/model#variant` placeholders.
 - **Rotation:** at a clean boundary write `_handoff/HANDOFF.md`, launch a successor thread (new worktree if the tree is shared), and record the new thread id. No PID hunting.
-- **Verification:** `npm test`, `npm run audit:docs`, `node scripts/agent/privacy-scan.mjs --repo .`, and `npm run pack:check` (add `npm run release:check` for a release). Mark a step `done` only on clean evidence.
+- **Verification:** `node scripts/agent/overwatch.mjs verify --repo .`, `npm test`, `npm run audit:docs`, `node scripts/agent/privacy-scan.mjs --repo .`, and `npm run pack:check` (add `npm run release:check` for a release). Mark a step `done` only on clean evidence.
 - **Fidelity:** never accept a placeholder render, mocked service, trimmed dataset, or synthetic fixture as `DONE`; call it `PARTIAL` until the operator signs off.
 
 ## Helper Commands
 
 Use installed paths under `scripts/agent/`:
 
-- `node scripts/agent/overwatch.mjs <wakeup|doctor|sync|oc|t3|ag> --repo .`
+- `node scripts/agent/overwatch.mjs <verify|wakeup|doctor|init|adopt|upgrade|t3|sync> --repo .`
 - `node scripts/agent/t3-ctl.mjs <status|threads|launch|send|wait|read|interrupt|worktrees|env> --repo .`
 - `node scripts/agent/swarm-plan.mjs --repo . --tasks <n> --phase <active|feature-complete|turn-end> --pressure <none|elevated|severe> --provider <provider-id> --model <model-slug> --json`
 - `node scripts/agent/record-prompt.mjs --kind operator`
@@ -52,3 +52,8 @@ Use installed paths under `scripts/agent/`:
 - `node scripts/agent/drive-code-sync.mjs --repo . --remote <remote>:<project>/code --apply` (only when the project uses Drive)
 
 Do not run `inbox-watchdog.mjs --wait` or treat `_handoff/inbox/` as the control plane in this set. If a non-T3 harness must join later, switch to the combined example set and enable its packet bridge.
+<!-- overwatch:managed:end -->
+
+## Project-Specific Rules
+
+Add repository-specific commands, architecture notes, and release gates here. `agent-overwatch upgrade` replaces only the managed block above and preserves everything in this section verbatim.

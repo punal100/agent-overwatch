@@ -13,11 +13,12 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   isMainModule,
   loadHarnessConfig,
+  cleanGitEnv,
   TOOL_FILES,
   resolveToolFilesForCockpit,
   readToolManifest,
+  verifyManifestFiles,
   inspectManagedBlock,
-  sha256File,
   tokenPressure,
   HarnessConfigError,
 } from "./harness-config.mjs";
@@ -28,6 +29,7 @@ import { probeT3, compareT3Versions, T3_STATUS } from "./t3-ctl.mjs";
 
 const DEFAULT_ACTIVE_WINDOW_MIN = 5;
 const DEFAULT_VERIFY_HOOK_TIMEOUT_MS = 120000;
+const DEFAULT_SPAWN_MAX_BUFFER = 16 * 1024 * 1024;
 const AGENT_SCRIPTS_TEST_CANDIDATES = [
   "tests/agentScripts.test.mjs",
   "scripts/agent/agentScripts.test.mjs",
@@ -35,9 +37,29 @@ const AGENT_SCRIPTS_TEST_CANDIDATES = [
   "agentScripts.test.mjs",
 ];
 
+function cleanChildTestEnv(baseEnv = process.env) {
+  const env = {};
+  for (const [key, value] of Object.entries(baseEnv || {})) {
+    if (key.toUpperCase() === "NODE_TEST_CONTEXT") continue;
+    env[key] = value;
+  }
+  return env;
+}
+
+function isRelativeEscape(rel) {
+  return rel === ".." || rel.startsWith(`..${path.sep}`) || rel.startsWith("../") || path.isAbsolute(rel);
+}
+
 function runGit(args, cwd) {
   try {
-    return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true }).trim();
+    return execFileSync("git", args, {
+      cwd,
+      env: cleanGitEnv(),
+      encoding: "utf8",
+      maxBuffer: DEFAULT_SPAWN_MAX_BUFFER,
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
+    }).trim();
   } catch {
     return null;
   }
@@ -89,12 +111,16 @@ export function diskReport(targets, { minFreeGiB = 25 } = {}) {
 }
 
 export function gitReport(repoRoot) {
-  const branch = runGit(["rev-parse", "--abbrev-ref", "HEAD"], repoRoot);
-  const head = runGit(["rev-parse", "--short", "HEAD"], repoRoot);
-  const status = runGit(["status", "--porcelain", "--untracked-files=all"], repoRoot);
+  const inside = runGit(["rev-parse", "--is-inside-work-tree"], repoRoot);
+  const isRepo = inside === "true";
+  const branch = isRepo
+    ? (runGit(["symbolic-ref", "--short", "HEAD"], repoRoot) || runGit(["rev-parse", "--abbrev-ref", "HEAD"], repoRoot))
+    : null;
+  const head = isRepo ? runGit(["rev-parse", "--short", "HEAD"], repoRoot) : null;
+  const status = isRepo ? runGit(["--no-optional-locks", "status", "--porcelain", "--untracked-files=all"], repoRoot) : null;
   const lines = status ? status.split(/\r?\n/).filter(Boolean) : [];
   return {
-    isRepo: Boolean(branch),
+    isRepo,
     branch,
     head,
     dirtyTracked: lines.filter((line) => !line.startsWith("??")).length,
@@ -139,7 +165,7 @@ export function worktreeReport(repoRoot) {
     else if (line.startsWith("locked")) current.locked = true;
   }
   for (const wt of worktrees) {
-    const status = runGit(["-C", wt.path, "status", "--porcelain", "--untracked-files=all"]);
+    const status = runGit(["-C", wt.path, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all"]);
     const lines = status ? status.split(/\r?\n/).filter(Boolean) : [];
     wt.dirtyTracked = lines.filter((line) => !line.startsWith("??")).length;
     wt.untracked = lines.filter((line) => line.startsWith("??")).length;
@@ -452,14 +478,60 @@ function findDriveIndex(repoRoot, explicit) {
   return null;
 }
 
+function escapeRegex(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function replaceAllTarget(text, target, replacement) {
+  if (!target) return text;
+  if (process.platform === "win32") {
+    const variants = new Set([target, target.replace(/\\/g, "/"), target.replace(/\//g, "\\")]);
+    let next = text;
+    for (const variant of variants) {
+      if (!variant) continue;
+      next = next.replace(new RegExp(escapeRegex(variant), "gi"), replacement);
+    }
+    return next;
+  }
+  return text.split(target).join(replacement);
+}
+
+export function buildRedactor(repoRoot) {
+  let username = null;
+  try {
+    username = os.userInfo().username || null;
+  } catch {
+    username = process.env.USERNAME || process.env.USER || null;
+  }
+  return {
+    repoRoot: repoRoot ? path.resolve(repoRoot) : null,
+    home: os.homedir(),
+    username,
+    tmpDir: os.tmpdir(),
+  };
+}
+
 export function redactValue(value, { repoRoot = null, home = os.homedir(), username = null, tmpDir = os.tmpdir() } = {}) {
   const opts = { repoRoot, home, username, tmpDir };
   if (typeof value === "string") {
     let text = value;
-    if (repoRoot) text = text.split(repoRoot).join("<repo>");
-    if (home) text = text.split(home).join("<home>");
-    if (tmpDir) text = text.split(tmpDir).join("<tmp>");
-    if (username && username.length >= 3) text = text.split(username).join("<user>");
+    const pathTargets = [
+      repoRoot ? { target: repoRoot, replacement: "<repo>" } : null,
+      tmpDir ? { target: tmpDir, replacement: "<tmp>" } : null,
+      home ? { target: home, replacement: "<home>" } : null,
+    ]
+      .filter(Boolean)
+      .sort((a, b) => b.target.length - a.target.length);
+    for (const item of pathTargets) {
+      text = replaceAllTarget(text, item.target, item.replacement);
+    }
+    if (username && username.length >= 3) {
+      if (username.length <= 4) {
+        text = text.replace(new RegExp(`(?<![A-Za-z0-9_])${escapeRegex(username)}(?![A-Za-z0-9_])`, "gi"), "<user>");
+      } else {
+        text = replaceAllTarget(text, username, "<user>");
+      }
+    }
     return text;
   }
   if (Array.isArray(value)) return value.map((item) => redactValue(item, opts));
@@ -811,6 +883,32 @@ async function resolveDoctorToolFiles(cockpit = "t3") {
   return resolveToolFilesForCockpit(cockpit);
 }
 
+function isOverwatchPackageRepo(repoRoot) {
+  try {
+    const pkgPath = path.join(repoRoot, "package.json");
+    if (!fs.existsSync(pkgPath)) return false;
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8").replace(/^\uFEFF/, ""));
+    return pkg && pkg.name === "agent-overwatch" && fs.existsSync(path.join(repoRoot, "harness", "tools", "overwatch.mjs"));
+  } catch {
+    return false;
+  }
+}
+
+function isRegularRepoFile(repoRoot, fullPath) {
+  try {
+    const st = fs.lstatSync(fullPath);
+    if (st.isSymbolicLink() || !st.isFile()) return false;
+    const rootReal = fs.realpathSync(repoRoot);
+    const fullReal = fs.realpathSync(fullPath);
+    const normRoot = process.platform === "win32" ? rootReal.toLowerCase() : rootReal;
+    const normFull = process.platform === "win32" ? fullReal.toLowerCase() : fullReal;
+    const rel = path.relative(normRoot, normFull);
+    return rel !== "" && !isRelativeEscape(rel);
+  } catch {
+    return false;
+  }
+}
+
 export async function runDoctor(opts = {}) {
   const repoRoot = path.resolve(opts.repo || process.cwd());
   const cfg = loadHarnessConfig(repoRoot);
@@ -826,50 +924,69 @@ export async function runDoctor(opts = {}) {
   add("git", gitVer ? "PASS" : "FAIL", gitVer || "missing");
 
   const gitInfo = gitReport(repoRoot);
-  add("git-repo", gitInfo.isRepo ? "PASS" : "FAIL", gitInfo.isRepo ? `${gitInfo.branch} @ ${gitInfo.head}` : "not a git repository");
+  add("git-repo", gitInfo.isRepo ? "PASS" : "FAIL", gitInfo.isRepo ? `${gitInfo.branch || "HEAD"} @ ${gitInfo.head || "(unborn)"}` : "not a git repository");
 
-  const rcloneVersion = spawnSync("rclone", ["version"], { encoding: "utf8", windowsHide: true });
+  const rcloneVersion = spawnSync("rclone", ["version"], { encoding: "utf8", timeout: 5000, windowsHide: true });
   add("rclone", !rcloneVersion.error && rcloneVersion.status === 0 ? "PASS" : "WARN", rcloneVersion.stdout ? rcloneVersion.stdout.split(/\r?\n/)[0] : "not found");
   add("rclone-config", resolveRcloneConfig() ? "PASS" : "WARN", "resolved without reading credentials");
 
-  const toolDir = fs.existsSync(path.join(repoRoot, "scripts", "agent"))
-    ? path.join(repoRoot, "scripts", "agent")
-    : path.dirname(fileURLToPath(import.meta.url));
+  const scriptsAgentDir = path.join(repoRoot, "scripts", "agent");
+  const pkgToolsDir = path.join(repoRoot, "harness", "tools");
+  const scriptsAgentSafetyError = inspectScriptsAgentSafety(repoRoot);
+  const toolDir = fs.existsSync(scriptsAgentDir)
+    ? scriptsAgentDir
+    : (isOverwatchPackageRepo(repoRoot) ? pkgToolsDir : scriptsAgentDir);
   const required = await resolveDoctorToolFiles(cockpit);
-  const missing = required.filter((name) => !fs.existsSync(path.join(toolDir, name)));
-  add("scripts/agent", missing.length === 0 ? "PASS" : "FAIL", missing.length === 0 ? `${required.length} tools present (cockpit=${cockpit})` : `missing ${missing.join(", ")}`);
+  if (scriptsAgentSafetyError) {
+    add("scripts/agent", "FAIL", scriptsAgentSafetyError);
+  } else {
+    const missing = required.filter((name) => !isRegularRepoFile(repoRoot, path.join(toolDir, name)));
+    add("scripts/agent", missing.length === 0 ? "PASS" : "FAIL", missing.length === 0 ? `${required.length} tools present (cockpit=${cockpit})` : `missing or invalid ${missing.join(", ")}`);
+  }
 
   const manifestState = readToolManifest(repoRoot);
   if (manifestState.present) {
     if (!manifestState.valid) {
       add("tool-manifest", "FAIL", manifestState.error || "invalid manifest");
     } else {
-      const modified = [];
-      const missingTracked = [];
-      for (const [rel, entry] of Object.entries(manifestState.manifest.files || {})) {
-        const full = path.join(repoRoot, rel);
-        if (!fs.existsSync(full)) missingTracked.push(rel);
-        else if (entry && entry.sha256 && sha256File(full) !== entry.sha256) modified.push(rel);
-      }
-      if (missingTracked.length > 0) {
-        add("tool-manifest", "WARN", `missing ${missingTracked.length}: ${missingTracked.join(", ")}`);
-      } else if (modified.length > 0) {
-        add("tool-manifest", "WARN", `${modified.length} locally modified: ${modified.join(", ")}`);
+      const mv = verifyManifestFiles(repoRoot, manifestState.manifest);
+      const untrackedExpected = required
+        .map((name) => `scripts/agent/${name}`)
+        .filter((rel) => !Object.prototype.hasOwnProperty.call(manifestState.manifest.files, rel));
+      if (mv.invalidFiles.length > 0) {
+        add("tool-manifest", "FAIL", `invalid manifest entries: ${mv.invalidFiles.map((x) => `${x.rel} (${x.reason})`).join(", ")}`);
+      } else if (mv.checkedCount === 0) {
+        add("tool-manifest", "FAIL", "manifest contains no verifiable files");
+      } else if (untrackedExpected.length > 0) {
+        add("tool-manifest", "FAIL", `manifest missing expected core tools: ${untrackedExpected.join(", ")}`);
+      } else if (mv.missing.length > 0) {
+        add("tool-manifest", "FAIL", `missing ${mv.missing.length}: ${mv.missing.join(", ")}`);
+      } else if (mv.modified.length > 0) {
+        add("tool-manifest", "WARN", `${mv.modified.length} locally modified: ${mv.modified.join(", ")}`);
       } else {
-        add("tool-manifest", "PASS", `${Object.keys(manifestState.manifest.files || {}).length} core tools verified`);
+        add("tool-manifest", "PASS", `${mv.checkedCount} core tools verified`);
       }
     }
   }
 
   const agentsPath = path.join(repoRoot, "AGENTS.md");
-  if (fs.existsSync(agentsPath)) {
-    const block = inspectManagedBlock(fs.readFileSync(agentsPath, "utf8"));
-    if (block.malformed) {
-      add("agents-md", "FAIL", block.reason || "malformed managed block");
-    } else if (block.hasStart && block.hasEnd) {
-      add("agents-md", "PASS", `managed block v${block.version || "?"}`);
+  try {
+    const st = fs.lstatSync(agentsPath);
+    if (st.isSymbolicLink() || !st.isFile() || !isRegularRepoFile(repoRoot, agentsPath)) {
+      add("agents-md", "FAIL", "AGENTS.md must be a regular in-repo file (symlinks/directories refused)");
     } else {
-      add("agents-md", "PASS", "unmarked (project-owned)");
+      const block = inspectManagedBlock(fs.readFileSync(agentsPath, "utf8"));
+      if (block.malformed) {
+        add("agents-md", "FAIL", block.reason || "malformed managed block");
+      } else if (block.hasStart && block.hasEnd) {
+        add("agents-md", "PASS", `managed block v${block.version || "?"}`);
+      } else {
+        add("agents-md", "PASS", "unmarked (project-owned)");
+      }
+    }
+  } catch (err) {
+    if (!err || err.code !== "ENOENT") {
+      add("agents-md", "FAIL", err && err.message ? err.message : "unable to inspect AGENTS.md");
     }
   }
 
@@ -915,20 +1032,33 @@ export async function runDoctor(opts = {}) {
         runner: opts.t3Runner,
         git: opts.gitRunner,
         t3Bin: opts.t3Bin,
+        locate: opts.t3Locate,
       });
     } catch (err) {
       t3 = { status: T3_STATUS.DEGRADED, bin: null, version: null, reachable: false, reason: err && err.message ? err.message : String(err) };
     }
-    const t3Usable = Boolean(t3.bin) && t3.status !== T3_STATUS.ABSENT && t3.status !== T3_STATUS.UNSUPPORTED_SHIM;
-    add("t3-cli", t3Usable ? "PASS" : "WARN", t3.bin || t3.reason || "not found (optional)");
-    const t3VersionOk = Boolean(t3.version) && compareT3Versions(t3.version, cfg.t3MinVersion || "0.1.0") >= 0;
-    add("t3-version", t3VersionOk ? "PASS" : "WARN", t3.version ? `${t3.version} (min ${cfg.t3MinVersion || "0.1.0"})` : "not available");
-    add("t3-auth", t3.reachable ? "PASS" : "WARN", t3.reachable ? "local CLI reachable" : t3.reason || "not reachable (optional)");
+    if (
+      t3Mode === "auto" &&
+      !opts.t3Bin &&
+      !cfg.t3Bin &&
+      !opts.t3Runner &&
+      (t3.status === T3_STATUS.ABSENT || t3.status === T3_STATUS.UNSUPPORTED_SHIM)
+    ) {
+      add("t3-mode", "PASS", "auto -> mcp fallback (local CLI absent/shim; orchestrated via T3 Code MCP)");
+    } else {
+      const t3Usable = Boolean(t3.bin) && t3.status !== T3_STATUS.ABSENT && t3.status !== T3_STATUS.UNSUPPORTED_SHIM;
+      add("t3-cli", t3Usable ? "PASS" : "WARN", t3.bin || t3.reason || "not found (optional)");
+      const t3VersionOk = Boolean(t3.version) && compareT3Versions(t3.version, cfg.t3MinVersion || "0.1.0") >= 0;
+      add("t3-version", t3VersionOk ? "PASS" : "WARN", t3.version ? `${t3.version} (min ${cfg.t3MinVersion || "0.1.0"})` : "not available");
+      add("t3-auth", t3.reachable ? "PASS" : "WARN", t3.reachable ? "local CLI reachable" : t3.reason || "not reachable (optional)");
+    }
   }
 
   const audit = auditDocs(repoRoot);
   add("privacy-audit", audit.leaks.length === 0 ? "PASS" : "FAIL", audit.leaks.length === 0 ? "0 leaks" : `${audit.leaks.length} leaks: ${audit.leaks.slice(0, 5).join(" | ")}`);
   add("doc-links", audit.brokenLinks.length === 0 ? "PASS" : "FAIL", `${audit.brokenLinks.length} broken`);
+  add("encoding", audit.encodingIssues.length === 0 ? "PASS" : "FAIL", `${audit.encodingIssues.length} encoding issue(s)`);
+  add("operator-words", audit.owUnder15KB ? "PASS" : "FAIL", audit.owExists ? `${audit.owSize} B (<cap=${audit.owUnder15KB})` : "not present");
   add("ai-packets", !audit.aiPackets || audit.aiPackets.length === 0 ? "PASS" : "FAIL", `${audit.aiPackets ? audit.aiPackets.length : 0} polluted operator-words entries`);
   const forbiddenHits = Array.isArray(audit.forbiddenTerms) ? audit.forbiddenTerms : [];
   add(
@@ -950,21 +1080,49 @@ export function formatDoctor(result) {
   return lines.join("\n");
 }
 
-function resolveHookInvocation(command, args = []) {
+export function resolveHookInvocation(command, args = [], { env = process.env, platform = process.platform } = {}) {
+  const cmd = String(command || "").trim();
   const rawArgs = Array.isArray(args) ? args : [];
-  if (command === "node") {
+  if (cmd === "node") {
     return { bin: process.execPath, argv: rawArgs };
   }
-  if (command === "npm" && process.platform === "win32") {
-    const candidates = [
-      process.env.npm_execpath,
-      path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js"),
-    ].filter((p) => typeof p === "string" && /\.(?:m|c)?js$/i.test(p) && fs.existsSync(p));
-    if (candidates.length > 0) {
-      return { bin: process.execPath, argv: [candidates[0], ...rawArgs] };
+  if ((cmd === "npm" || cmd === "npx") && platform === "win32") {
+    const targetCli = cmd === "npm" ? "npm-cli.js" : "npx-cli.js";
+    const candidates = [];
+    if (typeof env.npm_execpath === "string" && env.npm_execpath.trim()) {
+      const execPath = env.npm_execpath.trim();
+      const base = path.basename(execPath).toLowerCase();
+      if (base === targetCli) {
+        candidates.push(execPath);
+      } else if (cmd === "npx" && base === "npm-cli.js") {
+        candidates.push(path.join(path.dirname(execPath), "npx-cli.js"));
+      } else if (cmd === "npm" && base === "npx-cli.js") {
+        candidates.push(path.join(path.dirname(execPath), "npm-cli.js"));
+      }
+    }
+    candidates.push(path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", targetCli));
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        return { bin: process.execPath, argv: [candidate, ...rawArgs] };
+      }
     }
   }
-  return { bin: command, argv: rawArgs };
+  return { bin: cmd, argv: rawArgs };
+}
+
+function formatSpawnFailure(res, timedOut) {
+  if (timedOut) return "timeout";
+  if (res.error && res.error.code === "ENOBUFS") return "ENOBUFS (output exceeded maxBuffer)";
+  if (res.error) return res.error.code ? `${res.error.code}: ${res.error.message}` : res.error.message;
+  if (res.signal) return `signal ${res.signal}`;
+  return `exit ${res.status}`;
+}
+
+function isRealpathInsideOrEqual(parentReal, childReal) {
+  const normParent = process.platform === "win32" ? parentReal.toLowerCase() : parentReal;
+  const normChild = process.platform === "win32" ? childReal.toLowerCase() : childReal;
+  const rel = path.relative(normParent, normChild);
+  return rel === "" || !isRelativeEscape(rel);
 }
 
 function trimSnippet(stdout, stderr, maxLines = 8) {
@@ -974,12 +1132,116 @@ function trimSnippet(stdout, stderr, maxLines = 8) {
   return lines.slice(-maxLines).join("\n");
 }
 
-function findAgentScriptsTest(repoRoot) {
-  for (const rel of AGENT_SCRIPTS_TEST_CANDIDATES) {
-    const full = path.join(repoRoot, rel);
-    if (fs.existsSync(full) && fs.statSync(full).isFile()) {
-      return { rel, full };
+function inspectScriptsAgentSafety(repoRoot) {
+  let rootReal;
+  try {
+    rootReal = fs.realpathSync(repoRoot);
+  } catch (err) {
+    return `failed to resolve repository root realpath: ${err && err.code ? err.code : String(err)}`;
+  }
+  const scriptsDir = path.join(repoRoot, "scripts");
+  const scriptsAgentDir = path.join(scriptsDir, "agent");
+  for (const [label, target] of [["scripts", scriptsDir], ["scripts/agent", scriptsAgentDir]]) {
+    let st;
+    try {
+      st = fs.lstatSync(target);
+    } catch (err) {
+      if (err && err.code === "ENOENT") return null;
+      return `unreadable ${label} directory: ${err && err.code ? err.code : String(err)}`;
     }
+    if (st.isSymbolicLink()) {
+      return `Refused symlink/junction at "${label}"`;
+    }
+    if (!st.isDirectory()) {
+      return `Expected directory at "${label}"`;
+    }
+    let targetReal;
+    try {
+      targetReal = fs.realpathSync(target);
+    } catch (err) {
+      return `failed to resolve realpath for "${label}": ${err && err.code ? err.code : String(err)}`;
+    }
+    if (!isRealpathInsideOrEqual(rootReal, targetReal)) {
+      return `Refused out-of-repo realpath escape at "${label}"`;
+    }
+  }
+  let entries;
+  try {
+    entries = fs.readdirSync(scriptsAgentDir, { withFileTypes: true });
+  } catch (err) {
+    return `unreadable scripts/agent directory: ${err && err.code ? err.code : String(err)}`;
+  }
+  for (const entry of entries) {
+    const full = path.join(scriptsAgentDir, entry.name);
+    let st;
+    try {
+      st = fs.lstatSync(full);
+    } catch (err) {
+      return `unreadable scripts/agent/${entry.name}: ${err && err.code ? err.code : String(err)}`;
+    }
+    if (st.isSymbolicLink()) {
+      return `Refused symlink/junction at "scripts/agent/${entry.name}"`;
+    }
+    if (st.isFile() || st.isDirectory()) {
+      let fullReal;
+      try {
+        fullReal = fs.realpathSync(full);
+      } catch (err) {
+        return `failed to resolve realpath for "scripts/agent/${entry.name}": ${err && err.code ? err.code : String(err)}`;
+      }
+      if (!isRealpathInsideOrEqual(rootReal, fullReal)) {
+        return `Refused out-of-repo realpath escape at "scripts/agent/${entry.name}"`;
+      }
+    }
+  }
+  return null;
+}
+
+function findAgentScriptsTest(repoRoot) {
+  let rootReal;
+  try {
+    rootReal = fs.realpathSync(repoRoot);
+  } catch {
+    return null;
+  }
+  for (const rel of AGENT_SCRIPTS_TEST_CANDIDATES) {
+    const parts = rel.split("/");
+    let cur = repoRoot;
+    let missing = false;
+    for (let i = 0; i < parts.length; i++) {
+      cur = path.join(cur, parts[i]);
+      let st;
+      try {
+        st = fs.lstatSync(cur);
+      } catch (err) {
+        if (err && err.code === "ENOENT") {
+          missing = true;
+          break;
+        }
+        return { rel, full: cur, error: `Refused unreadable agentScripts.test.mjs path "${rel}": ${err && err.code ? err.code : String(err)}` };
+      }
+      if (st.isSymbolicLink()) {
+        return { rel, full: cur, error: `Refused symlink/junction in agentScripts.test.mjs path "${rel}".` };
+      }
+      if (i < parts.length - 1 && !st.isDirectory()) {
+        missing = true;
+        break;
+      }
+      if (i === parts.length - 1 && !st.isFile()) {
+        return { rel, full: cur, error: `Refused non-regular file at "${rel}".` };
+      }
+    }
+    if (missing) continue;
+    let fullReal;
+    try {
+      fullReal = fs.realpathSync(cur);
+    } catch (err) {
+      return { rel, full: cur, error: `Failed to resolve realpath for "${rel}": ${err && err.code ? err.code : String(err)}` };
+    }
+    if (!isRealpathInsideOrEqual(rootReal, fullReal)) {
+      return { rel, full: cur, error: `Refused out-of-repo realpath escape at "${rel}".` };
+    }
+    return { rel, full: fullReal, error: null };
   }
   return null;
 }
@@ -1050,9 +1312,10 @@ export async function runVerify(opts = {}) {
   }
 
   // 3. doctor
+  let doctorResult = null;
   {
     const t0 = Date.now();
-    const doctor = await runDoctor({
+    doctorResult = await runDoctor({
       repo: repoRoot,
       minSystemFreeGiB: opts.minSystemFreeGiB,
       includeLegacy: opts.includeLegacy,
@@ -1062,23 +1325,27 @@ export async function runVerify(opts = {}) {
       t3Runner: opts.t3Runner,
       gitRunner: opts.gitRunner,
     });
-    const ok = doctor.status === "ok";
+    const ok = doctorResult.status === "ok";
     checks.push({
       name: "doctor",
       kind: "builtin",
       status: ok ? "PASS" : "FAIL",
       durationMs: Date.now() - t0,
       detail: ok
-        ? `${doctor.checks.length} checks ok`
-        : `failed: ${doctor.failed.join(", ")}`,
-      failedChecks: doctor.failed,
+        ? `${doctorResult.checks.length} checks ok`
+        : `failed: ${doctorResult.failed.join(", ")}`,
+      failedChecks: doctorResult.failed,
     });
   }
 
-  // 4. agentScripts.test.mjs (if present)
+  // 4. agentScripts.test.mjs (if present; fails closed on symlink/junction escape even under --skip-hooks)
   {
     const t0 = Date.now();
     const found = findAgentScriptsTest(repoRoot);
+    const scriptsSafetyError = inspectScriptsAgentSafety(repoRoot);
+    const doctorScriptsFailed = Boolean(
+      doctorResult && Array.isArray(doctorResult.failed) && doctorResult.failed.includes("scripts/agent"),
+    );
     if (!found) {
       checks.push({
         name: "agentScripts.test.mjs",
@@ -1087,14 +1354,34 @@ export async function runVerify(opts = {}) {
         durationMs: Date.now() - t0,
         detail: "not present",
       });
+    } else if (found.error) {
+      checks.push({
+        name: "agentScripts.test.mjs",
+        kind: "builtin",
+        status: "FAIL",
+        durationMs: Date.now() - t0,
+        detail: found.error,
+      });
+    } else if (scriptsSafetyError || doctorScriptsFailed) {
+      checks.push({
+        name: "agentScripts.test.mjs",
+        kind: "builtin",
+        status: "FAIL",
+        durationMs: Date.now() - t0,
+        detail: scriptsSafetyError
+          ? `Refused to run ${found.rel}: ${scriptsSafetyError}`
+          : `Refused to run ${found.rel}: doctor scripts/agent check failed`,
+      });
     } else {
       const res = spawnSync(process.execPath, ["--test", found.full], {
         cwd: repoRoot,
+        env: cleanChildTestEnv(),
         encoding: "utf8",
         timeout: DEFAULT_VERIFY_HOOK_TIMEOUT_MS,
+        maxBuffer: DEFAULT_SPAWN_MAX_BUFFER,
         windowsHide: true,
       });
-      const timedOut = Boolean(res.error && (res.error.code === "ETIMEDOUT" || res.signal));
+      const timedOut = Boolean(res.error && res.error.code === "ETIMEDOUT");
       const ok = !res.error && res.status === 0;
       checks.push({
         name: "agentScripts.test.mjs",
@@ -1102,10 +1389,12 @@ export async function runVerify(opts = {}) {
         status: ok ? "PASS" : "FAIL",
         durationMs: Date.now() - t0,
         exitCode: typeof res.status === "number" ? res.status : 1,
+        errorCode: res.error ? res.error.code || null : null,
+        signal: res.signal || null,
         timedOut,
         detail: ok
           ? `${found.rel} passed`
-          : `${found.rel} failed (exit ${typeof res.status === "number" ? res.status : "error"})`,
+          : `${found.rel} failed (${formatSpawnFailure(res, timedOut)})`,
         output: ok ? undefined : trimSnippet(res.stdout, res.stderr),
       });
     }
@@ -1113,6 +1402,7 @@ export async function runVerify(opts = {}) {
 
   // 5. Configured verifyHooks
   if (!opts.skipHooks) {
+    const repoRootReal = fs.realpathSync(repoRoot);
     for (const hook of cfg.verifyHooks || []) {
       const t0 = Date.now();
       const hookLabel = `hook:${hook.name}`;
@@ -1126,9 +1416,26 @@ export async function runVerify(opts = {}) {
         });
         continue;
       }
-      const hookCwd = path.resolve(repoRoot, hook.cwd || ".");
+      const trimmedCwd = typeof hook.cwd === "string" ? hook.cwd.trim() : ".";
+      if (
+        !trimmedCwd ||
+        trimmedCwd.includes("\0") ||
+        /^[A-Za-z]:/.test(trimmedCwd) ||
+        path.isAbsolute(trimmedCwd) ||
+        path.win32.isAbsolute(trimmedCwd)
+      ) {
+        checks.push({
+          name: hookLabel,
+          kind: "verifyHook",
+          status: "FAIL",
+          durationMs: Date.now() - t0,
+          detail: `cwd "${hook.cwd}" must be a repo-relative path`,
+        });
+        continue;
+      }
+      const hookCwd = path.resolve(repoRoot, trimmedCwd);
       const relCwd = path.relative(repoRoot, hookCwd);
-      if (relCwd.startsWith("..") || path.isAbsolute(relCwd)) {
+      if (isRelativeEscape(relCwd)) {
         checks.push({
           name: hookLabel,
           kind: "verifyHook",
@@ -1138,33 +1445,74 @@ export async function runVerify(opts = {}) {
         });
         continue;
       }
+      let hookCwdReal = null;
+      try {
+        const st = fs.statSync(hookCwd);
+        if (!st.isDirectory()) {
+          checks.push({
+            name: hookLabel,
+            kind: "verifyHook",
+            status: "FAIL",
+            durationMs: Date.now() - t0,
+            detail: `cwd "${hook.cwd}" is not a directory`,
+          });
+          continue;
+        }
+        hookCwdReal = fs.realpathSync(hookCwd);
+      } catch (err) {
+        checks.push({
+          name: hookLabel,
+          kind: "verifyHook",
+          status: "FAIL",
+          durationMs: Date.now() - t0,
+          detail: `cwd "${hook.cwd}" cannot be resolved: ${err && err.code ? err.code : String(err)}`,
+        });
+        continue;
+      }
+      if (!isRealpathInsideOrEqual(repoRootReal, hookCwdReal)) {
+        checks.push({
+          name: hookLabel,
+          kind: "verifyHook",
+          status: "FAIL",
+          durationMs: Date.now() - t0,
+          detail: `cwd "${hook.cwd}" escapes repository root via symbolic link`,
+        });
+        continue;
+      }
       const { bin, argv } = resolveHookInvocation(hook.command, hook.args || []);
       const timeoutMs = hook.timeoutMs || DEFAULT_VERIFY_HOOK_TIMEOUT_MS;
+      const hookMaxBuffer = Number.isInteger(hook.maxBuffer) && hook.maxBuffer > 0
+        ? hook.maxBuffer
+        : DEFAULT_SPAWN_MAX_BUFFER;
       const res = spawnSync(bin, argv, {
-        cwd: hookCwd,
+        cwd: hookCwdReal,
+        env: cleanChildTestEnv(),
         encoding: "utf8",
         timeout: timeoutMs,
+        maxBuffer: hookMaxBuffer,
         windowsHide: true,
       });
-      const timedOut = Boolean(res.error && (res.error.code === "ETIMEDOUT" || res.signal));
+      const timedOut = Boolean(res.error && res.error.code === "ETIMEDOUT");
       const ok = !res.error && res.status === 0;
       const required = hook.required !== false;
       const status = ok ? "PASS" : (required ? "FAIL" : "WARN");
-      const cmdDesc = [hook.command, ...(hook.args || [])].join(" ");
+      const cmdDesc = [String(hook.command || "").trim(), ...(hook.args || [])].join(" ");
       checks.push({
         name: hookLabel,
         kind: "verifyHook",
-        command: hook.command,
+        command: String(hook.command || "").trim(),
         args: hook.args || [],
-        cwd: hook.cwd || ".",
+        cwd: trimmedCwd,
         required,
         status,
         exitCode: typeof res.status === "number" ? res.status : 1,
+        errorCode: res.error ? res.error.code || null : null,
+        signal: res.signal || null,
         timedOut,
         durationMs: Date.now() - t0,
         detail: ok
           ? cmdDesc
-          : `${cmdDesc} failed (${timedOut ? "timeout" : (res.error ? res.error.message : `exit ${res.status}`)})`,
+          : `${cmdDesc} failed (${formatSpawnFailure(res, timedOut)})`,
         output: ok ? undefined : trimSnippet(res.stdout, res.stderr),
       });
     }
@@ -1213,9 +1561,34 @@ export function formatVerify(result) {
   return lines.join("\n");
 }
 
-function requireVal(argv, idx, flag) {
+function parseNumericFlag(raw, flag, { min = 0, max = Number.MAX_SAFE_INTEGER, integer = false, exclusiveMin = false } = {}) {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) {
+    throw new Error(`Invalid ${flag} "${raw}". Expected a finite number.`);
+  }
+  const value = Number(trimmed);
+  if (!Number.isFinite(value)) {
+    throw new Error(`Invalid ${flag} "${raw}". Expected a finite number.`);
+  }
+  if (integer && !Number.isInteger(value)) {
+    throw new Error(`Invalid ${flag} "${raw}". Expected an integer.`);
+  }
+  if ((exclusiveMin ? value <= min : value < min) || value > max) {
+    const bound = exclusiveMin ? `> ${min}` : `>= ${min}`;
+    throw new Error(`Invalid ${flag} "${raw}". Expected a number ${bound} and <= ${max}.`);
+  }
+  return value;
+}
+
+function isHarnessConfigError(err) {
+  return Boolean(err && (err instanceof HarnessConfigError || err.name === "HarnessConfigError") && typeof err.code === "string");
+}
+
+function requireVal(argv, idx, flag, { allowNegativeNumber = false } = {}) {
   const value = argv[idx + 1];
-  if (value === undefined || value.startsWith("-")) throw new Error(`Missing value for ${flag}.`);
+  if (value === undefined || (value.startsWith("-") && !(allowNegativeNumber && /^-\d/.test(value)))) {
+    throw new Error(`Missing value for ${flag}.`);
+  }
   return value;
 }
 
@@ -1281,16 +1654,19 @@ function parseArgs(argv) {
     else if (a === "--source") opts.source = path.resolve(requireVal(argv, i++, "--source"));
     else if (a === "--ag-home") opts.agHome = path.resolve(requireVal(argv, i++, "--ag-home"));
     else if (a === "--index") opts.index = requireVal(argv, i++, "--index");
-    else if (a === "--index-max-age-h") opts.indexMaxAgeHours = Number(requireVal(argv, i++, "--index-max-age-h"));
-    else if (a === "--yellow") opts.yellow = Number(requireVal(argv, i++, "--yellow"));
-    else if (a === "--red") opts.red = Number(requireVal(argv, i++, "--red"));
-    else if (a === "--age-warn-min") opts.ageWarnMin = Number(requireVal(argv, i++, "--age-warn-min"));
-    else if (a === "--active-window-min") opts.activeWindowMin = Number(requireVal(argv, i++, "--active-window-min"));
-    else if (a === "--timeout-ms") opts.timeoutMs = Number(requireVal(argv, i++, "--timeout-ms"));
-    else if (a === "--min-free-gib") opts.minSystemFreeGiB = Number(requireVal(argv, i++, "--min-free-gib"));
+    else if (a === "--index-max-age-h") opts.indexMaxAgeHours = parseNumericFlag(requireVal(argv, i++, "--index-max-age-h", { allowNegativeNumber: true }), "--index-max-age-h", { min: 0, exclusiveMin: true, max: 87600 });
+    else if (a === "--yellow") opts.yellow = parseNumericFlag(requireVal(argv, i++, "--yellow", { allowNegativeNumber: true }), "--yellow", { min: 1, integer: true, max: 100000000 });
+    else if (a === "--red") opts.red = parseNumericFlag(requireVal(argv, i++, "--red", { allowNegativeNumber: true }), "--red", { min: 1, integer: true, max: 100000000 });
+    else if (a === "--age-warn-min") opts.ageWarnMin = parseNumericFlag(requireVal(argv, i++, "--age-warn-min", { allowNegativeNumber: true }), "--age-warn-min", { min: 0, max: 525600 });
+    else if (a === "--active-window-min") opts.activeWindowMin = parseNumericFlag(requireVal(argv, i++, "--active-window-min", { allowNegativeNumber: true }), "--active-window-min", { min: 0, exclusiveMin: true, max: 10080 });
+    else if (a === "--timeout-ms") opts.timeoutMs = parseNumericFlag(requireVal(argv, i++, "--timeout-ms", { allowNegativeNumber: true }), "--timeout-ms", { min: 1, integer: true, max: 3600000 });
+    else if (a === "--min-free-gib") opts.minSystemFreeGiB = parseNumericFlag(requireVal(argv, i++, "--min-free-gib", { allowNegativeNumber: true }), "--min-free-gib", { min: 0, exclusiveMin: true, max: 1000000 });
     else if (a === "--redact-paths") opts.redactPaths = true;
     else if (a === "-h" || a === "--help") opts.help = true;
     else throw new Error(`Unknown option "${a}". Run with --help for usage.`);
+  }
+  if (opts.yellow !== null && opts.red !== null && opts.yellow > opts.red) {
+    throw new Error(`Invalid thresholds: --yellow (${opts.yellow}) must be <= --red (${opts.red}).`);
   }
   return opts;
 }
@@ -1343,10 +1719,24 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
     return mod.runT3Cli(opts.passthrough);
   }
   if (opts.command === "ag") {
-    const ag = await inspectAntigravity({ agHome: opts.agHome, activeWindowMin: opts.activeWindowMin });
-    if (opts.json) out(JSON.stringify(ag, null, 2));
-    else if (ag.status === "UNKNOWN") out(`Antigravity: UNKNOWN (${ag.reason})`);
-    else out(`Antigravity: ${ag.status} composite=${JSON.stringify(ag.composite)} tokens=${ag.tokens === null ? "?" : ag.tokens} ${ag.pressure} lastWrite=${ag.lastWriteMinutes}m`);
+    const cfg = loadHarnessConfig(opts.repo);
+    const ag = await inspectAntigravity({
+      agHome: opts.agHome,
+      activeWindowMin: opts.activeWindowMin,
+      yellow: opts.yellow ?? cfg.tokenPressureYellow,
+      red: opts.red ?? cfg.tokenPressureRed,
+      ageWarnMin: opts.ageWarnMin ?? cfg.agentAgeWarnMin,
+    });
+    const redactor = buildRedactor(opts.repo);
+    const visible = opts.redactPaths ? redactValue(ag, redactor) : ag;
+    if (opts.json) {
+      out(JSON.stringify(visible, null, 2));
+    } else {
+      const text = visible.status === "UNKNOWN"
+        ? `Antigravity: UNKNOWN (${visible.reason})`
+        : `Antigravity: ${visible.status} composite=${JSON.stringify(visible.composite)} tokens=${visible.tokens === null ? "?" : visible.tokens} ${visible.pressure} lastWrite=${visible.lastWriteMinutes}m`;
+      out(opts.redactPaths ? redactValue(text, redactor) : text);
+    }
     return 0;
   }
   if (opts.command === "init" || opts.command === "adopt" || opts.command === "upgrade") {
@@ -1354,18 +1744,20 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
       throw new Error("Cannot combine --apply and --dry-run.");
     }
     const installer = await loadInstallerModule(opts.source);
+    const redactor = buildRedactor(opts.repo);
     try {
       let result;
       if (opts.command === "init") {
         result = installer.initRepo({
           targetDir: opts.repo,
-          cockpit: opts.cockpit || (opts.harness ? null : "t3"),
+          cockpit: opts.cockpit,
           harness: opts.harness,
           withDocs: opts.withDocs,
           withTests: opts.withTests,
           includeLegacy: opts.includeLegacy,
           dryRun: Boolean(opts.dryRun),
           force: opts.force,
+          sourceDir: opts.source,
         });
       } else if (opts.command === "adopt") {
         result = installer.adoptRepo({
@@ -1378,6 +1770,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
           apply: opts.apply,
           dryRun: opts.dryRun,
           force: opts.force,
+          sourceDir: opts.source,
         });
       } else {
         result = installer.upgradeRepo({
@@ -1388,6 +1781,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
           apply: opts.apply,
           dryRun: opts.dryRun,
           force: opts.force,
+          sourceDir: opts.source,
         });
         if (!result.dryRun && !opts.skipVerify) {
           result.verify = await runVerify({
@@ -1397,62 +1791,104 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
           });
         }
       }
+      const visible = opts.redactPaths ? redactValue(result, redactor) : result;
       if (opts.json) {
-        out(JSON.stringify(result, null, 2));
+        out(JSON.stringify(visible, null, 2));
       } else {
-        out(installer.formatLifecycleResult(result));
-        if (result.verify) out(`\n${formatVerify(result.verify)}`);
+        const text = installer.formatLifecycleResult(visible) + (visible.verify ? `\n\n${formatVerify(visible.verify)}` : "");
+        out(opts.redactPaths ? redactValue(text, redactor) : text);
       }
       if (!result.dryRun && result.conflicts.length > 0) return 2;
       if (result.verify && !result.verify.ok) return 1;
       return 0;
     } catch (e) {
       if (e && e.name === "GitSafetyError") {
+        const payload = opts.redactPaths
+          ? redactValue({ status: "refused", code: e.code, message: e.message, gitSafety: e.safety }, redactor)
+          : { status: "refused", code: e.code, message: e.message, gitSafety: e.safety };
         if (opts.json) {
-          out(JSON.stringify({ status: "refused", code: e.code, message: e.message, gitSafety: e.safety }, null, 2));
+          out(JSON.stringify(payload, null, 2));
         } else {
-          errOut(`Error [${e.code}]: ${e.message}`);
+          const msg = `Error [${payload.code}]: ${payload.message}`;
+          errOut(opts.redactPaths ? redactValue(msg, redactor) : msg);
         }
         return e.exitCode || 2;
       }
-      if (e instanceof HarnessConfigError && e.code === "MALFORMED_MANAGED_BLOCK") {
+      if (isHarnessConfigError(e)) {
+        const payload = opts.redactPaths
+          ? redactValue({ status: "refused", code: e.code, message: e.message }, redactor)
+          : { status: "refused", code: e.code, message: e.message };
         if (opts.json) {
-          out(JSON.stringify({ status: "refused", code: e.code, message: e.message }, null, 2));
+          out(JSON.stringify(payload, null, 2));
         } else {
-          errOut(`Error [${e.code}]: ${e.message}`);
+          const msg = `Error [${payload.code}]: ${payload.message}`;
+          errOut(opts.redactPaths ? redactValue(msg, redactor) : msg);
         }
         return 2;
       }
       throw e;
     }
   }
+  const emitCliError = (e) => {
+    const redactor = buildRedactor(opts.repo || process.cwd());
+    const code = (e && typeof e.code === "string" && e.code) || "ERROR";
+    const message = e && e.message ? e.message : String(e);
+    const isCfgErr = isHarnessConfigError(e);
+    if (opts.json) {
+      const payload = { status: isCfgErr ? "refused" : "error", ok: false, code, message };
+      out(JSON.stringify(opts.redactPaths ? redactValue(payload, redactor) : payload, null, 2));
+    } else {
+      const text = isCfgErr ? `Error [${code}]: ${message}` : `Error: ${message}`;
+      errOut(opts.redactPaths ? redactValue(text, redactor) : text);
+    }
+    return isCfgErr ? 2 : 1;
+  };
   if (opts.command === "verify") {
-    const result = await runVerify(opts);
-    const visible = opts.redactPaths ? redactValue(result, { repoRoot: result.repo, home: os.homedir() }) : result;
-    if (opts.json) out(JSON.stringify(visible, null, 2));
-    else out(formatVerify(visible));
-    return result.ok ? 0 : 1;
+    try {
+      const result = await runVerify(opts);
+      const redactor = buildRedactor(result.repo);
+      const visible = opts.redactPaths ? redactValue(result, redactor) : result;
+      if (opts.json) out(JSON.stringify(visible, null, 2));
+      else {
+        const text = formatVerify(visible);
+        out(opts.redactPaths ? redactValue(text, redactor) : text);
+      }
+      return result.ok ? 0 : 1;
+    } catch (e) {
+      if (opts.json || isHarnessConfigError(e)) return emitCliError(e);
+      throw e;
+    }
   }
   if (opts.command === "doctor") {
-    const result = await runDoctor(opts);
-    const visible = opts.redactPaths ? redactValue(result, { repoRoot: result.repo, home: os.homedir() }) : result;
+    try {
+      const result = await runDoctor(opts);
+      const redactor = buildRedactor(result.repo);
+      const visible = opts.redactPaths ? redactValue(result, redactor) : result;
+      if (opts.json) out(JSON.stringify(visible, null, 2));
+      else {
+        const text = formatDoctor(visible);
+        out(opts.redactPaths ? redactValue(text, redactor) : text);
+      }
+      return result.status === "ok" ? 0 : 1;
+    } catch (e) {
+      if (opts.json || isHarnessConfigError(e)) return emitCliError(e);
+      throw e;
+    }
+  }
+  try {
+    const report = await collectWakeup(opts);
+    const redactor = buildRedactor(opts.repo || process.cwd());
+    const visible = opts.redactPaths ? redactValue(report, redactor) : report;
     if (opts.json) out(JSON.stringify(visible, null, 2));
-    else out(formatDoctor(visible));
-    return result.status === "ok" ? 0 : 1;
+    else {
+      const text = formatWakeup(visible);
+      out(opts.redactPaths ? redactValue(text, redactor) : text);
+    }
+    return opts.strict && !report.ok ? 1 : 0;
+  } catch (e) {
+    if (opts.json || isHarnessConfigError(e)) return emitCliError(e);
+    throw e;
   }
-  const report = await collectWakeup(opts);
-  const redactor = {
-    repoRoot: path.resolve(opts.repo || process.cwd()),
-    home: os.homedir(),
-    username: (() => { try { return os.userInfo().username; } catch { return null; } })(),
-  };
-  const visible = opts.redactPaths ? redactValue(report, redactor) : report;
-  if (opts.json) out(JSON.stringify(visible, null, 2));
-  else {
-    const text = formatWakeup(visible);
-    out(opts.redactPaths ? redactValue(text, redactor) : text);
-  }
-  return opts.strict && !report.ok ? 1 : 0;
 }
 
 if (isMainModule(import.meta.url)) {

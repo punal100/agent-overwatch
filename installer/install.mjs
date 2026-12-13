@@ -1,9 +1,11 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { auditDocs } from "../harness/tools/audit-guard.mjs";
 import { collectHealth } from "../harness/tools/inbox-watchdog.mjs";
+import { redactValue } from "../harness/tools/overwatch.mjs";
 import {
   TOOL_FILES,
   T3_CORE_TOOL_FILES,
@@ -12,12 +14,17 @@ import {
   MANIFEST_SCHEMA_VERSION,
   resolveToolFilesForCockpit,
   loadHarnessConfig,
+  validateHarnessConfig,
+  cleanGitEnv,
+  DEFAULT_HARNESS_CONFIG,
   normalizeLf,
   sha256Text,
   sha256File,
+  inspectManagedBlock,
   extractManagedBlock,
   reconcileManagedBlock,
   readToolManifest,
+  verifyManifestFiles,
   HarnessConfigError,
 } from "../harness/tools/harness-config.mjs";
 import { PACKAGE_NAME, PACKAGE_VERSION } from "./version.mjs";
@@ -103,11 +110,15 @@ function assertNoSymlinkTarget(targetPath) {
   }
 }
 
+function isRelativeEscape(rel) {
+  return rel === ".." || rel.startsWith(`..${path.sep}`) || rel.startsWith("../") || path.isAbsolute(rel);
+}
+
 function assertNoSymlinkAncestors(targetRoot, fullPath) {
   const root = path.resolve(targetRoot);
   const resolved = path.resolve(fullPath);
   const rel = path.relative(root, resolved);
-  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+  if (isRelativeEscape(rel)) {
     throw new Error(`Refusing to write outside target repository: ${fullPath}`);
   }
   assertNoSymlinkTarget(root);
@@ -120,50 +131,126 @@ function assertNoSymlinkAncestors(targetRoot, fullPath) {
   }
 }
 
-function writeTextAtomic(targetRoot, dst, content) {
+function assertNoSymlinkRegularFile(targetRoot, dst) {
+  assertNoSymlinkAncestors(targetRoot, dst);
+  try {
+    const st = fs.lstatSync(dst);
+    if (st.isSymbolicLink()) {
+      throw new Error(`Refusing to overwrite symbolic link destination: ${dst}`);
+    }
+    if (!st.isFile()) {
+      throw new HarnessConfigError(
+        "INVALID_TARGET_FILE",
+        `Expected a regular file at "${toPosixRel(targetRoot, dst)}", found a non-file entry (directory or special file).`,
+      );
+    }
+    return true;
+  } catch (err) {
+    if (err && err.code === "ENOENT") return false;
+    throw err;
+  }
+}
+
+function isRegularRepoFile(repoRoot, fullPath) {
+  try {
+    const st = fs.lstatSync(fullPath);
+    if (st.isSymbolicLink() || !st.isFile()) return false;
+    const rootReal = fs.realpathSync(repoRoot);
+    const fullReal = fs.realpathSync(fullPath);
+    const normRoot = process.platform === "win32" ? rootReal.toLowerCase() : rootReal;
+    const normFull = process.platform === "win32" ? fullReal.toLowerCase() : fullReal;
+    const rel = path.relative(normRoot, normFull);
+    return rel !== "" && !isRelativeEscape(rel);
+  } catch {
+    return false;
+  }
+}
+
+function isOverwatchPackageRepo(repoRoot) {
+  try {
+    const pkgPath = path.join(repoRoot, "package.json");
+    if (!fs.existsSync(pkgPath)) return false;
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8").replace(/^\uFEFF/, ""));
+    return pkg && pkg.name === "agent-overwatch" && fs.existsSync(path.join(repoRoot, "harness", "tools", "overwatch.mjs"));
+  } catch {
+    return false;
+  }
+}
+
+let atomicWriteSeq = 0;
+
+function writeTextAtomic(targetRoot, dst, content, { preserveEol = false } = {}) {
   assertNoSymlinkAncestors(targetRoot, dst);
   fs.mkdirSync(path.dirname(dst), { recursive: true });
-  const normalized = normalizeLf(content);
-  const finalText = normalized.length === 0 ? "" : (normalized.endsWith("\n") ? normalized : `${normalized}\n`);
-  const tmpPath = path.join(path.dirname(dst), `.${path.basename(dst)}.${process.pid}.${Date.now()}.tmp`);
+  let finalText;
+  if (preserveEol) {
+    finalText = String(content || "");
+  } else {
+    const normalized = normalizeLf(content);
+    finalText = normalized.length === 0 ? "" : (normalized.endsWith("\n") ? normalized : `${normalized}\n`);
+  }
+  const tmpPath = path.join(
+    path.dirname(dst),
+    `.${path.basename(dst)}.${process.pid}.${Date.now()}.${++atomicWriteSeq}.tmp`,
+  );
   fs.writeFileSync(tmpPath, finalText, "utf8");
-  renameSyncWithRetry(tmpPath, dst);
+  try {
+    renameSyncWithRetry(tmpPath, dst);
+  } catch (err) {
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch {}
+    throw err;
+  }
 }
 
 function backupFile(targetRoot, dst, backupRoot, backedUp) {
   if (!backupRoot || !fs.existsSync(dst)) return;
   const rel = path.relative(targetRoot, dst);
   const bDst = path.join(backupRoot, rel);
+  assertNoSymlinkAncestors(targetRoot, bDst);
   fs.mkdirSync(path.dirname(bDst), { recursive: true });
   fs.copyFileSync(dst, bDst);
   backedUp.push(toPosixRel(targetRoot, bDst));
 }
 
-function runGitSafe(args, cwd) {
+const GIT_STATUS_MAX_BUFFER = 32 * 1024 * 1024;
+
+function runGitDetailed(args, cwd, { encoding = "utf8", maxBuffer = GIT_STATUS_MAX_BUFFER } = {}) {
   try {
-    return execFileSync("git", args, {
+    const stdout = execFileSync("git", args, {
       cwd,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
+      env: cleanGitEnv(),
+      encoding,
+      maxBuffer,
+      stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
-  } catch {
-    return null;
+    return { ok: true, stdout, error: null };
+  } catch (err) {
+    return { ok: false, stdout: null, error: err };
   }
 }
 
-function unquoteGitPath(raw) {
-  const trimmed = String(raw || "").trim();
-  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    return trimmed
-      .slice(1, -1)
-      .replace(/\\"/g, '"')
-      .replace(/\\\\/g, "\\");
-  }
-  return trimmed;
+function runGitSafe(args, cwd) {
+  const res = runGitDetailed(args, cwd);
+  return res.ok ? res.stdout : null;
 }
 
-function resolveGitLockCandidates(targetRoot) {
+function findNearestExistingDir(targetRoot) {
+  let cur = path.resolve(targetRoot);
+  while (true) {
+    try {
+      const st = fs.statSync(cur);
+      if (st.isDirectory()) return cur;
+    } catch {}
+    const parent = path.dirname(cur);
+    if (parent === cur) return null;
+    cur = parent;
+  }
+}
+
+function resolveGitLockCandidates(targetRoot, probeDir) {
   const candidates = new Set();
   const dotGit = path.join(targetRoot, ".git");
   candidates.add(path.join(dotGit, "index.lock"));
@@ -177,21 +264,66 @@ function resolveGitLockCandidates(targetRoot) {
       }
     }
   } catch {}
-  const gitDir = runGitSafe(["rev-parse", "--git-dir"], targetRoot);
-  if (gitDir && gitDir.trim()) {
-    candidates.add(path.resolve(targetRoot, gitDir.trim(), "index.lock"));
-  }
-  const commonDir = runGitSafe(["rev-parse", "--git-common-dir"], targetRoot);
-  if (commonDir && commonDir.trim()) {
-    candidates.add(path.resolve(targetRoot, commonDir.trim(), "index.lock"));
+  if (probeDir) {
+    const gitDir = runGitSafe(["rev-parse", "--git-dir"], probeDir);
+    if (gitDir && gitDir.trim()) {
+      candidates.add(path.resolve(probeDir, gitDir.trim(), "index.lock"));
+    }
+    const commonDir = runGitSafe(["rev-parse", "--git-common-dir"], probeDir);
+    if (commonDir && commonDir.trim()) {
+      candidates.add(path.resolve(probeDir, commonDir.trim(), "index.lock"));
+    }
   }
   return [...candidates];
 }
 
+function translateGitTopLevelPath(gitRelPath, targetPrefix, topLevelDir, dirtyFiles, dirtyDirPrefixes) {
+  const cleanTop = String(gitRelPath || "").replace(/\\/g, "/").replace(/^\.\//, "");
+  if (!cleanTop) return;
+  const endsWithSlash = cleanTop.endsWith("/");
+  const cleanNoSlash = endsWithSlash ? cleanTop.replace(/\/+$/, "") : cleanTop;
+  let isDirEntry = endsWithSlash;
+  if (!isDirEntry && topLevelDir) {
+    try {
+      const fullOnDisk = path.join(topLevelDir, cleanNoSlash);
+      const st = fs.lstatSync(fullOnDisk);
+      if (st.isDirectory()) isDirEntry = true;
+    } catch {}
+  }
+
+  let relToTarget = null;
+  if (!targetPrefix) {
+    relToTarget = cleanNoSlash;
+  } else {
+    const topKey = pathKey(cleanNoSlash);
+    const prefNoSlash = targetPrefix.replace(/\/+$/, "");
+    const prefKey = pathKey(prefNoSlash);
+    const prefSlashKey = `${prefKey}/`;
+    if (isDirEntry && (prefKey === topKey || prefSlashKey.startsWith(`${topKey}/`))) {
+      // An untracked/dirty directory ancestor covers the entire targetRoot subtree.
+      dirtyDirPrefixes.add("");
+      return;
+    }
+    if (topKey === prefKey) {
+      if (isDirEntry) dirtyDirPrefixes.add("");
+      return;
+    }
+    if (!topKey.startsWith(prefSlashKey)) return;
+    relToTarget = cleanNoSlash.slice(prefNoSlash.length + 1);
+  }
+  if (!relToTarget) return;
+  if (isDirEntry) {
+    dirtyDirPrefixes.add(pathKey(relToTarget));
+  } else {
+    dirtyFiles.set(pathKey(relToTarget), relToTarget);
+  }
+}
+
 export function checkGitSafety(targetDir, plannedWritePaths = [], { force = false } = {}) {
   const targetRoot = path.resolve(targetDir);
+  const probeDir = findNearestExistingDir(targetRoot);
   let indexLock = null;
-  for (const candidate of resolveGitLockCandidates(targetRoot)) {
+  for (const candidate of resolveGitLockCandidates(targetRoot, probeDir)) {
     try {
       if (fs.existsSync(candidate)) {
         indexLock = candidate;
@@ -200,18 +332,50 @@ export function checkGitSafety(targetDir, plannedWritePaths = [], { force = fals
     } catch {}
   }
 
-  const branchOut = runGitSafe(["rev-parse", "--is-inside-work-tree"], targetRoot);
+  const branchOut = probeDir ? runGitSafe(["rev-parse", "--is-inside-work-tree"], probeDir) : null;
   const isGitRepo = Boolean(branchOut && branchOut.trim() === "true");
-  const dirtyKeys = new Map();
-  if (isGitRepo) {
-    const statusOut = runGitSafe(["status", "--porcelain", "--untracked-files=all"], targetRoot) || "";
-    for (const rawLine of statusOut.split(/\r?\n/)) {
-      if (!rawLine || rawLine.length < 4) continue;
-      const body = rawLine.slice(3);
-      const parts = body.includes(" -> ") ? body.split(" -> ") : [body];
-      for (const part of parts) {
-        const clean = normRel(unquoteGitPath(part));
-        if (clean) dirtyKeys.set(pathKey(clean), clean);
+  const dirtyFiles = new Map();
+  const dirtyDirPrefixes = new Set();
+  let gitStatusError = null;
+
+  if (isGitRepo && probeDir) {
+    const topLevelRaw = runGitSafe(["rev-parse", "--show-toplevel"], probeDir);
+    const topLevelDir = topLevelRaw ? path.resolve(topLevelRaw.trim()) : null;
+    let targetPrefix = "";
+    const prefixRaw = runGitSafe(["rev-parse", "--show-prefix"], probeDir);
+    if (typeof prefixRaw === "string") {
+      targetPrefix = prefixRaw.replace(/\r?\n/g, "").replace(/\\/g, "/");
+    }
+    if (probeDir !== targetRoot) {
+      const extraRel = path.relative(probeDir, targetRoot).replace(/\\/g, "/");
+      if (extraRel && !isRelativeEscape(extraRel)) {
+        targetPrefix = `${targetPrefix}${extraRel.replace(/^\/+|\/+$/g, "")}/`;
+      }
+    }
+
+    const statusRes = runGitDetailed(["status", "--porcelain=v1", "-z", "--untracked-files=all"], probeDir, {
+      encoding: "buffer",
+      maxBuffer: GIT_STATUS_MAX_BUFFER,
+    });
+    if (!statusRes.ok) {
+      gitStatusError = statusRes.error && statusRes.error.message
+        ? statusRes.error.message
+        : "git status failed";
+    } else {
+      const tokens = statusRes.stdout.toString("utf8").split("\u0000");
+      for (let i = 0; i < tokens.length; i++) {
+        const rec = tokens[i];
+        if (!rec || rec.length < 4) continue;
+        const x = rec[0];
+        const y = rec[1];
+        const firstPath = rec.slice(3);
+        translateGitTopLevelPath(firstPath, targetPrefix, topLevelDir, dirtyFiles, dirtyDirPrefixes);
+        if (x === "R" || x === "C" || y === "R" || y === "C") {
+          const origPath = tokens[++i];
+          if (origPath) {
+            translateGitTopLevelPath(origPath, targetPrefix, topLevelDir, dirtyFiles, dirtyDirPrefixes);
+          }
+        }
       }
     }
   }
@@ -221,7 +385,16 @@ export function checkGitSafety(targetDir, plannedWritePaths = [], { force = fals
   for (const planned of plannedWritePaths || []) {
     const clean = normRel(planned);
     const key = pathKey(clean);
-    if (dirtyKeys.has(key) && !seenOverlap.has(key)) {
+    let overlaps = dirtyFiles.has(key);
+    if (!overlaps && dirtyDirPrefixes.size > 0) {
+      for (const dirKey of dirtyDirPrefixes) {
+        if (dirKey === "" || key === dirKey || key.startsWith(`${dirKey}/`)) {
+          overlaps = true;
+          break;
+        }
+      }
+    }
+    if (overlaps && !seenOverlap.has(key)) {
       seenOverlap.add(key);
       overlappingDirtyFiles.push(clean);
     }
@@ -234,17 +407,23 @@ export function checkGitSafety(targetDir, plannedWritePaths = [], { force = fals
       `Active or stale git lock detected at "${indexLock}". Wait for any running git process to finish (or verify no git process is active before removing it), or pass --force to override.`,
     );
   }
+  if (gitStatusError) {
+    reasons.push(
+      `Failed to inspect git working tree status (${gitStatusError}). Resolve the git repository error or pass --force to override.`,
+    );
+  }
   if (overlappingDirtyFiles.length > 0) {
     reasons.push(
       `Uncommitted changes overlap ${overlappingDirtyFiles.length} target file(s): ${overlappingDirtyFiles.join(", ")}. Commit or stash them first, or pass --force to override.`,
     );
   }
 
-  const ok = !indexLock && overlappingDirtyFiles.length === 0;
+  const ok = !indexLock && !gitStatusError && overlappingDirtyFiles.length === 0;
   return {
     isGitRepo,
     ok,
     indexLock,
+    gitStatusError,
     overlappingDirtyFiles,
     bypassedWithForce: Boolean(force && !ok),
     reasons,
@@ -254,7 +433,9 @@ export function checkGitSafety(targetDir, plannedWritePaths = [], { force = fals
 export function assertGitSafety(targetDir, plannedWritePaths = [], { force = false } = {}) {
   const safety = checkGitSafety(targetDir, plannedWritePaths, { force });
   if (!safety.ok && !force) {
-    const code = safety.indexLock ? "GIT_INDEX_LOCK" : "GIT_DIRTY_OVERLAP";
+    const code = safety.indexLock
+      ? "GIT_INDEX_LOCK"
+      : (safety.gitStatusError ? "GIT_STATUS_ERROR" : "GIT_DIRTY_OVERLAP");
     throw new GitSafetyError(code, safety.reasons.join(" "), { safety, exitCode: 2 });
   }
   return safety;
@@ -282,20 +463,29 @@ function resolveCockpit(cockpit, harness, existingCfg = null, existingManifest =
   return "t3";
 }
 
-function readTemplateText(relFromTemplates) {
-  return normalizeLf(fs.readFileSync(path.join(HARNESS_ROOT, "templates", relFromTemplates), "utf8"));
+function resolveHarnessRoot(sourceDir = null) {
+  if (!sourceDir) return HARNESS_ROOT;
+  const candidate = path.join(path.resolve(sourceDir), "harness");
+  if (!fs.existsSync(candidate)) {
+    throw new Error(`Invalid --source "${sourceDir}": missing harness/ directory.`);
+  }
+  return candidate;
 }
 
-function renderAgentsTemplate(cockpit) {
+function readTemplateText(relFromTemplates, harnessRoot = HARNESS_ROOT) {
+  return normalizeLf(fs.readFileSync(path.join(harnessRoot, "templates", relFromTemplates), "utf8"));
+}
+
+function renderAgentsTemplate(cockpit, harnessRoot = HARNESS_ROOT) {
   const fileName = cockpit === "t3" ? "AGENTS.t3.md" : "AGENTS.md";
-  return readTemplateText(fileName).replace(
+  return readTemplateText(fileName, harnessRoot).replace(
     /<!--\s*overwatch:managed:start(?:\s+version="[^"]*")?\s*-->/,
     `<!-- overwatch:managed:start version="${PACKAGE_VERSION}" -->`,
   );
 }
 
-function buildConfigObject({ cockpit }) {
-  const base = JSON.parse(readTemplateText(".agent-harness.example.json"));
+function buildConfigObject({ cockpit, harnessRoot = HARNESS_ROOT }) {
+  const base = JSON.parse(readTemplateText(".agent-harness.example.json", harnessRoot));
   base.cockpit = cockpit;
   if (cockpit === "t3") {
     base.t3 = { mode: "mcp" };
@@ -305,6 +495,12 @@ function buildConfigObject({ cockpit }) {
     base.t3 = { mode: "disabled" };
   }
   return base;
+}
+
+function defaultT3ModeForCockpit(cockpit) {
+  if (cockpit === "t3") return "mcp";
+  if (cockpit === "all") return "auto";
+  return "disabled";
 }
 
 function mergeConfigNonDestructively(existingRaw, { cockpit, explicitCockpit = false }) {
@@ -327,10 +523,10 @@ function mergeConfigNonDestructively(existingRaw, { cockpit, explicitCockpit = f
     changed = true;
   }
   if (!Object.prototype.hasOwnProperty.call(next, "t3")) {
-    next.t3 = { mode: next.cockpit === "t3" ? "mcp" : (next.cockpit === "all" ? "auto" : "disabled") };
+    next.t3 = { mode: defaultT3ModeForCockpit(next.cockpit) };
     changed = true;
   } else if (next.t3 && typeof next.t3 === "object" && !Array.isArray(next.t3) && !Object.prototype.hasOwnProperty.call(next.t3, "mode")) {
-    next.t3 = { ...next.t3, mode: next.cockpit === "t3" ? "mcp" : "auto" };
+    next.t3 = { ...next.t3, mode: defaultT3ModeForCockpit(next.cockpit) };
     changed = true;
   }
   if (!Object.prototype.hasOwnProperty.call(next, "verifyHooks")) {
@@ -345,6 +541,14 @@ function mergeConfigNonDestructively(existingRaw, { cockpit, explicitCockpit = f
     next.forbiddenHarnessTerms = [];
     changed = true;
   }
+  // Fail closed if merged config violates schema invariants.
+  validateHarnessConfig({
+    ...structuredClone(DEFAULT_HARNESS_CONFIG),
+    ...structuredClone(next),
+    t3: next.t3 && typeof next.t3 === "object" && !Array.isArray(next.t3)
+      ? { ...DEFAULT_HARNESS_CONFIG.t3, ...next.t3 }
+      : next.t3,
+  });
   return { changed, content: `${JSON.stringify(next, null, 2)}\n`, config: next };
 }
 
@@ -380,8 +584,8 @@ function computeGitignoreContent(existing, { includeInbox = false } = {}) {
   return { changed: true, content: next };
 }
 
-function adapterCopiesForCockpit(cockpit) {
-  const adpRoot = path.join(HARNESS_ROOT, "adapters");
+function adapterCopiesForCockpit(cockpit, harnessRoot = HARNESS_ROOT) {
+  const adpRoot = path.join(harnessRoot, "adapters");
   const list = [];
   if (cockpit === "opencode" || cockpit === "all") {
     list.push(
@@ -473,24 +677,10 @@ function detectBrownfieldAssets(targetRoot, coreToolSet) {
 function inspectManagedBlockSafe(filePath) {
   try {
     const raw = fs.readFileSync(filePath, "utf8");
-    const block = extractManagedBlockInfo(raw);
-    return block;
+    return inspectManagedBlock(raw);
   } catch {
     return null;
   }
-}
-
-function extractManagedBlockInfo(raw) {
-  const text = normalizeLf(raw);
-  const startMatches = [...text.matchAll(/<!--\s*overwatch:managed:start(?:\s+version="([^"]*)")?\s*-->/g)];
-  const endMatches = [...text.matchAll(/<!--\s*overwatch:managed:end\s*-->/g)];
-  if (startMatches.length === 0 && endMatches.length === 0) {
-    return { hasStart: false, hasEnd: false, malformed: false, version: null };
-  }
-  if (startMatches.length !== 1 || endMatches.length !== 1 || endMatches[0].index <= startMatches[0].index) {
-    return { hasStart: startMatches.length > 0, hasEnd: endMatches.length > 0, malformed: true, version: null };
-  }
-  return { hasStart: true, hasEnd: true, malformed: false, version: startMatches[0][1] || null };
 }
 
 function buildManifestPayload({ cockpit, toolFiles, targetRoot, existingManifest, protectedSet, stagedToolHashes }) {
@@ -530,9 +720,11 @@ function executeLifecyclePlan({
   includeLegacy = false,
   dryRun = false,
   force = false,
+  sourceDir = null,
 }) {
+  const harnessRoot = resolveHarnessRoot(sourceDir);
   const targetRoot = path.resolve(targetDir);
-  if (fs.existsSync(targetRoot)) assertNoSymlinkTarget(targetRoot);
+  assertNoSymlinkTarget(targetRoot);
 
   const manifestState = fs.existsSync(targetRoot) ? readToolManifest(targetRoot) : { present: false, valid: true, manifest: null };
   if (manifestState.present && !manifestState.valid && !force) {
@@ -542,19 +734,38 @@ function executeLifecyclePlan({
 
   let existingRawCfg = null;
   let existingParsedCfg = null;
+  let existingCfgCorrupt = false;
   const cfgPath = path.join(targetRoot, ".agent-harness.json");
-  if (fs.existsSync(cfgPath)) {
+  if (assertNoSymlinkRegularFile(targetRoot, cfgPath)) {
     existingRawCfg = fs.readFileSync(cfgPath, "utf8");
     try {
-      existingParsedCfg = JSON.parse(existingRawCfg.replace(/^\uFEFF/, ""));
+      const parsed = JSON.parse(existingRawCfg.replace(/^\uFEFF/, ""));
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("Root JSON value must be an object.");
+      }
+      const defaults = structuredClone(DEFAULT_HARNESS_CONFIG);
+      const hasT3 = Object.prototype.hasOwnProperty.call(parsed, "t3");
+      validateHarnessConfig({
+        ...defaults,
+        ...structuredClone(parsed),
+        t3: hasT3
+          ? (parsed.t3 && typeof parsed.t3 === "object" && !Array.isArray(parsed.t3)
+            ? { ...defaults.t3, ...structuredClone(parsed.t3) }
+            : parsed.t3)
+          : { ...defaults.t3 },
+      });
+      existingParsedCfg = parsed;
     } catch (err) {
       if (!force) {
+        if (err && err.name === "HarnessConfigError") throw err;
         throw new HarnessConfigError("INVALID_HARNESS_CONFIG", `Invalid JSON in ${cfgPath}: ${err.message}`);
       }
+      existingCfgCorrupt = true;
+      existingParsedCfg = null;
     }
   }
 
-  const explicitCockpit = cockpit !== null && cockpit !== undefined || harness !== null && harness !== undefined;
+  const explicitCockpit = (cockpit !== null && cockpit !== undefined) || (harness !== null && harness !== undefined);
   const effectiveCockpit = resolveCockpit(cockpit, harness, existingParsedCfg, existingManifest);
   const coreToolFiles = resolveToolFilesForCockpit(effectiveCockpit, { includeLegacy });
   const coreToolSet = new Set(coreToolFiles);
@@ -580,14 +791,14 @@ function executeLifecyclePlan({
   };
 
   // 1. Plan core scripts/agent/*.mjs with SHA-256 manifest protection.
-  const toolsSrc = path.join(HARNESS_ROOT, "tools");
+  const toolsSrc = path.join(harnessRoot, "tools");
   for (const name of coreToolFiles) {
     const rel = `scripts/agent/${name}`;
     const src = path.join(toolsSrc, name);
     const dst = path.join(targetRoot, "scripts", "agent", name);
     const srcContent = normalizeLf(fs.readFileSync(src, "utf8"));
     const srcHash = sha256Text(srcContent);
-    const exists = assertNoSymlinkTarget(dst);
+    const exists = assertNoSymlinkRegularFile(targetRoot, dst);
     if (!exists) {
       writes.push({ rel, dst, content: srcContent, backup: false, kind: "create" });
       stagedToolHashes.set(rel, srcHash);
@@ -602,7 +813,7 @@ function executeLifecyclePlan({
     }
     const recordedEntry = existingManifest && existingManifest.files && existingManifest.files[rel];
     const recordedHash = recordedEntry && typeof recordedEntry.sha256 === "string" ? recordedEntry.sha256 : null;
-    const isCleanManifestMatch = Boolean(recordedHash && curHash === recordedHash);
+    const isCleanManifestMatch = Boolean(recordedHash && curHash.toLowerCase() === recordedHash.toLowerCase());
     if (isCleanManifestMatch) {
       writes.push({ rel, dst, content: srcContent, backup: false, kind: "update" });
       stagedToolHashes.set(rel, srcHash);
@@ -631,9 +842,9 @@ function executeLifecyclePlan({
   // 2. Plan AGENTS.md (managed block vs project-owned preservation).
   const agentsRel = "AGENTS.md";
   const agentsDst = path.join(targetRoot, agentsRel);
-  const fullAgentsTemplate = renderAgentsTemplate(effectiveCockpit);
+  const fullAgentsTemplate = renderAgentsTemplate(effectiveCockpit, harnessRoot);
   const managedBlock = extractManagedBlock(fullAgentsTemplate).block;
-  if (!assertNoSymlinkTarget(agentsDst)) {
+  if (!assertNoSymlinkRegularFile(targetRoot, agentsDst)) {
     writes.push({ rel: agentsRel, dst: agentsDst, content: fullAgentsTemplate, backup: false, kind: "create" });
     recordAction(agentsRel, "create", `managed block v${PACKAGE_VERSION} + project placeholder`);
   } else {
@@ -643,22 +854,22 @@ function executeLifecyclePlan({
     if (reconciled.status === "unchanged") {
       recordAction(agentsRel, "unchanged", `managed block already at v${PACKAGE_VERSION}`);
     } else if (reconciled.status === "updated") {
-      writes.push({ rel: agentsRel, dst: agentsDst, content: reconciled.content, backup: false, kind: "update" });
+      writes.push({ rel: agentsRel, dst: agentsDst, content: reconciled.content, backup: false, kind: "update", preserveEol: true });
       recordAction(agentsRel, "update-managed-block", `v${reconciled.previousVersion || "?"} -> v${PACKAGE_VERSION} (project sections preserved)`);
     } else if (reconciled.status === "injected") {
-      writes.push({ rel: agentsRel, dst: agentsDst, content: reconciled.content, backup: mode === "upgrade" && force, kind: "inject" });
+      writes.push({ rel: agentsRel, dst: agentsDst, content: reconciled.content, backup: mode === "upgrade" && force, kind: "inject", preserveEol: true });
       recordAction(agentsRel, "inject-managed-block", `injected v${PACKAGE_VERSION} block (existing project rules preserved)`);
     } else if (mode === "init" && !force) {
       recordAction(agentsRel, "skip", "existing AGENTS.md preserved (use adopt --apply to inject managed block)");
     } else if (mode === "init" && force) {
       const injected = reconcileManagedBlock(existingAgents, managedBlock, { injectIfMissing: true });
-      writes.push({ rel: agentsRel, dst: agentsDst, content: injected.content, backup: true, kind: "inject" });
+      writes.push({ rel: agentsRel, dst: agentsDst, content: injected.content, backup: true, kind: "inject", preserveEol: true });
       recordAction(agentsRel, "inject-managed-block", `forced inject v${PACKAGE_VERSION} (backup created, existing rules preserved)`);
     } else {
       conflicts.push({
         path: agentsRel,
         reason: "agents-md-unmarked",
-        detail: "AGENTS.md has no overwatch managed block markers. Run `overwatch adopt --apply` to inject markers non-destructively or re-run with --force.",
+        detail: "AGENTS.md has no overwatch managed block markers. Run `agent-overwatch adopt --apply` to inject markers non-destructively or re-run with --force.",
       });
       recordAction(agentsRel, "conflict", "agents-md-unmarked");
     }
@@ -666,10 +877,14 @@ function executeLifecyclePlan({
 
   // 3. Plan .agent-harness.json.
   const cfgRel = ".agent-harness.json";
-  if (!assertNoSymlinkTarget(cfgPath)) {
-    const freshCfg = `${JSON.stringify(buildConfigObject({ cockpit: effectiveCockpit }), null, 2)}\n`;
+  if (!assertNoSymlinkRegularFile(targetRoot, cfgPath)) {
+    const freshCfg = `${JSON.stringify(buildConfigObject({ cockpit: effectiveCockpit, harnessRoot }), null, 2)}\n`;
     writes.push({ rel: cfgRel, dst: cfgPath, content: freshCfg, backup: false, kind: "create" });
     recordAction(cfgRel, "create", `cockpit=${effectiveCockpit}`);
+  } else if (existingCfgCorrupt && force) {
+    const freshCfg = `${JSON.stringify(buildConfigObject({ cockpit: effectiveCockpit, harnessRoot }), null, 2)}\n`;
+    writes.push({ rel: cfgRel, dst: cfgPath, content: freshCfg, backup: true, kind: "overwrite" });
+    recordAction(cfgRel, "overwrite", "regenerated clean config after invalid JSON (backup created)");
   } else if (mode === "init" && !force) {
     recordAction(cfgRel, "skip", "existing .agent-harness.json preserved");
   } else {
@@ -678,13 +893,13 @@ function executeLifecyclePlan({
       writes.push({ rel: cfgRel, dst: cfgPath, content: merged.content, backup: force, kind: "update" });
       recordAction(cfgRel, "update", "non-destructive config merge (existing keys preserved)");
     } else {
-      recordAction(cfgRel, "unchanged", "all v1.3.1 config keys present");
+      recordAction(cfgRel, "unchanged", `all v${PACKAGE_VERSION} config keys present`);
     }
   }
 
   // 4. Plan docs scaffold (create only missing files; never overwrite existing docs).
   if (withDocs && (mode === "init" || mode === "adopt")) {
-    const ds = path.join(HARNESS_ROOT, "templates", "docs-scaffold");
+    const ds = path.join(harnessRoot, "templates", "docs-scaffold");
     const docsEntries = [
       [path.join(ds, "GOAL.md"), "docs/progress/GOAL.md"],
       [path.join(ds, "TODO.md"), "docs/progress/TODO.md"],
@@ -693,7 +908,7 @@ function executeLifecyclePlan({
     ];
     for (const [src, rel] of docsEntries) {
       const dst = path.join(targetRoot, rel);
-      if (fs.existsSync(dst)) {
+      if (assertNoSymlinkRegularFile(targetRoot, dst)) {
         recordAction(rel, "skip", "existing doc preserved");
       } else {
         writes.push({ rel, dst, content: normalizeLf(fs.readFileSync(src, "utf8")), backup: false, kind: "create" });
@@ -706,10 +921,10 @@ function executeLifecyclePlan({
   if (withTests && (mode === "init" || mode === "adopt")) {
     const testRel = "tests/agentScripts.test.mjs";
     const testDst = path.join(targetRoot, testRel);
-    if (fs.existsSync(testDst)) {
+    if (assertNoSymlinkRegularFile(targetRoot, testDst)) {
       recordAction(testRel, "skip", "existing agentScripts.test.mjs preserved");
     } else {
-      const testContent = readTemplateText("agentScripts.test.mjs");
+      const testContent = readTemplateText("agentScripts.test.mjs", harnessRoot);
       writes.push({ rel: testRel, dst: testDst, content: testContent, backup: false, kind: "create" });
       recordAction(testRel, "create", "agent script verification test");
     }
@@ -722,28 +937,30 @@ function executeLifecyclePlan({
     : ["_handoff/.gitkeep"];
   for (const rel of gitkeepRels) {
     const dst = path.join(targetRoot, rel);
-    if (!fs.existsSync(dst)) {
+    if (!assertNoSymlinkRegularFile(targetRoot, dst)) {
       writes.push({ rel, dst, content: "", backup: false, kind: "create" });
       recordAction(rel, "create", "handoff directory marker");
     }
   }
   const giRel = ".gitignore";
   const giDst = path.join(targetRoot, giRel);
-  const existingGi = fs.existsSync(giDst) ? fs.readFileSync(giDst, "utf8") : "";
+  const giExists = assertNoSymlinkRegularFile(targetRoot, giDst);
+  const existingGi = giExists ? fs.readFileSync(giDst, "utf8") : "";
   const nextGi = computeGitignoreContent(existingGi, { includeInbox });
   if (nextGi.changed) {
-    writes.push({ rel: giRel, dst: giDst, content: nextGi.content, backup: false, kind: fs.existsSync(giDst) ? "update" : "create" });
-    recordAction(giRel, fs.existsSync(giDst) ? "update" : "create", "runtime ignore block");
+    writes.push({ rel: giRel, dst: giDst, content: nextGi.content, backup: false, kind: giExists ? "update" : "create" });
+    recordAction(giRel, giExists ? "update" : "create", "runtime ignore block");
   }
 
   // 7. Plan non-T3 runtime adapters ONLY when explicitly selected via non-t3 cockpit/harness.
-  for (const [src, rel] of adapterCopiesForCockpit(effectiveCockpit)) {
+  for (const [src, rel] of adapterCopiesForCockpit(effectiveCockpit, harnessRoot)) {
     const dst = path.join(targetRoot, rel);
-    if (fs.existsSync(dst) && !force) {
+    const exists = assertNoSymlinkRegularFile(targetRoot, dst);
+    if (exists && !force) {
       recordAction(rel, "skip", "existing adapter preserved");
     } else {
-      writes.push({ rel, dst, content: normalizeLf(fs.readFileSync(src, "utf8")), backup: fs.existsSync(dst) && force, kind: fs.existsSync(dst) ? "overwrite" : "create" });
-      recordAction(rel, fs.existsSync(dst) ? "overwrite" : "create", `${effectiveCockpit} adapter`);
+      writes.push({ rel, dst, content: normalizeLf(fs.readFileSync(src, "utf8")), backup: exists && force, kind: exists ? "overwrite" : "create" });
+      recordAction(rel, exists ? "overwrite" : "create", `${effectiveCockpit} adapter`);
     }
   }
 
@@ -758,12 +975,23 @@ function executeLifecyclePlan({
   });
   const manifestContent = `${JSON.stringify(manifestObj, null, 2)}\n`;
   const manifestDst = path.join(targetRoot, MANIFEST_FILENAME);
-  const manifestUnchanged = fs.existsSync(manifestDst) && normalizeLf(fs.readFileSync(manifestDst, "utf8")) === manifestContent;
-  if (!manifestUnchanged) {
-    writes.push({ rel: MANIFEST_FILENAME, dst: manifestDst, content: manifestContent, backup: false, kind: fs.existsSync(manifestDst) ? "update" : "create" });
-    recordAction(MANIFEST_FILENAME, fs.existsSync(manifestDst) ? "update" : "create", `${Object.keys(manifestObj.files).length} core tool hashes`);
+  const manifestExists = assertNoSymlinkRegularFile(targetRoot, manifestDst);
+  if (Object.keys(manifestObj.files).length > 0) {
+    const manifestUnchanged = manifestExists && normalizeLf(fs.readFileSync(manifestDst, "utf8")) === manifestContent;
+    if (!manifestUnchanged) {
+      writes.push({
+        rel: MANIFEST_FILENAME,
+        dst: manifestDst,
+        content: manifestContent,
+        backup: manifestExists && !manifestState.valid && force,
+        kind: manifestExists ? "update" : "create",
+      });
+      recordAction(MANIFEST_FILENAME, manifestExists ? "update" : "create", `${Object.keys(manifestObj.files).length} core tool hashes`);
+    } else {
+      recordAction(MANIFEST_FILENAME, "unchanged", "manifest up to date");
+    }
   } else {
-    recordAction(MANIFEST_FILENAME, "unchanged", "manifest up to date");
+    recordAction(MANIFEST_FILENAME, "skip", "no unmanaged core tools staged for manifest");
   }
 
   // 9. Git safety guard BEFORE any filesystem mutation.
@@ -781,12 +1009,15 @@ function executeLifecyclePlan({
       assertNoSymlinkAncestors(targetRoot, item.dst);
     }
     const needsBackup = writes.some((item) => item.backup && fs.existsSync(item.dst));
-    if (needsBackup) backupRoot = createBackupDir(targetRoot);
+    if (needsBackup) {
+      backupRoot = createBackupDir(targetRoot);
+      assertNoSymlinkAncestors(targetRoot, backupRoot);
+    }
     for (const item of writes) {
       if (item.backup && fs.existsSync(item.dst)) {
         backupFile(targetRoot, item.dst, backupRoot, backedUp);
       }
-      writeTextAtomic(targetRoot, item.dst, item.content);
+      writeTextAtomic(targetRoot, item.dst, item.content, { preserveEol: Boolean(item.preserveEol) });
     }
   }
 
@@ -827,24 +1058,26 @@ function executeLifecyclePlan({
 
 export function initRepo({
   targetDir = process.cwd(),
-  cockpit = "t3",
+  cockpit = null,
   harness = null,
   withDocs = true,
   withTests = true,
   includeLegacy = false,
   dryRun = false,
   force = false,
+  sourceDir = null,
 } = {}) {
   return executeLifecyclePlan({
     mode: "init",
     targetDir,
-    cockpit: harness ? null : cockpit,
+    cockpit,
     harness,
     withDocs,
     withTests,
     includeLegacy,
     dryRun,
     force,
+    sourceDir,
   });
 }
 
@@ -858,6 +1091,7 @@ export function adoptRepo({
   apply = false,
   dryRun = undefined,
   force = false,
+  sourceDir = null,
 } = {}) {
   if (apply === true && dryRun === true) {
     throw new Error("Cannot combine --apply and --dry-run.");
@@ -873,6 +1107,7 @@ export function adoptRepo({
     includeLegacy,
     dryRun: effectiveDryRun,
     force,
+    sourceDir,
   });
 }
 
@@ -884,6 +1119,7 @@ export function upgradeRepo({
   apply = false,
   dryRun = undefined,
   force = false,
+  sourceDir = null,
 } = {}) {
   if (apply === true && dryRun === true) {
     throw new Error("Cannot combine --apply and --dry-run.");
@@ -899,6 +1135,7 @@ export function upgradeRepo({
     includeLegacy,
     dryRun: effectiveDryRun,
     force,
+    sourceDir,
   });
 }
 
@@ -929,35 +1166,17 @@ export function formatLifecycleResult(result) {
     lines.push(`Backups: ${result.backupDir} (${result.backedUp.length} file(s))`);
   }
   if (result.dryRun) {
-    lines.push("Preview only - no files were modified. Re-run with --apply to write changes.");
+    if (result.mode === "init") {
+      lines.push("Preview only - no files were modified. Re-run without --dry-run to apply changes.");
+    } else {
+      lines.push("Preview only - no files were modified. Re-run with --apply to write changes.");
+    }
   } else {
     lines.push(
       `Summary: created=${result.created.length} updated=${result.updated.length} injected=${result.injected.length} unchanged=${result.unchanged.length} skipped=${result.skipped.length} conflicts=${result.conflicts.length}`,
     );
   }
   return lines.join("\n");
-}
-
-function copyManagedFileLegacy(src, dst, { targetRoot, force = false, alwaysUpdate = false, backupRoot = null, copied = [], skipped = [], backedUp = [] }) {
-  assertNoSymlinkAncestors(targetRoot, dst);
-  fs.mkdirSync(path.dirname(dst), { recursive: true });
-  const exists = assertNoSymlinkTarget(dst);
-  if (exists) {
-    if (!force && !alwaysUpdate) {
-      skipped.push(dst);
-      return false;
-    }
-    if (!alwaysUpdate && backupRoot) {
-      const rel = path.relative(targetRoot, dst);
-      const bDst = path.join(backupRoot, rel);
-      fs.mkdirSync(path.dirname(bDst), { recursive: true });
-      fs.copyFileSync(dst, bDst);
-      backedUp.push(bDst);
-    }
-  }
-  fs.copyFileSync(src, dst);
-  copied.push(dst);
-  return true;
 }
 
 export function installOverwatch({
@@ -969,139 +1188,133 @@ export function installOverwatch({
   includeLegacy = false,
   dryRun = false,
   force = false,
+  sourceDir = null,
 } = {}) {
-  const effectiveCockpit = resolveCockpit(cockpit, harness);
-  if (dryRun) {
-    const preview = initRepo({ targetDir, cockpit: effectiveCockpit, withDocs, withTests, includeLegacy, dryRun: true, force });
-    return {
-      ...preview,
-      harness: effectiveCockpit,
-      copied: [...preview.created, ...preview.updated, ...preview.injected],
-    };
-  }
-  const targetRoot = path.resolve(targetDir);
-  assertNoSymlinkTarget(targetRoot);
-  const toolsToInstall = resolveToolFilesForCockpit(effectiveCockpit, { includeLegacy });
-  const plannedCheck = [
-    ...toolsToInstall.map((fn) => `scripts/agent/${fn}`),
-    "AGENTS.md",
-    ".agent-harness.json",
-    MANIFEST_FILENAME,
-  ].filter((rel) => force || !fs.existsSync(path.join(targetRoot, rel)) || rel.startsWith("scripts/agent/") || rel === MANIFEST_FILENAME);
-  assertGitSafety(targetRoot, plannedCheck, { force });
-  fs.mkdirSync(targetRoot, { recursive: true });
-
-  const backupRoot = force ? createBackupDir(targetRoot) : null;
-  const copied = [];
-  const skipped = [];
-  const backedUp = [];
-  const ctx = { targetRoot, force, backupRoot, copied, skipped, backedUp };
-  const toolsSrc = path.join(HARNESS_ROOT, "tools");
-  const toolsDst = path.join(targetRoot, "scripts", "agent");
-  const stagedHashes = new Map();
-  for (const fn of toolsToInstall) {
-    const src = path.join(toolsSrc, fn);
-    const dst = path.join(toolsDst, fn);
-    copyManagedFileLegacy(src, dst, { ...ctx, alwaysUpdate: true });
-    stagedHashes.set(`scripts/agent/${fn}`, sha256File(dst));
-  }
-
-  const includeInbox = effectiveCockpit !== "t3" || includeLegacy;
-  const gitkeepDirs = includeInbox
-    ? ["inbox", path.join("inbox", "_staging"), "archive"]
-    : [""];
-  for (const sub of gitkeepDirs) {
-    const kp = sub ? path.join(targetRoot, "_handoff", sub, ".gitkeep") : path.join(targetRoot, "_handoff", ".gitkeep");
-    fs.mkdirSync(path.dirname(kp), { recursive: true });
-    assertNoSymlinkTarget(kp);
-    if (!fs.existsSync(kp)) fs.writeFileSync(kp, "", "utf8");
-  }
-  const giPath = path.join(targetRoot, ".gitignore");
-  assertNoSymlinkTarget(giPath);
-  const existingGi = fs.existsSync(giPath) ? fs.readFileSync(giPath, "utf8") : "";
-  const nextGi = computeGitignoreContent(existingGi, { includeInbox });
-  if (nextGi.changed) fs.writeFileSync(giPath, nextGi.content, "utf8");
-
-  const tplRoot = path.join(HARNESS_ROOT, "templates");
-  const agentsTpl = path.join(tplRoot, effectiveCockpit === "t3" ? "AGENTS.t3.md" : "AGENTS.md");
-  copyManagedFileLegacy(agentsTpl, path.join(targetRoot, "AGENTS.md"), ctx);
-
-  const cfgDst = path.join(targetRoot, ".agent-harness.json");
-  assertNoSymlinkTarget(cfgDst);
-  if (!fs.existsSync(cfgDst) || force) {
-    if (fs.existsSync(cfgDst) && force && backupRoot) {
-      const bDst = path.join(backupRoot, ".agent-harness.json");
-      fs.mkdirSync(path.dirname(bDst), { recursive: true });
-      fs.copyFileSync(cfgDst, bDst);
-      backedUp.push(bDst);
-    }
-    const cfgObj = buildConfigObject({ cockpit: effectiveCockpit });
-    fs.writeFileSync(cfgDst, `${JSON.stringify(cfgObj, null, 2)}\n`, "utf8");
-    copied.push(cfgDst);
-  } else {
-    skipped.push(cfgDst);
-  }
-
-  if (withDocs) {
-    const ds = path.join(tplRoot, "docs-scaffold");
-    copyManagedFileLegacy(path.join(ds, "GOAL.md"), path.join(targetRoot, "docs", "progress", "GOAL.md"), ctx);
-    copyManagedFileLegacy(path.join(ds, "TODO.md"), path.join(targetRoot, "docs", "progress", "TODO.md"), ctx);
-    copyManagedFileLegacy(path.join(ds, "operator-words.md"), path.join(targetRoot, "docs", "reference", "requirements", "operator-words.md"), ctx);
-    copyManagedFileLegacy(path.join(ds, "requirements-README.md"), path.join(targetRoot, "docs", "reference", "requirements", "README.md"), ctx);
-  }
-  if (withTests) {
-    copyManagedFileLegacy(path.join(tplRoot, "agentScripts.test.mjs"), path.join(targetRoot, "tests", "agentScripts.test.mjs"), ctx);
-  }
-
-  for (const [src, relDst] of adapterCopiesForCockpit(effectiveCockpit)) {
-    copyManagedFileLegacy(src, path.join(targetRoot, relDst), ctx);
-  }
-
-  const manifestObj = buildManifestPayload({
-    cockpit: effectiveCockpit,
-    toolFiles: toolsToInstall,
-    targetRoot,
-    existingManifest: null,
-    protectedSet: new Set(),
-    stagedToolHashes: stagedHashes,
+  const res = initRepo({
+    targetDir,
+    cockpit,
+    harness,
+    withDocs,
+    withTests,
+    includeLegacy,
+    dryRun,
+    force,
+    sourceDir,
   });
-  const manifestPath = path.join(targetRoot, MANIFEST_FILENAME);
-  writeTextAtomic(targetRoot, manifestPath, `${JSON.stringify(manifestObj, null, 2)}\n`);
-  copied.push(manifestPath);
-
-  const rel = (p) => path.relative(targetRoot, p).replace(/\\/g, "/");
   return {
-    version: PACKAGE_VERSION,
-    targetRoot,
-    cockpit: effectiveCockpit,
-    harness: effectiveCockpit,
-    manifestPath: MANIFEST_FILENAME,
-    backupDir: backedUp.length > 0 && backupRoot ? rel(backupRoot) : null,
-    copied: copied.map(rel),
-    skipped: skipped.map(rel),
-    backedUp: backedUp.map(rel),
+    ...res,
+    harness: res.cockpit,
+    copied: [...res.created, ...res.updated, ...res.injected],
+    skipped: [...res.skipped, ...res.unchanged],
   };
 }
 
-export function doctorOverwatch({ targetDir = process.cwd(), minSystemFreeGiB } = {}) {
+function buildSubprocessRedactor(targetRoot) {
+  let username = null;
+  try {
+    username = os.userInfo().username || null;
+  } catch {
+    username = process.env.USERNAME || process.env.USER || null;
+  }
+  return { repoRoot: targetRoot, home: os.homedir(), username, tmpDir: os.tmpdir() };
+}
+
+export function runVerifySubprocess(targetDir, { skipHooks = false, redactPaths = false, minSystemFreeGiB } = {}) {
+  const targetRoot = path.resolve(targetDir);
+  // Always invoke the package's canonical overwatch.mjs rather than executing untrusted scripts inside targetRoot.
+  const overwatchBin = path.join(HARNESS_ROOT, "tools", "overwatch.mjs");
+  const args = [overwatchBin, "verify", "--repo", targetRoot, "--json"];
+  if (skipHooks) args.push("--skip-hooks");
+  if (redactPaths) args.push("--redact-paths");
+  if (minSystemFreeGiB !== undefined) args.push("--min-free-gib", String(minSystemFreeGiB));
+  const cwd = fs.existsSync(targetRoot) && fs.statSync(targetRoot).isDirectory() ? targetRoot : process.cwd();
+  const res = spawnSync(process.execPath, args, {
+    cwd,
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+    windowsHide: true,
+  });
+  const stdout = String(res.stdout || "").trim();
+  if (stdout) {
+    try {
+      return JSON.parse(stdout);
+    } catch {}
+  }
+  const fallback = {
+    ok: false,
+    status: "failed",
+    repo: targetRoot,
+    checks: [],
+    failed: ["verify-runner"],
+    error: res.error ? res.error.message : (String(res.stderr || "").trim() || `overwatch verify exited with ${res.status}`),
+  };
+  return redactPaths ? redactValue(fallback, buildSubprocessRedactor(targetRoot)) : fallback;
+}
+
+export function doctorOverwatch({ targetDir = process.cwd(), minSystemFreeGiB, redactPaths = false } = {}) {
   const targetRoot = path.resolve(targetDir);
   const cfg = loadHarnessConfig(targetRoot);
   const cockpit = cfg.cockpit || "t3";
   const expectedTools = resolveToolFilesForCockpit(cockpit);
-  const missingTools = expectedTools.filter((fn) => !fs.existsSync(path.join(targetRoot, "scripts", "agent", fn)));
+  const scriptsAgentDir = path.join(targetRoot, "scripts", "agent");
+  const pkgToolsDir = path.join(targetRoot, "harness", "tools");
+  const toolDir = fs.existsSync(scriptsAgentDir)
+    ? scriptsAgentDir
+    : (isOverwatchPackageRepo(targetRoot) ? pkgToolsDir : scriptsAgentDir);
+  const missingTools = expectedTools.filter((fn) => !isRegularRepoFile(targetRoot, path.join(toolDir, fn)));
   const hasInbox = fs.existsSync(path.join(targetRoot, "_handoff", "inbox"));
   const hasStaging = fs.existsSync(path.join(targetRoot, "_handoff", "inbox", "_staging"));
-  const hasAgentsMd = fs.existsSync(path.join(targetRoot, "AGENTS.md"));
+  const agentsPath = path.join(targetRoot, "AGENTS.md");
+  let hasAgentsMd = false;
+  let agentsManagedBlock = { present: false, hasManagedBlock: false, version: null, malformed: false, reason: null };
+  try {
+    const st = fs.lstatSync(agentsPath);
+    hasAgentsMd = true;
+    if (st.isSymbolicLink() || !st.isFile() || !isRegularRepoFile(targetRoot, agentsPath)) {
+      agentsManagedBlock = { present: true, hasManagedBlock: false, version: null, malformed: true, reason: "AGENTS.md must be a regular in-repo file (symlinks/directories refused)." };
+    } else {
+      const block = inspectManagedBlock(fs.readFileSync(agentsPath, "utf8"));
+      agentsManagedBlock = {
+        present: true,
+        hasManagedBlock: Boolean(block.hasStart && block.hasEnd && !block.malformed),
+        version: block.version,
+        malformed: Boolean(block.malformed),
+        reason: block.reason,
+      };
+    }
+  } catch (err) {
+    if (!err || err.code !== "ENOENT") {
+      hasAgentsMd = true;
+      agentsManagedBlock = { present: true, hasManagedBlock: false, version: null, malformed: true, reason: err && err.message ? err.message : String(err) };
+    }
+  }
   const hasSelfRotate = fs.existsSync(path.join(targetRoot, ".agents", "antigravity-self-rotate.ps1"));
   const manifestState = readToolManifest(targetRoot);
-  const health = collectHealth(targetRoot, { minSystemFreeGiB });
+  const manifestVerify = manifestState.present && manifestState.valid && manifestState.manifest
+    ? verifyManifestFiles(targetRoot, manifestState.manifest)
+    : null;
+  const manifestMissingExpected = manifestState.present && manifestState.valid && manifestState.manifest
+    ? expectedTools.map((fn) => `scripts/agent/${fn}`).filter((rel) => !Object.prototype.hasOwnProperty.call(manifestState.manifest.files, rel))
+    : [];
+  const manifestOk = !manifestState.present || (
+    manifestState.valid &&
+    Boolean(manifestVerify) &&
+    manifestVerify.checkedCount > 0 &&
+    manifestVerify.missing.length === 0 &&
+    manifestVerify.invalidFiles.length === 0 &&
+    manifestMissingExpected.length === 0
+  );
+  const rawHealth = collectHealth(targetRoot, { minSystemFreeGiB });
+  const resolvedFreeGiB = rawHealth.repoFreeGiB ?? rawHealth.systemFreeGiB ?? rawHealth.freeGiB ?? null;
+  const health = { ...rawHealth, freeGiB: resolvedFreeGiB };
   const docs = auditDocs(targetRoot);
   const inboxOk = cockpit === "t3" ? true : hasInbox;
   const healthy =
     missingTools.length === 0 &&
     inboxOk &&
     hasAgentsMd &&
-    manifestState.valid &&
+    !agentsManagedBlock.malformed &&
+    manifestOk &&
     !health.diskLow &&
     docs.owUnder15KB &&
     docs.brokenLinks.length === 0 &&
@@ -1109,7 +1322,7 @@ export function doctorOverwatch({ targetDir = process.cwd(), minSystemFreeGiB } 
     docs.encodingIssues.length === 0 &&
     (!docs.forbiddenTerms || docs.forbiddenTerms.length === 0) &&
     (docs.aiPackets ? docs.aiPackets.length === 0 : true);
-  return {
+  const result = {
     version: PACKAGE_VERSION,
     cockpit,
     healthy,
@@ -1117,14 +1330,66 @@ export function doctorOverwatch({ targetDir = process.cwd(), minSystemFreeGiB } 
     missingTools,
     hasInbox,
     hasStaging,
+    inboxOk,
     hasAgentsMd,
+    agentsManagedBlock,
     hasSelfRotate,
     manifest: {
       present: manifestState.present,
       valid: manifestState.valid,
       error: manifestState.error,
+      checkedCount: manifestVerify ? manifestVerify.checkedCount : 0,
+      missing: manifestVerify ? manifestVerify.missing : [],
+      missingExpected: manifestMissingExpected,
+      modified: manifestVerify ? manifestVerify.modified : [],
+      invalidFiles: manifestVerify ? manifestVerify.invalidFiles : [],
     },
     health,
     docs,
   };
+  return redactPaths ? redactValue(result, buildSubprocessRedactor(targetRoot)) : result;
+}
+
+export function formatDoctorOverwatch(doc) {
+  const freeGiB = doc.health && (doc.health.freeGiB ?? doc.health.repoFreeGiB ?? doc.health.systemFreeGiB);
+  const inboxOk = doc.cockpit === "t3" ? true : Boolean(doc.hasInbox);
+  const lines = [
+    `Agent Overwatch doctor - ${doc.targetRoot} [cockpit=${doc.cockpit}, v${doc.version}]`,
+    `  [${doc.missingTools.length === 0 ? "PASS" : "FAIL"}] scripts/agent: ${doc.missingTools.length === 0 ? "all core tools present" : `missing ${doc.missingTools.join(", ")}`}`,
+    `  [${doc.hasAgentsMd && !doc.agentsManagedBlock.malformed ? "PASS" : "FAIL"}] agents-md: ${!doc.hasAgentsMd ? "missing AGENTS.md" : (doc.agentsManagedBlock.malformed ? doc.agentsManagedBlock.reason : (doc.agentsManagedBlock.hasManagedBlock ? `managed block v${doc.agentsManagedBlock.version || "?"}` : "unmarked (project-owned)"))}`,
+    `  [${inboxOk ? "PASS" : "FAIL"}] handoff-inbox: ${doc.cockpit === "t3" && !doc.hasInbox ? "not required in t3 cockpit" : (doc.hasInbox ? "_handoff/inbox present" : "missing _handoff/inbox (run `agent-overwatch init`)")}`,
+  ];
+  if (doc.manifest.present) {
+    const missingExpected = doc.manifest.missingExpected || [];
+    const manifestFail = !doc.manifest.valid || doc.manifest.checkedCount === 0 || doc.manifest.invalidFiles.length > 0 || doc.manifest.missing.length > 0 || missingExpected.length > 0;
+    const manifestStatus = manifestFail
+      ? "FAIL"
+      : (doc.manifest.modified.length > 0 ? "WARN" : "PASS");
+    const detail = !doc.manifest.valid
+      ? (doc.manifest.error || "invalid manifest")
+      : (doc.manifest.invalidFiles.length > 0
+        ? `invalid files: ${doc.manifest.invalidFiles.map((x) => `${x.rel} (${x.reason})`).join(", ")}`
+        : (doc.manifest.checkedCount === 0
+          ? "manifest contains no verifiable files"
+          : (doc.manifest.missing.length > 0
+            ? `missing ${doc.manifest.missing.length}: ${doc.manifest.missing.join(", ")}`
+            : (missingExpected.length > 0
+              ? `incomplete manifest (missing ${missingExpected.join(", ")})`
+              : (doc.manifest.modified.length > 0
+                ? `${doc.manifest.modified.length} locally modified: ${doc.manifest.modified.join(", ")}`
+                : `${doc.manifest.checkedCount} core tools verified`)))));
+    lines.push(`  [${manifestStatus}] tool-manifest: ${detail}`);
+  }
+  const aiPacketCount = Array.isArray(doc.docs.aiPackets) ? doc.docs.aiPackets.length : 0;
+  lines.push(
+    `  [${doc.health.diskLow ? "FAIL" : "PASS"}] disk-headroom: ${freeGiB ?? "?"} GiB free`,
+    `  [${doc.docs.leaks.length === 0 ? "PASS" : "FAIL"}] privacy-audit: ${doc.docs.leaks.length} leak(s)`,
+    `  [${doc.docs.brokenLinks.length === 0 ? "PASS" : "FAIL"}] doc-links: ${doc.docs.brokenLinks.length} broken`,
+    `  [${doc.docs.encodingIssues.length === 0 ? "PASS" : "FAIL"}] encoding: ${doc.docs.encodingIssues.length} issue(s)`,
+    `  [${doc.docs.owUnder15KB ? "PASS" : "FAIL"}] operator-words: ${doc.docs.owExists ? `${doc.docs.owSize} B (<cap=${doc.docs.owUnder15KB})` : "not present"}`,
+    `  [${aiPacketCount === 0 ? "PASS" : "FAIL"}] ai-packets: ${aiPacketCount} polluted operator-words entries`,
+    `  [${(doc.docs.forbiddenTerms || []).length === 0 ? "PASS" : "FAIL"}] forbidden-harness-terms: ${(doc.docs.forbiddenTerms || []).length} hit(s)`,
+    doc.healthy ? "Doctor: OK" : "Doctor: FAILED",
+  );
+  return lines.join("\n");
 }

@@ -64,8 +64,64 @@ export const MANIFEST_FILENAME = ".agent-harness.manifest.json";
 export const MANIFEST_SCHEMA_VERSION = 1;
 
 export const MANAGED_BLOCK_END = "<!-- overwatch:managed:end -->";
-const MANAGED_START_RE = /<!--\s*overwatch:managed:start(?:\s+version="([^"]*)")?\s*-->/g;
-const MANAGED_END_RE = /<!--\s*overwatch:managed:end\s*-->/g;
+const MANAGED_START_LINE_RE = /^ {0,3}<!--\s*overwatch:managed:start(?:\s+version="([^"\r\n>]*)")?\s*-->[ \t]*$/;
+const MANAGED_END_LINE_RE = /^ {0,3}<!--\s*overwatch:managed:end\s*-->[ \t]*$/;
+const INDENTED_CODE_LINE_RE = /^(?: {4}|\t)/;
+const RAW_START_MARKER_RE = /<!--\s*overwatch:managed:start\b/i;
+const RAW_END_MARKER_RE = /<!--\s*overwatch:managed:end\b/i;
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
+
+function stripInlineCodeSpans(line) {
+  return String(line || "").replace(/`+[^`]*`+/g, "");
+}
+
+function stepMarkdownFence(line, currentFence) {
+  if (!currentFence) {
+    const openMatch = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (!openMatch) return { fence: null, isDelimiter: false };
+    const ch = openMatch[1][0];
+    const info = openMatch[2] || "";
+    if (ch === "`" && info.includes("`")) return { fence: null, isDelimiter: false };
+    return { fence: { ch, len: openMatch[1].length }, isDelimiter: true };
+  }
+  const closeMatch = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
+  if (closeMatch && closeMatch[1][0] === currentFence.ch && closeMatch[1].length >= currentFence.len) {
+    return { fence: null, isDelimiter: true };
+  }
+  return { fence: currentFence, isDelimiter: false };
+}
+
+function detectDominantEol(text) {
+  const raw = String(text || "");
+  const crlfCount = (raw.match(/\r\n/g) || []).length;
+  const lfOnlyCount = (raw.replace(/\r\n/g, "").match(/\n/g) || []).length;
+  return crlfCount > lfOnlyCount ? "\r\n" : "\n";
+}
+
+function isRelativeEscape(rel) {
+  return rel === ".." || rel.startsWith(`..${path.sep}`) || rel.startsWith("../") || path.isAbsolute(rel);
+}
+
+function isPathWithinDir(parentReal, childReal) {
+  const normParent = process.platform === "win32" ? parentReal.toLowerCase() : parentReal;
+  const normChild = process.platform === "win32" ? childReal.toLowerCase() : childReal;
+  const rel = path.relative(normParent, normChild);
+  return rel !== "" && !isRelativeEscape(rel);
+}
+
+export function isValidManifestRelPath(relKey) {
+  if (typeof relKey !== "string" || relKey.length === 0) return false;
+  if (relKey.includes("\0") || relKey.includes("\\")) return false;
+  if (relKey.startsWith("/") || path.isAbsolute(relKey) || path.win32.isAbsolute(relKey) || /^[A-Za-z]:/.test(relKey)) {
+    return false;
+  }
+  const normalized = path.posix.normalize(relKey);
+  if (normalized !== relKey) return false;
+  if (!normalized.startsWith("scripts/agent/") || normalized.length <= "scripts/agent/".length) return false;
+  const parts = normalized.split("/");
+  if (parts.some((p) => !p || p === "." || p === "..")) return false;
+  return true;
+}
 
 export function resolveToolFilesForCockpit(cockpit = "t3", { includeLegacy = false } = {}) {
   if (cockpit === "t3" && !includeLegacy) return [...T3_CORE_TOOL_FILES];
@@ -88,10 +144,49 @@ export function formatManagedStartMarker(version) {
   return `<!-- overwatch:managed:start version="${version}" -->`;
 }
 
-export function inspectManagedBlock(content) {
-  const text = normalizeLf(content);
-  const starts = [...text.matchAll(MANAGED_START_RE)];
-  const ends = [...text.matchAll(MANAGED_END_RE)];
+function inspectNormalizedManagedBlock(text) {
+  const lines = String(text || "").split("\n");
+  const starts = [];
+  const ends = [];
+  let fence = null;
+  let offset = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const cleanLine = line.endsWith("\r") ? line.slice(0, -1) : line;
+    const stepped = stepMarkdownFence(cleanLine, fence);
+    fence = stepped.fence;
+    if (!stepped.isDelimiter && !fence && !INDENTED_CODE_LINE_RE.test(cleanLine)) {
+      const sm = cleanLine.match(MANAGED_START_LINE_RE);
+      if (sm) {
+        starts.push({ index: offset, length: line.length, version: sm[1] || null, lineIndex: i });
+      } else if (MANAGED_END_LINE_RE.test(cleanLine)) {
+        ends.push({ index: offset, length: line.length, lineIndex: i });
+      } else {
+        const prose = stripInlineCodeSpans(cleanLine);
+        if (RAW_START_MARKER_RE.test(prose)) {
+          return {
+            hasStart: true,
+            hasEnd: ends.length > 0,
+            malformed: true,
+            reason: `Malformed managed start marker on line ${i + 1} (must be a standalone single-line marker without extra text, newlines, or '>').`,
+            version: null,
+          };
+        }
+        if (RAW_END_MARKER_RE.test(prose)) {
+          return {
+            hasStart: starts.length > 0,
+            hasEnd: true,
+            malformed: true,
+            reason: `Malformed managed end marker on line ${i + 1} (must be a standalone single-line marker without extra text).`,
+            version: null,
+          };
+        }
+      }
+    }
+    offset += line.length + 1;
+  }
+
   if (starts.length === 0 && ends.length === 0) {
     return { hasStart: false, hasEnd: false, malformed: false, reason: null, version: null };
   }
@@ -106,13 +201,13 @@ export function inspectManagedBlock(content) {
   }
   const s = starts[0];
   const e = ends[0];
-  if (e.index <= s.index) {
+  if (e.index < s.index + s.length) {
     return {
       hasStart: true,
       hasEnd: true,
       malformed: true,
-      reason: "Managed end marker appears before start marker.",
-      version: s[1] || null,
+      reason: "Managed end marker appears before or overlaps start marker.",
+      version: s.version,
     };
   }
   return {
@@ -120,50 +215,95 @@ export function inspectManagedBlock(content) {
     hasEnd: true,
     malformed: false,
     reason: null,
-    version: s[1] || null,
+    version: s.version,
     startIndex: s.index,
-    startLength: s[0].length,
+    startLength: s.length,
     endIndex: e.index,
-    endLength: e[0].length,
+    endLength: e.length,
   };
 }
 
+export function inspectManagedBlock(content) {
+  const raw = String(content || "").replace(/^\uFEFF+/, "");
+  const text = normalizeLf(raw);
+  return inspectNormalizedManagedBlock(text);
+}
+
 export function extractManagedBlock(templateContent) {
-  const text = normalizeLf(templateContent);
-  const info = inspectManagedBlock(text);
+  const text = normalizeLf(String(templateContent || "").replace(/^\uFEFF+/, ""));
+  const info = inspectNormalizedManagedBlock(text);
   if (info.malformed || !info.hasStart || !info.hasEnd) {
     throw new HarnessConfigError(
       "MALFORMED_MANAGED_BLOCK",
       info.reason || "Template is missing overwatch managed block markers.",
     );
   }
+  const blockLines = text.slice(info.startIndex, info.endIndex + info.endLength).split("\n");
+  blockLines[0] = blockLines[0].trim();
+  blockLines[blockLines.length - 1] = blockLines[blockLines.length - 1].trim();
   return {
     version: info.version,
-    block: text.slice(info.startIndex, info.endIndex + info.endLength),
+    block: blockLines.join("\n"),
   };
 }
 
 export function reconcileManagedBlock(existingContent, newManagedBlock, { injectIfMissing = false } = {}) {
-  const normalizedExisting = normalizeLf(existingContent);
-  const normalizedBlock = normalizeLf(newManagedBlock).trim();
-  const blockInfo = inspectManagedBlock(normalizedBlock);
+  const rawExisting = String(existingContent || "");
+  const hasBom = rawExisting.startsWith("\uFEFF");
+  const existingWithoutBom = hasBom ? rawExisting.replace(/^\uFEFF+/, "") : rawExisting;
+  const normalizedExisting = normalizeLf(existingWithoutBom);
+
+  const normalizedNewInput = normalizeLf(String(newManagedBlock || "").replace(/^\uFEFF+/, ""));
+  const blockInfo = inspectNormalizedManagedBlock(normalizedNewInput);
   if (blockInfo.malformed || !blockInfo.hasStart || !blockInfo.hasEnd) {
     throw new HarnessConfigError(
       "MALFORMED_MANAGED_BLOCK",
       blockInfo.reason || "Replacement managed block is missing valid start/end markers.",
     );
   }
-  const info = inspectManagedBlock(normalizedExisting);
+  // Slice strictly to the managed markers and trim marker-line horizontal whitespace for strict idempotency.
+  const slicedBlockLines = normalizedNewInput
+    .slice(blockInfo.startIndex, blockInfo.endIndex + blockInfo.endLength)
+    .split("\n");
+  slicedBlockLines[0] = slicedBlockLines[0].trim();
+  slicedBlockLines[slicedBlockLines.length - 1] = slicedBlockLines[slicedBlockLines.length - 1].trim();
+  const canonicalBlock = slicedBlockLines.join("\n");
+
+  const info = inspectNormalizedManagedBlock(normalizedExisting);
   if (info.malformed) {
     throw new HarnessConfigError("MALFORMED_MANAGED_BLOCK", info.reason);
   }
+  const formatOutput = (lfText, eol) => {
+    const withNewline = lfText.endsWith("\n") ? lfText : `${lfText}\n`;
+    const body = eol === "\r\n" ? withNewline.replace(/\n/g, "\r\n") : withNewline;
+    return hasBom ? `\uFEFF${body}` : body;
+  };
+
   if (info.hasStart && info.hasEnd) {
-    const before = normalizedExisting.slice(0, info.startIndex);
-    const after = normalizedExisting.slice(info.endIndex + info.endLength);
-    const next = `${before}${normalizedBlock}${after}`;
-    const finalText = next.endsWith("\n") ? next : `${next}\n`;
+    const beforeLf = normalizedExisting.slice(0, info.startIndex);
+    const afterLf = normalizedExisting.slice(info.endIndex + info.endLength);
+    // Preserve dominant EOL from user-owned content outside the managed block (falling back to whole file).
+    const beforeRaw = existingWithoutBom.slice(0, beforeLf.length + (existingWithoutBom.slice(0, info.startIndex).match(/\r\n/g) || []).length);
+    const userOwnedRaw = (() => {
+      const rawLines = existingWithoutBom.split(/\r?\n/);
+      const startLine = beforeLf.split("\n").length - 1;
+      const endLine = normalizedExisting.slice(0, info.endIndex).split("\n").length - 1;
+      const re = /\r?\n/g;
+      const eols = [];
+      let m;
+      let lineIdx = 0;
+      while ((m = re.exec(existingWithoutBom)) !== null) {
+        if (lineIdx < startLine || lineIdx > endLine) eols.push(m[0]);
+        lineIdx++;
+      }
+      if (eols.length > 0) return eols.join("");
+      return rawLines.length > 1 ? existingWithoutBom : beforeRaw;
+    })();
+    const eol = detectDominantEol(userOwnedRaw || existingWithoutBom);
+    const nextLf = `${beforeLf}${canonicalBlock}${afterLf}`;
+    const finalText = formatOutput(nextLf, eol);
     return {
-      status: finalText === normalizedExisting ? "unchanged" : "updated",
+      status: finalText === rawExisting ? "unchanged" : "updated",
       content: finalText,
       previousVersion: info.version,
       nextVersion: blockInfo.version,
@@ -172,16 +312,17 @@ export function reconcileManagedBlock(existingContent, newManagedBlock, { inject
   if (!injectIfMissing) {
     return {
       status: "unmarked",
-      content: normalizedExisting,
+      content: rawExisting,
       previousVersion: null,
       nextVersion: blockInfo.version,
     };
   }
+  const eol = detectDominantEol(existingWithoutBom);
   const trimmedExisting = normalizedExisting.replace(/^\n+/, "");
-  const combined = trimmedExisting
-    ? `${normalizedBlock}\n\n${trimmedExisting}`
-    : `${normalizedBlock}\n`;
-  const finalText = combined.endsWith("\n") ? combined : `${combined}\n`;
+  const combinedLf = trimmedExisting
+    ? `${canonicalBlock}\n\n${trimmedExisting}`
+    : `${canonicalBlock}\n`;
+  const finalText = formatOutput(combinedLf, eol);
   return {
     status: "injected",
     content: finalText,
@@ -191,14 +332,119 @@ export function reconcileManagedBlock(existingContent, newManagedBlock, { inject
 }
 
 export function readToolManifest(repoRoot) {
-  const manifestPath = path.join(repoRoot, MANIFEST_FILENAME);
-  if (!fs.existsSync(manifestPath)) {
-    return { present: false, valid: true, path: manifestPath, manifest: null, error: null };
+  const resolvedRoot = path.resolve(repoRoot);
+  const manifestPath = path.join(resolvedRoot, MANIFEST_FILENAME);
+  let stat;
+  try {
+    stat = fs.lstatSync(manifestPath);
+  } catch (err) {
+    if (err && err.code === "ENOENT") {
+      return { present: false, valid: true, path: manifestPath, manifest: null, error: null };
+    }
+    return {
+      present: true,
+      valid: false,
+      path: manifestPath,
+      manifest: null,
+      error: err && err.message ? err.message : String(err),
+    };
+  }
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    return {
+      present: true,
+      valid: false,
+      path: manifestPath,
+      manifest: null,
+      error: "Manifest must be a regular file (symlinks and directories are refused).",
+    };
   }
   try {
+    const rootReal = fs.realpathSync(resolvedRoot);
+    const manifestReal = fs.realpathSync(manifestPath);
+    if (!isPathWithinDir(rootReal, manifestReal)) {
+      return {
+        present: true,
+        valid: false,
+        path: manifestPath,
+        manifest: null,
+        error: "Manifest realpath escapes repository root.",
+      };
+    }
     const parsed = JSON.parse(fs.readFileSync(manifestPath, "utf8").replace(/^\uFEFF/, ""));
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !parsed.files || typeof parsed.files !== "object") {
-      return { present: true, valid: false, path: manifestPath, manifest: null, error: "Manifest must be a JSON object with a files map." };
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      Array.isArray(parsed) ||
+      !parsed.files ||
+      typeof parsed.files !== "object" ||
+      Array.isArray(parsed.files)
+    ) {
+      return {
+        present: true,
+        valid: false,
+        path: manifestPath,
+        manifest: null,
+        error: "Manifest must be a JSON object with a plain-object files map.",
+      };
+    }
+    if (parsed.schemaVersion !== undefined && parsed.schemaVersion !== MANIFEST_SCHEMA_VERSION) {
+      return {
+        present: true,
+        valid: false,
+        path: manifestPath,
+        manifest: null,
+        error: `Unsupported manifest schemaVersion: ${parsed.schemaVersion}.`,
+      };
+    }
+    const fileEntries = Object.entries(parsed.files);
+    if (fileEntries.length === 0) {
+      return {
+        present: true,
+        valid: false,
+        path: manifestPath,
+        manifest: null,
+        error: "Manifest files map cannot be empty.",
+      };
+    }
+    for (const [relKey, entry] of fileEntries) {
+      if (!isValidManifestRelPath(relKey)) {
+        return {
+          present: true,
+          valid: false,
+          path: manifestPath,
+          manifest: null,
+          error: `Invalid manifest file key "${relKey}": must be a repo-relative POSIX path under scripts/agent/.`,
+        };
+      }
+      const full = path.resolve(resolvedRoot, relKey);
+      const relFromRoot = path.relative(resolvedRoot, full);
+      if (isRelativeEscape(relFromRoot)) {
+        return {
+          present: true,
+          valid: false,
+          path: manifestPath,
+          manifest: null,
+          error: `Manifest file key "${relKey}" escapes repository root.`,
+        };
+      }
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+        return {
+          present: true,
+          valid: false,
+          path: manifestPath,
+          manifest: null,
+          error: `Manifest entry for "${relKey}" must be an object.`,
+        };
+      }
+      if (typeof entry.sha256 !== "string" || !SHA256_HEX_RE.test(entry.sha256)) {
+        return {
+          present: true,
+          valid: false,
+          path: manifestPath,
+          manifest: null,
+          error: `Manifest entry for "${relKey}" must have a valid 64-character hex sha256.`,
+        };
+      }
     }
     return { present: true, valid: true, path: manifestPath, manifest: parsed, error: null };
   } catch (err) {
@@ -210,6 +456,69 @@ export function readToolManifest(repoRoot) {
       error: err && err.message ? err.message : String(err),
     };
   }
+}
+
+export function verifyManifestFiles(repoRoot, manifest) {
+  const resolvedRoot = path.resolve(repoRoot);
+  const rootReal = fs.realpathSync(resolvedRoot);
+  const missing = [];
+  const modified = [];
+  const invalidFiles = [];
+  const filesMap = manifest && manifest.files && typeof manifest.files === "object" && !Array.isArray(manifest.files)
+    ? manifest.files
+    : null;
+  if (!filesMap) {
+    return { ok: false, missing, modified, invalidFiles: [{ rel: MANIFEST_FILENAME, reason: "invalid-files-map" }], checkedCount: 0 };
+  }
+  let checkedCount = 0;
+  for (const [rel, entry] of Object.entries(filesMap)) {
+    if (!isValidManifestRelPath(rel)) {
+      invalidFiles.push({ rel, reason: "invalid-manifest-key" });
+      continue;
+    }
+    if (!entry || typeof entry !== "object" || typeof entry.sha256 !== "string" || !SHA256_HEX_RE.test(entry.sha256)) {
+      invalidFiles.push({ rel, reason: "invalid-sha256" });
+      continue;
+    }
+    const full = path.resolve(resolvedRoot, rel);
+    let stat;
+    try {
+      stat = fs.lstatSync(full);
+    } catch (err) {
+      if (err && err.code === "ENOENT") {
+        missing.push(rel);
+        continue;
+      }
+      invalidFiles.push({ rel, reason: err && err.code ? err.code : "lstat-error" });
+      continue;
+    }
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      invalidFiles.push({ rel, reason: stat.isSymbolicLink() ? "symlink-refused" : "not-a-regular-file" });
+      continue;
+    }
+    try {
+      const fullReal = fs.realpathSync(full);
+      const agentsDir = path.join(resolvedRoot, "scripts", "agent");
+      const agentsReal = fs.existsSync(agentsDir) ? fs.realpathSync(agentsDir) : null;
+      if (!isPathWithinDir(rootReal, fullReal) || !agentsReal || !isPathWithinDir(agentsReal, fullReal)) {
+        invalidFiles.push({ rel, reason: "realpath-escape" });
+        continue;
+      }
+      checkedCount++;
+      if (sha256File(full).toLowerCase() !== entry.sha256.toLowerCase()) {
+        modified.push(rel);
+      }
+    } catch (err) {
+      invalidFiles.push({ rel, reason: err && err.code ? err.code : "read-error" });
+    }
+  }
+  return {
+    ok: missing.length === 0 && modified.length === 0 && invalidFiles.length === 0,
+    missing,
+    modified,
+    invalidFiles,
+    checkedCount,
+  };
 }
 
 export function tokenPressure(tokens, { yellow = 180000, red = 220000 } = {}) {
@@ -384,6 +693,33 @@ function roleProvider(role) {
   return null;
 }
 
+function requireStringArray(cfg, key, { allowEmpty = true } = {}) {
+  if (!Array.isArray(cfg[key])) {
+    configError("INVALID_HARNESS_CONFIG", `${key} must be an array of strings.`);
+  }
+  if (!allowEmpty && cfg[key].length === 0) {
+    configError("INVALID_HARNESS_CONFIG", `${key} must be a non-empty array of strings.`);
+  }
+  for (const [index, item] of cfg[key].entries()) {
+    if (typeof item !== "string" || item.trim().length === 0) {
+      configError("INVALID_HARNESS_CONFIG", `${key}[${index}] must be a non-empty string.`);
+    }
+  }
+}
+
+function requireRegexArray(cfg, key) {
+  requireStringArray(cfg, key);
+  for (const [index, pattern] of cfg[key].entries()) {
+    try {
+      new RegExp(pattern, "i");
+    } catch (err) {
+      configError("INVALID_HARNESS_CONFIG", `${key}[${index}] is an invalid regex: ${err.message}`);
+    }
+  }
+}
+
+const PRIVACY_FILE_LIKE_RE = /^(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+$|^[A-Za-z0-9_.-]+\.(?:mjs|cjs|js|ts|tsx|jsx|json|md|txt|py|rs|go|ps1|sh|yml|yaml|toml|css|html)$/i;
+
 export function validateHarnessConfig(config) {
   if (!config || typeof config !== "object" || Array.isArray(config)) {
     configError("INVALID_HARNESS_CONFIG", "Harness configuration must be a JSON object.");
@@ -420,16 +756,29 @@ export function validateHarnessConfig(config) {
       }
     }
     if (hook.cwd !== undefined) {
-      if (typeof hook.cwd !== "string" || hook.cwd.trim().length === 0 || path.isAbsolute(hook.cwd) || path.win32.isAbsolute(hook.cwd)) {
+      if (typeof hook.cwd !== "string") {
         configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].cwd must be a repo-relative path.`);
       }
-      const norm = path.posix.normalize(hook.cwd.replace(/\\/g, "/"));
+      const trimmedCwd = hook.cwd.trim();
+      if (
+        trimmedCwd.length === 0 ||
+        trimmedCwd.includes("\0") ||
+        /^[A-Za-z]:/.test(trimmedCwd) ||
+        path.isAbsolute(trimmedCwd) ||
+        path.win32.isAbsolute(trimmedCwd)
+      ) {
+        configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].cwd must be a repo-relative path.`);
+      }
+      const norm = path.posix.normalize(trimmedCwd.replace(/\\/g, "/"));
       if (norm === ".." || norm.startsWith("../")) {
         configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].cwd must stay inside the repository.`);
       }
     }
     if (hook.timeoutMs !== undefined && (!Number.isInteger(hook.timeoutMs) || hook.timeoutMs < 1)) {
       configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].timeoutMs must be a positive integer.`);
+    }
+    if (hook.maxBuffer !== undefined && (!Number.isInteger(hook.maxBuffer) || hook.maxBuffer < 1 || hook.maxBuffer > 256 * 1024 * 1024)) {
+      configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].maxBuffer must be an integer between 1 and 268435456.`);
     }
     if (hook.required !== undefined && typeof hook.required !== "boolean") {
       configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].required must be a boolean.`);
@@ -448,11 +797,22 @@ export function validateHarnessConfig(config) {
       if (!trimmed) {
         configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}] must be a non-empty string or object.`);
       }
-      if (/^(?:re|regex):/i.test(trimmed)) {
+      if (/^(?:file|glob):/i.test(trimmed)) {
+        const rawTarget = trimmed.replace(/^(?:file|glob):/i, "").trim();
+        if (!rawTarget) {
+          configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}] file/glob target cannot be empty.`);
+        }
+      } else if (/^(?:re|regex):/i.test(trimmed)) {
         const rawRe = trimmed.replace(/^(?:re|regex):/i, "");
         if (!rawRe) configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}] regex cannot be empty.`);
         try {
           new RegExp(rawRe, "i");
+        } catch (err) {
+          configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}] has invalid regex: ${err.message}`);
+        }
+      } else if (!trimmed.includes("*") && !PRIVACY_FILE_LIKE_RE.test(trimmed.replace(/\\/g, "/"))) {
+        try {
+          new RegExp(trimmed, "i");
         } catch (err) {
           configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}] has invalid regex: ${err.message}`);
         }
@@ -497,6 +857,56 @@ export function validateHarnessConfig(config) {
       configError("INVALID_HARNESS_CONFIG", `forbiddenHarnessTerms[${index}] must be a non-empty string.`);
     }
   }
+
+  // Legacy governance, doc, diff, and UI config validation (fail-closed).
+  requireNumber(cfg, "maxOperatorWordsBytes", { integer: true, min: 1 });
+  requireNumber(cfg, "archiveHysteresisBytes", { integer: true, min: 1 });
+  requireNumber(cfg, "archiveWatermarkBytes", { integer: true, min: 1 });
+  requireNumber(cfg, "minSystemFreeGiB", { min: 0 });
+  requireNumber(cfg, "minPacketAgeSec", { min: 0 });
+  if (cfg.stalePacketWarnSec !== null) requireNumber(cfg, "stalePacketWarnSec", { min: 0 });
+  requireNumber(cfg, "stagingDraftWarnSec", { min: 0 });
+  requireNumber(cfg, "inboxUnreadWarnSec", { min: 0 });
+  requireNumber(cfg, "permissionDwellSec", { min: 0 });
+  requireNumber(cfg, "tokenPressureYellow", { min: 1 });
+  requireNumber(cfg, "tokenPressureRed", { min: 1 });
+  requireNumber(cfg, "agentAgeWarnMin", { min: 0 });
+  requireNumber(cfg, "driveSyncMaxMiB", { min: 1 });
+  requireNumber(cfg, "driveSyncWaitSec", { min: 0 });
+  requireNumber(cfg, "driveIndexMaxAgeHours", { min: 0 });
+  requireStringArray(cfg, "docScanDirs");
+  requireStringArray(cfg, "extraSpecDocs");
+  requireStringArray(cfg, "standingPureDocs");
+  requireBoolean(cfg, "autoIncludeRequirementDocsAsStanding");
+  requireStringArray(cfg, "forbiddenArtifactExts");
+  requireRegexArray(cfg, "forbiddenPathRegexes");
+  requireStringArray(cfg, "allowedArtifactExceptions");
+  requireString(cfg, "uiTokensFile", { nullable: true });
+  requireStringArray(cfg, "uiScanDirs");
+  requireString(cfg, "uiCssDiffRegex", { nullable: true });
+  if (cfg.uiCssDiffRegex !== null) {
+    try {
+      new RegExp(cfg.uiCssDiffRegex, "i");
+    } catch (err) {
+      configError("INVALID_HARNESS_CONFIG", `uiCssDiffRegex is an invalid regex: ${err.message}`);
+    }
+  }
+  requireNumber(cfg, "minUiFontPx", { min: 1 });
+  if (!Array.isArray(cfg.cmakeGateScripts)) {
+    configError("INVALID_HARNESS_CONFIG", "cmakeGateScripts must be an array.");
+  }
+  for (const [index, gate] of cfg.cmakeGateScripts.entries()) {
+    if (!gate || typeof gate !== "object" || Array.isArray(gate)) {
+      configError("INVALID_HARNESS_CONFIG", `cmakeGateScripts[${index}] must be an object.`);
+    }
+    if (typeof gate.script !== "string" || gate.script.trim().length === 0) {
+      configError("INVALID_HARNESS_CONFIG", `cmakeGateScripts[${index}].script must be a non-empty string.`);
+    }
+    if (gate.withSourceDir !== undefined && typeof gate.withSourceDir !== "boolean") {
+      configError("INVALID_HARNESS_CONFIG", `cmakeGateScripts[${index}].withSourceDir must be a boolean.`);
+    }
+  }
+  requireRegexArray(cfg, "extraLeakRegexes");
 
   requireBoolean(cfg, "t3AutoDetect");
   requireString(cfg, "t3Bin", { nullable: true });
@@ -592,26 +1002,51 @@ export function validateHarnessConfig(config) {
 }
 
 export function loadHarnessConfig(repoRoot) {
-  const cfgPath = path.join(repoRoot, ".agent-harness.json");
+  const resolvedRoot = path.resolve(repoRoot);
+  const cfgPath = path.join(resolvedRoot, ".agent-harness.json");
   let userCfg = {};
-  if (fs.existsSync(cfgPath)) {
+  let cfgStat = null;
+  try {
+    cfgStat = fs.lstatSync(cfgPath);
+  } catch (err) {
+    if (!err || err.code !== "ENOENT") {
+      configError("INVALID_HARNESS_CONFIG", `Cannot read ${cfgPath}: ${err && err.message ? err.message : String(err)}`);
+    }
+  }
+  if (cfgStat) {
+    if (cfgStat.isSymbolicLink() || !cfgStat.isFile()) {
+      configError("INVALID_HARNESS_CONFIG", `Config ${cfgPath} must be a regular file (symlinks and directories are refused).`);
+    }
+    let rootReal;
+    let cfgReal;
+    try {
+      rootReal = fs.realpathSync(resolvedRoot);
+      cfgReal = fs.realpathSync(cfgPath);
+    } catch (err) {
+      configError("INVALID_HARNESS_CONFIG", `Cannot resolve ${cfgPath}: ${err && err.message ? err.message : String(err)}`);
+    }
+    if (!isPathWithinDir(rootReal, cfgReal)) {
+      configError("INVALID_HARNESS_CONFIG", `Config ${cfgPath} realpath escapes repository root.`);
+    }
     try {
       const parsed = JSON.parse(fs.readFileSync(cfgPath, "utf8").replace(/^\uFEFF/, ""));
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new Error("Root JSON value must be an object.");
+        configError("INVALID_HARNESS_CONFIG", `Invalid JSON in ${cfgPath}: Root JSON value must be an object.`);
       }
       userCfg = parsed;
     } catch (err) {
-      throw new Error(`Invalid JSON in ${cfgPath}: ${err && err.message ? err.message : String(err)}`);
+      if (err && err.name === "HarnessConfigError") throw err;
+      configError("INVALID_HARNESS_CONFIG", `Invalid JSON in ${cfgPath}: ${err && err.message ? err.message : String(err)}`);
     }
   }
+  const defaults = structuredClone(DEFAULT_HARNESS_CONFIG);
   const hasUserT3 = Object.prototype.hasOwnProperty.call(userCfg, "t3");
   const mergedT3 = hasUserT3
     ? (userCfg.t3 && typeof userCfg.t3 === "object" && !Array.isArray(userCfg.t3)
-      ? { ...DEFAULT_HARNESS_CONFIG.t3, ...userCfg.t3 }
+      ? { ...defaults.t3, ...structuredClone(userCfg.t3) }
       : userCfg.t3)
-    : { ...DEFAULT_HARNESS_CONFIG.t3 };
-  const merged = { ...DEFAULT_HARNESS_CONFIG, ...userCfg, t3: mergedT3 };
+    : { ...defaults.t3 };
+  const merged = { ...defaults, ...structuredClone(userCfg), t3: mergedT3 };
   if (merged.autoIncludeRequirementDocsAsStanding) {
     const set = new Set(merged.standingPureDocs);
     for (const sub of ["docs/reference/requirements", "docs/reference/requirements/operator-words-archive"]) {
@@ -631,6 +1066,26 @@ function escapeRegex(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+export const GIT_INHERITED_ENV_KEYS = new Set([
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_COMMON_DIR",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+]);
+
+export function cleanGitEnv(baseEnv = process.env) {
+  const env = {};
+  for (const [key, value] of Object.entries(baseEnv || {})) {
+    const upper = key.toUpperCase();
+    if (GIT_INHERITED_ENV_KEYS.has(upper) || upper === "GIT_OPTIONAL_LOCKS") continue;
+    env[key] = value;
+  }
+  env.GIT_OPTIONAL_LOCKS = "0";
+  return env;
+}
+
 export function detectOperatorIdentities(repoRoot) {
   const candidates = new Set();
   try {
@@ -643,8 +1098,10 @@ export function detectOperatorIdentities(repoRoot) {
   try {
     const gitName = execFileSync("git", ["config", "user.name"], {
       cwd: repoRoot,
+      env: cleanGitEnv(),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
     }).trim();
     if (gitName) candidates.add(gitName);
   } catch {}

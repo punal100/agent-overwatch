@@ -80,15 +80,16 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
 
   // Positive detection: real-looking leaks must fail, documentation placeholders must pass.
   assert.equal(scanTrackedFilesForPrivacy(REPO_ROOT, { trackedOnly: true }).findings.length, 0);
-  const fakeLeak = scanTextForPrivacy("Inspect D:/Projects/secret-app and /home/realname/app", { // privacy-allow: synthetic leak fixture
-    allowTokens: [],
-    identities: [],
-  });
+  const fakeLeak = scanTextForPrivacy(
+    `Inspect ${["D:", "Projects", "secret-app"].join("/")} and ${["", "home", "realname", "app"].join("/")}`,
+    { allowTokens: [], identities: [] },
+  );
   assert.ok(fakeLeak.length >= 1, "the scanner must catch a real-looking workstation path");
   assert.equal(scanTextForPrivacy("Inspect C:/path/to/repo and /home/user/project", { allowTokens: [], identities: [] }).length, 0);
   assert.ok(scanTextForPrivacy("token " + "ghp_" + "a".repeat(36), { allowTokens: [], identities: [] }).length >= 1);
   assert.ok(scanTextForPrivacy("host 192.168.1.50", { allowTokens: [], identities: [] }).some((f) => f.kind === "rfc1918-address")); // privacy-allow: synthetic RFC1918 fixture
-  assert.ok(scanTextForPrivacy("--model acme/rocket#max", { allowTokens: [], identities: [] }).some((f) => f.kind === "private-model-flag")); // privacy-allow: synthetic private-model-flag fixture
+  const syntheticPrivateFlag = ["--model", ["acme", "rocket#max"].join("/")].join(" ");
+  assert.ok(scanTextForPrivacy(syntheticPrivateFlag, { allowTokens: [], identities: [] }).some((f) => f.kind === "private-model-flag"));
   assert.equal(scanTextForPrivacy("--model provider/model#variant", { allowTokens: [], identities: [] }).length, 0);
 
   // Tracked-set scanning: gitignored scratch files cannot turn the public gate red.
@@ -97,11 +98,13 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
   assert.equal(tracked.some((file) => file.startsWith(".cache/")), false);
 
   const blockedExternalBrand = String.fromCharCode(103, 115, 100);
+  const blockedPrivateBridge = ["gemini", "pc", "agent"].join("-");
   const forbiddenPatterns = [
     {
       label: "forbidden external brand reference",
       re: new RegExp(`\\b${blockedExternalBrand}\\b|open-${blockedExternalBrand}|${blockedExternalBrand}-core`, "i"),
     },
+    { label: "private bridge product reference", re: new RegExp(blockedPrivateBridge, "i") },
     { label: "blender reference", re: /\bblender\b/i },
     { label: "workstation hostname", re: /\bDESKTOP-[A-Z0-9]{4,}\b/ },
     { label: "hardcoded cloud folder ID", re: /(?:parentId\s*=\s*['"]|--parent\s+)(?!<)[A-Za-z0-9_-]{25,}/ },
