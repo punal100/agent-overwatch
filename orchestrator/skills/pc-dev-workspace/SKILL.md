@@ -8,7 +8,7 @@ Act as **orchestrator, supervisor, dispatcher, evidence reviewer, and steerer** 
 
 ## Every Session, in Order
 
-1. **Confirm the ultra-minimal Remote MCP surface from context (never probe):** The self-hosted Remote MCP bridge (for example `gemini-pc-agent`, typically connected as `LocalPC`) mounts under an opaque hashed tool prefix (`custom_mcp__*`) in **both Chat mode and Task mode**. Confirm that the ultra-minimal 3-tool profile (`run_command`, `read_image`, `write_file`) is declared in the current context; do **not** run a standalone `get_system_info` probe. If the tools are absent, say exactly that and ask the operator to reconnect or start a new chat so the MCP `tools/list` refreshes. Always pass **absolute paths** (never `~/...` or relative paths).
+1. **Confirm the ultra-minimal Remote MCP surface from context (never probe):** Your self-hosted Remote MCP bridge mounts under an opaque hashed tool prefix (`custom_mcp__*`) in **both Chat mode and Task mode**. Confirm that the ultra-minimal 3-tool profile (`run_command`, `read_image`, `write_file`) is declared in the current context; do **not** run a standalone `get_system_info` probe. If the tools are absent, say exactly that and ask the operator to reconnect or start a new chat so the MCP `tools/list` refreshes. Always pass **absolute paths** (never `~/...` or relative paths).
 2. **Orient from disk, never from memory:** Read the repository's `AGENTS.md`, `operator-words.md`, active `GOAL.md`/`TODO.md`, `_handoff/HANDOFF.md`, and `scripts/agent/*.mjs` helpers before planning, prompting, or delegating.
 3. **Check disk headroom only when the turn needs it:** Fold OS-drive free space (`>= 25.0 GiB` hard floor), memory, and project data-drive headroom into the **same single batched `run_command`** that performs the requested check. Never spend a separate call on telemetry.
 
@@ -72,7 +72,7 @@ Rotate sessions proactively at a clean commit boundary whenever any trigger hits
 
 Write a compact (`~30-40` line) `_handoff/HANDOFF.md` (`HEAD` SHA, clean `git status`, landed commits/decisions, open metrics/clues, exact next task + verification commands) and rotate via the harness's strictly ToS-compliant mechanism.
 
-## 5-Scenario Preemptive & Reactive Recovery Matrix
+## 7-Scenario Preemptive & Reactive Recovery Matrix
 
 | Scenario | Preemptive Guard | Reactive Action on Scheduled Wakeup |
 | --- | --- | --- |
@@ -81,6 +81,8 @@ Write a compact (`~30-40` line) `_handoff/HANDOFF.md` (`HEAD` SHA, clean `git st
 | **3. Drifting from `/goal` rules** | Hard exit-code gates in `audit-guard.mjs` + tests | Quote violated `REQ-ID` + `file:line`, mandate surgical revert of frozen/out-of-scope edits & restored thresholds, and **rotate/re-anchor immediately** |
 | **4. Drifting from packet / guard-gaming** | `< 45`-line coupled-metric `PROMPT.md` + adversarial verifier | Audit diff/metrics/pixels for single-metric gaming, renamed magic-number `const`s, or heuristic-mirroring tests; revert yak-shave edits and dispatch a **delta-only** turn/packet |
 | **5. Abrupt error / crash / dead watcher** | Small focused commits, data-drive caches, `watcher.alive` check | Triage `inbox-watchdog --check` (`watcher.alive`, `staleReady`), PIDs/locks/disk/`git diff` in one batched `run_command`; resume on transient drops, rotate on overflow, or write `HANDOFF.md` + pause wakeups & alert user on hard blockers |
+| **6. Cross-project interrupt / duplicate writer** | `opencode-ctl.mjs` repo scope + per-worktree single-writer lease; `dedup` before spawn | Interrupt only the repo-scoped duplicate, verify `interrupted:true`, then re-spawn with explicit `--dir` and pinned model; stop on `DIR_DRIFT`/`MODEL_DRIFT`/`MODEL_UNPINNED` |
+| **7. Silent fidelity substitution / stale Drive handoff** | Anti-Substitution Fidelity Gate + Drive `INDEX` freshness check in `overwatch.mjs wakeup` | Mark the deliverable `PARTIAL`, name the proxy, refresh `code/` with the git-whitelist `drive-code-sync.mjs`, and keep completion blocked until operator sign-off |
 
 ## Remote MCP Operational Hygiene
 
@@ -98,6 +100,11 @@ Write a compact (`~30-40` line) `_handoff/HANDOFF.md` (`HEAD` SHA, clean `git st
 - **Context7 lookup order & subagent fallback:** Prefer Context7 MCP (`resolve-library-id` -> `query-docs`, replacing legacy `get-library-docs`). Because spawned subagents may not inherit project-scoped MCP servers, instruct workers to fall back to installed `ctx7` CLI (`ctx7 library <name> <query>` -> `ctx7 docs <libraryId> <query> [--language ...] [--json]`) or local `--help`/headers - never `npx --yes`. Include the exact installed version (`package.json`, `go.mod`, `CMakeLists.txt`, `Cargo.toml`, `pyproject.toml`) and current year in web queries; read primary pages and check publication dates.
 - **Source hierarchy & confidence tags:** **Tier 1 (`HIGH`)**: Context7, local installed source/headers/`--help`, official version-pinned vendor docs/release notes; **Tier 2 (`MEDIUM`)**: official GitHub issues/PRs, technical papers, or benchmarks corroborated by a second source; **Tier 3 (`LOW`)**: blogs, forums, or model memory - never ship blindly; verify via Tier 1 or isolated reproduction.
 - **4 pitfalls & `RESEARCH_NEEDED` resolution:** Guard against **Configuration Scope Blindness** (global/project/local/workspace layers), **Deprecated Features** (changelogs/dates), **Negative Claims Without Evidence** (verify impossibility in primary docs), and **Single Source Reliance**. When a local worker lacks search and emits a `RESEARCH_NEEDED` block, resolve those exact version-pinned questions on the Web AI side and inject a compact brief (`Verified Answer`, `Target Version`, `Confidence: HIGH/MEDIUM/LOW`, `Sources`, `Pitfalls / Don't Hand-Roll`).
+
+## Multi-Project Compute Policy & Anti-Substitution Fidelity Gate
+
+- **Multi-project hosts need an explicit compute fence:** when two repositories share one workstation's GPU/CPU/disk, declare the exclusive resource and the project that owns the current wave before dispatching expensive builds, renders, training, or syncs. Pause the other project's heavy work, record the handoff in `_handoff/HANDOFF.md`, and never let two harnesses saturate the same accelerator "just for a quick check". Tunables live in [`docs/explanation/multi-project-compute-policy.md`](../../../docs/explanation/multi-project-compute-policy.md) and `harness/templates/AGENTS.md`.
+- **Anti-Substitution Fidelity Gate (mandatory before any `DONE`):** if a requested artifact was replaced by a lower-fidelity proxy - a procedural render instead of a photorealistic asset, a placeholder model, a mocked service, a trimmed dataset, a synthetic fixture, or an upscaled image - the verifier must mark it `PARTIAL`, name the exact substitution, and block completion until the operator signs off. Never report `DONE` for a substituted deliverable, and never let a build/test pass hide the substitution.
 
 ## Never
 

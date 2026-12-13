@@ -6,6 +6,8 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { isMainModule, loadHarnessConfig, detectOperatorIdentities } from "./harness-config.mjs";
+import { scanTrackedFilesForPrivacy } from "./privacy-scan.mjs";
+import { analyzePromptText } from "./record-prompt.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -165,6 +167,31 @@ export function auditDocs(repoRoot = REPO_ROOT) {
   const owExists = fs.existsSync(owPath);
   const owSize = owExists ? fs.statSync(owPath).size : 0;
   const maxBytes = cfg.maxOperatorWordsBytes ?? 14800;
+
+  const privacy = scanTrackedFilesForPrivacy(repoRoot, { trackedOnly: true });
+  for (const finding of privacy.findings) {
+    leaks.push(`${finding.file}:${finding.line}: privacy ${finding.kind} (${finding.detail})`);
+  }
+
+  const aiPackets = [];
+  const archiveDir = path.join(repoRoot, "docs/reference/requirements/operator-words-archive");
+  const scanTargets = [owPath];
+  try {
+    for (const entry of fs.readdirSync(archiveDir)) {
+      if (entry.endsWith(".md")) scanTargets.push(path.join(archiveDir, entry));
+    }
+  } catch {}
+  for (const target of scanTargets) {
+    if (!fs.existsSync(target)) continue;
+    const rel = path.relative(repoRoot, target).replace(/\\/g, "/");
+    const blocks = fs.readFileSync(target, "utf8").split(/^(?=###\s)/m);
+    for (const block of blocks) {
+      const heading = (block.match(/^###\s+([^\n]+)/) || [])[1] || "(preamble)";
+      const verdict = analyzePromptText(block);
+      if (verdict.aiPacket) aiPackets.push({ file: rel, entry: heading.slice(0, 80), signals: verdict.signals });
+    }
+  }
+
   return {
     docsCount: mdFiles.length,
     owExists,
@@ -173,6 +200,8 @@ export function auditDocs(repoRoot = REPO_ROOT) {
     brokenLinks,
     leaks,
     encodingIssues,
+    privacy,
+    aiPackets,
   };
 }
 
@@ -267,7 +296,7 @@ if (isMainModule(import.meta.url)) {
     const docRes = auditDocs(repoRoot);
     const diffRes = auditDiff({ repoRoot, staged });
     console.log(
-      `Docs audit: files=${docRes.docsCount}, operator-words.md=${docRes.owSize} B (<15KB=${docRes.owUnder15KB}), broken=${docRes.brokenLinks.length}, leaks=${docRes.leaks.length}, encoding=${docRes.encodingIssues.length}`,
+      `Docs audit: files=${docRes.docsCount}, operator-words.md=${docRes.owSize} B (<15KB=${docRes.owUnder15KB}), broken=${docRes.brokenLinks.length}, leaks=${docRes.leaks.length}, encoding=${docRes.encodingIssues.length}, privacyFiles=${docRes.privacy.filesScanned}, aiPackets=${docRes.aiPackets.length}`,
     );
     for (const b of docRes.brokenLinks) console.log(`  BROKEN_LINK: ${b}`);
     for (const l of docRes.leaks) console.log(`  LEAK: ${l}`);
@@ -284,6 +313,7 @@ if (isMainModule(import.meta.url)) {
       docRes.brokenLinks.length > 0 ||
       docRes.leaks.length > 0 ||
       docRes.encodingIssues.length > 0 ||
+      docRes.aiPackets.length > 0 ||
       diffRes.forbiddenArtifacts.length > 0;
     if (strict && diffRes.uiTokenViolations.length > 0) failed = true;
     process.exit(failed ? 1 : 0);

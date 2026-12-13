@@ -1,4 +1,4 @@
-# 5-Scenario Preemptive & Reactive Recovery Playbooks
+# 7-Scenario Preemptive & Reactive Recovery Playbooks
 
 Concrete steering templates for the Web AI Orchestrator when a scheduled supervision wakeup detects trouble.
 
@@ -48,11 +48,47 @@ Stay strictly within `<target files>`, close the remaining criterion via a singl
 5. **Hard external blocker (expired auth, provider outage, disk floor hit, dead UI host):** Write `_handoff/HANDOFF.md`, **pause or disable the recurring supervision schedule** (on Gemini Web, the recurring 1-hour schedule; or stop chaining on platforms that self-chain), and send the operator a 2-line actionable alert.
 6. **Colliding duplicate session from a timed-out wrapper (`opencode api GET /api/session/active` shows two turns for the same step):** Interrupt the stale one first with `opencode api POST /api/session/<id>/interrupt` (legacy v1 `/session/...` and `/abort` answer with HTML or `HTTP 405`), verify it actually stopped, and only then dispatch the replacement through the durable inbox (`POST /api/session` then `POST /api/session/<id>/prompt`). Kill orphaned child PIDs only if the subprocess survives the interrupt - never as the opening move.
 
+## Scenario 6 - Cross-Project Interrupt or Duplicate Writer
+
+```text
+@<opencode-agent|antigravity-agent> Scenario 6 recovery:
+1. Do not touch any session before proving it belongs to <repo>. Run
+   `node scripts/agent/opencode-ctl.mjs active --repo <repo>`; an empty result is
+   liveness=unknown, not idle, because /api/session/active is daemon-scoped.
+2. If duplicate writers share one worktree, run
+   `node scripts/agent/opencode-ctl.mjs dedup --repo <repo>` (dry run), confirm the
+   keeper, then add `--apply` to interrupt only the duplicates.
+3. To replace a writer, run `spawn --repo <repo> --dir <abs-worktree> --model <provider/model#variant>`.
+   Never omit --dir, never target the home directory or a filesystem root, and always
+   pass a model so OpenCode cannot store a silent catalog default.
+4. If spawn prints DIR_DRIFT or MODEL_DRIFT, stop and report the returned directory/model;
+   do not move the session in the hot path. If it prints MODEL_UNPINNED, re-spawn pinned.
+5. Permissions: `approve-safe --repo <repo>` is a dry run. Use `--apply` only for the
+   narrow read/test/git allowlist in a repository you own; credential, destructive,
+   traversal, and out-of-repo requests stay blocked.
+```
+## Scenario 7 - Silent Fidelity Substitution or Stale Drive Handoff
+
+```text
+@<opencode-agent|antigravity-agent> Scenario 7 recovery:
+1. Compare the requested deliverable against the produced artifact. If a lower-fidelity
+   proxy was substituted (procedural render, placeholder model, mocked service, trimmed
+   dataset, synthetic fixture, upscaled image), mark the step PARTIAL, name the exact
+   substitution, and keep it blocked until the operator signs off. Never mark DONE.
+2. Refresh Drive one-way PC -> Drive with
+   `node scripts/agent/drive-code-sync.mjs --repo <repo> --remote <remote>:<project>/code --apply`.
+   It is a strict git-whitelist copy; `--prune-remote` is opt-in and preflight-guarded.
+3. Run `node scripts/agent/overwatch.mjs wakeup --repo <repo>` and confirm the Drive
+   INDEX line is not STALE (mtime and declared Last updated, 24h default). Refresh INDEX
+   with the current HEAD before any supervisor reads Drive.
+4. Re-verify the real artifact, attach the verification evidence, and only then close.
+```
+
 ## Cross-Cutting Pre-Rotation Gates
 
 Before dispatching work or rotating a session, confirm all four gates:
 
 1. **Operator words freshness (initial + in-between):** `docs/reference/requirements/operator-words.md` holds every genuine human directive verbatim - the initial prompt AND all substantive in-between follow-ups, corrections, `/btw` notes, and refinements (recorded via `node scripts/agent/record-prompt.mjs`) - and the newest commit is `docs(requirements): record P<NN> verbatim operator directive`; never rotate over a missing, paraphrased, or uncommitted requirement. Older completed/superseded entries must be moved verbatim into `operator-words-archive/` when the active file nears its 15 KB cap; never trim or delete operator wording.
-2. **Drive freshness:** Drive `INDEX`, the live `code/` copy, and the newest `results/` bundle match local `HEAD`; dispatch the local harness refresh (`rclone sync` for `code/` and `rclone copy` for `results/`/`data/`/`snapshots/` as primary; `gws` CLI fallback only when `rclone` or the remote is unavailable) before dispatch or rotation, since the Web AI never runs the sync itself. Keep the sync **single-flight**: verify zero active `rclone` processes, run one repo at a time sequentially with `--transfers 4 --checkers 8 --fast-list`, and treat `403 userRateLimitExceeded` as Drive back-pressure rather than corruption.
-3. **Active Sessions topology:** `_handoff/HANDOFF.md` lists every active session, role, harness, and worktree under `Active Sessions & Harness Topology`, `/api/session/active` shows no colliding duplicate for the current step, and no two writers share a working tree (use read-only companion lanes or isolated `git worktree` checkouts).
+2. **Drive freshness:** Drive `INDEX`, the live `code/` copy, and the newest `results/` bundle match local `HEAD`; dispatch the local harness refresh (`node scripts/agent/drive-code-sync.mjs --repo <repo> --remote <remote>:<project>/code --apply` for `code/`, and `rclone copy` for `results/`/`data/`/`snapshots/` as primary; `gws` CLI fallback only when `rclone` or the remote is unavailable) before dispatch or rotation, since the Web AI never runs the sync itself. Keep the sync **single-flight via the machine-wide lock**: run one repo at a time sequentially with `--transfers 3 --checkers 6 --fast-list --drive-pacer-min-sleep 100ms --tpslimit=8`, never let an empty/shrinking list prune the remote (`--prune-remote` is opt-in and preflight-guarded), and treat `403 userRateLimitExceeded` as Drive back-pressure rather than corruption. `overwatch.mjs wakeup` reports the `INDEX` as STALE after `24h` by mtime or declared timestamp.
+3. **Active Sessions topology:** `_handoff/HANDOFF.md` lists every active session, role, harness, and worktree under `Active Sessions & Harness Topology`, `node scripts/agent/opencode-ctl.mjs active --repo <repo>` shows no colliding duplicate for the current step (an empty result is `liveness=unknown`, never idle), and no two writers share a working tree (use read-only companion lanes or isolated `git worktree` checkouts).
 4. **Ultra-minimal supervision budget:** the declared tools match the ultra-minimal 3-tool profile (`run_command`, `read_image`, `write_file`), the job quartet (`start_job`, `get_job_output`, `list_jobs`, `stop_job`), `read_file`, `notify_user`, `git_*`/GUI/browser/Obsidian/redundant OS tools are disabled, and the turn will spend at most `1` call - a single batched `run_command` that folds checks, git/log reads, and any harness launch (auto-promoted into a tracked background job with a `job_id` and log path); no standalone `get_system_info` probe, no immediate or back-to-back polling, and dispatch scratch files live in repo-local `.cache/`.

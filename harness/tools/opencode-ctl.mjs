@@ -1,0 +1,1040 @@
+#!/usr/bin/env node
+// Schema-aware OpenCode control client with strict repository isolation.
+//
+// Every command is scoped to one repository and its git worktrees. Session creation
+// requires an explicit absolute --dir, refuses the user home / filesystem root, takes a
+// single-writer lease, and verifies the returned directory and model/variant (drift alarm).
+// Permission unblocking is deny-by-default: only a narrow read/test/git allowlist is
+// auto-approved, and every destructive or credential-touching command is rejected.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { isMainModule, loadHarnessConfig } from "./harness-config.mjs";
+import { acquireSyncLock, releaseSyncLock } from "./drive-code-sync.mjs";
+
+export const DEFAULT_BASE_URL = "http://127.0.0.1:4096";
+export const SCHEMA_ROUTE = "/openapi.json";
+
+const REPLY_VALUES = ["once", "always", "reject"];
+
+export function normalizeDir(input) {
+  let resolved = path.resolve(String(input || "."));
+  try {
+    resolved = fs.realpathSync.native(resolved);
+  } catch {}
+  const parsedRoot = path.parse(resolved).root;
+  if (resolved === parsedRoot) return process.platform === "win32" ? parsedRoot.toLowerCase() : parsedRoot;
+  resolved = resolved.replace(/[\\/]+$/, "");
+  if (!resolved) resolved = parsedRoot;
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+export function isWithin(child, parent) {
+  const rel = path.relative(parent, child);
+  if (!rel) return true;
+  return !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+export function buildScope(repoPath) {
+  const requested = path.resolve(repoPath);
+  let root;
+  try {
+    root = execFileSync("git", ["rev-parse", "--show-toplevel"], {
+      cwd: requested,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch (err) {
+    throw new Error(`--repo "${repoPath}" is not inside a git repository.`);
+  }
+  if (!root) throw new Error(`Could not resolve the git top-level for "${repoPath}".`);
+  const dirs = new Set([normalizeDir(root)]);
+  try {
+    const out = execFileSync("git", ["worktree", "list", "--porcelain"], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    for (const line of out.split(/\r?\n/)) {
+      if (!line.startsWith("worktree ")) continue;
+      const wt = line.slice("worktree ".length).trim();
+      if (wt) dirs.add(normalizeDir(wt));
+    }
+  } catch {}
+  return { root: normalizeDir(root), dirs: [...dirs] };
+}
+
+export function isScopedDir(dir, scope) {
+  const target = normalizeDir(dir);
+  return scope.dirs.some((base) => isWithin(target, base));
+}
+
+export function assertSpawnDir(dir, scope, { allowHome = false } = {}) {
+  if (!dir) throw new Error("spawn requires an explicit absolute --dir <path>.");
+  if (!path.isAbsolute(dir)) throw new Error(`--dir must be an absolute path, received "${dir}".`);
+  let stat;
+  try {
+    stat = fs.statSync(dir);
+  } catch {
+    throw new Error(`--dir does not exist: ${dir}`);
+  }
+  if (!stat.isDirectory()) throw new Error(`--dir is not a directory: ${dir}`);
+  const real = normalizeDir(dir);
+  const home = normalizeDir(os.homedir());
+  const root = process.platform === "win32"
+    ? normalizeDir(path.parse(path.resolve(dir)).root)
+    : normalizeDir("/");
+  if (real === root) throw new Error(`Refusing to spawn a session at the filesystem root: ${dir}`);
+  if (!allowHome) {
+    if (real === home) throw new Error(`Refusing to spawn a session in the user home directory: ${dir}`);
+    if (isWithin(home, real)) throw new Error(`Refusing to spawn a session in a parent of the user home directory: ${dir}`);
+  }
+  if (!isScopedDir(real, scope)) {
+    throw new Error(`--dir "${dir}" is outside --repo scope (${scope.dirs.join(", ")}). Refusing cross-repo workspace.`);
+  }
+  return real;
+}
+
+export function parseModelRef(raw) {
+  const value = String(raw || "").trim();
+  if (!value) return null;
+  if ((value.match(/#/g) || []).length > 1) {
+    throw new Error(`Invalid --model "${raw}". Expected "providerID/modelID" with at most one "#variant".`);
+  }
+  const [modelPart, variantPart] = value.split("#");
+  const slash = modelPart.indexOf("/");
+  if (slash <= 0 || slash === modelPart.length - 1) {
+    throw new Error(`Invalid --model "${raw}". Expected "providerID/modelID" with an optional "#variant".`);
+  }
+  const providerID = modelPart.slice(0, slash);
+  const id = modelPart.slice(slash + 1);
+  const model = { id, providerID };
+  if (variantPart) model.variant = variantPart;
+  return model;
+}
+
+export function modelsEqual(requested, actual) {
+  if (!requested) return true;
+  if (!actual) return false;
+  if (requested.id !== actual.id) return false;
+  if (requested.providerID !== actual.providerID) return false;
+  if (requested.variant !== undefined && requested.variant !== actual.variant) return false;
+  return true;
+}
+
+export function tokenPressure(input, { yellow = 180000, red = 220000, warnPct = 0.8, redPct = 0.9 } = {}) {
+  if (input && typeof input === "object") {
+    const percent = Number(input.percent);
+    if (Number.isFinite(percent)) {
+      const fraction = percent > 1 ? percent / 100 : percent;
+      if (fraction >= redPct) return "RED";
+      if (fraction >= warnPct) return "YELLOW";
+      return "OK";
+    }
+    if (Number.isFinite(Number(input.tokens))) return tokenPressure(Number(input.tokens), { yellow, red });
+    return "UNKNOWN";
+  }
+  const tokens = Number(input);
+  if (!Number.isFinite(tokens)) return "UNKNOWN";
+  if (tokens >= red) return "RED";
+  if (tokens >= yellow) return "YELLOW";
+  return "OK";
+}
+
+export function readContextUsage(usage) {
+  const data = usage && usage.data ? usage.data : usage;
+  if (!data || typeof data !== "object") return null;
+  const tokens = Number(data.tokens ?? data.contextTokens ?? (data.prompt && data.prompt.tokens));
+  const window = Number(data.window ?? data.contextWindow ?? (data.prompt && data.prompt.window));
+  let percent = Number(data.percent ?? data.ratio);
+  if (!Number.isFinite(percent) && Number.isFinite(tokens) && Number.isFinite(window) && window > 0) {
+    percent = tokens / window;
+  }
+  if (!Number.isFinite(percent) && !Number.isFinite(tokens)) return null;
+  return {
+    tokens: Number.isFinite(tokens) ? tokens : null,
+    window: Number.isFinite(window) ? window : null,
+    percent: Number.isFinite(percent) ? percent : null,
+  };
+}
+
+export function readTokenCount(info) {
+  const usage = info && info.tokens;
+  if (!usage || typeof usage !== "object") return null;
+  let sum = 0;
+  for (const key of ["input", "output", "reasoning"]) {
+    const n = Number(usage[key]);
+    if (Number.isFinite(n) && n > 0) sum += n;
+  }
+  const cache = usage.cache;
+  if (cache && typeof cache === "object") {
+    for (const key of ["read", "write"]) {
+      const n = Number(cache[key]);
+      if (Number.isFinite(n) && n > 0) sum += n;
+    }
+  }
+  for (const key of ["total", "totalTokens"]) {
+    const n = Number(usage[key]);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return sum > 0 ? sum : null;
+}
+
+export function sessionAgeMinutes(info, nowMs = Date.now()) {
+  const created = Number(info && info.time && info.time.created);
+  if (!Number.isFinite(created) || created <= 0) return null;
+  return Math.round((nowMs - created) / 60000);
+}
+
+export function choosePermissionReplyKey(schema) {
+  const op = findOperation(schema, "session.permission.reply");
+  const body = op && op.requestBody && op.requestBody.content && op.requestBody.content["application/json"];
+  const spec = body && body.schema;
+  const props = (spec && spec.properties) || null;
+  if (!props) return "decision";
+  const resolve = (def) => {
+    if (def && def.$ref) {
+      const name = String(def.$ref).split("/").pop();
+      return (schema.components && schema.components.schemas && schema.components.schemas[name]) || def;
+    }
+    return def || {};
+  };
+  const matches = (def) => {
+    const enums = resolve(def).enum;
+    return Array.isArray(enums) && REPLY_VALUES.every((v) => enums.includes(v));
+  };
+  if (matches(props.decision)) return "decision";
+  if (matches(props.reply)) return "reply";
+  for (const name of (spec.required || [])) {
+    if (matches(props[name])) return name;
+  }
+  return "decision";
+}
+
+export function findOperation(schema, operationId) {
+  if (!schema || !schema.paths) return null;
+  for (const item of Object.values(schema.paths)) {
+    for (const op of Object.values(item || {})) {
+      if (op && op.operationId === operationId) return op;
+    }
+  }
+  return null;
+}
+
+const SAFE_COMMAND_PATTERNS = [
+  /^git\s+(?:status|diff|log|show|rev-parse|branch|worktree\s+list|ls-files|cherry|remote\s+-v|describe|merge-base|blame|config\s+--get)\b[^\n;&|`$]*$/i,
+  /^(?:npm|pnpm|yarn)\s+(?:test|run\s+(?:test|tests|lint|typecheck|build|audit:docs|release:check|pack:check))\b[^\n;&|`$]*$/i,
+  /^node\s+--test\b[^\n;&|`$]*$/i,
+  /^node\s+(?:(?:scripts[\\/])?agent[\\/]|harness[\\/]tools[\\/])?(?:audit-guard|query-reqs|code-outline|record-prompt|inbox-watchdog|privacy-scan|overwatch|opencode-ctl|drive-code-sync)\.mjs\b[^\n;&|`$]*$/i,
+  /^node\s+scripts[\\/]verify-release\.mjs\b[^\n;&|`$]*$/i,
+  /^(?:cargo\s+(?:test|check|clippy|build)|go\s+(?:test|build|vet)|dotnet\s+(?:test|build)|pytest|python3?\s+-m\s+pytest|mvn\s+(?:test|verify)|gradle\s+(?:test|build)|cmake\s+--build|ctest|ninja)\b[^\n;&|`$]*$/i,
+  /^(?:node|npm|npx)\s+(?:--version|-v|--help)\b[^\n;&|`$]*$/i,
+  /^(?:ls|dir|pwd|cat|head|tail|wc|grep|stat|file|which|where)\b[^\n;&|`$]*$/i,
+  /^(?:Get-ChildItem|Get-Content|Get-Location|Test-Path|Select-String|Measure-Object|Resolve-Path|Get-Item)\b[^\n;&|`$]*$/i,
+  /^(?:eslint|prettier|tsc)\b[^\n;&|`$]*$/i,
+];
+
+const DENY_RULES = [
+  // Shell expansion runs after classification, so a glob can widen a benign argv into a
+  // credential read (`.e*`, `*.env`). Deny expansion metacharacters instead of guessing.
+  { reason: "shell-expansion", re: /[*?]/ },
+  { reason: "shell-chaining", re: /(?:&&|\|\||[;&|<>`]|\$\(|^\s*!)/ },
+  { reason: "destructive-delete", re: /\b(?:rm|rmdir|del|erase|rd)\b[^\n]*?(?:-[a-zA-Z]*[rf]|--recursive|\/s\b|\/q\b)/i },
+  { reason: "destructive-delete", re: /\bRemove-Item\b[^\n]*(?:-Recurse|-Force)/i },
+  { reason: "destructive-disk", re: /\b(?:format|mkfs(?:\.\w+)?|diskpart|dd\s+if=|shred|wipefs|takeown|icacls)\b/i },
+  { reason: "power-state", re: /\b(?:shutdown|reboot|halt|poweroff)\b/i },
+  { reason: "destructive-git", re: /\bgit\s+(?:clean\s+-[a-zA-Z]*[xdf]|reset\s+--hard|checkout\s+--\s+\.|branch\s+-D)/i },
+  { reason: "deny-flag", re: /(?:^|\s)(?:-delete\b|-exec\b|-execdir\b|--pre(?:=|\s)|--pre-glob\b|--output(?:=|\s)|--no-verify\b)/i },
+  { reason: "credential-read", re: /(?:\.ssh[\\/]|id_rsa|id_ed25519|\.aws[\\/]credentials|\.npmrc|\.netrc|\.git-credentials|rclone\.conf|\.pem\b|\.p12\b|\.pfx\b|\.jks\b|\.keystore\b|\.kdbx\b|keychain|secrets?[\\/]|(?:^|[\s"'=:([\\/])\.env(?:rc)?(?:\b|[.\/])|auth\.json|\.docker[\\/]config\.json|Login Data|Cookies|\.config[\\/](?:opencode|gh)\b|AppData[\\/](?:Roaming|Local)[\\/])/i },
+  { reason: "credential-read", re: /(?:\.kube[\\/]+config|\.pgpass|\.htpasswd|\.vault-token|terraform\.tfstate)/i },
+  { reason: "force-push", re: /\bgit\s+push\b[^\n]*(?:--force(?:-with-lease)?|-f\b|--delete\b|\+[A-Za-z0-9])/i },
+  { reason: "privilege-escalation", re: /\b(?:sudo|doas|runas)\b|\bStart-Process\b[^\n]*-Verb\s+RunAs/i },
+  { reason: "network-write", re: /\b(?:curl|wget)\b[^\n]*(?:\s-O\b|\s-o\s|--output|\s-T\s|\s--upload-file\b)/i },
+  { reason: "network-write", re: /\bInvoke-WebRequest\b[^\n]*-OutFile|\biwr\b[^\n]*\|\s*iex/i },
+  { reason: "path-traversal", re: /(?:^|[^\w])\.\.[\\/]/ },
+  { reason: "path-traversal", re: /(?:^|\s)\.\.(?:$|\s)/ },
+  { reason: "home-escape", re: /(?:^|\s)(?:~\/|~\\|%USERPROFILE%|\$HOME|\$\{HOME\})/ },
+];
+
+const WRITE_VERB_RE = /(?:>>?|tee\b|Out-File|Set-Content|Add-Content|New-Item|Copy-Item|Move-Item|Remove-Item|\bcp\b|\bmv\b|\bcopy\b|\bmove\b|--output|-o\b)/i;
+const ABSOLUTE_PATH_RE = /(?:[A-Za-z]:[\\/][^\s"'`<>|,;]+|\/(?:home|Users|etc|var|opt|usr|mnt|srv|root)\/[^\s"'`<>|,;]+|\/[A-Za-z]\/[^\s"'`<>|,;]+|\\\\[^\s"'`<>|,;]+)/g;
+
+export function commandCandidates(request) {
+  const values = [];
+  if (request && Array.isArray(request.resources)) {
+    for (const resource of request.resources) if (typeof resource === "string" && resource.trim()) values.push(resource);
+  } else if (request && typeof request.resources === "string" && request.resources.trim()) {
+    values.push(request.resources);
+  }
+  if (request && request.metadata && typeof request.metadata.command === "string" && request.metadata.command.trim()) {
+    values.push(request.metadata.command);
+  }
+  const seen = new Set();
+  const out = [];
+  for (const value of values) {
+    const normalized = value.replace(/2>&1|2>NUL|>\s*\/dev\/null|>\s*NUL/gi, " ").trim();
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    out.push(normalized);
+  }
+  return out;
+}
+
+function classifyCommand(command, { scope } = {}) {
+  if (!command) return { decision: "review", reason: "no-command-text" };
+  for (const rule of DENY_RULES) {
+    if (rule.re.test(command)) return { decision: "deny", reason: rule.reason };
+  }
+  if (scope) {
+    const writeish = WRITE_VERB_RE.test(command);
+    ABSOLUTE_PATH_RE.lastIndex = 0;
+    let m;
+    while ((m = ABSOLUTE_PATH_RE.exec(command)) !== null) {
+      const token = m[0].replace(/[.,;:]+$/, "");
+      // Git Bash / MSYS spell an absolute Windows path as `/d/Projects/...`; normalize it so
+      // an in-repo path still passes while any other drive path is denied as out of scope.
+      const probe = process.platform === "win32" && /^\/[A-Za-z]\//.test(token)
+        ? `${token[1].toUpperCase()}:${token.slice(2).replace(/\//g, "\\")}`
+        : token;
+      if (!isScopedDir(probe, scope)) {
+        if (writeish) return { decision: "deny", reason: "out-of-repo-write" };
+        // Default-deny: anything path-shaped that resolves outside the scope is refused,
+        // rather than allowlisting only a handful of well-known prefixes.
+        return { decision: "deny", reason: "out-of-repo-read" };
+      }
+    }
+  }
+  for (const pattern of SAFE_COMMAND_PATTERNS) {
+    if (pattern.test(command)) return { decision: "allow", reason: "safe-allowlist" };
+  }
+  return { decision: "review", reason: "needs-human" };
+}
+
+export function classifyPermission(request, { scope } = {}) {
+  const action = String((request && request.action) || "");
+  const candidates = commandCandidates(request);
+  if (candidates.length === 0) return { decision: "review", reason: "no-command-text", action, command: "" };
+  let verdict = { decision: "allow", reason: "safe-allowlist" };
+  for (const command of candidates) {
+    const next = classifyCommand(command, { scope });
+    if (next.decision === "deny") return { ...next, action, command };
+    if (next.decision === "review") verdict = { ...next, action, command };
+  }
+  return { ...verdict, action, command: candidates.join(" | ") };
+}
+
+export function chooseDedupKeepers(sessions, { keepId } = {}) {
+  const groups = new Map();
+  for (const info of sessions) {
+    const dir = normalizeDir(info && info.location && info.location.directory);
+    if (!groups.has(dir)) groups.set(dir, []);
+    groups.get(dir).push(info);
+  }
+  const plans = [];
+  for (const [dir, list] of groups.entries()) {
+    if (list.length <= 1) continue;
+    let keeper;
+    if (keepId) keeper = list.find((s) => s.id === keepId);
+    if (!keeper) {
+      keeper = [...list].sort((a, b) => {
+        const ta = Number(a.time && a.time.created) || 0;
+        const tb = Number(b.time && b.time.created) || 0;
+        return ta - tb || String(a.id).localeCompare(String(b.id));
+      })[0];
+    }
+    plans.push({ directory: dir, keeper: keeper.id, duplicates: list.filter((s) => s.id !== keeper.id).map((s) => s.id) });
+  }
+  return plans;
+}
+
+export class ApiError extends Error {
+  constructor(message, { status = null, body = null } = {}) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.body = body;
+  }
+}
+
+export class OpenCodeClient {
+  constructor({ baseUrl = DEFAULT_BASE_URL, timeoutMs = 15000, username = "opencode", password = "" } = {}) {
+    this.baseUrl = String(baseUrl).replace(/\/+$/, "");
+    this.timeoutMs = timeoutMs;
+    this.schema = null;
+    this.auth = password ? `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}` : null;
+  }
+
+  async request(method, route, body) {
+    const headers = { accept: "application/json" };
+    if (body !== undefined) headers["content-type"] = "application/json";
+    if (this.auth) headers.authorization = this.auth;
+    let response;
+    try {
+      response = await fetch(`${this.baseUrl}${route}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+    } catch (err) {
+      throw new ApiError(`Cannot reach OpenCode at ${this.baseUrl}: ${err && err.message ? err.message : String(err)}`);
+    }
+    const text = await response.text();
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = text;
+    }
+    if (!response.ok) {
+      const detail = typeof data === "string" ? data.slice(0, 300) : JSON.stringify(data || {}).slice(0, 300);
+      throw new ApiError(`${method} ${route} -> HTTP ${response.status}: ${detail}`, { status: response.status, body: data });
+    }
+    return data;
+  }
+
+  async loadSchema({ required = false } = {}) {
+    if (this.schema) return this.schema;
+    try {
+      this.schema = await this.request("GET", SCHEMA_ROUTE);
+      return this.schema;
+    } catch (err) {
+      if (required) throw new Error(`Could not read ${SCHEMA_ROUTE}: ${err.message}`);
+      process.stderr.write(`WARN: ${SCHEMA_ROUTE} unavailable; falling back to verified defaults.\n`);
+      this.schema = {};
+      return this.schema;
+    }
+  }
+
+  async sessionInfo(id) {
+    const res = await this.request("GET", `/api/session/${encodeURIComponent(id)}`);
+    return res && res.data ? res.data : res;
+  }
+
+  async listSessions({ limit = 200 } = {}) {
+    const res = await this.request("GET", `/api/session?limit=${encodeURIComponent(String(limit))}&order=desc`);
+    return (res && Array.isArray(res.data)) ? res.data : [];
+  }
+
+  async listSessionsInDirs(scope, { limit = 200 } = {}) {
+    const out = [];
+    const seen = new Set();
+    let ok = 0;
+    for (const dir of scope.dirs) {
+      try {
+        const res = await this.request("GET", `/api/session?directory=${encodeURIComponent(dir)}&limit=${encodeURIComponent(String(limit))}&order=desc`);
+        ok++;
+        for (const info of (res && Array.isArray(res.data) ? res.data : [])) {
+          if (!info || seen.has(info.id)) continue;
+          seen.add(info.id);
+          out.push(info);
+        }
+      } catch {}
+    }
+    if (ok === 0) return null;
+    return out;
+  }
+
+  async activeMap() {
+    const res = await this.request("GET", "/api/session/active");
+    const data = res && res.data ? res.data : {};
+    return Object.keys(data || {});
+  }
+
+  async scopedActive(scope) {
+    const ids = await this.activeMap();
+    if (ids.length === 0) return [];
+    const known = new Map(((await this.listSessionsInDirs(scope)) || []).map((info) => [info.id, info]));
+    const out = [];
+    for (const id of ids) {
+      const info = known.get(id);
+      // Unknown id is either another repo or another daemon: skip instead of reading it.
+      if (info && info.location && info.location.directory && isScopedDir(info.location.directory, scope)) out.push(info);
+    }
+    return out;
+  }
+}
+
+export function describeSession(info, { yellow, red, usage = null, nowMs = Date.now() } = {}) {
+  const dir = info && info.location && info.location.directory ? info.location.directory : "(unknown)";
+  const model = info && info.model ? `${info.model.providerID}/${info.model.id}${info.model.variant ? `#${info.model.variant}` : ""}` : "(default)";
+  const context = readContextUsage(usage);
+  const tokens = context && context.tokens !== null ? context.tokens : null;
+  const pressure = context ? tokenPressure(context, { yellow, red }) : "UNKNOWN";
+  const age = sessionAgeMinutes(info, nowMs);
+  return {
+    id: info.id,
+    title: info.title || "",
+    directory: dir,
+    model,
+    tokens,
+    window: context && context.window !== null ? context.window : null,
+    percent: context && context.percent !== null ? context.percent : null,
+    pressure,
+    ageMinutes: age,
+    status: "running",
+  };
+}
+
+async function fetchUsage(client, id) {
+  try {
+    return await client.request("GET", `/api/experimental/session/${encodeURIComponent(id)}/context/usage`);
+  } catch {
+    return null;
+  }
+}
+
+function resolveBaseUrl(opts) {
+  const fromFlag = opts.url;
+  const fromEnv = process.env.OPENCODE_SERVER_URL;
+  const base = fromFlag || fromEnv || DEFAULT_BASE_URL;
+  if (!/^https?:\/\//i.test(base)) throw new Error(`Invalid OpenCode URL "${base}". Expected http(s)://host:port.`);
+  return base.replace(/\/+$/, "");
+}
+
+function createClient(opts) {
+  const password = process.env.OPENCODE_SERVER_PASSWORD || "";
+  const username = process.env.OPENCODE_SERVER_USERNAME || "opencode";
+  const timeoutMs = Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0 ? opts.timeoutMs : 15000;
+  return new OpenCodeClient({
+    baseUrl: resolveBaseUrl(opts),
+    timeoutMs,
+    username,
+    password,
+  });
+}
+
+function requireRepo(opts) {
+  if (!opts.repo) throw new Error("--repo <path> is required for every command (workspace isolation).");
+  const resolved = path.resolve(opts.repo);
+  let stat;
+  try {
+    stat = fs.statSync(resolved);
+  } catch {
+    throw new Error(`--repo does not exist: ${resolved}`);
+  }
+  if (!stat.isDirectory()) throw new Error(`--repo is not a directory: ${resolved}`);
+  const real = normalizeDir(resolved);
+  const home = normalizeDir(os.homedir());
+  const root = process.platform === "win32" ? normalizeDir(path.parse(resolved).root) : normalizeDir("/");
+  if (real === home) throw new Error("Refusing to operate with --repo set to the user home directory.");
+  if (real === root) throw new Error("Refusing to operate with --repo set to a filesystem root.");
+  return resolved;
+}
+
+function printJson(value) {
+  console.log(JSON.stringify(value, null, 2));
+}
+
+function readTextOption(opts) {
+  if (opts.text) return opts.text;
+  if (opts.file) return fs.readFileSync(path.resolve(opts.file), "utf8");
+  if (!process.stdin.isTTY) return fs.readFileSync(0, "utf8");
+  return "";
+}
+
+export async function cmdActive(opts) {
+  const scope = buildScope(requireRepo(opts));
+  const client = createClient(opts);
+  const cfg = loadHarnessConfig(scope.root);
+  const sessions = await client.scopedActive(scope);
+  const described = [];
+  for (const info of sessions) {
+    described.push(describeSession(info, {
+      yellow: cfg.tokenPressureYellow,
+      red: cfg.tokenPressureRed,
+      usage: await fetchUsage(client, info.id),
+    }));
+  }
+  if (opts.json) {
+    printJson({
+      status: "ok",
+      repo: scope.root,
+      count: described.length,
+      liveness: described.length === 0 ? "unknown" : "known",
+      sessions: described,
+    });
+    return 0;
+  }
+  console.log(`Scoped active sessions: ${described.length} (repo=${scope.root})${described.length === 0 ? " [liveness=unknown: /api/session/active is daemon-scoped]" : ""}`);
+  for (const s of described) {
+    const pct = s.percent === null ? "?" : `${Math.round(s.percent * 100)}%`;
+    console.log(`  ${s.id} | ${s.ageMinutes}m | ${s.pressure} ${s.tokens === null ? "?" : s.tokens} (${pct}) | ${s.model} | ${s.directory} | ${s.title}`);
+  }
+  return 0;
+}
+
+export async function cmdSpawn(opts) {
+  const scope = buildScope(requireRepo(opts));
+  const dir = assertSpawnDir(opts.dir, scope, { allowHome: opts.allowHome });
+  const model = parseModelRef(opts.model);
+  const client = createClient(opts);
+
+  const lockKey = createHash("sha256").update(`spawn:${dir}`).digest("hex").slice(0, 16);
+  const lock = acquireSyncLock({
+    lockPath: path.join(os.tmpdir(), `agent-overwatch-spawn-${lockKey}.lock`),
+    waitSec: Number.isFinite(opts.waitSec) ? opts.waitSec : 0,
+    repoRoot: dir,
+  });
+  if (!lock.acquired) {
+    throw new Error(
+      `SINGLE_WRITER_LEASE: another spawn is in flight for ${dir} (pid ${lock.existingPid}). ` +
+      "Wait for it, pass --wait-sec <n>, or run dedup after it finishes.",
+    );
+  }
+
+  try {
+    const active = await client.scopedActive(scope);
+    const sameDir = active.filter((info) => info.location && normalizeDir(info.location.directory) === dir);
+    if (sameDir.length > 0 && !opts.allowShared) {
+      throw new Error(
+        `SINGLE_WRITER_LEASE: ${sameDir.length} active session(s) already own ${dir} (${sameDir.map((s) => s.id).join(", ")}). ` +
+        "Run dedup first or pass --allow-shared for a read-only companion lane.",
+      );
+    }
+
+    const schema = await client.loadSchema();
+    if (schema && Object.keys(schema).length > 0 && !findOperation(schema, "session.create")) {
+      throw new Error("The live /openapi.json has no session.create operation; refusing to invent a creation route.");
+    }
+
+    const body = { location: { directory: dir } };
+    if (opts.title) body.title = opts.title;
+    if (opts.agent) body.agent = opts.agent;
+    if (model) body.model = model;
+    if (!model) process.stderr.write("WARN: MODEL_UNPINNED - no --model supplied; OpenCode may resolve a catalog default and store it silently.\n");
+
+    if (opts.dryRun) {
+      printJson({ status: "dry-run", request: body, scope: scope.dirs, modelPinned: Boolean(model) });
+      return 0;
+    }
+
+    const res = await client.request("POST", "/api/session", body);
+    const info = res && res.data ? res.data : res;
+    const createdDir = info && info.location && info.location.directory ? normalizeDir(info.location.directory) : null;
+    const dirDrift = createdDir !== dir;
+    const modelDrift = model ? !modelsEqual(model, info.model) : false;
+    if (dirDrift || modelDrift) {
+      printJson({
+        status: "DRIFT",
+        sessionID: info.id,
+        requestedDirectory: dir,
+        createdDirectory: info.location && info.location.directory,
+        requestedModel: model,
+        createdModel: info.model || null,
+        flags: { DIR_DRIFT: dirDrift, MODEL_DRIFT: modelDrift },
+      });
+      process.stderr.write(`ALERT: ${dirDrift ? "DIR_DRIFT " : ""}${modelDrift ? "MODEL_DRIFT " : ""}- session ${info.id} does not match the requested workspace/model.\n`);
+      return 3;
+    }
+
+    let promptResult = null;
+    if (opts.prompt) {
+      promptResult = await client.request("POST", `/api/session/${encodeURIComponent(info.id)}/prompt`, {
+        text: opts.prompt,
+        delivery: opts.delivery || "steer",
+      });
+    }
+
+    const payload = {
+      status: "spawned",
+      sessionID: info.id,
+      directory: info.location && info.location.directory,
+      model: info.model || null,
+      modelPinned: Boolean(model),
+      agent: info.agent || null,
+      prompted: Boolean(opts.prompt),
+      prompt: promptResult && promptResult.data ? promptResult.data.id : null,
+      schemaVerified: Boolean(schema && Object.keys(schema).length > 0),
+    };
+    if (opts.json) printJson(payload);
+    else console.log(`Spawned ${info.id} at ${payload.directory} (${payload.model ? `${payload.model.providerID}/${payload.model.id}` : "default model"})`);
+    return 0;
+  } finally {
+    releaseSyncLock(lock.lockPath);
+  }
+}
+
+export async function cmdSteer(opts) {
+  const scope = buildScope(requireRepo(opts));
+  const client = createClient(opts);
+  if (!opts.id) throw new Error("steer requires a session id.");
+  const info = await client.sessionInfo(opts.id);
+  if (!info.location || !isScopedDir(info.location.directory, scope)) {
+    throw new Error(`CROSS_REPO_REFUSED: session ${opts.id} belongs to ${info.location ? info.location.directory : "an unknown directory"}, outside --repo scope.`);
+  }
+  const text = readTextOption(opts);
+  if (!text || !text.trim()) throw new Error("steer requires --text, --file, or stdin.");
+  const schema = await client.loadSchema();
+  if (schema && Object.keys(schema).length > 0 && !findOperation(schema, "session.prompt")) {
+    throw new Error("The live /openapi.json has no session.prompt operation.");
+  }
+  await client.request("POST", `/api/session/${encodeURIComponent(opts.id)}/prompt`, {
+    text,
+    delivery: opts.delivery || "steer",
+  });
+  const payload = { status: "steered", sessionID: opts.id, delivery: opts.delivery || "steer", bytes: Buffer.byteLength(text, "utf8") };
+  if (opts.json) printJson(payload);
+  else console.log(`Steered ${opts.id} (${payload.delivery}, ${payload.bytes} bytes)`);
+  return 0;
+}
+
+export async function cmdInterrupt(opts) {
+  const scope = buildScope(requireRepo(opts));
+  const client = createClient(opts);
+  if (!opts.id) throw new Error("interrupt requires a session id.");
+  const info = await client.sessionInfo(opts.id);
+  if (!info.location || !isScopedDir(info.location.directory, scope)) {
+    throw new Error(`CROSS_REPO_REFUSED: session ${opts.id} belongs to ${info.location ? info.location.directory : "an unknown directory"}, outside --repo scope.`);
+  }
+  if (opts.dryRun) {
+    printJson({ status: "dry-run", action: "interrupt", sessionID: opts.id, directory: info.location.directory });
+    return 0;
+  }
+  const res = await client.request("POST", `/api/session/${encodeURIComponent(opts.id)}/interrupt${opts.resume ? "?resume=true" : ""}`);
+  const interrupted = Boolean(res && res.interrupted);
+  const payload = {
+    status: interrupted ? "interrupted" : "unknown",
+    sessionID: opts.id,
+    interrupted,
+    note: interrupted ? "This OpenCode process stopped an active execution." : "Nothing was running in THIS daemon; the session may still be active elsewhere.",
+  };
+  if (opts.json) printJson(payload);
+  else console.log(`Interrupt ${opts.id}: interrupted=${payload.interrupted} (${payload.note})`);
+  return 0;
+}
+
+async function replyPermission(client, sessionID, requestID, key, decision, message) {
+  const route = `/api/session/${encodeURIComponent(sessionID)}/permission/${encodeURIComponent(requestID)}/reply`;
+  const body = { [key]: decision };
+  if (message) body.message = message;
+  try {
+    await client.request("POST", route, body);
+    return { key, retried: false };
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 400) {
+      const alternate = key === "decision" ? "reply" : "decision";
+      const retryBody = { [alternate]: decision };
+      if (message) retryBody.message = message;
+      await client.request("POST", route, retryBody);
+      return { key: alternate, retried: true };
+    }
+    throw err;
+  }
+}
+
+export const DEFAULT_PERMISSION_DWELL_SEC = 20;
+
+// A pending permission request is only a durable BLOCKED verdict once it has survived at
+// least `dwellMs`. First-sighting timestamps persist in `.cache/permission-dwell.json` because
+// approve-safe and wakeup are separate processes that run minutes-to-hours apart: a single
+// instantaneous poll can never settle, while a request still pending across invocations does.
+export function evaluatePermissionDwell(pending, seen, { nowMs = Date.now(), dwellMs = 20000 } = {}) {
+  const next = {};
+  const transient = [];
+  const settled = [];
+  for (const request of Array.isArray(pending) ? pending : []) {
+    const id = request && request.id ? String(request.id) : "";
+    if (!id) continue;
+    const prev = seen && typeof seen === "object" && seen[id] && typeof seen[id] === "object" ? seen[id] : null;
+    const firstSeenMs = prev && Number.isFinite(prev.firstSeenMs) ? prev.firstSeenMs : nowMs;
+    const aliveMs = Math.max(0, nowMs - firstSeenMs);
+    next[id] = { firstSeenMs };
+    const row = { id, aliveMs, dwellMs };
+    if (aliveMs >= dwellMs) settled.push(row);
+    else transient.push(row);
+  }
+  return { next, transient, settled };
+}
+
+export function permissionDwellMs(cfg) {
+  const sec = Number(cfg && cfg.permissionDwellSec);
+  return (Number.isFinite(sec) && sec >= 0 ? sec : DEFAULT_PERMISSION_DWELL_SEC) * 1000;
+}
+
+export function permissionDwellPath(repoRoot) {
+  return path.join(repoRoot, ".cache", "permission-dwell.json");
+}
+
+export function readPermissionDwell(repoRoot) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(permissionDwellPath(repoRoot), "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function writePermissionDwell(repoRoot, state) {
+  try {
+    const file = permissionDwellPath(repoRoot);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${JSON.stringify(state || {})}\n`, "utf8");
+  } catch {}
+}
+
+function appendApprovalAudit(repoRoot, entry) {
+  try {
+    const dir = path.join(repoRoot, ".cache");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, "approve-safe.log"), `${JSON.stringify(entry)}\n`, "utf8");
+  } catch {}
+}
+
+export async function cmdApproveSafe(opts) {
+  const scope = buildScope(requireRepo(opts));
+  const client = createClient(opts);
+  if (opts.decision && opts.decision !== "once") {
+    throw new Error('approve-safe only ever replies "once"; blanket "always" approvals are refused because save[] can widen the rule.');
+  }
+  const cfg = loadHarnessConfig(scope.root);
+  const schema = await client.loadSchema();
+  const replyKey = choosePermissionReplyKey(schema);
+  const active = await client.scopedActive(scope);
+  const results = [];
+  const audit = [];
+  const dwellMs = permissionDwellMs(cfg);
+  const dwellSeen = readPermissionDwell(scope.root);
+  const dwellState = {};
+
+  for (const info of active) {
+    let pending = [];
+    try {
+      const res = await client.request("GET", `/api/session/${encodeURIComponent(info.id)}/permission`);
+      pending = res && Array.isArray(res.data) ? res.data : [];
+    } catch (err) {
+      results.push({ sessionID: info.id, status: "error", message: err.message });
+      continue;
+    }
+    const dwell = evaluatePermissionDwell(pending, dwellSeen[info.id], { nowMs: Date.now(), dwellMs });
+    dwellState[info.id] = dwell.next;
+    const settledIds = new Set(dwell.settled.map((row) => row.id));
+    for (const request of pending) {
+      const verdict = classifyPermission(request, { scope });
+      const saveWide = Array.isArray(request.save) ? request.save : [];
+      const entry = {
+        sessionID: info.id,
+        requestID: request.id,
+        action: verdict.action || request.action,
+        reason: saveWide.length > 0 ? `${verdict.reason}+save-pattern` : verdict.reason,
+        decision: verdict.decision,
+        command: verdict.command ? verdict.command.slice(0, 240) : "",
+        save: saveWide.slice(0, 10),
+        // Transient permissions are annotated, never downgraded: a deny stays a deny and is
+        // still rejected under --apply. Only BLOCKED reporting waits for the dwell window.
+        dwell: verdict.decision === "allow" || settledIds.has(request.id) ? "settled" : "transient",
+        applied: false,
+      };
+      if (opts.apply && verdict.decision !== "review") {
+        const decision = verdict.decision === "allow" ? "once" : "reject";
+        try {
+          const replied = await replyPermission(
+            client,
+            info.id,
+            request.id,
+            replyKey,
+            decision,
+            decision === "reject" ? (opts.message || "Blocked by agent-overwatch approve-safe policy.") : opts.message,
+          );
+          entry.applied = true;
+          entry.replyKey = replied.key;
+          entry.replyRetried = replied.retried;
+        } catch (err) {
+          entry.error = err && err.message ? err.message : String(err);
+        }
+        audit.push({
+          ts: new Date().toISOString(),
+          sessionID: info.id,
+          requestID: request.id,
+          action: entry.action,
+          decision,
+          reason: entry.reason,
+          command: entry.command,
+          save: entry.save,
+          error: entry.error || null,
+        });
+      }
+      results.push(entry);
+    }
+  }
+
+  if (opts.apply && audit.length > 0) appendApprovalAudit(scope.root, { ts: new Date().toISOString(), batch: audit.length, entries: audit });
+  writePermissionDwell(scope.root, dwellState);
+  const summary = {
+    status: opts.apply ? "applied" : "dry-run",
+    repo: scope.root,
+    sessions: active.length,
+    allowed: results.filter((r) => r.decision === "allow").length,
+    denied: results.filter((r) => r.decision === "deny").length,
+    review: results.filter((r) => r.decision === "review").length,
+    // `blocked` is dwell-gated so one instantaneous poll can never inflate it.
+    blocked: results.filter((r) => r.decision !== "allow" && r.dwell === "settled").length,
+    transient: results.filter((r) => r.decision !== "allow" && r.dwell === "transient").length,
+    errors: results.filter((r) => r.status === "error" || Boolean(r.error)).length,
+    replyKey,
+    schemaVerified: Boolean(schema && Object.keys(schema).length > 0),
+    yellow: cfg.tokenPressureYellow,
+    red: cfg.tokenPressureRed,
+    results,
+  };
+  if (opts.json) printJson(summary);
+  else {
+    console.log(`approve-safe (${summary.status}): SUMMARY n=${results.length} sessions=${summary.sessions} allow=${summary.allowed} deny=${summary.denied} review=${summary.review} blocked=${summary.blocked} transient=${summary.transient} errors=${summary.errors} reply_field=${replyKey}`);
+    for (const r of results) {
+      if (!r.requestID) console.log(`  ${r.sessionID} ERROR ${r.message}`);
+      else console.log(`  ${r.decision.toUpperCase()} ${r.sessionID}/${r.requestID} [${r.reason}] ${r.command}${r.save && r.save.length ? ` save=[${r.save.join(",")}]` : ""}${r.error ? ` ERROR=${r.error}` : ""}`);
+    }
+    console.log("Note: approve-safe is deadlock relief for repositories you own, not a security sandbox.");
+    if (!opts.apply) console.log("Dry run only. Re-run with --apply to reply to pending requests (always \"once\").");
+  }
+  return 0;
+}
+
+export async function cmdDedup(opts) {
+  const scope = buildScope(requireRepo(opts));
+  const client = createClient(opts);
+  const active = await client.scopedActive(scope);
+  const plans = chooseDedupKeepers(active, { keepId: opts.keep });
+  const acted = [];
+  for (const plan of plans) {
+    for (const dup of plan.duplicates) {
+      let interrupted = false;
+      if (opts.apply) {
+        const res = await client.request("POST", `/api/session/${encodeURIComponent(dup)}/interrupt`);
+        interrupted = Boolean(res && res.interrupted);
+      }
+      acted.push({ directory: plan.directory, keeper: plan.keeper, duplicate: dup, interrupted });
+    }
+  }
+  const summary = { status: opts.apply ? "applied" : "dry-run", repo: scope.root, groups: plans.length, actions: acted };
+  if (opts.json) printJson(summary);
+  else {
+    console.log(`dedup (${summary.status}): duplicate groups=${plans.length}`);
+    for (const plan of plans) console.log(`  ${plan.directory}: keep ${plan.keeper}, drop ${plan.duplicates.join(", ")}`);
+    for (const a of acted) console.log(`  interrupted ${a.duplicate}: ${a.interrupted}`);
+    if (!opts.apply && plans.length > 0) console.log("Dry run only. Re-run with --apply to interrupt duplicates.");
+  }
+  return 0;
+}
+
+export async function cmdContext(opts) {
+  const scope = buildScope(requireRepo(opts));
+  const client = createClient(opts);
+  const cfg = loadHarnessConfig(scope.root);
+  if (!opts.id) throw new Error("context requires a session id.");
+  const info = await client.sessionInfo(opts.id);
+  if (!info.location || !isScopedDir(info.location.directory, scope)) {
+    throw new Error(`CROSS_REPO_REFUSED: session ${opts.id} is outside --repo scope.`);
+  }
+  let usage = null;
+  try {
+    usage = readContextUsage(await client.request("GET", `/api/experimental/session/${encodeURIComponent(opts.id)}/context/usage`));
+  } catch {
+    usage = null;
+  }
+  const tokens = usage && usage.tokens !== null ? usage.tokens : null;
+  const pressure = usage ? tokenPressure(usage, { yellow: cfg.tokenPressureYellow, red: cfg.tokenPressureRed }) : "UNKNOWN";
+  const age = sessionAgeMinutes(info);
+  const payload = {
+    sessionID: opts.id,
+    directory: info.location.directory,
+    model: info.model || null,
+    tokens,
+    window: usage && usage.window !== null ? usage.window : null,
+    percent: usage && usage.percent !== null ? usage.percent : null,
+    pressure,
+    contextUsage: usage ? "ok" : "unavailable",
+    ageMinutes: age,
+    ageWarning: Number.isFinite(age) ? age >= (cfg.agentAgeWarnMin || 150) : false,
+  };
+  if (opts.json) printJson(payload);
+  else console.log(`Context ${opts.id}: ${payload.pressure} ${tokens === null ? "(context usage unavailable)" : `tokens=${tokens} (${Math.round((usage.percent || 0) * 100)}% of ${usage.window})`} age=${age}m${payload.ageWarning ? " (rotate: age >= threshold)" : ""}`);
+  return pressure === "RED" ? 2 : 0;
+}
+
+function requireVal(argv, idx, flag) {
+  const value = argv[idx + 1];
+  if (value === undefined || (value.startsWith("-") && !/^-\d/.test(value))) throw new Error(`Missing value for ${flag}.`);
+  return value;
+}
+
+function parseArgs(argv) {
+  const opts = { command: null, repo: null, json: false, dryRun: false, apply: false, timeoutMs: 15000, delivery: "steer" };
+  let i = 0;
+  if (argv.length === 0) throw new Error("Missing command. Expected active, spawn, steer, interrupt, approve-safe, dedup, or context.");
+  opts.command = argv[i++];
+  for (; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--repo") opts.repo = path.resolve(requireVal(argv, i++, "--repo"));
+    else if (a === "--url") opts.url = requireVal(argv, i++, "--url");
+    else if (a === "--json") opts.json = true;
+    else if (a === "--dry-run") opts.dryRun = true;
+    else if (a === "--apply") opts.apply = true;
+    else if (a === "--dir") opts.dir = requireVal(argv, i++, "--dir");
+    else if (a === "--model") opts.model = requireVal(argv, i++, "--model");
+    else if (a === "--title") opts.title = requireVal(argv, i++, "--title");
+    else if (a === "--agent") opts.agent = requireVal(argv, i++, "--agent");
+    else if (a === "--prompt") opts.prompt = requireVal(argv, i++, "--prompt");
+    else if (a === "--text") opts.text = requireVal(argv, i++, "--text");
+    else if (a === "--file") opts.file = requireVal(argv, i++, "--file");
+    else if (a === "--delivery") opts.delivery = requireVal(argv, i++, "--delivery");
+    else if (a === "--decision") opts.decision = requireVal(argv, i++, "--decision");
+    else if (a === "--message") opts.message = requireVal(argv, i++, "--message");
+    else if (a === "--keep") opts.keep = requireVal(argv, i++, "--keep");
+    else if (a === "--allow-shared") opts.allowShared = true;
+    else if (a === "--allow-home") opts.allowHome = true;
+    else if (a === "--resume") opts.resume = true;
+    else if (a === "--wait-sec") opts.waitSec = Number(requireVal(argv, i++, "--wait-sec"));
+    else if (a === "--timeout-ms") opts.timeoutMs = Number.parseInt(requireVal(argv, i++, "--timeout-ms"), 10);
+    else if (a === "-h" || a === "--help") opts.help = true;
+    else if (!a.startsWith("-") && !opts.id) opts.id = a;
+    else throw new Error(`Unknown option "${a}". Run with --help for usage.`);
+  }
+  return opts;
+}
+
+export const HELP = [
+  "Usage: node harness/tools/opencode-ctl.mjs <command> --repo <path> [flags]",
+  "       (installed projects: node scripts/agent/opencode-ctl.mjs <command> --repo <path>)",
+  "",
+  "Commands:",
+  "  active                     List active sessions inside --repo and its worktrees",
+  "  spawn --dir <abs> [--model provider/model[#variant]] [--title <t>] [--agent <a>] [--prompt <text>]",
+  "  steer <sessionID> (--text <t> | --file <f> | stdin) [--delivery steer|queue]",
+  "  interrupt <sessionID> [--resume]",
+  "  approve-safe [--apply] [--decision once|always] [--message <m>]",
+  "  dedup [--apply] [--keep <sessionID>]",
+  "  context <sessionID>",
+  "",
+  "Global flags: --repo <path> (required), --url <http://host:port>, --json, --dry-run,",
+  "              --timeout-ms <n>. Cross-repo sessions are always refused.",
+].join("\n");
+
+export async function runCli(argv = process.argv.slice(2)) {
+  const opts = parseArgs(argv);
+  if (opts.help) {
+    console.log(HELP);
+    return 0;
+  }
+  switch (opts.command) {
+    case "active": return cmdActive(opts);
+    case "spawn": return cmdSpawn(opts);
+    case "steer": return cmdSteer(opts);
+    case "interrupt": return cmdInterrupt(opts);
+    case "approve-safe": return cmdApproveSafe(opts);
+    case "dedup": return cmdDedup(opts);
+    case "context": return cmdContext(opts);
+    default: throw new Error(`Unknown command "${opts.command}". Expected active, spawn, steer, interrupt, approve-safe, dedup, or context.`);
+  }
+}
+
+if (isMainModule(import.meta.url)) {
+  runCli()
+    .then((code) => { if (typeof code === "number") process.exitCode = code; })
+    .catch((err) => {
+      console.error(`Error: ${err && err.message ? err.message : String(err)}`);
+      process.exitCode = 1;
+    });
+}

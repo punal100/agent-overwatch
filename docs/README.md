@@ -4,6 +4,7 @@ Documentation follows the four-quadrant layout: **tutorials** walk through setup
 
 ## Releases
 
+- [Agent Overwatch v1.2.0 Release Notes](releases/v1.2.0.md)
 - [Agent Overwatch v1.1.8 Release Notes](releases/v1.1.8.md)
 - [Agent Overwatch v1.1.7 Release Notes](releases/v1.1.7.md)
 - [Agent Overwatch v1.1.6 Release Notes](releases/v1.1.6.md)
@@ -34,4 +35,5 @@ Documentation follows the four-quadrant layout: **tutorials** walk through setup
 ## Explanation
 
 - [Context Engineering, Thin Coordinators & Why Pre-Compaction Rotation Beats `/compact`](explanation/context-engineering.md)
-- [The 5-Scenario Failure & Drift Recovery Taxonomy](explanation/recovery-taxonomy.md)
+- [The 7-Scenario Failure & Drift Recovery Taxonomy](explanation/recovery-taxonomy.md)
+- [Multi-Project Compute Policy & Anti-Substitution Fidelity Gate](explanation/multi-project-compute-policy.md)
