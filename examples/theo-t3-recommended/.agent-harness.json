@@ -1,0 +1,10 @@
+{
+  "t3AutoDetect": true,
+  "t3DefaultWorkspaceStrategy": "worktree",
+  "swarmEnabled": true,
+  "swarmConcurrencyMode": "demand",
+  "swarmMinConcurrentSessions": null,
+  "swarmMaxConcurrentSessions": null,
+  "swarmInteractiveOnlyProviders": ["antigravity"],
+  "swarmRequireVerifier": true
+}
