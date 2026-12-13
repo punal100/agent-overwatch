@@ -32,3 +32,7 @@ Choose one starting point instead of hand-assembling a stack:
 
 See [`examples/README.md`](../examples/README.md) for the comparison. `inbox-watchdog.mjs` blocking wait loops and `_handoff/inbox/` polling are optional compatibility boilerplate, not required for a pure T3 cockpit; they remain available for standalone and combined non-T3 harnesses.
 
+## Upgrading Existing Web AI Skills & Adopted Projects
+
+To update saved Web AI skills (Gemini Web, Claude Web, ChatGPT Web) while preserving private local paths, model preferences, Drive folder IDs, and MCP endpoints — and optionally dispatch safe upgrades to your target repositories — use the copy-paste prompts in [`docs/how-to/upgrade-prompts.md`](../docs/how-to/upgrade-prompts.md).
+

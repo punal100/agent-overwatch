@@ -31,6 +31,7 @@ Documentation follows the four-quadrant layout: **tutorials** walk through setup
 
 ## How-To Guides
 
+- [Drop-In Auto-Upgrade Prompts (Projects & Web AI Orchestrators)](how-to/upgrade-prompts.md)
 - [Supervise Local Coding Harnesses from a Web AI](how-to/supervise-from-web-ai.md)
 - [Rotate Sessions Safely Without Losing Context or Violating ToS](how-to/rotate-sessions-safely.md)
 - [Run an Opt-In Swarm](how-to/run-an-opt-in-swarm.md)

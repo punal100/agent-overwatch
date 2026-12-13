@@ -115,6 +115,8 @@ node bin/agent-overwatch.mjs init --target /path/to/repo --harness opencode --wi
 
 For the Web AI side, import the skills under [`orchestrator/skills/`](orchestrator/README.md) into your Web AI assistant's Skills Manager and follow [`docs/how-to/supervise-from-web-ai.md`](docs/how-to/supervise-from-web-ai.md).
 
+Already using an older release? Paste the ready-to-run prompts in **[`docs/how-to/upgrade-prompts.md`](docs/how-to/upgrade-prompts.md)** to auto-upgrade your adopted project repositories and Web AI orchestrator skills in one step.
+
 ---
 
 ## CLI Toolkit
@@ -169,7 +171,7 @@ Full documentation lives in [`docs/README.md`](docs/README.md):
 - **Releases:** [Agent Overwatch v1.3.2 Release Notes](docs/releases/v1.3.2.md) · [v1.3.1 Release Notes](docs/releases/v1.3.1.md) · [v1.3.0 Release Notes](docs/releases/v1.3.0.md) · [Changelog](CHANGELOG.md)
 - **Example sets:** [Choose Your Cockpit](examples/README.md) · [Theo T3 Code Recommended](examples/theo-t3-recommended/README.md) · [Single Non-T3 Harness](examples/single-harness-non-t3/README.md) · [Combined Non-T3 Harnesses](examples/combined-harness-non-t3/README.md)
 - **Tutorials:** [Quickstart — Onboard a Repository](docs/tutorials/quickstart.md)
-- **How-To Guides:** [Supervise from a Web AI](docs/how-to/supervise-from-web-ai.md) · [Rotate Sessions Safely](docs/how-to/rotate-sessions-safely.md) · [Run an Opt-In Swarm](docs/how-to/run-an-opt-in-swarm.md)
+- **How-To Guides:** [Drop-In Auto-Upgrade Prompts](docs/how-to/upgrade-prompts.md) · [Supervise from a Web AI](docs/how-to/supervise-from-web-ai.md) · [Rotate Sessions Safely](docs/how-to/rotate-sessions-safely.md) · [Run an Opt-In Swarm](docs/how-to/run-an-opt-in-swarm.md)
 - **Reference:** [CLI Tools Reference](docs/reference/cli-tools.md) · [Configuration (`.agent-harness.json`)](docs/reference/configuration.md)
 - **Explanation:** [Multi-Stage Audits, Invariants, Perf & Diataxis](docs/explanation/multi-stage-audit-and-invariants.md) · [Context Engineering & Subagent Isolation](docs/explanation/context-engineering.md) · [7-scenario Recovery Taxonomy](docs/explanation/recovery-taxonomy.md) · [Opt-In Swarm Overlay](docs/explanation/swarm-overlay.md)
 
