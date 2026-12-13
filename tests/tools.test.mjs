@@ -29,8 +29,36 @@ import {
   permissionDwellPath,
   readPermissionDwell,
   writePermissionDwell,
+  createClient,
+  CliOpenCodeClient,
+  OpenCodeClient,
+  ApiError,
+  isTransportFallbackEligible,
   DEFAULT_PERMISSION_DWELL_SEC,
 } from "../harness/tools/opencode-ctl.mjs";
+import {
+  DEFAULT_HARNESS_CONFIG,
+  loadHarnessConfig,
+  validateHarnessConfig,
+  HarnessConfigError,
+} from "../harness/tools/harness-config.mjs";
+import {
+  resolveT3Bin,
+  probeT3,
+  countThreads,
+  modelsMatch,
+  assertCleanWorktree,
+  assertT3Project,
+  runT3Cli,
+  T3Error,
+  T3_STATUS,
+} from "../harness/tools/t3-ctl.mjs";
+import {
+  planSwarm,
+  parseSwarmArgs,
+  runSwarmCli,
+  SwarmPlanError,
+} from "../harness/tools/swarm-plan.mjs";
 import {
   classifyTrackedFile,
   collectWhitelist,
@@ -43,7 +71,7 @@ import {
   inspectSyncLock,
   releaseSyncLock,
 } from "../harness/tools/drive-code-sync.mjs";
-import { worktreeReport, inspectAntigravity, parseTranscriptTail, driveIndexReport, redactValue } from "../harness/tools/overwatch.mjs";
+import { worktreeReport, inspectAntigravity, parseTranscriptTail, driveIndexReport, redactValue, collectWakeup, runDoctor, formatWakeup } from "../harness/tools/overwatch.mjs";
 import {
   scanInbox,
   scanInboxDetailed,
@@ -1072,3 +1100,511 @@ test("v1.2.0 hardening: repo-scoped OpenCode control, safe permissions, git-whit
   assert.equal(wt.worktrees[0].removable, false);
 });
 
+
+function tempGitRepo(prefix) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  execFileSync("git", ["init", "-q"], { cwd: tmp });
+  execFileSync("git", ["config", "user.email", "overwatch-tests"], { cwd: tmp });
+  execFileSync("git", ["config", "user.name", "Test User"], { cwd: tmp });
+  fs.writeFileSync(path.join(tmp, "README.md"), "# test\n", "utf8");
+  execFileSync("git", ["add", "README.md"], { cwd: tmp });
+  execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: tmp });
+  return tmp;
+}
+
+function configWith(patch) {
+  return { ...DEFAULT_HARNESS_CONFIG, ...patch };
+}
+
+test("v1.3.0 config validates T3 transport and demand-driven swarm bounds fail-closed", () => {
+  assert.equal(DEFAULT_HARNESS_CONFIG.swarmConcurrencyMode, "demand");
+  assert.equal(DEFAULT_HARNESS_CONFIG.swarmMinConcurrentSessions, null);
+  assert.equal(DEFAULT_HARNESS_CONFIG.swarmMaxConcurrentSessions, null);
+  const coordinator = DEFAULT_HARNESS_CONFIG.swarmRoles.find((role) => role.kind === "coordinator");
+  const implementer = DEFAULT_HARNESS_CONFIG.swarmRoles.find((role) => role.kind === "implementer");
+  const scout = DEFAULT_HARNESS_CONFIG.swarmRoles.find((role) => role.kind === "scout");
+  const verifier = DEFAULT_HARNESS_CONFIG.swarmRoles.find((role) => role.kind === "verifier");
+  assert.equal(coordinator.maxConcurrent, 1);
+  assert.equal(implementer.maxConcurrent, null);
+  assert.equal(scout.maxConcurrent, null);
+  assert.equal(verifier.maxConcurrent, null);
+
+  const invalidCode = (err, code) => err instanceof HarnessConfigError && err.code === code;
+  assert.throws(() => validateHarnessConfig(configWith({ openCodeTransport: "ssh" })), (err) => invalidCode(err, "INVALID_HARNESS_CONFIG"));
+  assert.throws(() => validateHarnessConfig(configWith({ t3DefaultWorkspaceStrategy: "detached" })), (err) => invalidCode(err, "INVALID_HARNESS_CONFIG"));
+  assert.throws(() => validateHarnessConfig(configWith({ swarmMinConcurrentSessions: 8, swarmMaxConcurrentSessions: 2 })), (err) => invalidCode(err, "SWARM_BOUNDS"));
+  assert.throws(() => validateHarnessConfig(configWith({ swarmConcurrencyMode: "bounded" })), (err) => invalidCode(err, "SWARM_BOUNDS"));
+
+  const rolesWith = (kind, patch) => DEFAULT_HARNESS_CONFIG.swarmRoles.map((role) => (role.kind === kind ? { ...role, ...patch } : role));
+  assert.throws(
+    () => validateHarnessConfig(configWith({ swarmRoles: rolesWith("implementer", { provider: "antigravity" }) })),
+    (err) => invalidCode(err, "SWARM_TOS_VIOLATION"),
+  );
+  assert.throws(
+    () => validateHarnessConfig(configWith({ swarmRoles: rolesWith("scout", { provider: "antigravity" }) })),
+    (err) => invalidCode(err, "SWARM_TOS_VIOLATION"),
+  );
+  assert.throws(
+    () => validateHarnessConfig(configWith({ swarmRoles: rolesWith("verifier", { provider: "antigravity" }) })),
+    (err) => invalidCode(err, "SWARM_TOS_VIOLATION"),
+  );
+  const coordinatorInteractive = validateHarnessConfig(configWith({ swarmRoles: rolesWith("coordinator", { provider: "antigravity" }) }));
+  assert.equal(coordinatorInteractive.swarmRoles.find((role) => role.kind === "coordinator").provider, "antigravity");
+  assert.throws(
+    () => validateHarnessConfig(configWith({ swarmRoles: DEFAULT_HARNESS_CONFIG.swarmRoles.map((role) => ({ ...role, maxConcurrent: 0 })) })),
+    (err) => invalidCode(err, "INVALID_HARNESS_CONFIG"),
+  );
+
+  const withUnknown = validateHarnessConfig(configWith({ futureUnrelatedKey: { nested: true } }));
+  assert.equal(withUnknown.futureUnrelatedKey.nested, true);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-config-"));
+  try {
+    fs.writeFileSync(path.join(tmp, ".agent-harness.json"), JSON.stringify({ openCodeTransport: "telnet" }), "utf8");
+    assert.throws(() => loadHarnessConfig(tmp), (err) => invalidCode(err, "INVALID_HARNESS_CONFIG"));
+    fs.writeFileSync(path.join(tmp, ".agent-harness.json"), JSON.stringify({ futureUnrelatedKey: 1 }), "utf8");
+    const loaded = loadHarnessConfig(tmp);
+    assert.equal(loaded.futureUnrelatedKey, 1);
+    assert.equal(loaded.openCodeTransport, "auto");
+    assert.equal(loaded.swarmMinConcurrentSessions, null);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  const example = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "harness", "templates", ".agent-harness.example.json"), "utf8"));
+  for (const key of Object.keys(DEFAULT_HARNESS_CONFIG)) {
+    assert.equal(Object.prototype.hasOwnProperty.call(example, key), true, `example config missing ${key}`);
+  }
+});
+
+test("v1.3.0 t3-ctl probes absent/degraded/shim binaries and enforces launch guards with bounded timeouts", async () => {
+  const flag = resolveT3Bin({ explicit: "t3-flag", env: { AGENT_OVERWATCH_T3_BIN: "t3-env" }, cfg: { t3Bin: "t3-config" }, locate: () => "/opt/t3" });
+  assert.equal(flag.source, "flag");
+  assert.equal(flag.bin, "t3-flag");
+  const env = resolveT3Bin({ env: { AGENT_OVERWATCH_T3_BIN: "t3-env" }, cfg: { t3Bin: "t3-config" }, locate: () => "/opt/t3" });
+  assert.equal(env.source, "env");
+  const configured = resolveT3Bin({ env: {}, cfg: { t3Bin: "t3-config" }, locate: () => "/opt/t3" });
+  assert.equal(configured.source, "config");
+  const located = resolveT3Bin({ env: {}, cfg: {}, locate: () => "/opt/t3" });
+  assert.equal(located.source, "path");
+
+  const absent = await probeT3({ repoRoot: REPO_ROOT, cfg: configWith({}), env: {}, locate: () => null });
+  assert.equal(absent.status, T3_STATUS.ABSENT);
+  assert.equal(absent.reachable, false);
+
+  const shimDir = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-shim-"));
+  try {
+    const shim = path.join(shimDir, "t3.cmd");
+    fs.writeFileSync(shim, "@echo off\n", "utf8");
+    const shimReport = await probeT3({ repoRoot: shimDir, t3Bin: shim, platform: "win32", env: {}, locate: () => null });
+    assert.equal(shimReport.status, T3_STATUS.UNSUPPORTED_SHIM);
+    assert.match(shimReport.reason, /shim/i);
+  } finally {
+    fs.rmSync(shimDir, { recursive: true, force: true });
+  }
+
+  const now = Date.now();
+  const threads = [
+    { threadId: "thread-a", projectId: "project-1", status: "running", worktreePath: path.join(REPO_ROOT, "wt-a"), waitingForInput: false, updatedAt: new Date(now - 1000).toISOString() },
+    { threadId: "thread-b", projectId: "project-1", status: "running", worktreePath: path.join(REPO_ROOT, "wt-a"), waitingForInput: true, updatedAt: new Date(now - 2000).toISOString() },
+    { threadId: "thread-c", projectId: "project-1", status: "completed", worktreePath: path.join(REPO_ROOT, "wt-c"), updatedAt: new Date(now).toISOString() },
+    { threadId: "thread-d", projectId: "project-1", status: "running", worktreePath: path.join(REPO_ROOT, "wt-d"), waitingForInput: false, updatedAt: new Date(now - 120 * 60000).toISOString() },
+  ];
+  const runner = async ({ argv }) => {
+    if (argv[0] === "--version") return { status: 0, stdout: "t3 v0.1.16\n", stderr: "", timedOut: false, error: null };
+    if (argv[0] === "thread" && argv[1] === "list") return { status: 0, stdout: JSON.stringify(threads), stderr: "", timedOut: false, error: null };
+    return { status: 1, stdout: "", stderr: "unexpected", timedOut: false, error: null };
+  };
+  const report = await probeT3({
+    repoRoot: REPO_ROOT,
+    cfg: configWith({ t3StaleThreadMin: 60 }),
+    runner,
+    git: () => ({ status: 1, stdout: "" }),
+    env: {},
+    locate: () => "t3",
+    nowMs: now,
+  });
+  assert.equal(report.status, T3_STATUS.OK);
+  assert.equal(report.version, "0.1.16");
+  assert.equal(report.projectId, "project-1");
+  assert.deepEqual(report.threads, {
+    running: 3,
+    needsInput: 1,
+    stale: 1,
+    duplicateWriters: [{ key: normalizeDir(path.join(REPO_ROOT, "wt-a")), threadIds: ["thread-a", "thread-b"] }],
+  });
+  assert.equal(countThreads(threads, { nowMs: now, staleMin: 60 }).needsInput, 1);
+
+  const malformed = await probeT3({
+    repoRoot: REPO_ROOT,
+    cfg: configWith({}),
+    runner: async ({ argv }) => (argv[0] === "--version"
+      ? { status: 0, stdout: "t3 v0.1.16\n", stderr: "" }
+      : { status: 0, stdout: "not-json", stderr: "" }),
+    git: () => ({ status: 1, stdout: "" }),
+    env: {},
+    locate: () => "t3",
+  });
+  assert.equal(malformed.status, T3_STATUS.DEGRADED);
+  assert.match(malformed.reason, /malformed JSON/i);
+
+  const timedOut = await probeT3({
+    repoRoot: REPO_ROOT,
+    cfg: configWith({}),
+    runner: async () => ({ status: 1, stdout: "", stderr: "", timedOut: true }),
+    env: {},
+    locate: () => "t3",
+  });
+  assert.equal(timedOut.status, T3_STATUS.DEGRADED);
+  assert.match(timedOut.reason, /T3_TIMEOUT/);
+
+  assert.throws(
+    () => assertCleanWorktree({ repoRoot: REPO_ROOT, git: () => ({ status: 0, stdout: " M README.md\n" }) }),
+    (err) => err instanceof T3Error && err.code === "UNCLEAN_WORKTREE" && err.exitCode === 2,
+  );
+  await assert.rejects(
+    assertT3Project({
+      repoRoot: REPO_ROOT,
+      bin: "t3",
+      runner: async () => ({ status: 1, stdout: "", stderr: "No T3 Code project matches 'x'." }),
+      git: () => ({ status: 0, stdout: `${REPO_ROOT}\n` }),
+    }),
+    (err) => err instanceof T3Error && err.code === "T3_PROJECT_NOT_FOUND" && err.exitCode === 2,
+  );
+  assert.equal(modelsMatch({ provider: "opencode", model: "acme/rocket" }, { instanceId: "opencode", model: "acme/rocket" }), true);
+  assert.equal(modelsMatch({ provider: "opencode", model: "acme/rocket" }, { instanceId: "opencode", model: "acme/other" }), false);
+
+  const tmp = tempGitRepo("overwatch-t3-launch-");
+  try {
+    const git = ({ args }) => {
+      if (args[0] === "rev-parse") return { status: 0, stdout: `${tmp}\n`, stderr: "" };
+      if (args[0] === "status") return { status: 0, stdout: "", stderr: "" };
+      if (args[0] === "worktree") return { status: 0, stdout: `worktree ${tmp}\nHEAD abc\nbranch refs/heads/main\n\n`, stderr: "" };
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    const cfg = configWith({ t3DefaultWorkspaceStrategy: "worktree", t3CliTimeoutMs: 500 });
+    const base = ["launch", "--repo", tmp, "--provider", "opencode", "--model", "acme/rocket", "--message", "do work", "--json"];
+    const okRunner = async ({ argv }) => {
+      if (argv[0] === "--version") return { status: 0, stdout: "t3 v0.1.16\n", stderr: "" };
+      if (argv[0] === "thread" && argv[1] === "list") return { status: 0, stdout: "[]", stderr: "" };
+      if (argv[0] === "thread" && argv[1] === "start") {
+        return { status: 0, stdout: JSON.stringify({ threadId: "thread-1", projectId: "project-1", modelSelection: { instanceId: "opencode", model: "acme/rocket" } }), stderr: "" };
+      }
+      return { status: 1, stdout: "", stderr: "unexpected" };
+    };
+    const out = [];
+    const errors = [];
+    const code = await runT3Cli(base, { cfg, runner: okRunner, git, env: {}, platform: "linux", locate: () => "t3", out: (line) => out.push(line), err: (line) => errors.push(line) });
+    assert.equal(code, 0, errors.join("\n"));
+    assert.equal(JSON.parse(out.at(-1)).threadId, "thread-1");
+
+    const drift = await runT3Cli(base, {
+      cfg,
+      git,
+      env: {},
+      platform: "linux",
+      locate: () => "t3",
+      out: () => {},
+      err: () => {},
+      runner: async ({ argv }) => {
+        if (argv[0] === "--version") return { status: 0, stdout: "t3 v0.1.16\n", stderr: "" };
+        if (argv[0] === "thread" && argv[1] === "list") return { status: 0, stdout: "[]", stderr: "" };
+        return { status: 0, stdout: JSON.stringify({ threadId: "thread-2", modelSelection: { instanceId: "opencode", model: "acme/other" } }), stderr: "" };
+      },
+    });
+    assert.equal(drift, 3);
+
+    const missingProject = await runT3Cli(base, {
+      cfg,
+      git,
+      env: {},
+      platform: "linux",
+      locate: () => "t3",
+      out: () => {},
+      err: () => {},
+      runner: async ({ argv }) => (argv[0] === "--version"
+        ? { status: 0, stdout: "t3 v0.1.16\n", stderr: "" }
+        : { status: 1, stdout: "", stderr: "No T3 Code project matches 'x'." }),
+    });
+    assert.equal(missingProject, 2);
+
+    const unclean = await runT3Cli(base, {
+      cfg,
+      env: {},
+      platform: "linux",
+      locate: () => "t3",
+      out: () => {},
+      err: () => {},
+      runner: okRunner,
+      git: ({ args }) => (args[0] === "rev-parse"
+        ? { status: 0, stdout: `${tmp}\n`, stderr: "" }
+        : args[0] === "status"
+          ? { status: 0, stdout: " M README.md\n", stderr: "" }
+          : { status: 0, stdout: "", stderr: "" }),
+    });
+    assert.equal(unclean, 2);
+
+    const timedOutLaunch = await runT3Cli(base, {
+      cfg,
+      git,
+      env: {},
+      platform: "linux",
+      locate: () => "t3",
+      out: () => {},
+      err: () => {},
+      runner: async ({ argv }) => {
+        if (argv[0] === "--version") return { status: 0, stdout: "t3 v0.1.16\n", stderr: "" };
+        if (argv[0] === "thread" && argv[1] === "list") return { status: 0, stdout: "[]", stderr: "" };
+        return { status: 1, stdout: "", stderr: "", timedOut: true };
+      },
+    });
+    assert.equal(timedOutLaunch, 4);
+
+    const noRepoErrors = [];
+    const noRepo = await runT3Cli(["launch", "--provider", "opencode", "--model", "acme/rocket", "--message", "x"], {
+      cfg,
+      out: () => {},
+      err: (line) => noRepoErrors.push(line),
+    });
+    assert.equal(noRepo, 2);
+    assert.match(noRepoErrors.join("\n"), /T3_REPO_REQUIRED/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("v1.3.0 opencode-ctl falls back HTTP to CLI in auto mode and keeps repo scope on CLI payloads", async () => {
+  const autoCfg = configWith({ openCodeTransport: "auto", openCodeProbeTimeoutMs: 25, openCodeCliTimeoutMs: 500 });
+  const cliClient = { transport: "cli" };
+  const warn = [];
+  const http401 = { transport: "http", timeoutMs: 25, request: async () => { throw new ApiError("unauthorized", { status: 401 }); } };
+  const fallback = await createClient({}, autoCfg, {
+    env: {},
+    httpClient: http401,
+    cliClient,
+    stderr: { write: (line) => warn.push(line) },
+  });
+  assert.equal(fallback, cliClient);
+  assert.match(warn.join(""), /WARN: transport=cli/);
+
+  const refused = await createClient({}, autoCfg, {
+    env: {},
+    httpClient: { transport: "http", request: async () => { throw new ApiError("refused", { code: "ECONNREFUSED" }); } },
+    cliClient,
+    stderr: { write: () => {} },
+  });
+  assert.equal(refused, cliClient);
+
+  await assert.rejects(
+    createClient({}, autoCfg, {
+      env: {},
+      httpClient: { transport: "http", request: async () => { throw new ApiError("server error", { status: 500 }); } },
+      cliClient,
+      stderr: { write: () => {} },
+    }),
+    /server error/,
+  );
+  assert.equal(isTransportFallbackEligible(new ApiError("auth", { status: 401 })), true);
+  assert.equal(isTransportFallbackEligible(new ApiError("boom", { status: 500 })), false);
+
+  const explicit = await createClient({ url: "http://127.0.0.1:59999" }, autoCfg, { env: {}, httpClient: http401, cliClient });
+  assert.equal(explicit.transport, "http");
+  const envExplicit = await createClient({}, autoCfg, { env: { OPENCODE_SERVER_URL: "http://127.0.0.1:59999" }, httpClient: http401, cliClient });
+  assert.equal(envExplicit.transport, "http");
+  assert.equal((await createClient({ transport: "cli" }, autoCfg, { env: {}, cliClient })), cliClient);
+
+  const calls = [];
+  const inRepo = path.join(REPO_ROOT, "README.md");
+  const outside = path.join(os.tmpdir(), "outside-opencode-session");
+  const cli = new CliOpenCodeClient({
+    bin: "opencode",
+    env: { OPENCODE_SERVER_PASSWORD: "secret", KEEP_ME: "1" },
+    timeoutMs: 100,
+    runner: async (request) => {
+      calls.push(request);
+      if (request.argv[2] === "/api/session/active") {
+        return { status: 0, stdout: JSON.stringify({ data: { ses_in: { type: "running" }, ses_out: { type: "running" } } }), stderr: "" };
+      }
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          data: [
+            { id: "ses_in", location: { directory: path.dirname(inRepo) }, time: { created: 1, updated: 2 } },
+            { id: "ses_out", location: { directory: outside }, time: { created: 1, updated: 2 } },
+          ],
+        }),
+        stderr: "",
+      };
+    },
+  });
+  const scope = buildScope(REPO_ROOT);
+  const scoped = await cli.scopedActive(scope);
+  assert.deepEqual(scoped.map((session) => session.id), ["ses_in"]);
+  assert.equal(calls[0].argv[0], "api");
+  assert.equal(calls[0].argv[1], "GET");
+  assert.equal(calls[0].env.OPENCODE_SERVER_PASSWORD, undefined);
+  assert.equal(calls[0].env.KEEP_ME, "1");
+
+  const seen = [];
+  const withUrl = new CliOpenCodeClient({
+    serverUrl: "http://127.0.0.1:59999",
+    env: {},
+    timeoutMs: 100,
+    runner: async (request) => {
+      seen.push(request.argv);
+      return { status: 0, stdout: "{}", stderr: "" };
+    },
+  });
+  await withUrl.request("GET", "/api/info");
+  assert.ok(seen[0].includes("--server"));
+  assert.ok(seen[0].includes("http://127.0.0.1:59999"));
+
+  await assert.rejects(
+    new CliOpenCodeClient({ env: {}, timeoutMs: 10, runner: async () => ({ status: 1, timedOut: true, stdout: "", stderr: "" }) }).request("GET", "/api/session/active"),
+    (err) => err instanceof ApiError && err.code === "ETIMEDOUT",
+  );
+  await assert.rejects(
+    new CliOpenCodeClient({ env: {}, timeoutMs: 10, runner: async () => ({ status: 0, stdout: "not-json", stderr: "" }) }).request("GET", "/api/session/active"),
+    (err) => err instanceof ApiError && err.code === "CLI_BAD_JSON",
+  );
+});
+
+test("v1.3.0 swarm-plan scales from demand, throttles by pressure, and enforces configured caps and ToS", () => {
+  const demand = configWith({ swarmEnabled: true, swarmConcurrencyMode: "demand", swarmMinConcurrentSessions: null, swarmMaxConcurrentSessions: null });
+  const plan = planSwarm({ cfg: demand, tasks: 12, provider: "acme", model: "acme/rocket" });
+  assert.equal(plan.status, "planned");
+  assert.equal(plan.demand.implementers, 12);
+  assert.equal(plan.demand.scouts, 12);
+  assert.equal(plan.demand.totalSessions, 26);
+  assert.equal(plan.bounds.min, null);
+  assert.equal(plan.bounds.max, null);
+  assert.equal(plan.lanes[0].kind, "coordinator");
+  assert.equal(plan.lanes.at(-1).kind, "verifier");
+  assert.deepEqual(plan.lanes[1].workspaceStrategy, { type: "worktree", baseRef: "HEAD", startFromOrigin: true });
+  assert.equal(plan.lanes.filter((lane) => lane.kind === "scout").every((lane) => lane.readOnly === true), true);
+  assert.equal(plan.lanes.at(-1).swarmRequireVerifier === undefined, true);
+  assert.equal(plan.swarmRequireVerifier, true);
+
+  const held = planSwarm({ cfg: demand, tasks: 3, pressure: "elevated", provider: "acme", model: "acme/rocket" });
+  assert.equal(held.status, "held");
+  assert.equal(held.lanes.filter((lane) => lane.kind !== "coordinator").every((lane) => lane.deferred === true && lane.launch === false), true);
+  assert.equal(held.lanes[0].launch, true);
+  assert.deepEqual(held.warnings, ["SWARM_PRESSURE_ELEVATED"]);
+
+  const paused = planSwarm({ cfg: demand, tasks: 3, pressure: "severe", provider: "acme", model: "acme/rocket" });
+  assert.equal(paused.status, "paused");
+  assert.equal(paused.lanes.every((lane) => lane.deferred === true && lane.launch === false), true);
+  assert.deepEqual(paused.warnings, ["SWARM_PRESSURE_SEVERE"]);
+
+  const completion = planSwarm({ cfg: demand, tasks: 5, phase: "feature-complete", provider: "acme", model: "acme/rocket" });
+  assert.equal(completion.demand.implementers, 0);
+  assert.equal(completion.demand.scouts, 5);
+  assert.equal(completion.demand.totalSessions, 7);
+  const explicitScouts = planSwarm({ cfg: demand, tasks: 1, scouts: 3, provider: "acme", model: "acme/rocket" });
+  assert.equal(explicitScouts.demand.scouts, 3);
+
+  const capped = configWith({ ...demand, swarmMaxConcurrentSessions: 5 });
+  assert.throws(
+    () => planSwarm({ cfg: capped, tasks: 12, provider: "acme", model: "acme/rocket" }),
+    (err) => err instanceof SwarmPlanError && err.code === "SWARM_BOUNDS" && err.exitCode === 2,
+  );
+  const withCliCap = planSwarm({ cfg: demand, tasks: 12, maxSessions: 30, provider: "acme", model: "acme/rocket" });
+  assert.equal(withCliCap.bounds.max, 30);
+  assert.equal(withCliCap.demand.totalSessions, 26);
+  assert.throws(
+    () => planSwarm({ cfg: configWith({ ...demand, swarmMinConcurrentSessions: 30 }), tasks: 12, provider: "acme", model: "acme/rocket" }),
+    (err) => err instanceof SwarmPlanError && err.code === "SWARM_BOUNDS",
+  );
+
+  assert.throws(
+    () => planSwarm({ cfg: demand, tasks: 1, provider: "antigravity", model: "acme/rocket" }),
+    (err) => err instanceof SwarmPlanError && err.code === "SWARM_TOS_VIOLATION" && err.exitCode === 2,
+  );
+  const coordinatorOnly = planSwarm({ cfg: configWith({ ...demand, swarmRequireVerifier: false }), tasks: 0, provider: "antigravity", model: "acme/rocket" });
+  assert.equal(coordinatorOnly.demand.implementers, 0);
+  assert.equal(coordinatorOnly.demand.scouts, 0);
+  assert.equal(coordinatorOnly.demand.verifiers, 0);
+  assert.equal(coordinatorOnly.lanes.length, 1);
+
+  const out = [];
+  const errors = [];
+  const code = runSwarmCli(["--tasks", "12", "--provider", "acme", "--model", "acme/rocket", "--json"], {
+    cfg: demand,
+    out: (line) => out.push(line),
+    err: (line) => errors.push(line),
+  });
+  assert.equal(code, 0, errors.join("\n"));
+  assert.equal(JSON.parse(out.at(-1)).demand.totalSessions, 26);
+  assert.equal(runSwarmCli(["--tasks", "1", "--provider", "antigravity", "--model", "acme/rocket"], { cfg: demand, out: () => {}, err: () => {} }), 2);
+  assert.equal(runSwarmCli(["--tasks", "12", "--max-sessions", "5", "--provider", "acme", "--model", "acme/rocket"], { cfg: demand, out: () => {}, err: () => {} }), 2);
+  assert.equal(runSwarmCli(["--tasks", "1", "--phase", "unknown", "--provider", "acme", "--model", "acme/rocket"], { cfg: demand, out: () => {}, err: () => {} }), 1);
+  const parsed = parseSwarmArgs(["--tasks", "2", "--scouts", "1", "--pressure", "elevated", "--provider", "acme", "--model", "acme/rocket"]);
+  assert.equal(parsed.tasks, 2);
+  assert.equal(parsed.scouts, 1);
+  assert.equal(parsed.pressure, "elevated");
+});
+
+test("v1.3.0 overwatch adds additive T3 telemetry, warnings, and fail-safe doctor checks", async () => {
+  const tmp = tempGitRepo("overwatch-wakeup-");
+  try {
+    const fakeT3 = {
+      status: T3_STATUS.OK,
+      bin: "t3",
+      version: "0.1.16",
+      reachable: true,
+      projectId: "project-1",
+      threads: { running: 2, needsInput: 1, stale: 1, duplicateWriters: [{ key: "worktree-a", threadIds: ["a", "b"] }] },
+      worktrees: [{ path: path.join(tmp, "wt-a"), threadIds: ["a", "b"] }],
+      reason: null,
+    };
+    const fakeOpenCode = {
+      transport: "http",
+      scopedActive: async () => [],
+      request: async () => ({ data: [] }),
+    };
+    fs.writeFileSync(path.join(tmp, ".agent-harness.json"), JSON.stringify({ t3WakeupCritical: false }), "utf8");
+    const report = await collectWakeup(
+      { repo: tmp, openCodeClient: fakeOpenCode, t3Probe: async () => fakeT3, agHome: path.join(tmp, "missing-ag"), timeoutMs: 100 },
+      { nowMs: Date.now() },
+    );
+    assert.equal(report.t3.status, T3_STATUS.OK);
+    assert.deepEqual(report.warnings, ["T3_THREAD_NEEDS_INPUT", "T3_THREAD_STALE", "T3_DUPLICATE_WRITERS"]);
+    assert.equal(report.critical.includes("T3_THREAD_NEEDS_INPUT"), false);
+    assert.match(formatWakeup(report), /T3: OK 0.1.16/);
+    assert.match(formatWakeup(report), /Warnings: T3_THREAD_NEEDS_INPUT/);
+
+    fs.writeFileSync(path.join(tmp, ".agent-harness.json"), JSON.stringify({ t3WakeupCritical: true }), "utf8");
+    const promoted = await collectWakeup(
+      { repo: tmp, openCodeClient: fakeOpenCode, t3Probe: async () => fakeT3, agHome: path.join(tmp, "missing-ag"), timeoutMs: 100 },
+      { nowMs: Date.now() },
+    );
+    for (const warning of ["T3_THREAD_NEEDS_INPUT", "T3_THREAD_STALE", "T3_DUPLICATE_WRITERS"]) {
+      assert.equal(promoted.critical.includes(warning), true, `${warning} must be promoted when t3WakeupCritical=true`);
+    }
+    assert.equal(promoted.ok, false);
+
+    const absent = {
+      status: T3_STATUS.ABSENT,
+      bin: null,
+      version: null,
+      reachable: false,
+      projectId: null,
+      threads: { running: 0, needsInput: 0, stale: 0, duplicateWriters: [] },
+      worktrees: [],
+      reason: "t3-not-found",
+    };
+    const doctor = await runDoctor({ repo: REPO_ROOT, t3: absent });
+    for (const name of ["t3-cli", "t3-version", "t3-auth"]) {
+      const check = doctor.checks.find((row) => row.name === name);
+      assert.ok(check, `${name} check missing`);
+      assert.equal(check.status, "WARN");
+      assert.equal(check.status === "FAIL", false);
+    }
+    const healthy = await runDoctor({ repo: REPO_ROOT, t3: fakeT3 });
+    for (const name of ["t3-cli", "t3-version", "t3-auth"]) {
+      assert.equal(healthy.checks.find((row) => row.name === name).status, "PASS");
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
