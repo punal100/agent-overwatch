@@ -25,6 +25,13 @@ Tool-specific instructions for **Antigravity Desktop** (plus read-only `agy` dis
     - `"title"` and `"prompt"` bootstrapping the successor Thin-Coordinator session from `_handoff/HANDOFF.md`. **Mandatory `/goal` wire syntax:** Always invoke `.agents/antigravity-self-rotate.ps1` (supports `-PromptText` or `-PromptFile`, optional `-ProjectId`, `-NoGoal`, `-ArchiveCurrent`) or `.sh` (supports `--project-id`, `--no-goal`) rather than raw `CreateConversation` calls, and start the prompt with `[/goal](slashCommand;goal) <Instructions>` — **never** plain `/goal <Instructions>`, which Antigravity treats as literal text instead of registering the `/goal` slash command (both helpers auto-normalize leading `/goal` and auto-prepend `[/goal](slashCommand;goal) ` unless `-NoGoal` / `--no-goal` is passed).
   - **If the Antigravity UI thread already crashed or stopped:** Never try to launch a session externally. Stage `_handoff/HANDOFF.md` (or draft/promote a recovery `_handoff/inbox/` packet), pause or stop your active supervision schedule (on Gemini Web, pause the recurring 1-hour schedule), and give the operator a 1-line copy-paste `/goal` prompt.
 
+## Per-Session `/goal` Requirement
+
+- **Every Antigravity session - initial, an interactive T3-launched thread, or a rotated successor - MUST open with `/goal`.** Interactive and T3 prompts use native `/goal <Instructions>`. Rotation through `ConversationService` must use `[/goal](slashCommand;goal) <Instructions>`; the self-rotate helpers auto-normalize a leading `/goal` unless `-NoGoal` / `--no-goal` is explicit.
+- A `/goal` states the Objective, Target Files, Hard Constraints, and Evidence-Backed Completion Conditions. Never mark it complete before its verification commands exit `0`.
+- Record major numbered goals with `node scripts/agent/record-prompt.mjs --kind goal`.
+- Never run automated `/goal` batches, multi-conversation fan-out, or an unattended Antigravity lane; one human-attended session at a time.
+
 ## Dual-Harness Pairing & Single-Writer Safety
 
 - **OpenCode companion lanes:** Antigravity is typically the primary writer and almost always pairs OpenCode alongside for planning, external research verification, adversarial auditing, and independent cross-checking.

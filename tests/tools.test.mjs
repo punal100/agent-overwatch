@@ -35,6 +35,8 @@ import {
   ApiError,
   isTransportFallbackEligible,
   isOpenCodeWindowsShim,
+  cmdSpawn,
+  HELP as OPENCODE_HELP,
   DEFAULT_PERMISSION_DWELL_SEC,
 } from "../harness/tools/opencode-ctl.mjs";
 import {
@@ -42,6 +44,8 @@ import {
   loadHarnessConfig,
   validateHarnessConfig,
   HarnessConfigError,
+  launchLease,
+  TOOL_FILES,
 } from "../harness/tools/harness-config.mjs";
 import {
   resolveT3Bin,
@@ -944,6 +948,18 @@ test("v1.2.0 hardening: repo-scoped OpenCode control, safe permissions, git-whit
   );
   assert.equal(appDataVerdict(`cat ${msys(appDataRoot)}/../other/secret.txt`), "deny", "an escaping AppData path must deny");
   assert.equal(appDataVerdict("cat AppData/Local/secret.txt"), "deny", "a relative AppData read must stay denied");
+  // A second relative AppData path must not be laundered by an earlier in-scope path.
+  const mixedAppData = classifyPermission(
+    { action: "bash", resources: [`cat ${msys(appDataRoot)}/package.json AppData\\Roaming\\SecretApp\\token.json`] },
+    { scope: appDataScope },
+  );
+  assert.equal(mixedAppData.decision, "deny", "every AppData occurrence must be checked");
+  assert.equal(mixedAppData.reason, "credential-read");
+  assert.equal(
+    appDataVerdict(`cat ${msys(appDataRoot)}/src/a/file.js`),
+    "allow",
+    "a single-letter subdir inside a spaced path must not be parsed as a new MSYS drive",
+  );
   assert.equal(verdict("node harness/tools/privacy-scan.mjs --repo ."), "allow", "the repo tool layout must be allowlisted");
   assert.equal(verdict("node scripts/agent/privacy-scan.mjs --repo ."), "allow", "the installed tool layout must stay allowlisted");
 
@@ -1165,8 +1181,9 @@ test("v1.3.0 config validates T3 transport and demand-driven swarm bounds fail-c
     (err) => invalidCode(err, "SWARM_TOS_VIOLATION"),
   );
   assert.throws(
-    () => validateHarnessConfig(configWith({ swarmRoles: rolesWith("verifier", { provider: "antigravity" }) })),
+    () => validateHarnessConfig(configWith({ swarmRoles: rolesWith("verifier", { provider: "antigravity", maxConcurrent: 1 }) })),
     (err) => invalidCode(err, "SWARM_TOS_VIOLATION"),
+    "verifier is an automated lane even at maxConcurrent 1",
   );
   const coordinatorInteractive = validateHarnessConfig(configWith({ swarmRoles: rolesWith("coordinator", { provider: "antigravity" }) }));
   assert.equal(coordinatorInteractive.swarmRoles.find((role) => role.kind === "coordinator").provider, "antigravity");
@@ -1312,6 +1329,25 @@ test("v1.3.0 t3-ctl probes absent/degraded/shim binaries and enforces launch gua
   assert.equal(malformed.status, T3_STATUS.DEGRADED);
   assert.match(malformed.reason, /malformed JSON/i);
 
+  // The probe must run at the git top-level even when --repo points at a nested directory.
+  const probedCwds = [];
+  await probeT3({
+    repoRoot: path.join(REPO_ROOT, "harness", "tools"),
+    cfg: configWith({}),
+    runner: async ({ argv, cwd }) => {
+      probedCwds.push(cwd);
+      return argv[0] === "--version"
+        ? { status: 0, stdout: "t3 v0.1.16\n", stderr: "" }
+        : { status: 0, stdout: "[]", stderr: "" };
+    },
+    git: ({ args }) => (args[0] === "rev-parse"
+      ? { status: 0, stdout: `${REPO_ROOT}\n` }
+      : { status: 0, stdout: `worktree ${REPO_ROOT}\nHEAD abc\nbranch refs/heads/main\n\n` }),
+    env: {},
+    locate: () => "t3",
+  });
+  assert.equal(probedCwds.length > 0 && probedCwds.every((cwd) => cwd === REPO_ROOT), true, "probeT3 must use the git top-level");
+
   const timedOut = await probeT3({
     repoRoot: REPO_ROOT,
     cfg: configWith({}),
@@ -1385,7 +1421,8 @@ test("v1.3.0 t3-ctl probes absent/degraded/shim binaries and enforces launch gua
     assert.equal(plan.repo, tmp);
     assert.deepEqual(plan.requested, { provider: "opencode", model: "acme/rocket" });
     assert.deepEqual(plan.workspace, { strategy: "worktree", baseRef: "HEAD" });
-    assert.match(plan.leaseKey, /^[0-9a-f]{16}$/);
+    assert.match(plan.leaseKey, /^[0-9a-f]{64}$/);
+    assert.equal(plan.leasePath, launchLease(tmp).lockPath);
     assert.deepEqual(plan.worktree, { clean: true, changed: 0, skipped: null });
     assert.equal(plan.threadCount, 0);
 
@@ -1436,6 +1473,104 @@ test("v1.3.0 t3-ctl probes absent/degraded/shim binaries and enforces launch gua
 
     const misplacedPlan = await runT3Cli(["status", "--plan"], { out: () => {}, err: () => {} });
     assert.equal(misplacedPlan, 1);
+
+    // P1: project membership fails closed even when the project thread list is empty.
+    const foreignReadErrors = [];
+    const foreignReadCode = await runT3Cli(["read", "thread-foreign", "--repo", tmp, "--json"], {
+      cfg,
+      git,
+      env: {},
+      platform: "linux",
+      locate: () => "t3",
+      out: () => {},
+      err: (line) => foreignReadErrors.push(line),
+      runner: async ({ argv }) => {
+        if (argv[0] === "--version") return { status: 0, stdout: "t3 v0.1.16\n", stderr: "" };
+        if (argv[0] === "thread" && argv[1] === "show") {
+          return { status: 0, stdout: JSON.stringify({ threadId: "thread-foreign", projectId: "project-foreign", status: "running" }), stderr: "" };
+        }
+        if (argv[0] === "thread" && argv[1] === "list") return { status: 0, stdout: "[]", stderr: "" };
+        return { status: 1, stdout: "", stderr: "unexpected" };
+      },
+    });
+    assert.equal(foreignReadCode, 2);
+    assert.match(foreignReadErrors.join("\n"), /CROSS_REPO_REFUSED/);
+
+    // P1: an external T3-managed worktree registered to --repo is accepted.
+    const externalWorktree = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-external-wt-"));
+    const externalGit = ({ args }) => {
+      if (args[0] === "rev-parse") return { status: 0, stdout: `${tmp}\n`, stderr: "" };
+      if (args[0] === "worktree") {
+        return {
+          status: 0,
+          stdout: `worktree ${tmp}\nHEAD abc\nbranch refs/heads/main\n\nworktree ${externalWorktree}\nHEAD def\nbranch refs/heads/feat\n\n`,
+          stderr: "",
+        };
+      }
+      return git({ args });
+    };
+    const externalThread = { threadId: "thread-ext", projectId: "project-1", status: "running", worktreePath: externalWorktree };
+    const externalOut = [];
+    const externalCode = await runT3Cli(["read", "thread-ext", "--repo", tmp, "--json"], {
+      cfg,
+      git: externalGit,
+      env: {},
+      platform: "linux",
+      locate: () => "t3",
+      out: (line) => externalOut.push(line),
+      err: () => {},
+      runner: async ({ argv }) => {
+        if (argv[0] === "--version") return { status: 0, stdout: "t3 v0.1.16\n", stderr: "" };
+        if (argv[0] === "thread" && argv[1] === "list") return { status: 0, stdout: JSON.stringify([externalThread]), stderr: "" };
+        if (argv[0] === "thread" && argv[1] === "show") return { status: 0, stdout: JSON.stringify(externalThread), stderr: "" };
+        return { status: 1, stdout: "", stderr: "unexpected" };
+      },
+    });
+    assert.equal(externalCode, 0);
+    assert.equal(JSON.parse(externalOut.at(-1)).threadId, "thread-ext");
+    fs.rmSync(externalWorktree, { recursive: true, force: true });
+
+    // P1: --wait must release the shared lease before polling, and honor --wait-ms.
+    let lockObservedDuringWait = false;
+    let startArgv = null;
+    const waitRunner = async ({ argv }) => {
+      if (argv[0] === "--version") return { status: 0, stdout: "t3 v0.1.16\n", stderr: "" };
+      if (argv[0] === "thread" && argv[1] === "start") {
+        startArgv = argv.slice();
+        return { status: 0, stdout: JSON.stringify({ threadId: "thread-wait", projectId: "project-1", modelSelection: { instanceId: "opencode", model: "acme/rocket" } }), stderr: "" };
+      }
+      if (argv[0] === "thread" && argv[1] === "list") {
+        return { status: 0, stdout: JSON.stringify([{ threadId: "thread-wait", projectId: "project-1", status: "running" }]), stderr: "" };
+      }
+      if (argv[0] === "thread" && argv[1] === "show") {
+        lockObservedDuringWait = lockObservedDuringWait || fs.existsSync(launchLease(tmp).lockPath);
+        return { status: 0, stdout: JSON.stringify({ threadId: "thread-wait", status: "running" }), stderr: "" };
+      }
+      return { status: 1, stdout: "", stderr: "unexpected" };
+    };
+    const waitOut = [];
+    const waitCode = await runT3Cli([...base, "--wait", "--wait-ms", "30", "--poll-ms", "5"], {
+      cfg,
+      runner: waitRunner,
+      git,
+      env: {},
+      platform: "linux",
+      locate: () => "t3",
+      out: (line) => waitOut.push(line),
+      err: () => {},
+    });
+    assert.equal(waitCode, 0);
+    const waitReport = JSON.parse(waitOut.at(-1));
+    assert.equal(waitReport.wait.timedOut, true);
+    assert.equal(waitReport.wait.waitedMs, 30);
+    assert.equal(lockObservedDuringWait, false, "the launch lease must be released before completion polling");
+    assert.equal(startArgv.includes("--wait"), false, "the start command must not block under the lease");
+    assert.equal(startArgv[startArgv.length - 3], "--", "positional project/message must follow --");
+
+    for (const bad of [["--timeout-ms", "abc"], ["--wait-ms", "1.5"], ["--poll-ms", "NaN"], ["--messages", "-1"], ["--wait-sec", "nope"]]) {
+      const badCode = await runT3Cli(["wait", "thread-1", ...bad], { out: () => {}, err: () => {} });
+      assert.equal(badCode, 1, `${bad[0]} must fail closed`);
+    }
 
     const drift = await runT3Cli(base, {
       cfg,
@@ -1616,6 +1751,73 @@ test("v1.3.0 opencode-ctl falls back HTTP to CLI in auto mode and keeps repo sco
   );
   assert.equal(shimRunnerCalls, 0, "a Windows shim must fail before spawning anything");
 
+  // P1: both cockpits resolve the identical canonical lease path, and a held lease blocks
+  // the other cockpit before any session is created.
+  const leaseDir = tempGitRepo("overwatch-lease-");
+  try {
+    const lease = launchLease(leaseDir);
+    assert.equal(launchLease(path.join(leaseDir, ".")).lockPath, lease.lockPath, "canonical lease must ignore a trailing dot");
+    const leasePlanOut = [];
+    const leasePlanCode = await runT3Cli(
+      ["launch", "--repo", leaseDir, "--provider", "opencode", "--model", "acme/rocket", "--message", "lease", "--plan", "--json"],
+      {
+        cfg: configWith({}),
+        git: ({ args }) => (args[0] === "rev-parse"
+          ? { status: 0, stdout: `${leaseDir}\n`, stderr: "" }
+          : args[0] === "worktree"
+            ? { status: 0, stdout: `worktree ${leaseDir}\nHEAD abc\nbranch refs/heads/main\n\n`, stderr: "" }
+            : { status: 0, stdout: "", stderr: "" }),
+        env: {},
+        platform: "linux",
+        locate: () => "t3",
+        runner: async ({ argv }) => {
+          if (argv[0] === "--version") return { status: 0, stdout: "t3 v0.1.16\n", stderr: "" };
+          if (argv[0] === "thread" && argv[1] === "list") return { status: 0, stdout: "[]", stderr: "" };
+          return { status: 1, stdout: "", stderr: "unexpected" };
+        },
+        out: (line) => leasePlanOut.push(line),
+        err: () => {},
+      },
+    );
+    assert.equal(leasePlanCode, 0);
+    assert.equal(JSON.parse(leasePlanOut.at(-1)).leasePath, lease.lockPath, "t3-ctl must use the shared lease path");
+
+    const fakeClient = {
+      transport: "http",
+      async scopedActive() { return []; },
+      async loadSchema() { return {}; },
+      async request() { return { data: { id: "ses_lease", location: { directory: leaseDir }, model: null } }; },
+    };
+    const spawnLogs = [];
+    const originalLog = console.log;
+    console.log = (line) => spawnLogs.push(String(line));
+    let dryRunCode;
+    try {
+      dryRunCode = await cmdSpawn({ repo: leaseDir, dir: leaseDir, dryRun: true, json: true }, { client: fakeClient });
+    } finally {
+      console.log = originalLog;
+    }
+    assert.equal(dryRunCode, 0);
+    const dryRun = JSON.parse(spawnLogs.at(-1));
+    assert.equal(dryRun.leasePath, lease.lockPath, "opencode-ctl spawn must use the shared lease path");
+    assert.equal(dryRun.transport, "http");
+
+    const held = acquireSyncLock({ lockPath: lease.lockPath, waitSec: 0, repoRoot: leaseDir });
+    assert.equal(held.acquired, true);
+    await assert.rejects(
+      cmdSpawn({ repo: leaseDir, dir: leaseDir, dryRun: true, json: true }, { client: fakeClient }),
+      /SINGLE_WRITER_LEASE/,
+      "a T3-held launch lease must block OpenCode spawn on the same workspace",
+    );
+    releaseSyncLock(lease.lockPath);
+  } finally {
+    fs.rmSync(leaseDir, { recursive: true, force: true });
+  }
+
+  assert.equal((OPENCODE_HELP.match(/--timeout-ms/g) || []).length, 1, "HELP must list --timeout-ms once");
+  const cliWithExplicitTimeout = await createClient({ transport: "cli", timeoutMs: 1234, cwd: REPO_ROOT }, configWith({}), { cliRunner: async () => ({ status: 0, stdout: "{}", stderr: "" }) });
+  assert.equal(cliWithExplicitTimeout.timeoutMs, 1234, "an explicit --timeout-ms must reach the CLI transport");
+
   await assert.rejects(
     new CliOpenCodeClient({ env: {}, timeoutMs: 10, runner: async () => ({ status: 1, timedOut: true, stdout: "", stderr: "" }) }).request("GET", "/api/session/active"),
     (err) => err instanceof ApiError && err.code === "ETIMEDOUT",
@@ -1635,6 +1837,8 @@ test("v1.3.0 swarm-plan scales from demand, throttles by pressure, and enforces 
   assert.equal(plan.demand.totalSessions, 26);
   assert.equal(plan.bounds.min, null);
   assert.equal(plan.bounds.max, null);
+  assert.equal(plan.bounds.source, "demand");
+  assert.equal(plan.demand.requestedScouts, 12);
   assert.equal(plan.lanes[0].kind, "coordinator");
   assert.equal(plan.lanes.at(-1).kind, "verifier");
   assert.deepEqual(plan.lanes[1].workspaceStrategy, { type: "worktree", baseRef: "HEAD", startFromOrigin: true });
@@ -1655,6 +1859,7 @@ test("v1.3.0 swarm-plan scales from demand, throttles by pressure, and enforces 
 
   const completion = planSwarm({ cfg: demand, tasks: 5, phase: "feature-complete", provider: "acme", model: "acme/rocket" });
   assert.equal(completion.demand.implementers, 0);
+  assert.equal(completion.demand.requestedScouts, 5);
   assert.equal(completion.demand.scouts, 5);
   assert.equal(completion.demand.totalSessions, 7);
   const explicitScouts = planSwarm({ cfg: demand, tasks: 1, scouts: 3, provider: "acme", model: "acme/rocket" });
@@ -1667,7 +1872,14 @@ test("v1.3.0 swarm-plan scales from demand, throttles by pressure, and enforces 
   );
   const withCliCap = planSwarm({ cfg: demand, tasks: 12, maxSessions: 30, provider: "acme", model: "acme/rocket" });
   assert.equal(withCliCap.bounds.max, 30);
+  assert.equal(withCliCap.bounds.source, "cli");
   assert.equal(withCliCap.demand.totalSessions, 26);
+  const configCapWins = planSwarm({ cfg: configWith({ ...demand, swarmMaxConcurrentSessions: 5 }), tasks: 1, maxSessions: 30, provider: "acme", model: "acme/rocket" });
+  assert.equal(configCapWins.bounds.max, 5);
+  assert.equal(configCapWins.bounds.source, "config", "a binding configured cap must report config, not cli");
+  const cliCapWins = planSwarm({ cfg: configWith({ ...demand, swarmMaxConcurrentSessions: 10 }), tasks: 1, maxSessions: 5, provider: "acme", model: "acme/rocket" });
+  assert.equal(cliCapWins.bounds.max, 5);
+  assert.equal(cliCapWins.bounds.source, "cli");
   assert.throws(
     () => planSwarm({ cfg: configWith({ ...demand, swarmMinConcurrentSessions: 30 }), tasks: 12, provider: "acme", model: "acme/rocket" }),
     (err) => err instanceof SwarmPlanError && err.code === "SWARM_BOUNDS",
@@ -1695,6 +1907,28 @@ test("v1.3.0 swarm-plan scales from demand, throttles by pressure, and enforces 
   assert.equal(runSwarmCli(["--tasks", "1", "--provider", "antigravity", "--model", "acme/rocket"], { cfg: demand, out: () => {}, err: () => {} }), 2);
   assert.equal(runSwarmCli(["--tasks", "12", "--max-sessions", "5", "--provider", "acme", "--model", "acme/rocket"], { cfg: demand, out: () => {}, err: () => {} }), 2);
   assert.equal(runSwarmCli(["--tasks", "1", "--phase", "unknown", "--provider", "acme", "--model", "acme/rocket"], { cfg: demand, out: () => {}, err: () => {} }), 1);
+
+  // P1: a HarnessConfigError guard must preserve its exit code (2), never collapse to 1.
+  const verifierInteractive = configWith({
+    ...demand,
+    swarmRoles: DEFAULT_HARNESS_CONFIG.swarmRoles.map((role) => (role.kind === "verifier" ? { ...role, provider: "antigravity", maxConcurrent: 1 } : role)),
+  });
+  const tosErrors = [];
+  assert.equal(
+    runSwarmCli(["--tasks", "1", "--provider", "acme", "--model", "acme/rocket"], { cfg: verifierInteractive, out: () => {}, err: (line) => tosErrors.push(line) }),
+    2,
+  );
+  assert.match(tosErrors.join("\n"), /SWARM_TOS_VIOLATION/);
+  const boundsErrors = [];
+  assert.equal(
+    runSwarmCli(["--tasks", "1", "--provider", "acme", "--model", "acme/rocket"], {
+      cfg: configWith({ ...demand, swarmMinConcurrentSessions: 8, swarmMaxConcurrentSessions: 2 }),
+      out: () => {},
+      err: (line) => boundsErrors.push(line),
+    }),
+    2,
+  );
+  assert.match(boundsErrors.join("\n"), /SWARM_BOUNDS/);
   const parsed = parseSwarmArgs(["--tasks", "2", "--scouts", "1", "--pressure", "elevated", "--provider", "acme", "--model", "acme/rocket"]);
   assert.equal(parsed.tasks, 2);
   assert.equal(parsed.scouts, 1);
@@ -1760,6 +1994,27 @@ test("v1.3.0 overwatch adds additive T3 telemetry, warnings, and fail-safe docto
     const healthy = await runDoctor({ repo: REPO_ROOT, t3: fakeT3 });
     for (const name of ["t3-cli", "t3-version", "t3-auth"]) {
       assert.equal(healthy.checks.find((row) => row.name === name).status, "PASS");
+    }
+
+    // A degraded probe without a resolved binary must never be reported as usable.
+    const noBinary = await runDoctor({ repo: REPO_ROOT, t3: { ...absent, status: T3_STATUS.DEGRADED, reason: "probe incomplete" } });
+    assert.equal(noBinary.checks.find((row) => row.name === "t3-cli").status, "WARN");
+
+    // P1: installed projects have no installer/ directory. Doctor must still compare against
+    // the canonical TOOL_FILES list instead of trusting whatever happens to be present.
+    const installed = tempGitRepo("overwatch-installed-");
+    try {
+      const agentDir = path.join(installed, "scripts", "agent");
+      fs.mkdirSync(agentDir, { recursive: true });
+      for (const name of ["harness-config.mjs", "overwatch.mjs"]) fs.writeFileSync(path.join(agentDir, name), "// installed helper\n", "utf8");
+      const installedDoctor = await runDoctor({ repo: installed, t3: absent });
+      const toolsCheck = installedDoctor.checks.find((row) => row.name === "scripts/agent");
+      assert.equal(toolsCheck.status, "FAIL");
+      assert.match(toolsCheck.detail, /t3-ctl\.mjs/);
+      assert.match(toolsCheck.detail, /swarm-plan\.mjs/);
+      assert.equal(TOOL_FILES.length, 12);
+    } finally {
+      fs.rmSync(installed, { recursive: true, force: true });
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

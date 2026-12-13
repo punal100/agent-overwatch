@@ -21,27 +21,33 @@ Do **not** import `t3-code-agent` for this set unless you actually connect T3. I
 ## Prompt Starter (Copy-Paste)
 
 ```text
+Per-session /goal (mandatory)
+- Objective: <GOAL>
+- Target Worktree/Files: <WORKTREE_OR_PATHS>
+- Hard Constraints: <CONSTRAINTS>
+- Completion Evidence: <COMMANDS_OR_CHECKS_THAT_MUST_PASS>
+Use native /goal <Instructions> for Antigravity, [/goal](slashCommand;goal) <Instructions> when rotating through ConversationService, and this structured Session /goal block for OpenCode or any harness that does not expand a leading /goal.
+
 Use @pc-dev-workspace and @<opencode-agent|antigravity-agent|generic-harness-skill>.
 
 Repository: <REPO_PATH>
 Harness: <OpenCode|Antigravity|generic CLI>
-Goal: <GOAL>
 Scope: <ONE-OR-TWO-SENTENCES>
-Acceptance: <COMMANDS_OR_CHECKS_THAT_MUST_PASS>
 
 Before editing:
 1. Read AGENTS.md, operator-words.md, _handoff/HANDOFF.md, and any active GOAL.md/TODO.md.
 2. Run `node scripts/agent/inbox-watchdog.mjs --check` and read the ready packet.
-3. Record any new human directive verbatim with record-prompt.mjs.
+3. Record any new human directive verbatim with record-prompt.mjs; record the numbered /goal with record-prompt.mjs --kind goal.
+4. Do not mark /goal complete until every completion-evidence command exits 0.
 
 Execution:
 - Keep one writer in this worktree; use read-only scouts and an edit: deny verifier.
 - For OpenCode, use `opencode-ctl.mjs` with an explicit repo scope and pinned model; for Antigravity, stay in one interactive conversation and never automate a batch.
 - Write scratch files under .cache/ and dispatch long builds as one tracked background job; do not poll it back-to-back.
-- Write RESULT.md only after the acceptance commands exit 0.
+- Write RESULT.md only after the completion-evidence commands exit 0.
 
 Before handoff:
-- Run npm test, npm run audit:docs, node harness/tools/privacy-scan.mjs --repo ., and npm run pack:check.
+- Run npm test, npm run audit:docs, node scripts/agent/privacy-scan.mjs --repo ., and npm run pack:check.
 - Archive the inbox packet and update _handoff/HANDOFF.md with evidence and residual risks.
 - Return <= 15 verified bullets with exact commands and results.
 ```

@@ -10,8 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { isMainModule, loadHarnessConfig } from "./harness-config.mjs";
+import { isMainModule, launchLease, loadHarnessConfig } from "./harness-config.mjs";
 import { acquireSyncLock, releaseSyncLock } from "./drive-code-sync.mjs";
 
 export const DEFAULT_BASE_URL = "http://127.0.0.1:4096";
@@ -282,7 +281,7 @@ export function commandCandidates(request) {
   return out;
 }
 
-const APP_DATA_CREDENTIAL_RE = /AppData[\\/](?:Roaming|Local)[\\/]/i;
+const APP_DATA_CREDENTIAL_RE = /AppData[\\/](?:Roaming|Local)[\\/]/gi;
 
 // Git Bash / MSYS spell an absolute Windows path as `/d/Projects/...`; normalize it so an
 // in-repo path still passes while any other drive path is denied as out of scope.
@@ -325,6 +324,7 @@ function classifyCommand(command, { scope } = {}) {
   }
   if (!scope) {
     // Without a resolved scope there is no way to prove an AppData path is in-repo.
+    APP_DATA_CREDENTIAL_RE.lastIndex = 0;
     if (APP_DATA_CREDENTIAL_RE.test(command)) return { decision: "deny", reason: "credential-read" };
   } else {
     const writeish = WRITE_VERB_RE.test(command);
@@ -340,12 +340,19 @@ function classifyCommand(command, { scope } = {}) {
         // rather than allowlisting only a handful of well-known prefixes.
         return { decision: "deny", reason: "out-of-repo-read" };
       }
+      // Skip the part of the spaced path already consumed by the span; otherwise a later
+      // `/a/file.js` segment can look like a fresh MSYS drive path and falsely deny.
+      ABSOLUTE_PATH_RE.lastIndex = Math.max(ABSOLUTE_PATH_RE.lastIndex, span.end);
     }
     // A bare AppData match is a credential-store read unless that exact path is inside the
     // repo scope (a legitimate Windows workspace or T3 worktree can live under AppData).
-    const appData = APP_DATA_CREDENTIAL_RE.exec(command);
-    if (appData && !spans.some((span) => appData.index >= span.start && appData.index < span.end)) {
-      return { decision: "deny", reason: "credential-read" };
+    // Check EVERY occurrence: one in-scope path must not laundered a second relative one.
+    APP_DATA_CREDENTIAL_RE.lastIndex = 0;
+    let appData;
+    while ((appData = APP_DATA_CREDENTIAL_RE.exec(command)) !== null) {
+      if (!spans.some((span) => appData.index >= span.start && appData.index < span.end)) {
+        return { decision: "deny", reason: "credential-read" };
+      }
     }
   }
   for (const pattern of SAFE_COMMAND_PATTERNS) {
@@ -655,7 +662,9 @@ export async function createClient(opts = {}, cfg = {}, deps = {}) {
   const explicitUrl = Boolean(opts.url || env.OPENCODE_SERVER_URL);
   const requestTimeoutMs = Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0 ? opts.timeoutMs : 15000;
   const probeTimeoutMs = Number.isFinite(cfg.openCodeProbeTimeoutMs) && cfg.openCodeProbeTimeoutMs > 0 ? cfg.openCodeProbeTimeoutMs : 1500;
-  const cliTimeoutMs = Number.isFinite(cfg.openCodeCliTimeoutMs) && cfg.openCodeCliTimeoutMs > 0 ? cfg.openCodeCliTimeoutMs : 60000;
+  const cliTimeoutMs = transport === "cli" && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0
+    ? opts.timeoutMs
+    : Number.isFinite(cfg.openCodeCliTimeoutMs) && cfg.openCodeCliTimeoutMs > 0 ? cfg.openCodeCliTimeoutMs : 60000;
   const password = env.OPENCODE_SERVER_PASSWORD || "";
   const username = env.OPENCODE_SERVER_USERNAME || "opencode";
 
@@ -753,16 +762,16 @@ export async function cmdActive(opts) {
   return 0;
 }
 
-export async function cmdSpawn(opts) {
+export async function cmdSpawn(opts, deps = {}) {
   const scope = buildScope(requireRepo(opts));
   const dir = assertSpawnDir(opts.dir, scope, { allowHome: opts.allowHome });
   const model = parseModelRef(opts.model);
   const cfg = loadHarnessConfig(scope.root);
-  const client = await createClient(opts, cfg);
+  const client = deps.client || await createClient(opts, cfg, deps);
 
-  const lockKey = createHash("sha256").update(`spawn:${dir}`).digest("hex").slice(0, 16);
+  const lease = launchLease(dir);
   const lock = acquireSyncLock({
-    lockPath: path.join(os.tmpdir(), `agent-overwatch-spawn-${lockKey}.lock`),
+    lockPath: lease.lockPath,
     waitSec: Number.isFinite(opts.waitSec) ? opts.waitSec : 0,
     repoRoot: dir,
   });
@@ -795,7 +804,15 @@ export async function cmdSpawn(opts) {
     if (!model) process.stderr.write("WARN: MODEL_UNPINNED - no --model supplied; OpenCode may resolve a catalog default and store it silently.\n");
 
     if (opts.dryRun) {
-      printJson({ status: "dry-run", transport: client.transport, request: body, scope: scope.dirs, modelPinned: Boolean(model) });
+      printJson({
+        status: "dry-run",
+        transport: client.transport,
+        leaseKey: lease.key,
+        leasePath: lease.lockPath,
+        request: body,
+        scope: scope.dirs,
+        modelPinned: Boolean(model),
+      });
       return 0;
     }
 
@@ -829,6 +846,8 @@ export async function cmdSpawn(opts) {
 
     const payload = {
       status: "spawned",
+      transport: client.transport,
+      leaseKey: lease.key,
       sessionID: info.id,
       directory: info.location && info.location.directory,
       model: info.model || null,
@@ -1209,8 +1228,8 @@ export const HELP = [
   "  context <sessionID>",
   "",
   "Global flags: --repo <path> (required), --url <http://host:port>, --json, --dry-run,",
-  "              --transport <auto|http|cli>, --bin <opencode>, --timeout-ms <n>",
-  "              --timeout-ms <n>. Cross-repo sessions are always refused.",
+  "              --transport <auto|http|cli>, --bin <opencode>, --timeout-ms <n>.",
+  "              Cross-repo sessions are always refused.",
 ].join("\n");
 
 export async function runCli(argv = process.argv.slice(2)) {

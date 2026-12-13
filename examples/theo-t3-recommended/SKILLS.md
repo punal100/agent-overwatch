@@ -21,18 +21,23 @@ Do **not** import `opencode-agent` or `antigravity-agent` as control planes for 
 Replace the angle-bracket placeholders and keep live IDs out of tracked files.
 
 ```text
+Per-session /goal (mandatory)
+- Objective: <GOAL>
+- Target Worktree/Files: <WORKTREE_OR_PATHS>
+- Hard Constraints: <CONSTRAINTS>
+- Completion Evidence: <COMMANDS_OR_CHECKS_THAT_MUST_PASS>
+Use native /goal <Instructions> for Antigravity, [/goal](slashCommand;goal) <Instructions> when rotating through ConversationService, and this structured Session /goal block for OpenCode or any provider that does not expand a leading /goal.
+
 Use @t3-code-agent as the cockpit and @pc-dev-workspace for host-level operations only.
 
 Repository: <REPO_PATH>
-Goal: <GOAL>
 Scope: <ONE-OR-TWO-SENTENCES>
-Constraints: <CONSTRAINTS>
-Acceptance: <COMMANDS_OR_CHECKS_THAT_MUST_PASS>
 
 Before editing:
 1. Read AGENTS.md, docs/reference/requirements/operator-words.md, and _handoff/HANDOFF.md.
 2. Confirm T3 MCP tools are declared and report the projectId, modelSelection, and workspace strategy you will use.
-3. Record any new human directive verbatim with record-prompt.mjs.
+3. Record any new human directive verbatim with record-prompt.mjs; record the numbered /goal with record-prompt.mjs --kind goal.
+4. Do not mark /goal complete until every completion-evidence command exits 0.
 
 Execution:
 - Launch one thread per scoped task with t3_thread_launch, clientRequestId, and a pinned modelSelection from orchestrator_capabilities.
@@ -44,7 +49,7 @@ Execution:
 - Do not arm inbox-watchdog.mjs --wait or poll _handoff/inbox/ in this T3 set.
 
 Before handoff:
-- Run npm test, npm run audit:docs, node harness/tools/privacy-scan.mjs --repo ., and npm run pack:check.
+- Run npm test, npm run audit:docs, node scripts/agent/privacy-scan.mjs --repo ., and npm run pack:check.
 - Record the verifier verdict, roster, and residual risks in _handoff/HANDOFF.md.
 - Return <= 15 verified bullets with exact commands and results.
 ```

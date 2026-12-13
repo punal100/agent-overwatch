@@ -3,28 +3,15 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { auditDocs } from "../harness/tools/audit-guard.mjs";
 import { collectHealth } from "../harness/tools/inbox-watchdog.mjs";
+import { TOOL_FILES } from "../harness/tools/harness-config.mjs";
 import { PACKAGE_NAME, PACKAGE_VERSION } from "./version.mjs";
 
-export { PACKAGE_NAME, PACKAGE_VERSION };
+export { PACKAGE_NAME, PACKAGE_VERSION, TOOL_FILES };
 export const BACKUP_RELATIVE = ".temp/agent-overwatch-backups";
 export const VALID_HARNESSES = new Set(["opencode", "antigravity", "claude-code", "kilo", "codex", "generic", "all"]);
 
 const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const HARNESS_ROOT = path.join(PKG_ROOT, "harness");
-export const TOOL_FILES = [
-  "harness-config.mjs",
-  "privacy-scan.mjs",
-  "inbox-watchdog.mjs",
-  "query-reqs.mjs",
-  "code-outline.mjs",
-  "record-prompt.mjs",
-  "audit-guard.mjs",
-  "opencode-ctl.mjs",
-  "t3-ctl.mjs",
-  "swarm-plan.mjs",
-  "drive-code-sync.mjs",
-  "overwatch.mjs",
-];
 
 function stamp() {
   return new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");

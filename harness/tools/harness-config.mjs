@@ -4,9 +4,50 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 const GENERIC_NAMES = new Set(["user", "admin", "administrator", "root", "runner", "ubuntu", "git", "dev", "test"]);
+
+// Canonical installed helper list. It lives here because harness-config.mjs is itself always
+// copied into <repo>/scripts/agent/, so installed projects can detect every missing helper
+// without importing package-only installer code.
+export const TOOL_FILES = [
+  "harness-config.mjs",
+  "privacy-scan.mjs",
+  "inbox-watchdog.mjs",
+  "query-reqs.mjs",
+  "code-outline.mjs",
+  "record-prompt.mjs",
+  "audit-guard.mjs",
+  "opencode-ctl.mjs",
+  "t3-ctl.mjs",
+  "swarm-plan.mjs",
+  "drive-code-sync.mjs",
+  "overwatch.mjs",
+];
+
+// Canonical, cross-platform lease identity for a workspace directory. Both the T3 cockpit
+// and the OpenCode spawn path hash this exact normalized value, so their OS-temp lock files
+// collide by design and two cockpits can never become two writers on one tree.
+export function normalizeLeaseDir(input) {
+  let resolved = path.resolve(String(input || "."));
+  try {
+    resolved = fs.realpathSync.native(resolved);
+  } catch {}
+  resolved = resolved.replace(/[\\/]+$/, "") || resolved;
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+export function launchLease(dir) {
+  const canonical = normalizeLeaseDir(dir);
+  const key = createHash("sha256").update(canonical).digest("hex");
+  return {
+    canonical,
+    key,
+    lockPath: path.join(os.tmpdir(), `agent-overwatch-launch-${key}.lock`),
+  };
+}
 
 export function isMainModule(importMetaUrl) {
   if (!process.argv[1]) return false;
@@ -227,11 +268,11 @@ export function validateHarnessConfig(config) {
 
   // Terms-of-service invariant: an interactive-only provider (for example an IDE
   // subscription) may drive at most one human-paced session. It must never be assigned
-  // to an automated implementer/scout lane or to any lane that fans out in parallel.
+  // to an automated implementer/scout/verifier lane or to any lane that fans out in parallel.
   for (const role of cfg.swarmRoles) {
     const provider = roleProvider(role);
     if (!provider || !interactiveOnly.has(provider.toLowerCase())) continue;
-    const automated = role.kind === "implementer" || role.kind === "scout";
+    const automated = role.kind === "implementer" || role.kind === "scout" || role.kind === "verifier";
     if (automated || role.maxConcurrent !== 1) {
       configError(
         "SWARM_TOS_VIOLATION",

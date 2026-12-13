@@ -11,6 +11,13 @@ Standing instructions for a repository driven by one local coding harness withou
    `node scripts/agent/record-prompt.mjs --kind operator`.
 5. Keep the main session thin: delegate multi-file exploration, long builds, and adversarial review; collect `<= 15` verified bullets.
 
+## Per-Session `/goal` (Mandatory)
+
+- Every new, dispatched, companion, audit, or rotated session opens with its own `/goal`: Objective, Target Worktree/Files, Hard Constraints, and Evidence-Backed Completion Conditions. Never use an open-ended prompt.
+- **Antigravity (interactive or operator-attended):** native `/goal <Instructions>`; when rotating through Antigravity's `ConversationService` helper use `[/goal](slashCommand;goal) <Instructions>`.
+- **OpenCode and other harnesses that do not expand a leading `/goal`:** open with a structured `Session /goal` block (Objective, Scope, Constraints, Completion Evidence), or invoke a registered command through `session.command` when configured.
+- Record major numbered goals with `node scripts/agent/record-prompt.mjs --kind goal`. Never mark a `/goal` complete before its verification commands exit `0`.
+
 ## Inbox Compatibility Contract
 
 This is the optional compatibility path used because T3 native messaging is absent.
@@ -40,7 +47,7 @@ If a native messaging path (for example T3 Code) becomes available, stop the wat
 - A scheduled wakeup spends at most one batched read-only `run_command`, preferably `node scripts/agent/overwatch.mjs wakeup --repo . --json`. Dispatch a long run once and keep its `job_id`/log path; do not immediately re-check or poll it.
 - Rotate at a clean commit boundary or when the context pressure band turns `RED`: write `_handoff/HANDOFF.md`, start a fresh harness session (or the harness's own rotation), and hand off the packet state. PID hunting is a last resort, never a rotation mechanism.
 - **Privacy:** never commit real paths, usernames, hostnames, Drive IDs, environment IDs, or private model/router flags. Use `<REPO_PATH>`, `<provider-id>`, `<model-slug>`, and `provider/model#variant` placeholders.
-- **Verification:** `npm test`, `npm run audit:docs`, `node harness/tools/privacy-scan.mjs --repo .`, and `npm run pack:check`; add `npm run release:check` for a release.
+- **Verification:** `npm test`, `npm run audit:docs`, `node scripts/agent/privacy-scan.mjs --repo .`, and `npm run pack:check`; add `npm run release:check` for a release.
 - **Fidelity:** placeholders, mocked services, trimmed datasets, and synthetic fixtures are `PARTIAL`, not `DONE`, until the operator signs off.
 
 ## Helper Commands

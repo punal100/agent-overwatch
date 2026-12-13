@@ -6,7 +6,8 @@
   "docScanDirs": [
     "docs",
     "orchestrator",
-    "harness"
+    "harness",
+    "examples"
   ],
   "standingPureDocs": [
     "README.md",
