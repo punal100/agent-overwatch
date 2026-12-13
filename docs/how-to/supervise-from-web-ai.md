@@ -1,6 +1,6 @@
 # Supervise Local Coding Harnesses from a Web AI
 
-1. **Import the Orchestrator skills:** Import the four skill files under [`../../orchestrator/skills/`](../../orchestrator/README.md) into your Web AI assistant's Skills Manager (`pc-dev-workspace`, `opencode-agent`, `antigravity-agent`, `project-drive-sync`) and replace `<DRIVE_PROJECTS_FOLDER_ID>` and `<PROVIDER/MODEL#VARIANT>` with your workspace identifiers.
+1. **Import the Orchestrator skills:** Import the five skill files under [`../../orchestrator/skills/`](../../orchestrator/README.md) into your Web AI assistant's Skills Manager (`pc-dev-workspace`, `t3-code-agent`, `opencode-agent`, `antigravity-agent`, `project-drive-sync`) and replace `<DRIVE_PROJECTS_FOLDER_ID>` and `<PROVIDER/MODEL#VARIANT>` with your workspace identifiers.
 2. **Pin a 1-line Saved Instruction for turn-1 Remote MCP confirmation:** Because Web AI routers mount custom Remote MCP connectors under hashed prefixes (`custom_mcp__*:<tool>`) and only expand full skill bodies after trigger matching, add one standing instruction in your Web AI global settings:
    ```text
    My self-hosted Remote MCP bridge is connected under hashed custom_mcp__* tools in both Chat and Task modes. Confirm the ultra-minimal 3-tool profile from context (run_command, read_image, write_file) instead of probing get_system_info, and keep every turn to at most one Remote MCP call.

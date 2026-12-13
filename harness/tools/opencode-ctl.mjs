@@ -10,7 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, execFile } from "node:child_process";
-import { isMainModule, launchLease, loadHarnessConfig } from "./harness-config.mjs";
+import { isMainModule, launchLease, loadHarnessConfig, cleanGitEnv } from "./harness-config.mjs";
 import { acquireSyncLock, releaseSyncLock } from "./drive-code-sync.mjs";
 
 export const DEFAULT_BASE_URL = "http://127.0.0.1:4096";
@@ -33,17 +33,20 @@ export function normalizeDir(input) {
 export function isWithin(child, parent) {
   const rel = path.relative(parent, child);
   if (!rel) return true;
-  return !rel.startsWith("..") && !path.isAbsolute(rel);
+  return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !rel.startsWith("../") && !path.isAbsolute(rel);
 }
 
 export function buildScope(repoPath) {
   const requested = path.resolve(repoPath);
   let root;
+  const gitEnv = cleanGitEnv();
   try {
     root = execFileSync("git", ["rev-parse", "--show-toplevel"], {
       cwd: requested,
+      env: gitEnv,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
     }).trim();
   } catch (err) {
     throw new Error(`--repo "${repoPath}" is not inside a git repository.`);
@@ -53,8 +56,10 @@ export function buildScope(repoPath) {
   try {
     const out = execFileSync("git", ["worktree", "list", "--porcelain"], {
       cwd: root,
+      env: gitEnv,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
     });
     for (const line of out.split(/\r?\n/)) {
       if (!line.startsWith("worktree ")) continue;
@@ -273,7 +278,7 @@ export function commandCandidates(request) {
   const seen = new Set();
   const out = [];
   for (const value of values) {
-    const normalized = value.replace(/2>&1|2>NUL|>\s*\/dev\/null|>\s*NUL/gi, " ").trim();
+    const normalized = value.replace(/(?:2>&1|2>\s*NUL|>\s*\/dev\/null|>\s*NUL)(?=$|[\s;&|)])/gi, " ").trim();
     if (!normalized || seen.has(normalized)) continue;
     seen.add(normalized);
     out.push(normalized);
@@ -1175,9 +1180,12 @@ function requireVal(argv, idx, flag) {
 }
 
 function parseArgs(argv) {
-  const opts = { command: null, repo: null, json: false, dryRun: false, apply: false, timeoutMs: 15000, delivery: "steer", transport: null, bin: null };
+  const opts = { command: null, repo: null, json: false, dryRun: false, apply: false, timeoutMs: 15000, delivery: "steer", transport: null, bin: null, help: false };
   let i = 0;
-  if (argv.length === 0) throw new Error("Missing command. Expected active, spawn, steer, interrupt, approve-safe, dedup, or context.");
+  if (argv.length === 0 || argv[0] === "-h" || argv[0] === "--help") {
+    opts.help = true;
+    return opts;
+  }
   opts.command = argv[i++];
   for (; i < argv.length; i++) {
     const a = argv[i];
@@ -1202,14 +1210,28 @@ function parseArgs(argv) {
     else if (a === "--allow-shared") opts.allowShared = true;
     else if (a === "--allow-home") opts.allowHome = true;
     else if (a === "--resume") opts.resume = true;
-    else if (a === "--wait-sec") opts.waitSec = Number(requireVal(argv, i++, "--wait-sec"));
-    else if (a === "--timeout-ms") opts.timeoutMs = Number.parseInt(requireVal(argv, i++, "--timeout-ms"), 10);
-    else if (a === "-h" || a === "--help") opts.help = true;
+    else if (a === "--wait-sec") {
+      const raw = requireVal(argv, i++, "--wait-sec");
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n < 0) throw new Error(`Invalid --wait-sec "${raw}". Expected a non-negative finite number.`);
+      opts.waitSec = n;
+    } else if (a === "--timeout-ms") {
+      const raw = requireVal(argv, i++, "--timeout-ms");
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 1) throw new Error(`Invalid --timeout-ms "${raw}". Expected a positive integer.`);
+      opts.timeoutMs = n;
+    } else if (a === "-h" || a === "--help") opts.help = true;
     else if (!a.startsWith("-") && !opts.id) opts.id = a;
     else throw new Error(`Unknown option "${a}". Run with --help for usage.`);
   }
   if (opts.transport && !["auto", "http", "cli"].includes(opts.transport)) {
     throw new Error(`Invalid --transport "${opts.transport}". Expected auto, http, or cli.`);
+  }
+  if (opts.delivery && !["steer", "queue"].includes(opts.delivery)) {
+    throw new Error(`Invalid --delivery "${opts.delivery}". Expected steer or queue.`);
+  }
+  if (opts.decision !== undefined && opts.decision !== "once") {
+    throw new Error(`Invalid --decision "${opts.decision}". approve-safe only allows "once" (blanket "always" approvals are refused).`);
   }
   return opts;
 }
@@ -1223,7 +1245,7 @@ export const HELP = [
   "  spawn --dir <abs> [--model provider/model[#variant]] [--title <t>] [--agent <a>] [--prompt <text>]",
   "  steer <sessionID> (--text <t> | --file <f> | stdin) [--delivery steer|queue]",
   "  interrupt <sessionID> [--resume]",
-  "  approve-safe [--apply] [--decision once|always] [--message <m>]",
+  "  approve-safe [--apply] [--decision once] [--message <m>]",
   "  dedup [--apply] [--keep <sessionID>]",
   "  context <sessionID>",
   "",

@@ -1,6 +1,6 @@
 # Orchestrator Plane (Web-Based AI Supervisors)
 
-The `orchestrator/` directory equips a **Web-based AI assistant** (such as **Gemini Web**, **Claude Web**, or **ChatGPT Web** connected via a self-hosted Remote MCP bridge like **gemini-pc-agent** (`LocalPC`) and Cloud Storage like **Google Drive**) to act as orchestrator, scheduled supervision runner, dispatcher, evidence reviewer, and session steerer.
+The `orchestrator/` directory equips a **Web-based AI assistant** (such as **Gemini Web**, **Claude Web**, or **ChatGPT Web** connected via your self-hosted Remote MCP bridge and Cloud Storage like **Google Drive**) to act as orchestrator, scheduled supervision runner, dispatcher, evidence reviewer, and session steerer.
 
 ## Contents
 

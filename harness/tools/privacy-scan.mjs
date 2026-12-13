@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { isMainModule, loadHarnessConfig } from "./harness-config.mjs";
+import { isMainModule, loadHarnessConfig, cleanGitEnv } from "./harness-config.mjs";
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 
@@ -50,40 +50,50 @@ const BINARY_EXTS = new Set([
 ]);
 
 const SECRET_RULES = [
-  { kind: "google-api-key", re: /\bAIza[0-9A-Za-z_-]{35}\b/g },
+  { kind: "google-api-key", re: /(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])/g },
   { kind: "github-token", re: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/g },
   { kind: "github-fine-grained-token", re: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g },
-  { kind: "openai-style-key", re: /\bsk-(?:ant-)?[A-Za-z0-9_-]{20,}\b/g },
-  { kind: "slack-token", re: /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/g },
+  { kind: "openai-style-key", re: /(?<![A-Za-z0-9_-])sk-(?:ant-)?[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])/g },
+  { kind: "slack-token", re: /(?<![A-Za-z0-9_-])xox[abprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9_-])/g },
   { kind: "aws-access-key", re: /\bAKIA[0-9A-Z]{16}\b/g },
   { kind: "private-key-block", re: /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/g },
-  { kind: "jwt", re: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g },
+  { kind: "jwt", re: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])/g },
   { kind: "google-oauth-client", re: /\b[0-9]{6,}-[a-z0-9]{16,}\.apps\.googleusercontent\.com\b/gi },
-  { kind: "assigned-secret", re: /\b(?:client_secret|refresh_token|access_token|api[_-]?key|password|passwd|secret)\s*[:=]\s*["']?(?!<|\.\.\.|x{4}|\*{3}|your|redacted|changeme|choose|placeholder|example|demo|test|dummy|fake|sample|(?:process|os|path|fs|cfg|opts|out|existing|request|this|globalThis|env)\.)[A-Za-z0-9._/+=-]{12,}/gi },
+  {
+    kind: "assigned-secret",
+    re: /(?<![A-Za-z0-9_-])([A-Za-z0-9_-]{0,48}?(?:client[_-]?secret|refresh[_-]?token|access[_-]?token|api[_-]?key|password|passwd|secret))(?![A-Za-z0-9_])\s*([:=])\s*(?:(["'])([A-Za-z0-9._/+=-]{10,})\3|([A-Za-z0-9._/+=-]{10,}))/gi,
+  },
 ];
 
 const NETWORK_RULES = [
   { kind: "rfc1918-address", re: /\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b/g },
   { kind: "cgnat-address", re: /\b(?:169\.254\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3})\b/g },
   { kind: "private-hostname", re: /\b[A-Za-z0-9][A-Za-z0-9-]{1,62}\.(?:local|lan|internal|home\.arpa|home|corp)\b/g },
-  { kind: "workstation-hostname", re: /\b(?:DESKTOP|LAPTOP|MACBOOK|THINKPAD|SURFACE|WIN)-[A-Za-z0-9]{4,}\b/g },
+  { kind: "workstation-hostname", re: /\b(?:DESKTOP|LAPTOP|MACBOOK|THINKPAD|SURFACE|WIN)-[A-Za-z0-9]{4,}\b/gi },
   { kind: "t3-connect-url", re: /(?:https?:\/\/|wss?:\/\/)?(?:[A-Za-z0-9-]+\.)+t3\.codes(?::\d+)?(?:\/[^\s"'`<>)]*)?/gi },
-  { kind: "unc-share", re: /\\\\[A-Za-z0-9._$-]{2,}\\[A-Za-z0-9$._-]{2,}/g },
-  { kind: "wsl-user-path", re: /\/mnt\/[a-z]\/Users\/[A-Za-z0-9._-]+/g },
+  {
+    kind: "unc-share",
+    re: /(?:(?<![A-Za-z0-9_:\\/])(?:\\{2,4}(?:\?|\.)\\{1,2}UNC\\{1,2}|\/\/(?:\?|\.)\/UNC\/)|file:\/{2,4}(?:\?|\.)\/UNC\/)[A-Za-z0-9._$-]+(?:(?:\\{1,2}|\/)[^\s"'`<>|,;)]+(?:(?: [A-Za-z0-9._-]+){1,2}(?=[\\/]|["']|$)[^\s"'`<>|,;)]*)*)+|(?<![A-Za-z0-9_:\\/])\\{2,4}(?:[A-Za-z0-9][A-Za-z0-9._$-]+\\{1,2}[A-Za-z0-9$._-]+|[A-Za-z0-9]\\{1,2}[A-Za-z0-9$._-]{2,})(?:\\{1,2}[^\s"'`<>|,;)]+(?:(?: [A-Za-z0-9._-]+){1,2}(?=\\|["']|$)[^\s"'`<>|,;)]*)*)*/gi,
+  },
+  { kind: "wsl-user-path", re: /\/mnt\/[A-Za-z]\/Users\/[A-Za-z0-9._-]+(?: [A-Za-z0-9._-]+){0,2}(?:\/[^\s"'`<>|,;)]*)?/gi },
   { kind: "external-volume-path", re: /\/Volumes\/[A-Za-z0-9 ._-]{2,}\//g },
   { kind: "mac-address", re: /\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b/g },
   { kind: "email-address", re: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g },
-  { kind: "private-model-flag", re: /(?:^|[\s"'`([,])(?:-m|--model)\s+['"]?[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+(?:#[A-Za-z0-9._-]+)?['"]?/g },
+  { kind: "private-model-flag", re: /(?:^|[\s"'`([,])(?:-m|--model)(?:\s+|=)['"]?[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+(?:#[A-Za-z0-9._-]+)?['"]?/g },
 ];
 
-// Hard zero-tolerance categories that declarative privacyAllow rules can never waive.
+// Hard zero-tolerance categories that inline privacy-allow and declarative privacyAllow rules can never waive.
 export const HARD_ZERO_TOLERANCE_KINDS = new Set([
   ...SECRET_RULES.map((rule) => rule.kind),
   "operator-identity",
   "workstation-hostname",
   "t3-connect-url",
   "private-model-flag",
+  "real-cloud-folder-url",
+  "real-cloud-folder-id",
 ]);
+
+const RAW_MATCH = Symbol("privacyRawMatch");
 
 const EMAIL_ALLOWLIST = new Set([
   "github.com", "users.noreply.github.com", "example.com", "example.org", "example.net",
@@ -92,60 +102,143 @@ const EMAIL_ALLOWLIST = new Set([
 
 const DRIVE_URL_RE = /https?:\/\/drive\.google\.com\/[^\s)"'<>]*/gi;
 const DRIVE_DOCS_RE = /https?:\/\/docs\.google\.com\/[^\s)"'<>]*\/(?:d|folders)\/[^\s)"'<>]*/gi;
-const DRIVE_BARE_ID_RE = /\b0[A-Za-z0-9_-]{27,32}\b|\b1[A-Za-z0-9_-]{32}\b|\b1[A-Za-z0-9_-]{42}\b/g;
-const PRIVACY_ALLOW_RE = /privacy-allow\b/i;
+const DRIVE_BARE_ID_RE = /(?<![A-Za-z0-9_-])(?:0[A-Za-z0-9_-]{27,32}|1[A-Za-z0-9_-]{32}|1[A-Za-z0-9_-]{42})(?![A-Za-z0-9_-])/g;
+const PRIVACY_ALLOW_COMMENT_RE = /^\s*privacy-allow(?!-)(?::|\s|$)(.*)$/i;
+
+function extractInlinePrivacyAllow(line) {
+  const text = String(line || "");
+  if (!/privacy-allow/i.test(text)) return { matched: false, body: "" };
+  let quote = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === "\\" && quote !== "`") {
+        i++;
+      } else if (ch === "\\" && quote === "`") {
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "/" && text[i + 1] === "/") {
+      const m = text.slice(i + 2).match(PRIVACY_ALLOW_COMMENT_RE);
+      if (m) return { matched: true, body: (m[1] || "").trim() };
+      return { matched: false, body: "" };
+    }
+    if (ch === "<" && text.startsWith("<!--", i)) {
+      const end = text.indexOf("-->", i + 4);
+      const commentBody = end === -1 ? text.slice(i + 4) : text.slice(i + 4, end);
+      const m = commentBody.match(PRIVACY_ALLOW_COMMENT_RE);
+      if (m) return { matched: true, body: (m[1] || "").trim() };
+      if (end !== -1) i = end + 2;
+      continue;
+    }
+    if (ch === "#" && (i === 0 || /\s/.test(text[i - 1]))) {
+      const m = text.slice(i + 1).match(PRIVACY_ALLOW_COMMENT_RE);
+      if (m) return { matched: true, body: (m[1] || "").trim() };
+      return { matched: false, body: "" };
+    }
+  }
+  return { matched: false, body: "" };
+}
 
 function normalizeName(raw) {
   return String(raw || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
 function isPlaceholderName(raw) {
-  const compact = normalizeName(raw);
-  if (!compact) return true;
+  const text = String(raw || "").trim();
+  if (!text) return true;
+  if (text.includes("$") || text.includes("%") || text.startsWith(".")) return false;
+  const compact = normalizeName(text);
+  if (!compact) return false;
   if (PLACEHOLDER_NAMES.has(compact)) return true;
   if (/^(your|some|any|example|sample|placeholder|redacted|changeme)/.test(compact)) return true;
   return false;
 }
 
+const ANGLE_PLACEHOLDER_RE = /^<[^<>]+>$/;
+const ENV_VAR_SEGMENT_RE = /^(?:%[A-Za-z_][A-Za-z0-9_]*%|\$\{(?:env:)?[A-Za-z_][A-Za-z0-9_.:-]*\}|\$env:[A-Za-z_][A-Za-z0-9_]*|\$\([A-Za-z_][A-Za-z0-9_.]*\)|\$[A-Z][A-Z0-9_]{1,})$/i;
+const STRICT_POSIX_ENV_RE = /^\$[A-Z][A-Z0-9_]{1,}$/;
+
+function isTemplateTokenSegment(segment) {
+  const seg = String(segment || "").trim();
+  if (!seg) return false;
+  if (ANGLE_PLACEHOLDER_RE.test(seg)) return true;
+  if (seg.startsWith("$") && !seg.startsWith("${") && !seg.startsWith("$(") && !/^\$env:/i.test(seg)) {
+    return STRICT_POSIX_ENV_RE.test(seg);
+  }
+  return ENV_VAR_SEGMENT_RE.test(seg);
+}
+
 function isGenericSegment(segment) {
-  const seg = String(segment || "").toLowerCase();
-  if (!seg) return true;
-  if (seg.includes("<") || seg.includes(">") || seg.includes("%")) return true;
+  const raw = String(segment || "").trim();
+  if (!raw) return true;
+  if (isTemplateTokenSegment(raw)) return true;
+  if (/[<>%$]/.test(raw) || raw.startsWith(".")) return false;
+  const seg = raw.toLowerCase();
   if (isPlaceholderName(seg)) return true;
   if (SYNTHETIC_NUMBERED_SEGMENT_RE.test(seg)) return true;
   return GENERIC_PATH_SEGMENTS.has(seg);
 }
 
+function areSegmentsSynthetic(segments) {
+  const meaningful = segments.filter((s) => s && s !== "." && s !== "..");
+  if (meaningful.length === 0) return true;
+  return meaningful.every((segment, idx) => {
+    const isUserDirName = idx > 0 && /^(?:users|home)$/i.test(meaningful[idx - 1]);
+    const dotIdx = segment.lastIndexOf(".");
+    const candidate = idx === meaningful.length - 1 && !isUserDirName && dotIdx > 0
+      ? segment.slice(0, dotIdx)
+      : segment;
+    return isGenericSegment(candidate);
+  });
+}
+
 function isSyntheticUncShare(rawUnc) {
-  const normalized = String(rawUnc || "").replace(/\\+/g, "/").replace(/^\/+/, "");
+  const normalized = String(rawUnc || "")
+    .replace(/^file:\/+/i, "")
+    .replace(/\\+/g, "/")
+    .replace(/^\/+/, "");
   const parts = normalized.split("/").filter(Boolean);
-  if (parts.length < 2) return true;
+  if (parts.length < 2) return false;
+  let uncParts = parts;
   if (parts[0] === "?" || parts[0] === ".") {
     const rest = parts.slice(1);
-    if (rest.length === 0) return true;
+    if (rest.length === 0) return false;
     if (rest[0].toLowerCase() === "unc") {
-      const uncParts = rest.slice(1);
-      return uncParts.length >= 2 && uncParts.slice(0, 2).every((s) => GENERIC_UNC_SEGMENTS.has(s.toLowerCase()));
+      uncParts = rest.slice(1);
+    } else {
+      return isPlaceholderPath(rest.join("/"));
     }
-    return isPlaceholderPath(rest.join("/"));
   }
-  return parts.slice(0, 2).every((s) => GENERIC_UNC_SEGMENTS.has(s.toLowerCase()));
+  if (uncParts.length < 2) return false;
+  const [server, share, ...trailing] = uncParts;
+  const serverGeneric = GENERIC_UNC_SEGMENTS.has(server.toLowerCase()) || isTemplateTokenSegment(server);
+  const shareGeneric = GENERIC_UNC_SEGMENTS.has(share.toLowerCase()) || isTemplateTokenSegment(share);
+  if (!serverGeneric || !shareGeneric) return false;
+  if (trailing.length === 0) return true;
+  return areSegmentsSynthetic(trailing);
 }
 
 export function isPlaceholderPath(rawPath) {
   let value = String(rawPath || "").trim();
   if (!value) return true;
-  if (/[<>%]/.test(value) || value.includes("$")) return true;
+  value = value.replace(/^file:\/\/(?:localhost)?/i, "");
   value = value.replace(/\\+/g, "/");
-  // Strip Windows verbatim / device path prefixes (\\?\, \\.\, \\?\UNC\) before inspecting segments.
+  // Strip Windows verbatim / device path prefixes (\\?\, \\.\, \\?\UNC\, //?/, /?/) before inspecting segments.
   value = value.replace(/^\/+(?:\?|\.)\/(?:UNC\/)?/i, "");
+  value = value.replace(/^\/+(?=[A-Za-z]:)/, "");
   if (/^[A-Za-z]:\/?$/.test(value)) return true;
   const parts = value.split("/").filter(Boolean);
   if (parts.length <= 1) return true;
   const segments = /^[A-Za-z]:$/.test(parts[0]) ? parts.slice(1) : parts;
-  const meaningful = segments.filter((s) => s && s !== "." && s !== "..");
-  if (meaningful.length === 0) return true;
-  return meaningful.every((segment) => isGenericSegment(segment.replace(/\.[A-Za-z0-9]+$/, "")));
+  return areSegmentsSynthetic(segments);
 }
 
 function redact(value) {
@@ -226,31 +319,70 @@ export function compilePrivacyAllow(entries = []) {
   return compiled;
 }
 
-export function isFindingAllowedByConfig({ file = "", lineText = "", hit, compiledAllow = [] }) {
+export function isFindingAllowedByConfig({ file = "", hit, compiledAllow = [] }) {
   if (!hit || HARD_ZERO_TOLERANCE_KINDS.has(hit.kind)) return false;
   if (!Array.isArray(compiledAllow) || compiledAllow.length === 0) return false;
   const rel = String(file || "").replace(/\\/g, "/");
   const isConfigSelf = rel === ".agent-harness.json";
+  const matchedToken = typeof hit[RAW_MATCH] === "string" ? hit[RAW_MATCH] : String(hit.detail || "");
+  const tokenVariants = [matchedToken];
+  if (isConfigSelf && matchedToken.includes("\\")) {
+    const once = matchedToken.replace(/\\\\/g, "\\");
+    const collapsed = matchedToken.replace(/\\+/g, "\\");
+    if (once !== matchedToken) tokenVariants.push(once);
+    if (collapsed !== matchedToken && collapsed !== once) tokenVariants.push(collapsed);
+  }
+  const testToken = (re) => {
+    for (const candidate of tokenVariants) {
+      re.lastIndex = 0;
+      if (re.test(candidate)) return true;
+    }
+    return false;
+  };
   for (const rule of compiledAllow) {
     if (rule.kinds && !rule.kinds.has(hit.kind)) continue;
     if (isConfigSelf && rule.patternRe) {
-      rule.patternRe.lastIndex = 0;
-      const matchesDetail = rule.patternRe.test(String(hit.detail || ""));
-      rule.patternRe.lastIndex = 0;
-      const matchesLine = rule.patternRe.test(String(lineText || ""));
-      if (matchesDetail || matchesLine) return true;
+      if (testToken(rule.patternRe)) return true;
     }
     if (rule.fileRe && !rule.fileRe.test(rel)) continue;
-    if (rule.patternRe) {
-      rule.patternRe.lastIndex = 0;
-      const matchesDetail = rule.patternRe.test(String(hit.detail || ""));
-      rule.patternRe.lastIndex = 0;
-      const matchesLine = rule.patternRe.test(String(lineText || ""));
-      if (!matchesDetail && !matchesLine) continue;
-    }
+    if (rule.patternRe && !testToken(rule.patternRe)) continue;
     return true;
   }
   return false;
+}
+
+function isLikelyAssignedSecret(line, match, endIndex) {
+  const key = match[1] || "";
+  const op = match[2] || "=";
+  const quote = match[3] || "";
+  const value = quote ? (match[4] || "") : (match[5] || "");
+  if (!key || !value) return false;
+  const nounMatch = key.match(/(client[_-]?secret|refresh[_-]?token|access[_-]?token|api[_-]?key|password|passwd|secret)$/i);
+  if (!nounMatch) return false;
+  const prefix = key.slice(0, key.length - nounMatch[0].length);
+  if (prefix) {
+    const separated = /[_-]$/.test(prefix);
+    const camelBoundary = /[a-z0-9]$/.test(prefix) && /^[A-Z]/.test(nounMatch[0]);
+    if (!separated && !camelBoundary) return false;
+  }
+  if (/^(?:<|\.\.\.|x{4}|\*{3}|your|redacted|changeme|choose|placeholder|example|demo|test|dummy|fake|sample)/i.test(value)) {
+    return false;
+  }
+  if (quote) return true;
+  const after = line.slice(endIndex);
+  if (/^\s*(?:\(|\.|\[|\?\.)/.test(after)) return false;
+  if (/^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+$/.test(value)) return false;
+  const before = line.slice(0, match.index);
+  if (/^\s*(?:export\s+)?(?:const|let|var|return)\b/.test(before) && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(value)) {
+    return false;
+  }
+  if (op === ":" && /^[a-z_$][A-Za-z0-9_$]*$/.test(value) && /^\s*[,}\])]/.test(after)) {
+    return false;
+  }
+  if (/^[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*$/.test(value) && /^\s*[;,}\])]/.test(after)) {
+    return false;
+  }
+  return true;
 }
 
 function collectIdentityPatterns(repoRoot) {
@@ -270,8 +402,10 @@ function collectIdentityPatterns(repoRoot) {
   try {
     const gitName = execFileSync("git", ["config", "user.name"], {
       cwd: repoRoot,
+      env: cleanGitEnv(),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
     }).trim();
     if (gitName) candidates.add(gitName);
   } catch {}
@@ -315,31 +449,51 @@ export function scanTextForPrivacy(text, context = {}) {
   const line = String(text || "");
   const allowTokens = context.allowTokens || [];
   const identities = context.identities || [];
-  const add = (kind, detail) => findings.push({ kind, detail });
-  if (PRIVACY_ALLOW_RE.test(line)) return findings;
+  const inlineAllow = extractInlinePrivacyAllow(line);
+  const add = (kind, detail, rawMatch = detail) => {
+    const entry = { kind, detail };
+    Object.defineProperty(entry, RAW_MATCH, { value: String(rawMatch || ""), enumerable: false });
+    findings.push(entry);
+  };
 
-  const windowsPathRe = /(?:^|[\s("'`=:[{,;])(?:(?:\\{1,4}\?\\{1,2}|\\{1,4}\.\\{1,2}|\/\/\?\/|\/\/\.\/))?[A-Za-z]:[\\/][^\s"'`<>|,;)]*/g;
+  const windowsPathRe = /(?:^|[\s("'`=:[{,;>]|[Ff][Ii][Ll][Ee]:\/\/(?:[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt])?\/?)(?:(?:\\{1,4}\?\\{1,2}|\\{1,4}\.\\{1,2}|\/{1,2}\?\/|\/{1,2}\.\/))?[A-Za-z]:(?:\\[^\s"'`<>|,;)]+(?:(?: [A-Za-z0-9._-]+){1,2}(?=\\|["'])[^\s"'`<>|,;)]*| [A-Z][A-Za-z0-9._-]+(?=$|[\s.,;!?)\]"'<]))*|\/[^\s"'`<>|,;)]+(?:(?: [A-Za-z0-9._-]+){1,2}(?=\/|["'])[^\s"'`<>|,;)]*| [A-Z][A-Za-z0-9._-]+(?=$|[\s.,;!?)\]"'<]))*)/g;
   let m;
   while ((m = windowsPathRe.exec(line)) !== null) {
-    const raw = m[0].replace(/^[\s("'`=:[{,;]+/, "").replace(/[.,;:]+$/, "");
+    const raw = m[0]
+      .replace(/^[\s("'`=:[{,;>]+/, "")
+      .replace(/^file:\/\/(?:localhost)?/i, "")
+      .replace(/^\/+(?=[A-Za-z]:)/, "")
+      .replace(/[.,;:]+$/, "");
     if (!raw || isPlaceholderPath(raw)) continue;
-    add("personal-windows-path", raw);
+    add("personal-windows-path", raw, raw);
   }
 
-  const posixHomeRe = /(?:^|[\s("'`=:[{,;])\/(?:Users|home)\/([^/\s"'`<>|,;)]+)[^\s"'`<>|,;)]*/g;
+  const posixHomeRe = /(?:^|[\s("'`=:[{,;>]|[Ff][Ii][Ll][Ee]:\/\/(?:[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt])?)\/(?:Users|home)\/([^/\s"'`<>|,;)]+(?:(?: [A-Za-z0-9._-]+){1,2}(?=\/|["'])| [A-Z][A-Za-z0-9._-]+(?=$|[\s.,;!?)\]"'<]))?)(?:\/[^\s"'`<>|,;)]*)?/g;
   while ((m = posixHomeRe.exec(line)) !== null) {
-    const raw = m[0].replace(/^[\s("'`=:[{,;]+/, "");
+    const raw = m[0]
+      .replace(/^[\s("'`=:[{,;>]+/, "")
+      .replace(/^file:\/\/(?:localhost)?/i, "")
+      .replace(/[.,;:]+$/, "");
     if (!raw) continue;
-    if (/[<>%$]/.test(raw)) continue;
     const segments = raw.split("/").filter(Boolean);
-    if (!segments[1] || isPlaceholderName(segments[1])) continue;
-    add("personal-home-path", raw);
+    const username = segments[1] || "";
+    if (!username || isPlaceholderName(username) || isTemplateTokenSegment(username)) {
+      // Even when the username is a placeholder, catch explicit non-generic trailing literal-$ segments
+      if (segments.length <= 2) continue;
+      const trailing = segments.slice(2);
+      const hasLiteralDollarSegment = trailing.some((s) => s.includes("$") && !isTemplateTokenSegment(s));
+      if (!hasLiteralDollarSegment) continue;
+    }
+    add("personal-home-path", raw, raw);
   }
 
   for (const { kind, re } of SECRET_RULES) {
     re.lastIndex = 0;
     let sm;
-    while ((sm = re.exec(line)) !== null) add(kind, redact(sm[0]));
+    while ((sm = re.exec(line)) !== null) {
+      if (kind === "assigned-secret" && !isLikelyAssignedSecret(line, sm, re.lastIndex)) continue;
+      add(kind, redact(sm[0]), sm[0]);
+    }
   }
 
   for (const { kind, re } of NETWORK_RULES) {
@@ -354,20 +508,28 @@ export function scanTextForPrivacy(text, context = {}) {
       }
       if (kind === "private-model-flag") {
         const cleanHit = hit.replace(/^[\s"'`([,]+/, "");
-        const pair = (cleanHit.match(/(?:-m|--model)\s+['"]?([^\s'"]+)/) || [])[1] || "";
+        const pair = (cleanHit.match(/(?:-m|--model)(?:\s+|=)['"]?([^\s'"]+)/) || [])[1] || "";
         if (/[<>]/.test(pair)) continue;
         const segments = pair.split("/").map((s) => s.split("#")[0].toLowerCase());
         const generic = new Set(["provider", "providerid", "model", "modelid", "your-provider", "your-model", "vendor", "name"]);
         if (segments.every((s) => generic.has(s) || isPlaceholderName(s))) continue;
-        add(kind, cleanHit);
+        add(kind, redact(cleanHit), cleanHit);
         continue;
       }
       if (kind === "private-hostname") {
         const base = hit.split(".")[0].toLowerCase();
-        if (["env", "config", "settings", "app.config"].includes(base)) continue;
+        if (["env", "config", "settings"].includes(base) || hit.toLowerCase() === "app.config.local") continue;
       }
       if (kind === "unc-share" && isSyntheticUncShare(hit)) continue;
-      add(kind, kind === "private-model-flag" ? hit : (kind === "email-address" ? hit : redact(hit)));
+      if (kind === "wsl-user-path") {
+        const parts = hit.split("/").filter(Boolean); // ["mnt", drive, "Users", username, ...rest]
+        const userSeg = parts[3] || "";
+        const rest = parts.slice(4);
+        if ((isPlaceholderName(userSeg) || isTemplateTokenSegment(userSeg)) && (rest.length === 0 || areSegmentsSynthetic(rest))) {
+          continue;
+        }
+      }
+      add(kind, kind === "email-address" ? hit : redact(hit), hit);
     }
   }
 
@@ -377,16 +539,38 @@ export function scanTextForPrivacy(text, context = {}) {
     while ((dm = re.exec(line)) !== null) {
       const url = dm[0];
       const idMatch = url.match(/[A-Za-z0-9_-]{20,}/);
-      if (idMatch) add("real-cloud-folder-url", redact(url));
+      if (idMatch) add("real-cloud-folder-url", redact(url), url);
     }
   }
   DRIVE_BARE_ID_RE.lastIndex = 0;
-  while ((m = DRIVE_BARE_ID_RE.exec(line)) !== null) add("real-cloud-folder-id", redact(m[0]));
+  while ((m = DRIVE_BARE_ID_RE.exec(line)) !== null) {
+    const candidate = m[0];
+    if (/^[0-9a-f]+$/.test(candidate) || /^[0-9A-F]+$/.test(candidate)) continue;
+    add("real-cloud-folder-id", redact(candidate), candidate);
+  }
 
   const identityLine = stripPublicAllowTokens(line, allowTokens);
   for (const pattern of identities) {
     pattern.re.lastIndex = 0;
-    if (pattern.re.test(identityLine)) add(pattern.label, "operator identity from this machine");
+    const im = pattern.re.exec(identityLine);
+    if (im) add(pattern.label, "operator identity from this machine", im[0]);
+  }
+
+  if (inlineAllow.matched) {
+    const softHits = findings.filter((item) => !HARD_ZERO_TOLERANCE_KINDS.has(item.kind));
+    if (softHits.length <= 1) {
+      return findings.filter((item) => HARD_ZERO_TOLERANCE_KINDS.has(item.kind));
+    }
+    const allowBody = inlineAllow.body;
+    const allowBodyLower = allowBody.toLowerCase();
+    return findings.filter((item) => {
+      if (HARD_ZERO_TOLERANCE_KINDS.has(item.kind)) return true;
+      const rawToken = typeof item[RAW_MATCH] === "string" ? item[RAW_MATCH] : String(item.detail || "");
+      if (!rawToken || !allowBody) return true;
+      const slashToken = rawToken.replace(/\\+/g, "/").toLowerCase();
+      const rawLower = rawToken.toLowerCase();
+      return !(allowBodyLower.includes(rawLower) || allowBodyLower.includes(slashToken));
+    });
   }
   return findings;
 }
@@ -395,9 +579,11 @@ export function listTrackedFiles(repoRoot) {
   try {
     const out = execFileSync("git", ["ls-files", "-z"], {
       cwd: repoRoot,
+      env: cleanGitEnv(),
       encoding: "buffer",
       stdio: ["ignore", "pipe", "ignore"],
       maxBuffer: 64 * 1024 * 1024,
+      windowsHide: true,
     });
     return out.toString("utf8").split("\u0000").filter(Boolean).map((f) => f.replace(/\\/g, "/"));
   } catch {
@@ -405,7 +591,7 @@ export function listTrackedFiles(repoRoot) {
   }
 }
 
-function walkAllFiles(repoRoot) {
+export function walkRepoFiles(repoRoot) {
   const files = [];
   const skipDirs = new Set([".git", "node_modules", ".temp", ".cache", "dist", "build", "target"]);
   function walk(dir) {
@@ -432,7 +618,7 @@ export function scanTrackedFilesForPrivacy(repoRoot, { trackedOnly = true, maxFi
     ? privacyAllow
     : (fs.existsSync(path.join(root, ".agent-harness.json")) ? (loadHarnessConfig(root).privacyAllow || []) : []);
   const compiledAllow = compilePrivacyAllow(allowEntries);
-  const files = (trackedOnly ? listTrackedFiles(root) : null) || walkAllFiles(root);
+  const files = (trackedOnly ? listTrackedFiles(root) : null) || walkRepoFiles(root);
   const identities = collectIdentityPatterns(root);
   const allowTokens = collectPublicAllowTokens(root);
   const findings = [];

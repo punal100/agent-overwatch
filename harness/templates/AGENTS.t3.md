@@ -18,7 +18,7 @@ Standing governance instructions managed by Agent Overwatch for a **T3 Code** co
    - `node scripts/agent/audit-guard.mjs [--staged] [--strict-diff]` — doc links, `15 KiB` cap, privacy/leak/encoding checks, `forbiddenHarnessTerms`, AI-packet guard, and diff hygiene
    - `node scripts/agent/privacy-scan.mjs [--json]` — tracked-tree privacy scanner honoring declarative `privacyAllow` rules while staying zero-tolerance on real usernames, hostnames, `*.t3.codes` URLs, secrets, and private router slugs
    - `node scripts/agent/t3-ctl.mjs <status|threads|launch|send|wait|read|interrupt|worktrees|env> --repo .` — host-local T3 CLI fallback with project/model/dirty-tree guards and `--plan` dry run
-   - `node scripts/agent/swarm-plan.mjs --repo . --tasks <n> --phase <active|feature-complete|turn-end> --pressure <none|elevated|severe>` — deterministic dry-run swarm planner
+   - `node scripts/agent/swarm-plan.mjs --repo . --tasks <n> --phase <active|feature-complete|turn-end> --pressure <none|elevated|severe> --provider <id> --model <slug>` — deterministic dry-run swarm planner
    - `node scripts/agent/drive-code-sync.mjs --repo . --remote <name:subdir>` — git-whitelist one-way Drive sync (only when Drive sync is used)
 5. Protect the OS drive: keep system-drive free space `>= 25 GiB`, redirect heavy caches to gitignored scratch directories, and never delete OS-drive files without operator permission.
 

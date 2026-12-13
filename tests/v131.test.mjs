@@ -16,13 +16,31 @@ import {
   HarnessConfigError,
   inspectManagedBlock,
   reconcileManagedBlock,
+  sha256Text,
   sha256File,
   readToolManifest,
+  cleanGitEnv,
 } from "../harness/tools/harness-config.mjs";
 import { auditDocs } from "../harness/tools/audit-guard.mjs";
-import { scanTextForPrivacy, scanTrackedFilesForPrivacy, isPlaceholderPath } from "../harness/tools/privacy-scan.mjs";
-import { collectWakeup, formatWakeup, runDoctor, runVerify, formatVerify, runCli as runOverwatchCli } from "../harness/tools/overwatch.mjs";
-import { T3_STATUS } from "../harness/tools/t3-ctl.mjs";
+import {
+  scanTextForPrivacy,
+  scanTrackedFilesForPrivacy,
+  isPlaceholderPath,
+  HARD_ZERO_TOLERANCE_KINDS,
+} from "../harness/tools/privacy-scan.mjs";
+import {
+  collectWakeup,
+  formatWakeup,
+  runDoctor,
+  runVerify,
+  formatVerify,
+  resolveHookInvocation,
+  redactValue,
+  runCli as runOverwatchCli,
+} from "../harness/tools/overwatch.mjs";
+import { T3_STATUS, cmdStatus as cmdT3Status, cmdEnv as cmdT3Env } from "../harness/tools/t3-ctl.mjs";
+import { runCli as runOpenCodeCli, classifyPermission } from "../harness/tools/opencode-ctl.mjs";
+import { acquireSyncLock, releaseSyncLock } from "../harness/tools/drive-code-sync.mjs";
 import {
   initRepo,
   adoptRepo,
@@ -31,6 +49,7 @@ import {
   GitSafetyError,
   PACKAGE_VERSION,
 } from "../installer/install.mjs";
+import { runCli as runInstallerCli } from "../installer/cli.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OVERWATCH_BIN = path.join(REPO_ROOT, "harness", "tools", "overwatch.mjs");
@@ -56,20 +75,27 @@ function createTempGitRepo(prefix = "overwatch-v131-") {
 }
 
 function snapshotTree(rootDir) {
+  const dirs = [];
   const files = {};
+  const symlinks = {};
   function walk(dir) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       if (entry.name === ".git") continue;
       const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (entry.isFile()) {
-        const rel = path.relative(rootDir, full).replace(/\\/g, "/");
+      const rel = path.relative(rootDir, full).replace(/\\/g, "/");
+      if (entry.isSymbolicLink()) {
+        symlinks[rel] = fs.readlinkSync(full);
+      } else if (entry.isDirectory()) {
+        dirs.push(rel);
+        walk(full);
+      } else if (entry.isFile()) {
         files[rel] = fs.readFileSync(full, "utf8");
       }
     }
   }
   walk(rootDir);
-  return files;
+  dirs.sort();
+  return { dirs, files, symlinks };
 }
 
 test("v1.3.1 config schema defaults to cockpit=t3, t3.mode=mcp, and validates verifyHooks/privacyAllow/forbiddenHarnessTerms fail-closed", () => {
@@ -248,7 +274,7 @@ test("v1.3.1 greenfield init scaffolds T3-only core tools, managed AGENTS.md, ma
     assert.equal(verifyPayload.t3Mode, "mcp");
     assert.equal(verifyPayload.checks.find((c) => c.name === "agentScripts.test.mjs").status, "PASS");
   } finally {
-    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -321,7 +347,7 @@ test("v1.3.1 brownfield adopt previews safely by default and non-destructively p
     const verify = await runVerify({ repo, minSystemFreeGiB: 0.01 });
     assert.equal(verify.ok, true, `verify failed: ${formatVerify(verify)}`);
   } finally {
-    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -396,6 +422,11 @@ test("v1.3.1 upgrade updates unmodified core tools + managed AGENTS.md block, pr
     assert.equal(applyRes.conflicts.length, 1);
     assert.equal(applyRes.conflicts[0].path, "scripts/agent/code-outline.mjs");
     assert.ok(applyRes.verify, "upgrade --apply must run overwatch verify");
+    assert.equal(applyRes.verify.ok, false, "P1-A: real agentScripts.test.mjs execution must fail verify on locally modified core tool hash mismatch");
+    const agentTestCheck = applyRes.verify.checks.find((c) => c.name === "agentScripts.test.mjs");
+    assert.equal(agentTestCheck.status, "FAIL", "agentScripts.test.mjs must genuinely execute even inside npm test (NODE_TEST_CONTEXT stripped)");
+    assert.match(agentTestCheck.output || agentTestCheck.detail, /# fail 1|Hash mismatch|code-outline\.mjs/i);
+    assert.equal(applyRes.verify.checks.find((c) => c.name === "doctor").status, "PASS");
 
     // Confirm locally modified file was NOT clobbered and custom script is untouched.
     assert.equal(fs.readFileSync(outlinePath, "utf8"), localModContent);
@@ -428,7 +459,7 @@ test("v1.3.1 upgrade updates unmodified core tools + managed AGENTS.md block, pr
     assert.ok(forcedRes.backedUp.some((p) => p.endsWith("scripts/agent/code-outline.mjs")));
     assert.equal(forcedRes.verify.ok, true);
   } finally {
-    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -490,7 +521,7 @@ test("v1.3.1 git safety guard refuses .git/index.lock and overlapping dirty file
     assert.equal(forced.applied, true);
     assert.equal(forced.gitSafety.bypassedWithForce, true);
   } finally {
-    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -542,7 +573,7 @@ test("v1.3.1 composite verify runs audit-guard, privacy-scan, doctor, agentScrip
     assert.deepEqual(failRes.failed, ["hook:required-fail"]);
     assert.match(formatVerify(failRes), /Verify: FAILED \(hook:required-fail/);
   } finally {
-    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -563,6 +594,22 @@ test("v1.3.1 privacy-scan respects privacyAllow and synthetic Windows verbatim p
       scanTextForPrivacy(line, { allowTokens: [], identities: [] }),
       [],
       `synthetic fixture must not false-positive: ${line}`,
+    );
+  }
+
+  // Positive UNC detection (ensures the synthetic UNC test above is non-vacuous!).
+  const realUncCases = [
+    ["\\\\?\\UNC", "corp-nas", "payroll", "secret.json"].join("\\"),
+    ["\\\\.\\UNC", "corp-nas", "secrets", "file.txt"].join("\\"),
+    ["//?/UNC", "corp-nas", "share", "secret.txt"].join("/"),
+    ["\\\\server", "share", "Users", "RealPerson", "secret-app"].join("\\"),
+    ["\\\\corp-nas", "x"].join("\\"),
+    'const p = "\\\\\\\\?\\\\UNC\\\\corp-nas\\\\payroll\\\\secret.json";',
+  ];
+  for (const uncLine of realUncCases) {
+    assert.ok(
+      scanTextForPrivacy(uncLine, { allowTokens: [], identities: [] }).some((f) => f.kind === "unc-share"),
+      `real UNC path must be flagged as unc-share: ${uncLine}`,
     );
   }
 
@@ -635,7 +682,7 @@ test("v1.3.1 privacy-scan respects privacyAllow and synthetic Windows verbatim p
     assert.equal(kinds.has("workstation-hostname"), true, "privacyAllow must NEVER waive workstation hostnames");
     assert.equal(kinds.has("private-model-flag"), true, "privacyAllow must NEVER waive personal router slugs");
   } finally {
-    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -673,7 +720,7 @@ test("v1.3.1 forbiddenHarnessTerms is enforced by audit-guard, doctor, and verif
     assert.ok(dirtyVerify.failed.includes("audit-guard"));
     assert.ok(dirtyVerify.failed.includes("doctor"));
   } finally {
-    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -711,7 +758,7 @@ test("v1.3.1 overwatch wakeup recognizes t3.mode=mcp cleanly without UNSUPPORTED
     assert.equal(modeCheck.status, "PASS");
     assert.match(modeCheck.detail, /mcp/i);
   } finally {
-    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -720,5 +767,776 @@ test("v1.3.1 overwatch CLI binary supports --help with init/adopt/upgrade/verify
   assert.equal(res.status, 0);
   for (const token of ["verify", "init", "adopt", "upgrade", "--cockpit", "--dry-run", "--apply"]) {
     assert.equal(res.stdout.includes(token), true, `overwatch --help missing ${token}`);
+  }
+});
+
+test("v1.3.1 adversarial audit regressions: privacy hardening (P0-2, P0-3, P1-7)", () => {
+  // P0-2: literal '$' path segments ($cache, $work, $alice, $$$), leading-dot dirs (.ssh, .realcompany), and %20 must be caught; real env-var syntax allowed.
+  const dollarCache = ["C:", "Users", "jane", "$cache", "app"].join("\\");
+  const dollarAlice = ["C:", "Users", "$alice", "repo"].join("\\");
+  const dollarTriple = ["C:", "Users", "$$$", "repo"].join("\\");
+  const dotHidden = ["C:", "Users", "jane", ".ssh"].join("\\");
+  const dotCompany = ["C:", ".realcompany"].join("\\");
+  const dollarWork = ["", "Users", "RealPerson", "$work", "repo"].join("/");
+  const posixDollarAlice = ["", "Users", "$alice", "repo"].join("/");
+  const percentEncoded = ["C:", "Users", "Real%20Name", "repo"].join("/");
+  assert.equal(isPlaceholderPath(dollarCache), false);
+  assert.equal(isPlaceholderPath(dollarAlice), false);
+  assert.equal(isPlaceholderPath(dollarTriple), false);
+  assert.equal(isPlaceholderPath(dotHidden), false);
+  assert.equal(isPlaceholderPath(dotCompany), false);
+  for (const winLeak of [dollarCache, dollarAlice, dollarTriple, dotHidden, dotCompany, percentEncoded]) {
+    assert.ok(
+      scanTextForPrivacy(winLeak, { allowTokens: [], identities: [] }).some((f) => f.kind === "personal-windows-path"),
+      `must flag Windows leak: ${winLeak}`,
+    );
+  }
+  for (const posixLeak of [dollarWork, posixDollarAlice]) {
+    assert.ok(
+      scanTextForPrivacy(posixLeak, { allowTokens: [], identities: [] }).some((f) => f.kind === "personal-home-path"),
+      `must flag POSIX leak: ${posixLeak}`,
+    );
+  }
+
+  // Additional UNC & spaced-path edge cases from adversarial review.
+  const fourSlashUnc = ["file:////?/UNC", "corp-nas", "payroll", "secret.json"].join("/");
+  const oneCharServerUnc = ["\\\\a", "payroll"].join("\\");
+  const spacedUnc = ["\\\\server", "share", "Users", "John Smith", "secret.txt"].join("\\");
+  const eolSpacedWin = `Inspect ${["C:", "Users", "John Smith"].join("\\")}`;
+  const eolSpacedPosix = `Inspect ${["", "Users", "John Smith"].join("/")}`;
+  const xmlBounded = `>${["C:", "Users", "RealPerson", "secret"].join("\\")}<`;
+  assert.ok(scanTextForPrivacy(fourSlashUnc, { allowTokens: [], identities: [] }).some((f) => f.kind === "unc-share"));
+  assert.ok(scanTextForPrivacy(oneCharServerUnc, { allowTokens: [], identities: [] }).some((f) => f.kind === "unc-share"));
+  assert.ok(scanTextForPrivacy(spacedUnc, { allowTokens: [], identities: [] }).some((f) => f.kind === "unc-share"));
+  assert.ok(scanTextForPrivacy(eolSpacedWin, { allowTokens: [], identities: [] }).some((f) => f.kind === "personal-windows-path"));
+  assert.ok(scanTextForPrivacy(eolSpacedPosix, { allowTokens: [], identities: [] }).some((f) => f.kind === "personal-home-path"));
+  assert.ok(scanTextForPrivacy(xmlBounded, { allowTokens: [], identities: [] }).some((f) => f.kind === "personal-windows-path"));
+
+  const validEnvPaths = [
+    ["C:", "Users", "$USER", "project"].join("\\"),
+    ["C:", "Users", "%USERNAME%", "repo"].join("\\"),
+    ["C:", "Users", "$env:USERNAME", "repo"].join("\\"),
+    ["", "Users", "${USER}", "project"].join("/"),
+  ];
+  for (const envPath of validEnvPaths) {
+    assert.deepEqual(scanTextForPrivacy(envPath, { allowTokens: [], identities: [] }), [], `valid env var path allowed: ${envPath}`);
+  }
+
+  // P0-3: inline privacy-allow can NEVER waive HARD_ZERO_TOLERANCE_KINDS (secrets, identity, t3-connect-url, hostnames, private model, Drive URL/ID).
+  assert.equal(HARD_ZERO_TOLERANCE_KINDS.has("real-cloud-folder-url"), true);
+  assert.equal(HARD_ZERO_TOLERANCE_KINDS.has("real-cloud-folder-id"), true);
+  const inlineBypassCases = [
+    { line: `// privacy-allow: ${"ghp_" + "a".repeat(36)}`, kind: "github-token" },
+    { line: `// privacy-allow: ${["https://env42", "t3.codes/ws"].join(".")}`, kind: "t3-connect-url" },
+    { line: `// privacy-allow: ${["desktop", "ab12cd34"].join("-")}`, kind: "workstation-hostname" },
+    { line: `// privacy-allow: ${["--model", "acme/private#max"].join("=")}`, kind: "private-model-flag" },
+    { line: `// privacy-allow: ${["https://drive.google.com/drive/folders/", "1AbCdEfGhIjKlMn", "OpQrStUvWxYz012345"].join("")}`, kind: "real-cloud-folder-url" },
+  ];
+  for (const { line, kind } of inlineBypassCases) {
+    assert.ok(
+      scanTextForPrivacy(line, { allowTokens: [], identities: [] }).some((f) => f.kind === kind),
+      `inline privacy-allow must never waive ${kind}`,
+    );
+  }
+  const opIdContext = { allowTokens: [], identities: [{ label: "operator-identity", re: /\bSecretOperatorName\b/gi }] };
+  assert.ok(
+    scanTextForPrivacy("// privacy-allow: SecretOperatorName", opIdContext).some((f) => f.kind === "operator-identity"),
+    "inline privacy-allow must never waive operator-identity",
+  );
+
+  // P0-3: declarative privacyAllow matches matched token only (never entire lineText, including minified .agent-harness.json).
+  const repo = createTempGitRepo("overwatch-v131-same-line-");
+  try {
+    const allowedMount = ["Z:", "SyntheticMount", "alpha"].join("/");
+    const leakedPath = ["C:", "Users", "RealPerson", "secret-project"].join("/");
+    fs.writeFileSync(
+      path.join(repo, ".agent-harness.json"),
+      JSON.stringify({
+        privacyAllow: [{ file: "tests/**", pattern: allowedMount }],
+        note: leakedPath,
+      }) + "\n",
+      "utf8",
+    );
+    fs.mkdirSync(path.join(repo, "tests"), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, "tests", "mix.mjs"),
+      `const a = "${allowedMount}"; const b = "${leakedPath}";\n`,
+      "utf8",
+    );
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-m", "test: same-line leak check"]);
+    const scan = scanTrackedFilesForPrivacy(repo, { trackedOnly: true });
+    assert.ok(scan.findings.some((f) => f.file === "tests/mix.mjs" && f.kind === "personal-windows-path"), "must catch real leak on same line as allowed token");
+    assert.ok(scan.findings.some((f) => f.file === ".agent-harness.json" && f.kind === "personal-windows-path"), "must catch real leak on single-line .agent-harness.json");
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+
+  // P1-7: dotted username directory, spaced usernames, file:/// URIs, --model=, case-insensitive hostnames, uppercase WSL drive paths.
+  const dottedDir = ["C:", "Users", "john.smith", "project"].join("\\");
+  const dottedUserOnly = ["C:", "Users", "john.smith"].join("\\");
+  const spacedWin = ["C:", "Users", "John Smith", "secret-repo"].join("\\");
+  const spacedPosix = ["", "Users", "John Smith", "secret-repo"].join("/");
+  const fileUri = ["file:///", "D:", "/Projects/secret-app"].join("");
+  const modelEq = ["--model", ["acme", "router#max"].join("/")].join("=");
+  const lowerHost = ["desktop", "ab12cd34"].join("-");
+  const mixedHost = ["MacBook", "Pro2025"].join("-");
+  const upperWsl = ["", "mnt", "C", "Users", "RealName", "app"].join("/");
+
+  assert.equal(isPlaceholderPath(dottedDir), false);
+  assert.equal(isPlaceholderPath(dottedUserOnly), false);
+  assert.ok(scanTextForPrivacy(dottedDir, { allowTokens: [], identities: [] }).some((f) => f.kind === "personal-windows-path"));
+  assert.ok(scanTextForPrivacy(spacedWin, { allowTokens: [], identities: [] }).some((f) => f.kind === "personal-windows-path"));
+  assert.ok(scanTextForPrivacy(spacedPosix, { allowTokens: [], identities: [] }).some((f) => f.kind === "personal-home-path"));
+  assert.ok(scanTextForPrivacy(fileUri, { allowTokens: [], identities: [] }).some((f) => f.kind === "personal-windows-path"));
+  assert.ok(scanTextForPrivacy(modelEq, { allowTokens: [], identities: [] }).some((f) => f.kind === "private-model-flag"));
+  assert.ok(scanTextForPrivacy(lowerHost, { allowTokens: [], identities: [] }).some((f) => f.kind === "workstation-hostname"));
+  assert.ok(scanTextForPrivacy(mixedHost, { allowTokens: [], identities: [] }).some((f) => f.kind === "workstation-hostname"));
+  assert.ok(scanTextForPrivacy(upperWsl, { allowTokens: [], identities: [] }).some((f) => f.kind === "wsl-user-path"));
+});
+
+test("v1.3.1 adversarial audit regressions: manifest hardening (P0-4), managed-block fences/CRLF (P1-1, P2-1), and audit-guard boundaries (P1-7)", async () => {
+  // P1-1 & P2-1: Fenced code blocks ignored, version '>' rejected, CRLF preserved, marker horizontal whitespace trimmed, idempotent slicing.
+  const fencedDoc = [
+    "# Docs",
+    "```markdown",
+    '<!-- overwatch:managed:start version="0.0.1" -->',
+    "example only",
+    "<!-- overwatch:managed:end -->",
+    "```",
+    '  <!-- overwatch:managed:start version="1.3.0" -->  ',
+    "# Old Body",
+    "  <!-- overwatch:managed:end -->  ",
+    "",
+    "## User Section",
+    "- Keep CRLF",
+    "",
+  ].join("\r\n");
+  const wrappedReplacement = [
+    "EXTRA PREFIX SHOULD BE SLICED",
+    '  <!-- overwatch:managed:start version="1.3.1" -->  ',
+    "# New Body",
+    "<!-- overwatch:managed:end -->",
+    "EXTRA SUFFIX SHOULD BE SLICED",
+  ].join("\n");
+  const rec1 = reconcileManagedBlock(fencedDoc, wrappedReplacement);
+  assert.equal(rec1.status, "updated");
+  assert.equal(rec1.content.includes("EXTRA PREFIX"), false);
+  assert.equal(rec1.content.includes("EXTRA SUFFIX"), false);
+  assert.equal(rec1.content.includes("\r\n## User Section\r\n- Keep CRLF\r\n"), true, "must preserve dominant CRLF on user-owned lines");
+  assert.equal(rec1.content.includes('<!-- overwatch:managed:start version="1.3.1" -->\r\n'), true, "must trim marker horizontal whitespace");
+  const rec2 = reconcileManagedBlock(rec1.content, wrappedReplacement);
+  assert.equal(rec2.status, "unchanged");
+  assert.equal(rec2.content, rec1.content, "reconcileManagedBlock must be strictly idempotent");
+  assert.equal(sha256Text("a\r\nb\r\n"), sha256Text("a\nb\n"), "CRLF/LF SHA-256 normalization must match");
+
+  assert.equal(inspectManagedBlock('<!-- overwatch:managed:start version="1.3>1" -->\n<!-- overwatch:managed:end -->\n').malformed, true);
+
+  // P0-4: Manifest validation rejects arrays, empty maps, traversal keys, bad hashes, directories (no EISDIR), and symlinks.
+  const repo = createTempGitRepo("overwatch-v131-manifest-");
+  try {
+    initRepo({ targetDir: repo, cockpit: "t3" });
+    const manifestPath = path.join(repo, MANIFEST_FILENAME);
+    const badManifests = [
+      { files: [] },
+      { files: {} },
+      { files: { "../README.md": { sha256: "a".repeat(64) } } },
+      { files: { "README.md": { sha256: "a".repeat(64) } } },
+      { files: { "scripts\\agent\\overwatch.mjs": { sha256: "a".repeat(64) } } },
+      { files: { "scripts/agent/overwatch.mjs": { sha256: "not-hex" } } },
+    ];
+    for (const bad of badManifests) {
+      fs.writeFileSync(manifestPath, `${JSON.stringify(bad, null, 2)}\n`, "utf8");
+      const m = readToolManifest(repo);
+      assert.equal(m.valid, false, `must reject invalid manifest: ${JSON.stringify(bad)}`);
+      const doc = await runDoctor({ repo, minSystemFreeGiB: 0.01 });
+      assert.equal(doc.status, "failed");
+      assert.ok(doc.failed.includes("tool-manifest"));
+    }
+
+    // Directory at manifest-tracked tool path must FAIL cleanly (zero EISDIR crash).
+    const fakeToolDir = path.join(repo, "scripts", "agent", "fake-dir.mjs");
+    fs.mkdirSync(fakeToolDir, { recursive: true });
+    fs.writeFileSync(
+      manifestPath,
+      `${JSON.stringify({ schemaVersion: 1, files: { "scripts/agent/fake-dir.mjs": { sha256: "a".repeat(64) } } }, null, 2)}\n`,
+      "utf8",
+    );
+    const dirDoc = await runDoctor({ repo, minSystemFreeGiB: 0.01 });
+    assert.equal(dirDoc.status, "failed");
+    assert.ok(dirDoc.failed.includes("tool-manifest"));
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+
+  // P1-7: audit-guard checks fenced code-block info strings (```opencode) and '_' boundaries (OPENCODE_SERVER_URL).
+  const fgRepo = createTempGitRepo("overwatch-v131-fence-terms-");
+  try {
+    fs.writeFileSync(
+      path.join(fgRepo, ".agent-harness.json"),
+      `${JSON.stringify({ forbiddenHarnessTerms: ["opencode"] }, null, 2)}\n`,
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(fgRepo, "README.md"),
+      [
+        "# Test",
+        "```opencode",
+        "echo clean",
+        "```",
+        "Use OPENCODE_SERVER_URL in env.",
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    const audit = auditDocs(fgRepo);
+    assert.equal(audit.forbiddenTerms.length >= 2, true, `expected both fence info string and underscore boundary hits, got: ${JSON.stringify(audit.forbiddenTerms)}`);
+    assert.ok(audit.forbiddenTerms.some((h) => h.includes("README.md:2")));
+    assert.ok(audit.forbiddenTerms.some((h) => h.includes("README.md:5")));
+  } finally {
+    fs.rmSync(fgRepo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test("v1.3.1 adversarial audit regressions: git worktree/subdir/env safety (P1-2), hooks/flags/redaction (P1-5, P1-6, P1-8), and P2 polish", async () => {
+  // P1-2: Real git worktree (.git gitfile + common-dir lock), subdirectory --show-prefix, inherited GIT_DIR stripping, renames, Unicode, untracked dir.
+  const repo = createTempGitRepo("overwatch-v131-wt-");
+  const wtDir = `${repo}-wt`;
+  try {
+    fs.mkdirSync(path.join(repo, "subpkg"), { recursive: true });
+    fs.writeFileSync(path.join(repo, "subpkg", "AGENTS.md"), "# sub\n", "utf8");
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-m", "chore: add subpkg"]);
+    git(repo, ["worktree", "add", "-b", "wt-branch", wtDir]);
+
+    // Common-dir index.lock must be detected from the worktree.
+    const commonLock = path.join(repo, ".git", "index.lock");
+    fs.writeFileSync(commonLock, "lock", "utf8");
+    const wtLockSafety = checkGitSafety(wtDir, ["AGENTS.md"]);
+    assert.equal(wtLockSafety.ok, false);
+    assert.ok(wtLockSafety.indexLock);
+    fs.unlinkSync(commonLock);
+
+    // Inherited GIT_DIR pointing to another repo must NOT fool checkGitSafety.
+    const prevGitDir = process.env.GIT_DIR;
+    process.env.GIT_DIR = path.join(repo, ".git");
+    try {
+      const subDir = path.join(repo, "subpkg");
+      fs.appendFileSync(path.join(subDir, "AGENTS.md"), "dirty\n", "utf8");
+      const subSafety = checkGitSafety(subDir, ["AGENTS.md"]);
+      assert.equal(subSafety.ok, false, "subdirectory dirty AGENTS.md must overlap via --show-prefix");
+      assert.ok(subSafety.overlappingDirtyFiles.includes("AGENTS.md"));
+    } finally {
+      if (prevGitDir === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = prevGitDir;
+    }
+
+    // Untracked directory and Unicode filename overlap.
+    fs.mkdirSync(path.join(wtDir, "scripts", "agent"), { recursive: true });
+    fs.writeFileSync(path.join(wtDir, "scripts", "agent", "overwatch.mjs"), "// untracked\n", "utf8");
+    const untrackedDirSafety = checkGitSafety(wtDir, ["scripts/agent/overwatch.mjs"]);
+    assert.equal(untrackedDirSafety.ok, false);
+    fs.writeFileSync(path.join(wtDir, "caf\u00e9.md"), "unicode\n", "utf8");
+    const unicodeSafety = checkGitSafety(wtDir, ["caf\u00e9.md"]);
+    assert.equal(unicodeSafety.ok, false);
+
+    // P1-8: corrupt .agent-harness.json + --force backs up and regenerates cleanly.
+    const corruptRepo = createTempGitRepo("overwatch-v131-corrupt-cfg-");
+    try {
+      fs.writeFileSync(path.join(corruptRepo, ".agent-harness.json"), "{ invalid json", "utf8");
+      assert.throws(() => initRepo({ targetDir: corruptRepo }), HarnessConfigError);
+      const healed = initRepo({ targetDir: corruptRepo, force: true });
+      assert.equal(healed.applied, true);
+      assert.ok(healed.backupDir);
+      assert.equal(loadHarnessConfig(corruptRepo).cockpit, "t3");
+    } finally {
+      fs.rmSync(corruptRepo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  } finally {
+    try { git(repo, ["worktree", "remove", "--force", wtDir]); } catch {}
+    fs.rmSync(wtDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+
+  // P1-5, P1-6, P1-8: verifyHooks timeout / ENOENT / --skip-hooks / ENOBUFS / npm_execpath / drive-relative cwd.
+  const hookRepo = createTempGitRepo("overwatch-v131-hooks-");
+  try {
+    initRepo({ targetDir: hookRepo, cockpit: "t3" });
+    const cfgPath = path.join(hookRepo, ".agent-harness.json");
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+    cfg.minSystemFreeGiB = 0.01;
+    cfg.verifyHooks = [
+      { name: "slow-timeout", command: "node", args: ["-e", "setTimeout(() => {}, 5000)"], timeoutMs: 120, required: true },
+      { name: "missing-bin", command: "nonexistent-binary-overwatch-xyz", args: [], required: true },
+      { name: "overflow-buf", command: "node", args: ["-e", "process.stdout.write('x'.repeat(2048))"], maxBuffer: 256, required: true },
+    ];
+    fs.writeFileSync(cfgPath, `${JSON.stringify(cfg, null, 2)}\n`, "utf8");
+    git(hookRepo, ["add", "-A"]);
+    git(hookRepo, ["commit", "-m", "test: hook edge cases"]);
+
+    const vRes = await runVerify({ repo: hookRepo, minSystemFreeGiB: 0.01 });
+    assert.equal(vRes.ok, false);
+    const tCheck = vRes.checks.find((c) => c.name === "hook:slow-timeout");
+    assert.equal(tCheck.timedOut, true);
+    assert.match(tCheck.detail, /timeout/);
+    const eCheck = vRes.checks.find((c) => c.name === "hook:missing-bin");
+    assert.equal(eCheck.timedOut, false);
+    assert.equal(eCheck.errorCode, "ENOENT");
+    const bCheck = vRes.checks.find((c) => c.name === "hook:overflow-buf");
+    assert.equal(bCheck.timedOut, false, "ENOBUFS must NOT be misreported as timeout");
+    assert.equal(bCheck.errorCode, "ENOBUFS");
+    assert.match(bCheck.detail, /ENOBUFS/);
+
+    // --skip-hooks bypasses verifyHooks cleanly.
+    const skipRes = await runVerify({ repo: hookRepo, minSystemFreeGiB: 0.01, skipHooks: true });
+    assert.equal(skipRes.ok, true);
+    assert.equal(skipRes.checks.some((c) => c.kind === "verifyHook"), false);
+
+    // P2-A: symmetric npm + npx-cli.js must resolve sibling npm-cli.js, never execute npx-cli.js directly.
+    const bogusExec = path.join(hookRepo, "npx-cli.js");
+    const siblingNpmCli = path.join(hookRepo, "npm-cli.js");
+    fs.writeFileSync(bogusExec, "// dummy npx\n", "utf8");
+    fs.writeFileSync(siblingNpmCli, "// dummy npm\n", "utf8");
+    const npmResolved = resolveHookInvocation("npm", ["--version"], { env: { npm_execpath: bogusExec }, platform: "win32" });
+    assert.equal(npmResolved.argv[0], siblingNpmCli, "command=npm with npm_execpath=npx-cli.js must resolve sibling npm-cli.js");
+
+    // Drive-relative cwd rejected fail-closed.
+    assert.throws(
+      () => validateHarnessConfig({ ...structuredClone(DEFAULT_HARNESS_CONFIG), verifyHooks: [{ name: "drv", command: "node", cwd: "C:subdir" }] }),
+      HarnessConfigError,
+    );
+  } finally {
+    fs.rmSync(hookRepo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+
+  // P1-6 & P2-A: invalid numeric CLI flags rejected, and --redact-paths redacts standalone username, tmpDir before home, and short usernames with word boundaries.
+  for (const badArgs of [
+    ["doctor", "--min-free-gib", "abc"],
+    ["doctor", "--min-free-gib", "0"],
+    ["wakeup", "--yellow", "-5"],
+    ["wakeup", "--yellow", "200", "--red", "100"],
+    ["wakeup", "--timeout-ms", "0"],
+    ["wakeup", "--active-window-min", "Infinity"],
+  ]) {
+    await assert.rejects(() => runOverwatchCli(badArgs, { out: () => {}, err: () => {} }), /Invalid/);
+  }
+  const sampleUser = ["Alice", "Operator"].join("");
+  const fakeHome = ["C:", "Users", sampleUser].join("\\");
+  const fakeTmp = [fakeHome, "AppData", "Local", "Temp"].join("\\");
+  const fakeRepo = [fakeHome, "work", "repo"].join("\\");
+  const redactedStr = redactValue(
+    `Author ${sampleUser} ran in ${fakeTmp}\\job.tmp and ${fakeRepo}\\src`,
+    { repoRoot: fakeRepo, home: fakeHome, tmpDir: fakeTmp, username: sampleUser },
+  );
+  assert.equal(redactedStr.includes(sampleUser), false, "standalone username outside paths must be redacted");
+  assert.ok(redactedStr.includes("<user>"), "standalone username must map to <user>");
+  assert.ok(redactedStr.includes("<tmp>"), "tmpDir nested under home must match <tmp> before <home>");
+  assert.ok(redactedStr.includes("<repo>"), "repoRoot must match <repo>");
+  const shortUserRedacted = redactValue("user sam opened sample file", { repoRoot: null, home: "", tmpDir: "", username: "sam" });
+  assert.equal(shortUserRedacted, "user <user> opened sample file", "short username redaction must respect word boundaries");
+
+  // P2-2: uninitialized repo must FAIL scripts/agent in runDoctor (never fall back to package harness/tools); t3-ctl honors t3.mode; deep-clone & legacy validation (P2-3); opencode-ctl --help & --decision (P2-4).
+  const uninitRepo = createTempGitRepo("overwatch-v131-uninit-");
+  try {
+    const uninitDoc = await runDoctor({ repo: uninitRepo, minSystemFreeGiB: 0.01 });
+    assert.equal(uninitDoc.checks.find((c) => c.name === "scripts/agent").status, "FAIL");
+
+    // t3.mode: auto MCP fallback in doctor (deterministically forced absent via t3Locate) and t3-ctl status/env.
+    fs.writeFileSync(
+      path.join(uninitRepo, ".agent-harness.json"),
+      `${JSON.stringify({ cockpit: "all", t3: { mode: "auto" } }, null, 2)}\n`,
+      "utf8",
+    );
+    const autoDoc = await runDoctor({ repo: uninitRepo, minSystemFreeGiB: 0.01, t3Locate: () => null });
+    const modeRow = autoDoc.checks.find((c) => c.name === "t3-mode");
+    assert.ok(modeRow, "auto -> mcp fallback must emit t3-mode row when t3 binary is absent");
+    assert.equal(modeRow.status, "PASS");
+    assert.match(modeRow.detail, /auto -> mcp fallback/i);
+
+    // Non-vacuous directory-at-tool-path check: populate every other tool as a regular file so ONLY overwatch.mjs directory causes FAIL.
+    const dirToolRepo = createTempGitRepo("overwatch-v131-dirtool-");
+    try {
+      initRepo({ targetDir: dirToolRepo, cockpit: "t3", withDocs: false, withTests: false });
+      fs.unlinkSync(path.join(dirToolRepo, "scripts", "agent", "overwatch.mjs"));
+      fs.mkdirSync(path.join(dirToolRepo, "scripts", "agent", "overwatch.mjs"), { recursive: true });
+      const dirToolDoc = await runDoctor({ repo: dirToolRepo, minSystemFreeGiB: 0.01 });
+      const toolsRow = dirToolDoc.checks.find((c) => c.name === "scripts/agent");
+      assert.equal(toolsRow.status, "FAIL");
+      assert.match(toolsRow.detail, /overwatch\.mjs/);
+      assert.equal(toolsRow.detail.includes("privacy-scan.mjs"), false, "only the directory-replaced tool should be flagged");
+    } finally {
+      fs.rmSync(dirToolRepo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+    assert.throws(
+      () => validateHarnessConfig({ ...structuredClone(DEFAULT_HARNESS_CONFIG), verifyHooks: [{ name: "inf", command: "node", maxBuffer: Infinity }] }),
+      HarnessConfigError,
+    );
+
+    const mcpCfg = { ...structuredClone(DEFAULT_HARNESS_CONFIG), t3: { mode: "mcp" } };
+    const mcpStatus = await cmdT3Status({ repo: uninitRepo }, { cfg: mcpCfg });
+    assert.equal(mcpStatus.status, T3_STATUS.MCP);
+    const disCfg = { ...structuredClone(DEFAULT_HARNESS_CONFIG), t3: { mode: "disabled" } };
+    const disEnv = await cmdT3Env({ repo: uninitRepo }, { cfg: disCfg });
+    assert.equal(disEnv.status, T3_STATUS.DISABLED);
+
+    // P2-3: loadHarnessConfig deep-clones defaults; legacy invalid config fails closed.
+    const cfg1 = loadHarnessConfig(uninitRepo);
+    cfg1.docScanDirs.push("mutated-test");
+    assert.equal(DEFAULT_HARNESS_CONFIG.docScanDirs.includes("mutated-test"), false);
+    assert.throws(
+      () => validateHarnessConfig({ ...structuredClone(DEFAULT_HARNESS_CONFIG), extraLeakRegexes: ["[invalid"] }),
+      HarnessConfigError,
+    );
+    assert.throws(
+      () => validateHarnessConfig({ ...structuredClone(DEFAULT_HARNESS_CONFIG), privacyAllow: ["file:"] }),
+      HarnessConfigError,
+    );
+    assert.throws(
+      () => validateHarnessConfig({ ...structuredClone(DEFAULT_HARNESS_CONFIG), docScanDirs: [""] }),
+      HarnessConfigError,
+    );
+
+    // P2-4: opencode-ctl --help succeeds cleanly and rejects --decision always.
+    assert.equal(await runOpenCodeCli(["--help"]), 0);
+    await assert.rejects(() => runOpenCodeCli(["approve-safe", "--repo", uninitRepo, "--decision", "always"]), /once/);
+  } finally {
+    fs.rmSync(uninitRepo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test("v1.3.1 independent adversarial audit regressions (P0-A..D, P1-A..I, P2-A..C)", async () => {
+  // 1. P0-C & P1-G & P2-C: \r\r\n, double BOM, tab-indented fence, 4-space indented marker, multiline/trailing-text markers.
+  const replacement = '<!-- overwatch:managed:start version="1.3.1" -->\n# Fresh Managed\n<!-- overwatch:managed:end -->';
+  const crCrLfDoc = [
+    "# Top",
+    '<!-- overwatch:managed:start version="1.0.0" -->',
+    "old body",
+    "<!-- overwatch:managed:end -->",
+    "# Footer",
+    "",
+  ].join("\r\r\n");
+  const rCr1 = reconcileManagedBlock(crCrLfDoc, replacement, { injectIfMissing: true });
+  const rCr2 = reconcileManagedBlock(rCr1.content, replacement, { injectIfMissing: true });
+  assert.equal(rCr2.status, "unchanged", "\\r\\r\\n managed block must reconcile cleanly and stay strictly idempotent");
+  assert.equal(rCr2.content, rCr1.content);
+  assert.ok(rCr1.content.includes("# Top") && rCr1.content.includes("# Footer") && rCr1.content.includes("# Fresh Managed"));
+
+  for (const dblBomDoc of [
+    `\uFEFF\uFEFF# Top\n<!-- overwatch:managed:start version="1.0.0" -->\nold\n<!-- overwatch:managed:end -->\n# Footer\n`,
+    `\uFEFF\uFEFF<!-- overwatch:managed:start version="1.0.0" -->\nold\n<!-- overwatch:managed:end -->\n`,
+  ]) {
+    const rb1 = reconcileManagedBlock(dblBomDoc, replacement, { injectIfMissing: true });
+    const rb2 = reconcileManagedBlock(rb1.content, replacement, { injectIfMissing: true });
+    assert.equal(rb2.status, "unchanged", "double-BOM document must reconcile cleanly and stay strictly idempotent");
+    assert.equal(rb1.content.startsWith("\uFEFF"), true);
+    assert.equal(rb1.content.slice(1).includes("\uFEFF"), false);
+  }
+
+  // Tab-indented fence does NOT open a fence and hide managed markers; 4-space indented marker example IS ignored.
+  const tabFenceDoc = '\t```md\n<!-- overwatch:managed:start version="1.0.0" -->\nold\n<!-- overwatch:managed:end -->\n';
+  assert.equal(inspectManagedBlock(tabFenceDoc).hasStart, true, "tab-indented backticks must not open a Markdown fence");
+  const fourSpaceDoc = '    <!-- overwatch:managed:start version="1.0.0" -->\n    example\n    <!-- overwatch:managed:end -->\n';
+  assert.equal(inspectManagedBlock(fourSpaceDoc).hasStart, false, "4-space indented code block marker example must be ignored");
+  assert.equal(inspectManagedBlock('<!-- overwatch:managed:start version="1.0.0" --> trailing\n<!-- overwatch:managed:end -->\n').malformed, true);
+  assert.equal(inspectManagedBlock('<!-- overwatch:managed:start\nversion="1.0.0" -->\n<!-- overwatch:managed:end -->\n').malformed, true);
+
+  // 2. P0-D & P1-I: inline privacy-allow comment syntax + same-line isolation, assigned-secret env vars, JSON backslash self-exempt, file:// variants, MD5 non-FP.
+  const realLeakPath = ["C:", "Users", "RealPerson", "secret-repo"].join("/");
+  const fixturePath = ["Z:", "Fixture", "a.txt"].join("/");
+  assert.ok(
+    scanTextForPrivacy(`const a = "${fixturePath}"; const b = "${realLeakPath}"; // privacy-allow: fixture a`, { allowTokens: [], identities: [] })
+      .some((f) => f.detail.includes("RealPerson")),
+    "P0-D: inline privacy-allow must NEVER waive an unrelated leak on the same line",
+  );
+  assert.ok(
+    scanTextForPrivacy(`const s = "privacy-allow-list"; const p = "${realLeakPath}";`, { allowTokens: [], identities: [] })
+      .some((f) => f.detail.includes("RealPerson")),
+    "P0-D: privacy-allow-list in string literal must NEVER waive leaks",
+  );
+  assert.ok(
+    scanTextForPrivacy(`const s = "// privacy-allow: fake"; const p = "${realLeakPath}";`, { allowTokens: [], identities: [] })
+      .some((f) => f.detail.includes("RealPerson")),
+    "P0-D: // privacy-allow inside a string literal must NEVER waive leaks",
+  );
+
+  for (const envVarLine of [
+    `${["OPENAI", "API_KEY"].join("_")}=${"A".repeat(16)}`,
+    `${["DB", "PASSWORD"].join("_")}=${"P".repeat(16)}`,
+    `${["APP", "SECRET"].join("_")}=${"S".repeat(16)}`,
+  ]) {
+    assert.ok(
+      scanTextForPrivacy(envVarLine, { allowTokens: [], identities: [] }).some((f) => f.kind === "assigned-secret"),
+      `P1-I: must catch env var assigned-secret: ${envVarLine}`,
+    );
+  }
+  assert.equal(
+    scanTextForPrivacy("file:////?/C:/path/to/repo", { allowTokens: [], identities: [] }).length,
+    0,
+    "P1-I: file:////?/C:/path/to/repo must not false-positive",
+  );
+  for (const badFileUri of [
+    `file:///?/${["C:", "Users", "RealPerson", "secret"].join("/")}`,
+    `FILE:///${["Users", "RealPerson", "secret"].join("/")}`,
+    `file://localhost/${["Users", "RealPerson", "secret"].join("/")}`,
+  ]) {
+    assert.ok(
+      scanTextForPrivacy(badFileUri, { allowTokens: [], identities: [] }).length >= 1,
+      `P1-I: must catch ${badFileUri}`,
+    );
+  }
+  assert.equal(
+    scanTextForPrivacy("md5=0d41d8cd98f00b204e9800998ecf8427", { allowTokens: [], identities: [] }).length,
+    0,
+    "P1-I: pure lowercase hex MD5 must not false-positive as real-cloud-folder-id",
+  );
+  assert.ok(
+    scanTextForPrivacy(`id=${["1AbCdEfGhIjKlMnOpQrStUvWxYz", "01234-"].join("")}`, { allowTokens: [], identities: [] })
+      .some((f) => f.kind === "real-cloud-folder-id"),
+    "real mixed-case bare Drive ID ending in hyphen must still be caught",
+  );
+
+  // JSON-escaped Windows backslash privacyAllow self-exemption without waiving sibling leak.
+  const cfgSelfRepo = createTempGitRepo("overwatch-v131-cfgself-");
+  try {
+    const winMountEscaped = ["Z:", "CustomMount"].join("\\\\");
+    fs.writeFileSync(
+      path.join(cfgSelfRepo, ".agent-harness.json"),
+      `${JSON.stringify({ privacyAllow: [{ file: "tests/**", pattern: winMountEscaped }] }, null, 2)}\n`,
+      "utf8",
+    );
+    git(cfgSelfRepo, ["add", "-A"]);
+    git(cfgSelfRepo, ["commit", "-m", "chore: add windows backslash privacyAllow"]);
+    const cleanSelf = scanTrackedFilesForPrivacy(cfgSelfRepo, { trackedOnly: true });
+    assert.equal(cleanSelf.findings.length, 0, "P1-I: JSON-escaped Windows backslash privacyAllow must not self-flag");
+  } finally {
+    fs.rmSync(cfgSelfRepo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+
+  // 3. P0-A, P1-F, P1-G, P1-H, P2-A, P2-C: junction escapes, schema-corrupt --force heal, uppercase SHA-256, unborn HEAD, ..tools dir, git mv, JSON error output, live 0-byte sync lock.
+  const secRepo = createTempGitRepo("overwatch-v131-sec-");
+  const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-v131-outside-"));
+  const decoyGit = createTempGitRepo("overwatch-v131-decoygit-");
+  try {
+    initRepo({ targetDir: secRepo, cockpit: "t3", withDocs: false, withTests: true });
+    // P1-F: uppercase SHA-256 hex in manifest must NOT trigger false conflict on upgrade.
+    const manifestPath = path.join(secRepo, MANIFEST_FILENAME);
+    const mf = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    for (const key of Object.keys(mf.files)) mf.files[key].sha256 = mf.files[key].sha256.toUpperCase();
+    fs.writeFileSync(manifestPath, `${JSON.stringify(mf, null, 2)}\n`, "utf8");
+    git(secRepo, ["add", "-A"]);
+    git(secRepo, ["commit", "-m", "chore: uppercase manifest hashes"]);
+    const upgUpper = upgradeRepo({ targetDir: secRepo, apply: true });
+    assert.equal(upgUpper.conflicts.length, 0, "P1-F: uppercase SHA-256 hex in manifest must not cause false conflict");
+
+    // P1-F: schema-corrupt valid JSON {"t3": null} fails without --force and heals cleanly with --apply --force.
+    fs.writeFileSync(path.join(secRepo, ".agent-harness.json"), '{"t3": null}\n', "utf8");
+    git(secRepo, ["add", "-A"]);
+    git(secRepo, ["commit", "-m", "chore: corrupt schema config"]);
+    assert.throws(() => adoptRepo({ targetDir: secRepo, apply: true }), HarnessConfigError);
+    // P2-A: overwatch verify --json on invalid config emits structured JSON error and exits 2.
+    const errJsonOut = [];
+    const errJsonCode = await runOverwatchCli(["verify", "--repo", secRepo, "--json"], {
+      out: (line) => errJsonOut.push(line),
+      err: () => {},
+    });
+    assert.equal(errJsonCode, 2);
+    assert.equal(JSON.parse(errJsonOut.at(-1)).code, "INVALID_HARNESS_CONFIG");
+
+    const healed = adoptRepo({ targetDir: secRepo, apply: true, force: true });
+    assert.equal(healed.applied, true);
+    assert.equal(loadHarnessConfig(secRepo).t3.mode, "mcp");
+
+    // P2-C: directory named "..tools" inside repo must be allowed as verifyHooks.cwd.
+    const dotDotToolsDir = path.join(secRepo, "..tools");
+    fs.mkdirSync(dotDotToolsDir, { recursive: true });
+    const cfgDotDot = JSON.parse(fs.readFileSync(path.join(secRepo, ".agent-harness.json"), "utf8"));
+    cfgDotDot.verifyHooks = [{ name: "dotdot-dir", command: "node", args: ["-e", "process.exit(0)"], cwd: "..tools" }];
+    fs.writeFileSync(path.join(secRepo, ".agent-harness.json"), `${JSON.stringify(cfgDotDot, null, 2)}\n`, "utf8");
+    git(secRepo, ["add", "-A"]);
+    git(secRepo, ["commit", "-m", "chore: add ..tools hook"]);
+    const dotDotVerify = await runVerify({ repo: secRepo, minSystemFreeGiB: 0.01 });
+    assert.equal(dotDotVerify.checks.find((c) => c.name === "hook:dotdot-dir").status, "PASS");
+
+    // P0-A: Windows junction / symlink at tests/ pointing outside repo must FAIL agentScripts.test.mjs EVEN with --skip-hooks.
+    const sentinelOutside = path.join(outsideDir, "ran-outside-test.txt");
+    fs.writeFileSync(
+      path.join(outsideDir, "agentScripts.test.mjs"),
+      `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(sentinelOutside)}, "executed");\n`,
+      "utf8",
+    );
+    fs.rmSync(path.join(secRepo, "tests"), { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    let junctionCreated = false;
+    try {
+      fs.symlinkSync(outsideDir, path.join(secRepo, "tests"), process.platform === "win32" ? "junction" : "dir");
+      junctionCreated = true;
+    } catch {}
+    if (junctionCreated) {
+      const escVerify = await runVerify({ repo: secRepo, skipHooks: true, minSystemFreeGiB: 0.01 });
+      assert.equal(fs.existsSync(sentinelOutside), false, "P0-A: junctioned tests/agentScripts.test.mjs must NEVER execute");
+      assert.equal(escVerify.ok, false);
+      assert.equal(escVerify.checks.find((c) => c.name === "agentScripts.test.mjs").status, "FAIL");
+      fs.unlinkSync(path.join(secRepo, "tests"));
+
+      // P2-B: Windows junction escape via verifyHooks[].cwd must fail closed without executing the hook.
+      const hookLinkDir = path.join(secRepo, "escape-hook-cwd");
+      fs.symlinkSync(outsideDir, hookLinkDir, process.platform === "win32" ? "junction" : "dir");
+      const hookSentinel = path.join(outsideDir, "ran-outside-hook.txt");
+      const cfgEsc = JSON.parse(fs.readFileSync(path.join(secRepo, ".agent-harness.json"), "utf8"));
+      cfgEsc.verifyHooks = [{
+        name: "escape-cwd",
+        command: "node",
+        args: ["-e", `require("node:fs").writeFileSync(${JSON.stringify(hookSentinel)}, "ran")`],
+        cwd: "escape-hook-cwd",
+      }];
+      fs.writeFileSync(path.join(secRepo, ".agent-harness.json"), `${JSON.stringify(cfgEsc, null, 2)}\n`, "utf8");
+      const hookEscRes = await runVerify({ repo: secRepo, minSystemFreeGiB: 0.01 });
+      assert.equal(fs.existsSync(hookSentinel), false, "junctioned verifyHooks.cwd must NEVER execute");
+      assert.equal(hookEscRes.checks.find((c) => c.name === "hook:escape-cwd").status, "FAIL");
+      fs.unlinkSync(hookLinkDir);
+      cfgEsc.verifyHooks = [];
+      fs.writeFileSync(path.join(secRepo, ".agent-harness.json"), `${JSON.stringify(cfgEsc, null, 2)}\n`, "utf8");
+    }
+
+    // P1-G: directory or symlinked .agent-harness.json refused fail-closed by loadHarnessConfig.
+    const dirCfgRepo = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-v131-dircfg-"));
+    try {
+      fs.mkdirSync(path.join(dirCfgRepo, ".agent-harness.json"));
+      assert.throws(() => loadHarnessConfig(dirCfgRepo), HarnessConfigError);
+    } finally {
+      fs.rmSync(dirCfgRepo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+    const outsideCfg = path.join(outsideDir, "evil.json");
+    fs.writeFileSync(outsideCfg, '{"cockpit":"generic"}\n', "utf8");
+    const realCfg = path.join(secRepo, ".agent-harness.json");
+    const savedCfg = fs.readFileSync(realCfg, "utf8");
+    let cfgLinkCreated = false;
+    try {
+      fs.unlinkSync(realCfg);
+      fs.symlinkSync(outsideCfg, realCfg);
+      cfgLinkCreated = true;
+    } catch {
+      fs.writeFileSync(realCfg, savedCfg, "utf8");
+    }
+    if (cfgLinkCreated) {
+      assert.throws(() => loadHarnessConfig(secRepo), HarnessConfigError);
+      fs.unlinkSync(realCfg);
+      fs.writeFileSync(realCfg, savedCfg, "utf8");
+    }
+
+    // P1-H: poisoned GIT_DIR does not corrupt overwatch doctor; P2-A: fresh git init (unborn HEAD) passes git-repo.
+    const unbornRepo = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-v131-unborn-"));
+    const prevGitDir = process.env.GIT_DIR;
+    try {
+      git(unbornRepo, ["init", "-b", "main"]);
+      process.env.GIT_DIR = path.join(decoyGit, ".git");
+      const unbornDoc = await runDoctor({ repo: unbornRepo, minSystemFreeGiB: 0.01 });
+      assert.equal(unbornDoc.checks.find((c) => c.name === "git-repo").status, "PASS", "P2-A: freshly git init repo (unborn HEAD) must pass git-repo");
+    } finally {
+      if (prevGitDir === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = prevGitDir;
+      fs.rmSync(unbornRepo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+
+    // P2-B: git mv rename detected by checkGitSafety.
+    git(secRepo, ["mv", "AGENTS.md", "AGENTS.moved.md"]);
+    const mvSafety = checkGitSafety(secRepo, ["AGENTS.md"]);
+    assert.equal(mvSafety.ok, false, "git mv rename must mark original path dirty in checkGitSafety");
+    assert.ok(mvSafety.overlappingDirtyFiles.includes("AGENTS.md"));
+    git(secRepo, ["mv", "AGENTS.moved.md", "AGENTS.md"]);
+
+    // P1-H: acquireSyncLock must NOT steal a freshly created 0-byte lockfile within grace window.
+    const lockPath = path.join(outsideDir, "fresh-empty.lock");
+    fs.writeFileSync(lockPath, "", "utf8");
+    const contended = acquireSyncLock({ lockPath, waitSec: 0, repoRoot: secRepo, emptyGraceMs: 5000 });
+    assert.equal(contended.acquired, false, "P1-H: fresh 0-byte lockfile must NOT be stolen within grace window");
+    const staleTaken = acquireSyncLock({ lockPath, waitSec: 0, repoRoot: secRepo, emptyGraceMs: 0 });
+    assert.equal(staleTaken.acquired, true, "aged empty lockfile outside grace window should be reclaimed");
+    releaseSyncLock(lockPath);
+  } finally {
+    fs.rmSync(secRepo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    fs.rmSync(outsideDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    fs.rmSync(decoyGit, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test("ship blockers: scripts/agent junction fails closed, assigned-secret precision, cleanGitEnv, NUL boundary", async () => {
+  // P1-7: assigned-secret rejects function calls & identifier/property lookups while catching real literals.
+  assert.deepEqual(scanTextForPrivacy("const password = getStoredPassword();"), []);
+  assert.deepEqual(scanTextForPrivacy("const token = cfg.apiToken;"), []);
+  assert.deepEqual(scanTextForPrivacy("const apiKey = process.env.API_KEY;"), []);
+  const camelSecret = `const db${"Password"} = "${"SuperSecret"}${"Password123"}";`;
+  const envSecret = `${["DB", "PASSWORD"].join("_")}=${"realpass"}${"123"}`;
+  assert.ok(
+    scanTextForPrivacy(camelSecret).some((f) => f.kind === "assigned-secret"),
+    "camelCase quoted secret literal must be caught",
+  );
+  assert.ok(
+    scanTextForPrivacy(envSecret).some((f) => f.kind === "assigned-secret"),
+    "unquoted .env DB_PASSWORD secret must be caught",
+  );
+
+  // P1-2: cleanGitEnv strips GIT_* keys case-insensitively and pins GIT_OPTIONAL_LOCKS=0.
+  const cleaned = cleanGitEnv({
+    git_dir: "/tmp/evil",
+    Git_Work_Tree: "/tmp/evil",
+    GIT_INDEX_FILE: "/tmp/idx",
+    git_common_dir: "/tmp/common",
+    git_optional_locks: "1",
+    SAFE_VAR: "keep",
+  });
+  assert.equal(cleaned.SAFE_VAR, "keep");
+  assert.equal(cleaned.GIT_OPTIONAL_LOCKS, "0");
+  assert.equal("git_dir" in cleaned, false);
+  assert.equal("Git_Work_Tree" in cleaned, false);
+  assert.equal("GIT_INDEX_FILE" in cleaned, false);
+  assert.equal("git_common_dir" in cleaned, false);
+  assert.equal("git_optional_locks" in cleaned, false);
+
+  // P1-6: opencode-ctl approve-safe must NOT strip > NUL_pwned.txt.
+  const nulAttack = classifyPermission({ metadata: { command: "cat README.md > NUL_pwned.txt" } });
+  assert.notEqual(nulAttack.decision, "allow", "redirection to NUL_pwned.txt must be refused");
+  const nulSafe = classifyPermission({ metadata: { command: "git status > NUL" } });
+  assert.equal(nulSafe.decision, "allow", "legitimate git status > NUL remains safe");
+
+  // P0-1 + P1-7 (--redact-paths error redaction): scripts/agent junction must block agentScripts.test.mjs execution.
+  const tmpRepo = createTempGitRepo("overwatch-v131-scripts-junc-");
+  const outsideTools = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-v131-evil-tools-"));
+  try {
+    initRepo({ targetDir: tmpRepo, cockpit: "t3", withDocs: false, withTests: true });
+    const sentinel = path.join(outsideTools, "scripts-agent-junction-ran.txt");
+    // Replace regular tests/agentScripts.test.mjs with a probe that records if verify ever runs it.
+    fs.writeFileSync(
+      path.join(tmpRepo, "tests", "agentScripts.test.mjs"),
+      `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(sentinel)}, "ran");\n`,
+      "utf8",
+    );
+    // Replace scripts/agent with a junction pointing outside the repo.
+    const scriptsAgentPath = path.join(tmpRepo, "scripts", "agent");
+    fs.rmSync(scriptsAgentPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    let linkOk = false;
+    try {
+      fs.symlinkSync(outsideTools, scriptsAgentPath, process.platform === "win32" ? "junction" : "dir");
+      linkOk = true;
+    } catch {}
+    if (linkOk) {
+      const verifyRes = await runVerify({ repo: tmpRepo, skipHooks: true, minSystemFreeGiB: 0.01 });
+      assert.equal(fs.existsSync(sentinel), false, "P0-1: agentScripts.test.mjs MUST NOT run when scripts/agent is a junction");
+      assert.equal(verifyRes.ok, false);
+      assert.equal(verifyRes.checks.find((c) => c.name === "agentScripts.test.mjs").status, "FAIL");
+      fs.unlinkSync(scriptsAgentPath);
+    }
+
+    // P1-7: agent-overwatch doctor --redact-paths --json must redact paths in HarnessConfigError output.
+    fs.writeFileSync(path.join(tmpRepo, ".agent-harness.json"), "{ invalid json", "utf8");
+    const redactedLines = [];
+    const code = runInstallerCli(["doctor", "--repo", tmpRepo, "--redact-paths", "--json"], {
+      log: (line) => redactedLines.push(line),
+      err: () => {},
+    });
+    assert.equal(code, 2);
+    const errText = redactedLines.join("\n");
+    assert.equal(errText.includes(tmpRepo), false, "HarnessConfigError JSON must redact target repo path");
+  } finally {
+    fs.rmSync(tmpRepo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    fs.rmSync(outsideTools, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });

@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { isMainModule, launchLease, loadHarnessConfig } from "./harness-config.mjs";
+import { isMainModule, launchLease, loadHarnessConfig, cleanGitEnv } from "./harness-config.mjs";
 import { acquireSyncLock, releaseSyncLock } from "./drive-code-sync.mjs";
 
 export const DEFAULT_T3_TIMEOUT_MS = 5000;
@@ -60,7 +60,7 @@ export function normalizePath(input) {
 export function isWithinPath(child, parent) {
   const rel = path.relative(parent, child);
   if (!rel) return true;
-  return !rel.startsWith("..") && !path.isAbsolute(rel);
+  return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !rel.startsWith("../") && !path.isAbsolute(rel);
 }
 
 export function isWindowsShim(bin, platform = process.platform) {
@@ -144,12 +144,12 @@ export function defaultT3Runner({ bin, argv, timeoutMs = DEFAULT_T3_TIMEOUT_MS, 
 
 export function defaultGitRunner({ args, cwd = process.cwd(), timeoutMs = DEFAULT_T3_TIMEOUT_MS } = {}) {
   const bounded = Number.isInteger(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_T3_TIMEOUT_MS;
-  const res = spawnSync("git", args, { cwd, encoding: "utf8", timeout: bounded, windowsHide: true });
+  const res = spawnSync("git", args, { cwd, env: cleanGitEnv(), encoding: "utf8", timeout: bounded, windowsHide: true });
   return {
     stdout: res.stdout || "",
     stderr: res.stderr || "",
     status: typeof res.status === "number" ? res.status : res.error ? 1 : 0,
-    timedOut: Boolean(res.error && (res.error.code === "ETIMEDOUT" || res.signal)),
+    timedOut: Boolean(res.error && res.error.code === "ETIMEDOUT"),
   };
 }
 
@@ -834,6 +834,42 @@ export async function cmdInterrupt(opts, deps = {}) {
 export async function cmdStatus(opts, deps = {}) {
   const repoRoot = path.resolve(opts.repo || deps.cwd || process.cwd());
   const cfg = deps.cfg || loadHarnessConfig(repoRoot);
+  const t3Mode = (cfg.t3 && cfg.t3.mode) || "mcp";
+  const git = deps.git || defaultGitRunner;
+  if (t3Mode === "disabled" && !opts.t3Bin && !deps.runner && !deps.resolved) {
+    return {
+      status: T3_STATUS.DISABLED,
+      mode: "disabled",
+      healthy: true,
+      bin: null,
+      version: null,
+      reachable: false,
+      projectId: null,
+      threads: { running: 0, needsInput: 0, stale: 0, duplicateWriters: [] },
+      worktrees: [],
+      reason: "T3 disabled by configuration (t3.mode=disabled).",
+      source: "config",
+      repo: repoRoot,
+    };
+  }
+  if (t3Mode === "mcp" && !opts.t3Bin && !deps.runner && !deps.resolved) {
+    const worktrees = listGitWorktrees(repoRoot, { git }).map((wt) => ({ ...wt, threadIds: [] }));
+    return {
+      status: T3_STATUS.MCP,
+      mode: "mcp",
+      healthy: true,
+      orchestratedBy: "mcp",
+      bin: null,
+      version: null,
+      reachable: true,
+      projectId: null,
+      threads: { running: 0, needsInput: 0, stale: 0, duplicateWriters: [] },
+      worktrees,
+      reason: null,
+      source: "mcp",
+      repo: repoRoot,
+    };
+  }
   const timeoutMs = opts.timeoutMs || cfg.t3CliTimeoutMs || DEFAULT_T3_TIMEOUT_MS;
   const resolved = deps.resolved || resolveT3Bin({ explicit: opts.t3Bin, env: deps.env || process.env, platform: deps.platform || process.platform, cfg, locate: deps.locate || defaultT3Locate });
   const report = await probeT3({
@@ -841,7 +877,7 @@ export async function cmdStatus(opts, deps = {}) {
     timeoutMs,
     cfg,
     runner: deps.runner || defaultT3Runner,
-    git: deps.git || defaultGitRunner,
+    git,
     platform: deps.platform || process.platform,
     env: deps.env || process.env,
     t3Bin: opts.t3Bin,
@@ -849,7 +885,32 @@ export async function cmdStatus(opts, deps = {}) {
     nowMs: deps.nowMs,
     resolved,
   });
-  return { ...report, source: resolved.source, repo: repoRoot };
+  if (
+    t3Mode === "auto" &&
+    !opts.t3Bin &&
+    !cfg.t3Bin &&
+    !deps.runner &&
+    !deps.resolved &&
+    (report.status === T3_STATUS.ABSENT || report.status === T3_STATUS.UNSUPPORTED_SHIM)
+  ) {
+    const worktrees = listGitWorktrees(repoRoot, { git }).map((wt) => ({ ...wt, threadIds: [] }));
+    return {
+      status: T3_STATUS.MCP,
+      mode: "auto",
+      healthy: true,
+      orchestratedBy: "mcp",
+      bin: null,
+      version: null,
+      reachable: true,
+      projectId: null,
+      threads: { running: 0, needsInput: 0, stale: 0, duplicateWriters: [] },
+      worktrees,
+      reason: "Local CLI absent/shim; orchestrated via T3 Code MCP.",
+      source: "mcp-fallback",
+      repo: repoRoot,
+    };
+  }
+  return { ...report, mode: t3Mode, source: resolved.source, repo: repoRoot };
 }
 
 export async function cmdThreads(opts, deps = {}) {
@@ -903,23 +964,28 @@ export async function cmdWorktrees(opts, deps = {}) {
 export async function cmdEnv(opts, deps = {}) {
   const repoRoot = path.resolve(opts.repo || deps.cwd || process.cwd());
   const cfg = deps.cfg || loadHarnessConfig(repoRoot);
+  const t3Mode = (cfg.t3 && cfg.t3.mode) || "mcp";
   const env = deps.env || process.env;
   const platform = deps.platform || process.platform;
-  const resolved = deps.resolved || resolveT3Bin({ explicit: opts.t3Bin, env, platform, cfg, locate: deps.locate || defaultT3Locate });
-  const report = await cmdStatus(opts, { ...deps, cfg, resolved });
+  const resolved = (t3Mode === "mcp" || t3Mode === "disabled") && !opts.t3Bin && !deps.runner && !deps.resolved
+    ? { bin: null, source: t3Mode === "mcp" ? "mcp" : "config", present: false, shim: false }
+    : (deps.resolved || resolveT3Bin({ explicit: opts.t3Bin, env, platform, cfg, locate: deps.locate || defaultT3Locate }));
+  const report = await cmdStatus(opts, { ...deps, cfg, ...(deps.resolved ? { resolved } : {}) });
   return {
     status: report.status,
+    mode: report.mode || t3Mode,
     repo: repoRoot,
     platform,
     env: {
       [T3_BIN_ENV]: Boolean(env[T3_BIN_ENV]),
       T3CODE_HOME: Boolean(env.T3CODE_HOME),
+      t3Mode,
       t3AutoDetect: cfg.t3AutoDetect,
       t3DefaultWorkspaceStrategy: cfg.t3DefaultWorkspaceStrategy,
       openCodeTransport: cfg.openCodeTransport,
     },
-    bin: resolved.bin,
-    source: resolved.source,
+    bin: report.bin ?? resolved.bin,
+    source: report.source || resolved.source,
     present: resolved.present,
     shim: resolved.shim,
     version: report.version,

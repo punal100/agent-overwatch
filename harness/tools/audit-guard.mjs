@@ -5,8 +5,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { isMainModule, loadHarnessConfig, detectOperatorIdentities } from "./harness-config.mjs";
-import { scanTrackedFilesForPrivacy, listTrackedFiles } from "./privacy-scan.mjs";
+import { isMainModule, loadHarnessConfig, detectOperatorIdentities, cleanGitEnv } from "./harness-config.mjs";
+import { scanTrackedFilesForPrivacy, listTrackedFiles, walkRepoFiles } from "./privacy-scan.mjs";
 import { analyzePromptText } from "./record-prompt.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -27,9 +27,26 @@ function escapeRegex(str) {
 function buildForbiddenTermRegex(term) {
   const trimmed = String(term || "").trim();
   const body = escapeRegex(trimmed);
-  const startBoundary = /^[A-Za-z0-9_]/.test(trimmed) ? "(?<![A-Za-z0-9_])" : "";
-  const endBoundary = /[A-Za-z0-9_]$/.test(trimmed) ? "(?![A-Za-z0-9_])" : "";
+  const startBoundary = /^[A-Za-z0-9]/.test(trimmed) ? "(?<![A-Za-z0-9])" : "";
+  const endBoundary = /[A-Za-z0-9]$/.test(trimmed) ? "(?![A-Za-z0-9])" : "";
   return new RegExp(`${startBoundary}${body}${endBoundary}`, "i");
+}
+
+function stepFenceState(line, currentFence) {
+  if (!currentFence) {
+    const openMatch = line.match(/^\s{0,3}(`{3,}|~{3,})(.*)$/);
+    if (!openMatch) return { fence: null, isDelimiter: false };
+    const ch = openMatch[1][0];
+    const info = openMatch[2] || "";
+    // CommonMark: backtick fence info strings cannot contain backticks (prevents inline ```code``` false positives).
+    if (ch === "`" && info.includes("`")) return { fence: null, isDelimiter: false };
+    return { fence: { ch, len: openMatch[1].length }, isDelimiter: true };
+  }
+  const closeMatch = line.match(/^\s{0,3}(`{3,}|~{3,})\s*$/);
+  if (closeMatch && closeMatch[1][0] === currentFence.ch && closeMatch[1].length >= currentFence.len) {
+    return { fence: null, isDelimiter: true };
+  }
+  return { fence: currentFence, isDelimiter: false };
 }
 
 function detectPublicRepoSlug(repoRoot) {
@@ -50,13 +67,9 @@ function collectMarkdownSlugs(mdPath) {
   const counts = new Map();
   let fence = null;
   for (const line of fs.readFileSync(mdPath, "utf8").split(/\r?\n/)) {
-    const fm = line.trim().match(/^(`{3,})/);
-    if (fm) {
-      if (!fence) fence = fm[1];
-      else if (line.trim().startsWith(fence)) fence = null;
-      continue;
-    }
-    if (fence) continue;
+    const stepped = stepFenceState(line, fence);
+    fence = stepped.fence;
+    if (stepped.isDelimiter || fence) continue;
     const m = line.match(/^#{1,6}\s+(.*)$/);
     if (!m) continue;
     const clean = m[1].replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
@@ -129,7 +142,8 @@ export function auditDocs(repoRoot = REPO_ROOT) {
   const verifyLocalTarget = (md, rel, lineNo, rawTarget) => {
     const target = rawTarget.trim().split(/\s+/)[0];
     if (!target || /^(?:https?:|mailto:|data:|javascript:|slashCommand;)/i.test(target)) return;
-    const [relPart, hashPart] = target.split("#");
+    const [pathAndQuery, hashPart] = target.split("#");
+    const relPart = pathAndQuery.split("?")[0];
     const resolved = relPart ? path.resolve(path.dirname(md), relPart) : path.resolve(md);
     if (!fs.existsSync(resolved)) {
       brokenLinks.push(`${rel}:${lineNo} -> ${target} (missing file)`);
@@ -137,7 +151,13 @@ export function auditDocs(repoRoot = REPO_ROOT) {
     }
     if (hashPart) {
       const slugSet = getSlugsForFile(resolved);
-      if (slugSet && !slugSet.has(decodeURIComponent(hashPart).toLowerCase())) {
+      let decodedHash = hashPart;
+      try {
+        decodedHash = decodeURIComponent(hashPart);
+      } catch {
+        decodedHash = hashPart;
+      }
+      if (slugSet && !slugSet.has(decodedHash.toLowerCase())) {
         brokenLinks.push(`${rel}:${lineNo} -> ${target} (missing #${hashPart})`);
       }
     }
@@ -149,13 +169,9 @@ export function auditDocs(repoRoot = REPO_ROOT) {
     let fence = null;
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
-      const fm = line.trim().match(/^(`{3,})/);
-      if (fm) {
-        if (!fence) fence = fm[1];
-        else if (line.trim().startsWith(fence)) fence = null;
-        continue;
-      }
-      const inFence = Boolean(fence);
+      const stepped = stepFenceState(line, fence);
+      fence = stepped.fence;
+      const inFence = stepped.isDelimiter || Boolean(fence);
       const encErr = detectLineEncodingCorruption(line, { inCode: inFence });
       if (encErr) encodingIssues.push(`${rel}:${i + 1}: ${encErr}`);
       const lineForIdentity = publicUrlStripRe ? line.replace(publicUrlStripRe, "<public-repo-url>") : line;
@@ -172,7 +188,7 @@ export function auditDocs(repoRoot = REPO_ROOT) {
         }
       }
       if (inFence) continue;
-      const lineWithoutInlineCode = line.replace(/`[^`]*`/g, "");
+      const lineWithoutInlineCode = line.replace(/(`+)[^`]*?\1/g, "");
       const mdLinkRe = /\[([^\]]*)\]\(([^)]+)\)/g;
       let m;
       while ((m = mdLinkRe.exec(lineWithoutInlineCode)) !== null) verifyLocalTarget(md, rel, i + 1, m[2]);
@@ -184,7 +200,7 @@ export function auditDocs(repoRoot = REPO_ROOT) {
   const owPath = path.join(repoRoot, "docs/reference/requirements/operator-words.md");
   const owExists = fs.existsSync(owPath);
   const owSize = owExists ? fs.statSync(owPath).size : 0;
-  const maxBytes = cfg.maxOperatorWordsBytes ?? 14800;
+  const maxBytes = cfg.maxOperatorWordsBytes ?? 15360;
 
   const privacy = scanTrackedFilesForPrivacy(repoRoot, { trackedOnly: true });
   for (const finding of privacy.findings) {
@@ -211,7 +227,7 @@ export function auditDocs(repoRoot = REPO_ROOT) {
   }
 
   if (forbiddenTermRules.length > 0) {
-    const tracked = listTrackedFiles(repoRoot) || [];
+    const tracked = listTrackedFiles(repoRoot) || walkRepoFiles(repoRoot);
     for (const rel of tracked) {
       if (rel === ".agent-harness.json" || rel === ".agent-harness.manifest.json") continue;
       for (const rule of forbiddenTermRules) {
@@ -242,8 +258,11 @@ export function auditDiff({ repoRoot = REPO_ROOT, staged = false } = {}) {
   try {
     rawDiff = execFileSync("git", staged ? ["diff", "--cached", "-U0"] : ["diff", "-U0"], {
       cwd: repoRoot,
+      env: cleanGitEnv(),
       encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
       stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
     });
   } catch {
     return { files: 0, forbiddenArtifacts: [], uiTokenViolations: [] };
@@ -333,6 +352,7 @@ if (isMainModule(import.meta.url)) {
     for (const l of docRes.leaks) console.log(`  LEAK: ${l}`);
     for (const e of docRes.encodingIssues) console.log(`  ENCODING_CORRUPTION: ${e}`);
     for (const ft of docRes.forbiddenTerms) console.log(`  FORBIDDEN_HARNESS_TERM: ${ft}`);
+    for (const ap of docRes.aiPackets) console.log(`  AI_PACKET: ${ap.file} (${ap.entry}): ${(ap.signals || []).join(", ")}`);
     console.log(`Diff audit (${staged ? "staged" : "working-tree"}): files=${diffRes.files}, forbidden=${diffRes.forbiddenArtifacts.length}, uiTokens=${diffRes.uiTokenViolations.length}`);
     for (const f of diffRes.forbiddenArtifacts) console.log(`  FORBIDDEN_ARTIFACT: ${f}`);
     for (const u of diffRes.uiTokenViolations) console.log(`  UI_TOKEN_VIOLATION: ${u}`);

@@ -229,6 +229,9 @@ export function verifyReleaseIntegrity({ repoRoot = REPO_ROOT, expectedTag = nul
 
   // Public-release privacy scan over every git-tracked file.
   const privacy = scanTrackedFilesForPrivacy(repoRoot, { trackedOnly: true });
+  if (privacy.truncated) {
+    errors.push("Privacy scan truncated before scanning all findings.");
+  }
   for (const finding of privacy.findings.slice(0, 25)) {
     errors.push(`${finding.file}:${finding.line} leaks ${finding.kind} (${finding.detail}).`);
   }

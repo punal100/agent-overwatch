@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { isMainModule, loadHarnessConfig } from "./harness-config.mjs";
+import { isMainModule, loadHarnessConfig, cleanGitEnv } from "./harness-config.mjs";
 
 export const LOCK_FILE_NAME = "agent-overwatch-drive-sync.lock";
 export const DEFAULT_MAX_MIB = 250;
@@ -72,9 +72,11 @@ export function collectWhitelist(repoRoot, { excludeRegexes = [], forceInclude =
   try {
     raw = execFileSync("git", ["ls-files", "-z"], {
       cwd: root,
+      env: cleanGitEnv(),
       encoding: "buffer",
       stdio: ["ignore", "pipe", "ignore"],
       maxBuffer: 64 * 1024 * 1024,
+      windowsHide: true,
     });
   } catch (err) {
     throw new Error(`git ls-files failed in "${root}": ${err && err.message ? err.message : String(err)}`);
@@ -119,7 +121,7 @@ export function collectWhitelist(repoRoot, { excludeRegexes = [], forceInclude =
       continue;
     }
     const relative = path.relative(root, path.resolve(root, rel));
-    if (relative.startsWith("..") || path.isAbsolute(relative)) {
+    if (relative === ".." || relative.startsWith(`..${path.sep}`) || relative.startsWith("../") || path.isAbsolute(relative)) {
       skipped.push({ path: rel, reason: "escapes-repo" });
       continue;
     }
@@ -165,7 +167,38 @@ export function writeFileList(files, { dir = os.tmpdir(), name } = {}) {
   return target;
 }
 
-export function acquireSyncLock({ lockPath, waitSec = 0, repoRoot = process.cwd(), nowMs = Date.now() } = {}) {
+const EMPTY_LOCK_GRACE_MS = 5000;
+const LOCK_POLL_INTERVAL_MS = 1000;
+const MAX_LOCK_RECLAIM_ATTEMPTS = 8;
+
+function createLockFileAtomically(target, jsonPayload) {
+  const dir = path.dirname(target);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = `${target}.init.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`;
+  fs.writeFileSync(tmp, jsonPayload, { encoding: "utf8", mode: 0o600 });
+  try {
+    fs.linkSync(tmp, target);
+    return true;
+  } catch (err) {
+    if (err && err.code === "EEXIST") return false;
+    if (err && (err.code === "EXDEV" || err.code === "EPERM" || err.code === "ENOTSUP" || err.code === "ENOSYS")) {
+      try {
+        fs.writeFileSync(target, jsonPayload, { encoding: "utf8", flag: "wx", mode: 0o600 });
+        return true;
+      } catch (wxErr) {
+        if (wxErr && wxErr.code === "EEXIST") return false;
+        throw wxErr;
+      }
+    }
+    throw err;
+  } finally {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {}
+  }
+}
+
+export function acquireSyncLock({ lockPath, waitSec = 0, repoRoot = process.cwd(), nowMs = Date.now(), emptyGraceMs = EMPTY_LOCK_GRACE_MS } = {}) {
   const target = lockPath || path.join(os.tmpdir(), LOCK_FILE_NAME);
   const payload = {
     pid: process.pid,
@@ -174,21 +207,37 @@ export function acquireSyncLock({ lockPath, waitSec = 0, repoRoot = process.cwd(
     startedAt: new Date(nowMs).toISOString(),
     tool: "drive-code-sync",
   };
-  const deadline = nowMs + Math.max(0, waitSec) * 1000;
+  const jsonPayload = JSON.stringify(payload);
+  const deadline = Date.now() + Math.max(0, waitSec) * 1000;
+  let reclaimAttempts = 0;
   for (;;) {
-    try {
-      fs.writeFileSync(target, JSON.stringify(payload), { encoding: "utf8", flag: "wx", mode: 0o600 });
+    if (createLockFileAtomically(target, jsonPayload)) {
       return { acquired: true, lockPath: target, pid: process.pid };
-    } catch (err) {
-      if (!err || err.code !== "EEXIST") throw err;
     }
     let existing = null;
+    let stat = null;
     try {
-      existing = JSON.parse(fs.readFileSync(target, "utf8"));
-    } catch {}
+      stat = fs.lstatSync(target);
+    } catch (err) {
+      if (err && err.code === "ENOENT") {
+        continue;
+      }
+    }
+    if (stat && stat.isFile() && !stat.isSymbolicLink() && stat.size > 0) {
+      try {
+        existing = JSON.parse(fs.readFileSync(target, "utf8"));
+      } catch {}
+    }
     const existingPid = existing && Number.isInteger(existing.pid) ? existing.pid : null;
-    const alive = existingPid ? isPidAlive(existingPid) : false;
+    let alive = existingPid ? isPidAlive(existingPid) : false;
+    if (!existing && stat && stat.isFile() && !stat.isSymbolicLink()) {
+      const ageMs = Date.now() - stat.mtimeMs;
+      if (ageMs < emptyGraceMs) {
+        alive = true;
+      }
+    }
     if (!alive) {
+      reclaimAttempts++;
       const tombstone = `${target}.stale.${process.pid}.${Date.now()}`;
       try {
         fs.renameSync(target, tombstone);
@@ -196,12 +245,21 @@ export function acquireSyncLock({ lockPath, waitSec = 0, repoRoot = process.cwd(
       try {
         fs.unlinkSync(tombstone);
       } catch {}
+      if (reclaimAttempts < MAX_LOCK_RECLAIM_ATTEMPTS && Date.now() < deadline) {
+        continue;
+      }
+      if (createLockFileAtomically(target, jsonPayload)) {
+        return { acquired: true, lockPath: target, pid: process.pid };
+      }
+      if (Date.now() >= deadline || reclaimAttempts >= MAX_LOCK_RECLAIM_ATTEMPTS) {
+        return { acquired: false, lockPath: target, existingPid, existingRepo: existing && existing.repo };
+      }
       continue;
     }
     if (Date.now() >= deadline) {
       return { acquired: false, lockPath: target, existingPid, existingRepo: existing && existing.repo };
     }
-    sleepSync(1000);
+    sleepSync(Math.min(LOCK_POLL_INTERVAL_MS, Math.max(10, deadline - Date.now())));
   }
 }
 

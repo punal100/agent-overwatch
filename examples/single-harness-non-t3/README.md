@@ -13,9 +13,9 @@ Use this set when one local coding harness runs without T3 Code: OpenCode, Antig
 ## Setup
 
 1. Copy `AGENTS.md` and `.agent-harness.json` into your repository root; merge keys if a config already exists.
-2. Install the helpers with `agent-overwatch init` or copy `harness/tools/*.mjs` into `scripts/agent/`.
+2. Install the helpers with `agent-overwatch init --cockpit generic` (or `--cockpit opencode` / `--cockpit antigravity` matching your harness; omitting `--cockpit` also reads `cockpit` from an existing `.agent-harness.json`), or copy `harness/tools/*.mjs` into `scripts/agent/`.
 3. Import `pc-dev-workspace` plus **one** matching harness skill (`opencode-agent`, `antigravity-agent`, or a generic adapter) as described in [`SKILLS.md`](SKILLS.md).
-4. Run `node scripts/agent/overwatch.mjs doctor --repo .` and `node scripts/agent/overwatch.mjs wakeup --repo . --json`.
+4. Run `node scripts/agent/overwatch.mjs doctor --repo .`, `node scripts/agent/overwatch.mjs verify --repo .`, and `node scripts/agent/overwatch.mjs wakeup --repo . --json`.
 5. Arm exactly one watcher when you need unattended reactive wakeups: `node scripts/agent/inbox-watchdog.mjs --wait`.
 
 ## How Work Flows

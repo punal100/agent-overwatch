@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { isMainModule, loadHarnessConfig } from "./harness-config.mjs";
+import { isMainModule, loadHarnessConfig, cleanGitEnv } from "./harness-config.mjs";
 
 const DEFAULT_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const STAGING_DIR_NAME = "_staging";
@@ -68,7 +68,7 @@ function validateSlug(slug, baseDir, label) {
   const resolvedBase = path.resolve(baseDir);
   const packetDir = path.resolve(resolvedBase, slug);
   const rel = path.relative(resolvedBase, packetDir);
-  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
+  if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || rel.startsWith("../") || path.isAbsolute(rel)) {
     throw new Error(`Packet slug "${slug}" resolves outside ${label}.`);
   }
   return packetDir;
@@ -330,15 +330,20 @@ export function collectHealth(repoRoot = DEFAULT_REPO_ROOT, { minSystemFreeGiB, 
   let headSha = null;
   let trackedDirty = 0;
   try {
+    const gitEnv = cleanGitEnv();
     headSha = execFileSync("git", ["rev-parse", "--short", "HEAD"], {
       cwd: repoRoot,
+      env: gitEnv,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
     }).trim();
     const statusOut = execFileSync("git", ["status", "--porcelain", "--untracked-files=no"], {
       cwd: repoRoot,
+      env: gitEnv,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
     });
     trackedDirty = statusOut.split(/\r?\n/).filter(Boolean).length;
   } catch {}

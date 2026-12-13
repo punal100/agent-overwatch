@@ -31,7 +31,7 @@ test("overwatch config, core tool manifest, managed AGENTS.md block, audit-guard
     const rel = `scripts/agent/${name}`;
     const entry = manifestState.manifest.files[rel];
     assert.ok(entry && typeof entry.sha256 === "string", `Manifest missing hash for ${rel}`);
-    assert.equal(sha256File(path.join(REPO_ROOT, rel)), entry.sha256, `Hash mismatch for ${rel}`);
+    assert.equal(sha256File(path.join(REPO_ROOT, rel)), entry.sha256.toLowerCase(), `Hash mismatch for ${rel}`);
   }
 
   const agentsPath = path.join(REPO_ROOT, "AGENTS.md");
@@ -41,11 +41,14 @@ test("overwatch config, core tool manifest, managed AGENTS.md block, audit-guard
   assert.equal(block.hasStart && block.hasEnd, true, "AGENTS.md must include overwatch managed block markers");
 
   const audit = auditDocs(REPO_ROOT);
+  assert.equal(audit.owUnder15KB, true, `operator-words.md exceeds configured byte cap (${audit.owSize} B)`);
+  assert.deepEqual(audit.aiPackets || [], []);
   assert.deepEqual(audit.brokenLinks, []);
   assert.deepEqual(audit.leaks, []);
   assert.deepEqual(audit.encodingIssues, []);
   assert.deepEqual(audit.forbiddenTerms || [], []);
 
   const privacy = scanTrackedFilesForPrivacy(REPO_ROOT, { trackedOnly: true });
+  assert.equal(privacy.truncated, false, "privacy-scan truncated before scanning all findings");
   assert.deepEqual(privacy.findings, []);
 });

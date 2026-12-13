@@ -932,7 +932,7 @@ test("v1.2.0 hardening: repo-scoped OpenCode control, safe permissions, git-whit
   // A workspace can legitimately live under `AppData` (a spaced Windows profile or T3
   // worktree). Scope must win over the credential-store pattern for in-repo paths only.
   const appDataRoot = process.platform === "win32"
-    ? "C:\\Users\\Runner User\\AppData\\Local\\Temp\\wt 2"
+    ? ["C:", "Users", "Runner User", "AppData", "Local", "Temp", "wt 2"].join("\\")
     : "/home/runner/AppData/Local/wt 2";
   const appDataScope = { root: normalizeDir(appDataRoot), dirs: [normalizeDir(appDataRoot)] };
   const appDataVerdict = (cmd) => classifyPermission({ action: "bash", resources: [cmd] }, { scope: appDataScope }).decision;
@@ -1069,7 +1069,8 @@ test("v1.2.0 hardening: repo-scoped OpenCode control, safe permissions, git-whit
   assert.ok(scanTextForPrivacy("10.1.2.3", { allowTokens: [], identities: [] }).some((f) => f.kind === "rfc1918-address")); // privacy-allow: synthetic leak fixture
   assert.ok(scanTextForPrivacy("build on " + "DESKTOP-" + "AB12CD", { allowTokens: [], identities: [] }).some((f) => f.kind === "workstation-hostname")); // privacy-allow: synthetic leak fixture
   assert.ok(scanTextForPrivacy("folder https://drive.google.com/drive/folders/" + "1".repeat(33), { allowTokens: [], identities: [] }).length >= 1);
-  assert.equal(scanTextForPrivacy("privacy-allow: documentation fixture D:/Projects/demo", { allowTokens: [], identities: [] }).length, 0);
+  assert.equal(scanTextForPrivacy(`const sample = "${["D:", "Projects", "secret"].join("/")}"; // privacy-allow: documentation fixture`, { allowTokens: [], identities: [] }).length, 0);
+  assert.ok(scanTextForPrivacy(`privacy-allow: documentation fixture ${["D:", "Projects", "secret"].join("/")}`, { allowTokens: [], identities: [] }).length >= 1, "bare non-comment privacy-allow text must not waive leaks");
 
   // Record-prompt: hysteresis, AI-packet precision, escape hatch, over-ceiling.
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-v120-"));

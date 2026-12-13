@@ -13,9 +13,9 @@ Use this set when two or more local harnesses run without T3 Code, for example O
 ## Setup
 
 1. Copy `AGENTS.md` and `.agent-harness.json` into your repository root; merge keys if a config already exists.
-2. Install the helpers with `agent-overwatch init` or copy `harness/tools/*.mjs` into `scripts/agent/`.
+2. Install the helpers with `agent-overwatch init --cockpit all` (omitting `--cockpit` also reads `cockpit` from an existing `.agent-harness.json`), or copy `harness/tools/*.mjs` into `scripts/agent/`.
 3. Import `pc-dev-workspace`, `opencode-agent`, and `antigravity-agent` into your Web AI; add `project-drive-sync` only if the project uses Drive.
-4. Run `node scripts/agent/overwatch.mjs doctor --repo .` and `node scripts/agent/overwatch.mjs wakeup --repo . --json`.
+4. Run `node scripts/agent/overwatch.mjs doctor --repo .`, `node scripts/agent/overwatch.mjs verify --repo .`, and `node scripts/agent/overwatch.mjs wakeup --repo . --json`.
 5. Arm exactly one reactive watcher: `node scripts/agent/inbox-watchdog.mjs --wait`.
 
 ## How Work Flows
