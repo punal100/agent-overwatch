@@ -277,16 +277,19 @@ export function resolveRcloneConfig(opts = {}) {
 
 export function buildChildEnv(env = process.env, platform = process.platform, home = os.homedir()) {
   const out = { ...env };
+  // Target-platform separators, never the host's: a simulated win32 environment built on
+  // Linux or macOS must still produce backslashes, and a posix environment keeps forward slashes.
+  const joinPath = platform === "win32" ? path.win32.join : path.posix.join;
   if (platform === "win32") {
     if (!out.USERPROFILE) out.USERPROFILE = out.HOME || home;
     if (!out.HOME) out.HOME = out.USERPROFILE;
-    if (!out.APPDATA && out.USERPROFILE) out.APPDATA = path.join(out.USERPROFILE, "AppData", "Roaming");
-    if (!out.LOCALAPPDATA && out.USERPROFILE) out.LOCALAPPDATA = path.join(out.USERPROFILE, "AppData", "Local");
+    if (!out.APPDATA && out.USERPROFILE) out.APPDATA = joinPath(out.USERPROFILE, "AppData", "Roaming");
+    if (!out.LOCALAPPDATA && out.USERPROFILE) out.LOCALAPPDATA = joinPath(out.USERPROFILE, "AppData", "Local");
     if (!out.TEMP) out.TEMP = os.tmpdir();
     if (!out.TMP) out.TMP = out.TEMP;
   } else {
     if (!out.HOME) out.HOME = home;
-    if (!out.XDG_CONFIG_HOME && out.HOME) out.XDG_CONFIG_HOME = path.join(out.HOME, ".config");
+    if (!out.XDG_CONFIG_HOME && out.HOME) out.XDG_CONFIG_HOME = joinPath(out.HOME, ".config");
   }
   return out;
 }
