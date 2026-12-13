@@ -450,20 +450,33 @@ export function modelsMatch(requested, selection) {
   return true;
 }
 
+function selectionFromFlat(entry) {
+  if (!entry || typeof entry !== "object") return null;
+  if (!("model" in entry) && !("modelID" in entry) && !("slug" in entry)) return null;
+  return {
+    providerInstanceId: entry.providerInstanceId ?? entry.instanceId ?? entry.provider ?? entry.providerID ?? null,
+    model: entry.model ?? entry.modelID ?? entry.slug ?? null,
+  };
+}
+
 function extractStarted(payload) {
   if (payload && payload.thread && typeof payload.thread === "object") {
+    const nested = payload.thread.modelSelection || payload.modelSelection || null;
+    const flat = selectionFromFlat(payload.thread) || selectionFromFlat(payload);
     return {
       thread: payload.thread,
-      modelSelection: payload.thread.modelSelection || payload.modelSelection || null,
+      modelSelection: nested && readModelSelection(nested).model ? nested : flat || nested || null,
       threadId: payload.thread.threadId || payload.thread.id || null,
       projectId: payload.thread.projectId || payload.projectId || null,
+      worktreePath: payload.thread.worktreePath || null,
     };
   }
   return {
     thread: payload,
-    modelSelection: payload && payload.modelSelection ? payload.modelSelection : null,
+    modelSelection: (payload && payload.modelSelection) || selectionFromFlat(payload) || null,
     threadId: payload && (payload.threadId || payload.id) ? payload.threadId || payload.id : null,
     projectId: payload && payload.projectId ? payload.projectId : null,
+    worktreePath: payload && payload.worktreePath ? payload.worktreePath : null,
   };
 }
 
@@ -652,6 +665,33 @@ export async function cmdLaunch(opts, deps = {}) {
     const payload = parseJson(result.stdout, "T3_DEGRADED", "t3 thread start returned malformed JSON");
     const started = extractStarted(payload);
     if (!started.threadId) t3Error("T3_DEGRADED", "t3 thread start did not return a thread id.", T3_EXIT.UNAVAILABLE);
+    if (!started.modelSelection) {
+      // t3 v0.1.16 returns only { threadId, projectId, runId } from `thread start --json`.
+      // Read the started thread once to recover the flat providerInstanceId/model pair before
+      // deciding model drift; a missing or failed read stays fail-closed below.
+      let showResult = null;
+      try {
+        showResult = await invoke(runner, {
+          bin,
+          argv: ["thread", "show", "--json", started.threadId],
+          timeoutMs,
+          cwd: top,
+        });
+      } catch {
+        showResult = null;
+      }
+      if (showResult && showResult.status === 0) {
+        try {
+          const showPayload = parseJson(showResult.stdout, "T3_DEGRADED", "t3 thread show returned malformed JSON");
+          const shown = showPayload && showPayload.thread ? showPayload.thread : showPayload;
+          const selection = (shown && shown.modelSelection) || selectionFromFlat(shown) || null;
+          if (selection && readModelSelection(selection).model) started.modelSelection = selection;
+          if (shown && shown.worktreePath) started.worktreePath = shown.worktreePath;
+        } catch {
+          // Leave the selection unset so modelsMatch fails closed with T3_MODEL_DRIFT.
+        }
+      }
+    }
     const requested = { provider, model };
     if (!modelsMatch(requested, started.modelSelection)) {
       t3Error(
@@ -666,6 +706,7 @@ export async function cmdLaunch(opts, deps = {}) {
       threadId: started.threadId,
       projectId: started.projectId,
       modelSelection: started.modelSelection,
+      worktreePath: started.worktreePath || null,
       requested,
       workspace: { strategy, baseRef: strategy === "worktree" ? baseRef : null },
       version,

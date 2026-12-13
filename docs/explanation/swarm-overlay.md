@@ -93,7 +93,7 @@ The verifier independently re-reads the final diff. Prompt wording alone is not 
 
 ## Cross-Cockpit Single Writer
 
-`t3-ctl.mjs launch` and `opencode-ctl.mjs spawn` contend on the same OS-temp launch lease: both hash the canonical workspace directory (realpath, trailing separators stripped, lowercased on Windows) into `agent-overwatch-launch-<sha256>.lock`, so two cockpits cannot silently start two writers for one tree. T3 assigns worktree paths server-side, so the pre-launch phase is leased by project and base ref and the resulting path is reconciled with `t3_worktree_list`.
+`t3-ctl.mjs launch` and `opencode-ctl.mjs spawn` contend on the same OS-temp launch lease: both hash the canonical workspace directory (realpath, trailing separators stripped, lowercased on Windows) into `agent-overwatch-launch-<sha256>.lock`, so two cockpits cannot silently start two writers for one tree. T3 assigns worktree paths server-side, so a launched worktree path is reconciled with `t3_worktree_list` after the canonical-directory lease is released.
 
 The residual gap is explicit: **T3 serializes turns per thread, not writers per path.** A second thread bound to an existing worktree can still write there. The coordinator must check `t3_thread_list` plus `git worktree list` before assigning a lane, and the verifier must treat a shared path as a failed isolation gate.
 

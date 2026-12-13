@@ -1572,6 +1572,87 @@ test("v1.3.0 t3-ctl probes absent/degraded/shim binaries and enforces launch gua
       assert.equal(badCode, 1, `${bad[0]} must fail closed`);
     }
 
+    // Exact t3 v0.1.16 wire schema: `thread start` returns no model fields, while
+    // `thread show` carries a flat providerInstanceId/model pair on payload.thread.
+    let showCalls = 0;
+    const wireRunner = (shownModel) => async ({ argv }) => {
+      if (argv[0] === "--version") return { status: 0, stdout: "t3 v0.1.16\n", stderr: "" };
+      if (argv[0] === "thread" && argv[1] === "list") return { status: 0, stdout: "[]", stderr: "" };
+      if (argv[0] === "thread" && argv[1] === "start") {
+        return { status: 0, stdout: JSON.stringify({ threadId: "thread-116", projectId: "project-1", runId: "run-1" }), stderr: "" };
+      }
+      if (argv[0] === "thread" && argv[1] === "show") {
+        showCalls++;
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            thread: { threadId: "thread-116", projectId: "project-1", providerInstanceId: "opencode", model: shownModel },
+            messages: [],
+            error: null,
+          }),
+          stderr: "",
+        };
+      }
+      return { status: 1, stdout: "", stderr: "unexpected" };
+    };
+    const wireOut = [];
+    const wireCode = await runT3Cli(base, {
+      cfg,
+      runner: wireRunner("acme/rocket"),
+      git,
+      env: {},
+      platform: "linux",
+      locate: () => "t3",
+      out: (line) => wireOut.push(line),
+      err: () => {},
+    });
+    assert.equal(wireCode, 0);
+    const wireReport = JSON.parse(wireOut.at(-1));
+    assert.deepEqual(wireReport.modelSelection, { providerInstanceId: "opencode", model: "acme/rocket" });
+    assert.equal(showCalls, 1, "a model-less start must read thread show exactly once");
+
+    const driftWireErrors = [];
+    const driftWireCode = await runT3Cli(base, {
+      cfg,
+      runner: wireRunner("acme/other"),
+      git,
+      env: {},
+      platform: "linux",
+      locate: () => "t3",
+      out: () => {},
+      err: (line) => driftWireErrors.push(line),
+    });
+    assert.equal(driftWireCode, 3);
+    assert.match(driftWireErrors.join("\n"), /T3_MODEL_DRIFT/);
+
+    // A flat start payload already carries the pair, so no extra show round-trip is needed.
+    showCalls = 0;
+    const flatOut = [];
+    const flatCode = await runT3Cli(base, {
+      cfg,
+      git,
+      env: {},
+      platform: "linux",
+      locate: () => "t3",
+      out: (line) => flatOut.push(line),
+      err: () => {},
+      runner: async ({ argv }) => {
+        if (argv[0] === "--version") return { status: 0, stdout: "t3 v0.1.16\n", stderr: "" };
+        if (argv[0] === "thread" && argv[1] === "list") return { status: 0, stdout: "[]", stderr: "" };
+        if (argv[0] === "thread" && argv[1] === "start") {
+          return { status: 0, stdout: JSON.stringify({ threadId: "thread-flat", projectId: "project-1", providerInstanceId: "opencode", model: "acme/rocket" }), stderr: "" };
+        }
+        if (argv[0] === "thread" && argv[1] === "show") {
+          showCalls++;
+          return { status: 1, stdout: "", stderr: "unexpected show" };
+        }
+        return { status: 1, stdout: "", stderr: "unexpected" };
+      },
+    });
+    assert.equal(flatCode, 0);
+    assert.equal(showCalls, 0, "a flat start payload must not require thread show");
+    assert.equal(JSON.parse(flatOut.at(-1)).modelSelection.model, "acme/rocket");
+
     const drift = await runT3Cli(base, {
       cfg,
       git,
