@@ -541,13 +541,17 @@ function mergeConfigNonDestructively(existingRaw, { cockpit, explicitCockpit = f
     next.forbiddenHarnessTerms = [];
     changed = true;
   }
-  // Fail closed if merged config violates schema invariants.
+  // Fail closed if merged config violates schema invariants (deep-merging nested objects just like loadHarnessConfig).
+  const defaults = structuredClone(DEFAULT_HARNESS_CONFIG);
   validateHarnessConfig({
-    ...structuredClone(DEFAULT_HARNESS_CONFIG),
+    ...defaults,
     ...structuredClone(next),
     t3: next.t3 && typeof next.t3 === "object" && !Array.isArray(next.t3)
-      ? { ...DEFAULT_HARNESS_CONFIG.t3, ...next.t3 }
+      ? { ...defaults.t3, ...structuredClone(next.t3) }
       : next.t3,
+    hardcodeAudit: next.hardcodeAudit && typeof next.hardcodeAudit === "object" && !Array.isArray(next.hardcodeAudit)
+      ? { ...defaults.hardcodeAudit, ...structuredClone(next.hardcodeAudit) }
+      : (Object.prototype.hasOwnProperty.call(next, "hardcodeAudit") ? next.hardcodeAudit : defaults.hardcodeAudit),
   });
   return { changed, content: `${JSON.stringify(next, null, 2)}\n`, config: next };
 }
@@ -745,6 +749,7 @@ function executeLifecyclePlan({
       }
       const defaults = structuredClone(DEFAULT_HARNESS_CONFIG);
       const hasT3 = Object.prototype.hasOwnProperty.call(parsed, "t3");
+      const hasHardcode = Object.prototype.hasOwnProperty.call(parsed, "hardcodeAudit");
       validateHarnessConfig({
         ...defaults,
         ...structuredClone(parsed),
@@ -753,6 +758,11 @@ function executeLifecyclePlan({
             ? { ...defaults.t3, ...structuredClone(parsed.t3) }
             : parsed.t3)
           : { ...defaults.t3 },
+        hardcodeAudit: hasHardcode
+          ? (parsed.hardcodeAudit && typeof parsed.hardcodeAudit === "object" && !Array.isArray(parsed.hardcodeAudit)
+            ? { ...defaults.hardcodeAudit, ...structuredClone(parsed.hardcodeAudit) }
+            : parsed.hardcodeAudit)
+          : { ...defaults.hardcodeAudit },
       });
       existingParsedCfg = parsed;
     } catch (err) {
@@ -1219,12 +1229,14 @@ function buildSubprocessRedactor(targetRoot) {
   return { repoRoot: targetRoot, home: os.homedir(), username, tmpDir: os.tmpdir() };
 }
 
-export function runVerifySubprocess(targetDir, { skipHooks = false, redactPaths = false, minSystemFreeGiB } = {}) {
+export function runVerifySubprocess(targetDir, { skipHooks = false, staged = false, strictDiff = false, redactPaths = false, minSystemFreeGiB } = {}) {
   const targetRoot = path.resolve(targetDir);
   // Always invoke the package's canonical overwatch.mjs rather than executing untrusted scripts inside targetRoot.
   const overwatchBin = path.join(HARNESS_ROOT, "tools", "overwatch.mjs");
   const args = [overwatchBin, "verify", "--repo", targetRoot, "--json"];
   if (skipHooks) args.push("--skip-hooks");
+  if (staged) args.push("--staged");
+  if (strictDiff) args.push("--strict-diff");
   if (redactPaths) args.push("--redact-paths");
   if (minSystemFreeGiB !== undefined) args.push("--min-free-gib", String(minSystemFreeGiB));
   const cwd = fs.existsSync(targetRoot) && fs.statSync(targetRoot).isDirectory() ? targetRoot : process.cwd();
@@ -1247,6 +1259,38 @@ export function runVerifySubprocess(targetDir, { skipHooks = false, redactPaths 
     checks: [],
     failed: ["verify-runner"],
     error: res.error ? res.error.message : (String(res.stderr || "").trim() || `overwatch verify exited with ${res.status}`),
+  };
+  return redactPaths ? redactValue(fallback, buildSubprocessRedactor(targetRoot)) : fallback;
+}
+
+export function runAuditSubprocess(targetDir, { stage = "all", staged = false, redactPaths = false } = {}) {
+  const targetRoot = path.resolve(targetDir);
+  // Always run the package's canonical overwatch.mjs for read-only audit (safe on pre-v1.3.2 repos and untrusted trees).
+  const overwatchBin = path.join(HARNESS_ROOT, "tools", "overwatch.mjs");
+  const args = [overwatchBin, "audit", "--repo", targetRoot, "--stage", stage, "--json"];
+  if (staged) args.push("--staged");
+  if (redactPaths) args.push("--redact-paths");
+  const cwd = fs.existsSync(targetRoot) && fs.statSync(targetRoot).isDirectory() ? targetRoot : process.cwd();
+  const res = spawnSync(process.execPath, args, {
+    cwd,
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+    windowsHide: true,
+  });
+  const stdout = String(res.stdout || "").trim();
+  if (stdout) {
+    try {
+      return JSON.parse(stdout);
+    } catch {}
+  }
+  const fallback = {
+    ok: false,
+    status: "failed",
+    stage,
+    repo: targetRoot,
+    stages: [],
+    failed: ["audit-runner"],
+    error: res.error ? res.error.message : (String(res.stderr || "").trim() || `overwatch audit exited with ${res.status}`),
   };
   return redactPaths ? redactValue(fallback, buildSubprocessRedactor(targetRoot)) : fallback;
 }
@@ -1320,6 +1364,7 @@ export function doctorOverwatch({ targetDir = process.cwd(), minSystemFreeGiB, r
     docs.brokenLinks.length === 0 &&
     docs.leaks.length === 0 &&
     docs.encodingIssues.length === 0 &&
+    (!docs.diataxis || docs.diataxis.ok) &&
     (!docs.forbiddenTerms || docs.forbiddenTerms.length === 0) &&
     (docs.aiPackets ? docs.aiPackets.length === 0 : true);
   const result = {
@@ -1388,6 +1433,9 @@ export function formatDoctorOverwatch(doc) {
     `  [${doc.docs.encodingIssues.length === 0 ? "PASS" : "FAIL"}] encoding: ${doc.docs.encodingIssues.length} issue(s)`,
     `  [${doc.docs.owUnder15KB ? "PASS" : "FAIL"}] operator-words: ${doc.docs.owExists ? `${doc.docs.owSize} B (<cap=${doc.docs.owUnder15KB})` : "not present"}`,
     `  [${aiPacketCount === 0 ? "PASS" : "FAIL"}] ai-packets: ${aiPacketCount} polluted operator-words entries`,
+    ...(doc.docs.diataxis
+      ? [`  [${doc.docs.diataxis.ok ? "PASS" : "FAIL"}] diataxis-docs: ${doc.docs.diataxis.ok ? `4 quadrants valid (${doc.docs.diataxis.indexedCount} indexed links)` : `${doc.docs.diataxis.errors.length} error(s)`}`]
+      : []),
     `  [${(doc.docs.forbiddenTerms || []).length === 0 ? "PASS" : "FAIL"}] forbidden-harness-terms: ${(doc.docs.forbiddenTerms || []).length} hit(s)`,
     doc.healthy ? "Doctor: OK" : "Doctor: FAILED",
   );

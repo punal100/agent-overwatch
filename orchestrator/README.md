@@ -12,7 +12,7 @@ The `orchestrator/` directory equips a **Web-based AI assistant** (such as **Gem
 | [`skills/antigravity-agent/SKILL.md`](skills/antigravity-agent/SKILL.md) | Read-only SQLite supervision of Antigravity Desktop, compaction monitoring, and ToS-compliant in-session self-rotation via Antigravity's built-in `conversations` skill |
 | [`skills/project-drive-sync/SKILL.md`](skills/project-drive-sync/SKILL.md) | Six-part Cloud Drive layout with one-way live `code/` sync and immutable `snapshots/`, Drive Freshness Gate, native `read_image` `1-2` image spot-checks, and local-harness full-resolution audits with zero-MCP-payload transport (`rclone` primary, `gws` CLI fallback only) |
 | [`workflows/scheduled-wakeup.md`](workflows/scheduled-wakeup.md) | Scheduled supervision wakeup prompt template (with Gemini Web 1-hour minimum never-expiring schedule guidance) |
-| [`workflows/recovery-playbooks.md`](workflows/recovery-playbooks.md) | Preemptive guards and reactive steering templates across all 5 failure/drift scenarios |
+| [`workflows/recovery-playbooks.md`](workflows/recovery-playbooks.md) | Preemptive guards and reactive steering templates across all 7 failure/drift scenarios |
 
 ## Operating Modes & Remote MCP Discovery
 

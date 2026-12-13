@@ -14,30 +14,21 @@ A single workstation may have one GPU, one thermal budget, one disk, and one Dri
 
 Prompt-only rules do not hold over long runs. The fence must be a visible file plus a check in the wakeup loop.
 
-## The fence
+## How the compute fence model works
 
-1. **Declare the exclusive resource.** Examples: `gpu`, `cpu-heavy`, `disk-heavy`, `network-heavy`, `drive-sync`. Use role words, not hardware serial numbers or machine names.
-2. **Name the owning project for the current wave.** One project is `owner`; every other project is `paused` for that resource.
-3. **Record it in `_handoff/HANDOFF.md`** under a `Compute Lease` line, for example:
+The compute fence treats each contested host capability (`gpu`, `cpu-heavy`, `disk-heavy`, `network-heavy`, `drive-sync`) as an explicit, named lease rather than an unspoken convention. At any point in a wave, at most one repository holds `owner` status for a given resource while competing repositories remain `paused` for that capability.
 
-   ```text
-   Compute Lease: gpu -> <owned-project> (until wave closes) | paused: <other-project>
-   ```
-
-4. **Check it before launching.** A supervisor's wakeup must refuse to dispatch a heavy job when it is not the owner. The local harness should check the same line before starting a build, render, training run, or Drive sync.
-5. **Release it at the wave boundary.** On merge, rotation, or failure, clear the lease so the other project can proceed.
-
-## A single draw-call-free workflow
+Recording the active owner as a plain `Compute Lease` line in `_handoff/HANDOFF.md` makes contention observable across sessions without leaking hardware serial numbers or machine names:
 
 ```text
-[operator or supervisor]
-  1. read _handoff/HANDOFF.md -> Compute Lease
-  2. if free or owned by this project -> dispatch
-  3. if owned by another project -> report paused, do not queue an unbounded retry
-  4. at wave end -> clear the lease, record the next owner
+Compute Lease: gpu -> <owned-project> (until wave closes) | paused: <other-project>
 ```
 
-The unified `scripts/agent/overwatch.mjs wakeup` prints the current git, worktree, disk, inbox, OpenCode, Antigravity, rclone lock, and Drive `INDEX` state in one pass. Add the lease line to its human review checklist or to `AGENTS.md`; do not bury it in a long prompt.
+Because both the supervisor wakeup and the local harness inspect that lease before launching expensive builds, renders, training runs, or Drive syncs, neither side needs unbounded retries or ad-hoc process killing. When a wave closes at a merge, rotation, or failure boundary, the lease clears cleanly so the waiting repository can take ownership.
+
+## Why wakeup visibility matters
+
+The unified `scripts/agent/overwatch.mjs wakeup` gathers git, worktree, disk, inbox, OpenCode, Antigravity, rclone lock, and Drive `INDEX` telemetry in one pass. Placing the compute lease beside those signals keeps resource ownership visible during routine supervision rather than buried in conversational history.
 
 ## Fidelity is part of the same lease
 

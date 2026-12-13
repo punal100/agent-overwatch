@@ -8,28 +8,43 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   isMainModule,
   loadHarnessConfig,
   cleanGitEnv,
+  validateHarnessConfig,
+  DEFAULT_HARNESS_CONFIG,
   TOOL_FILES,
   resolveToolFilesForCockpit,
   readToolManifest,
   verifyManifestFiles,
   inspectManagedBlock,
+  extractManagedBlock,
+  reconcileManagedBlock,
   tokenPressure,
   HarnessConfigError,
 } from "./harness-config.mjs";
-import { auditDocs, auditDiff } from "./audit-guard.mjs";
-import { scanTrackedFilesForPrivacy } from "./privacy-scan.mjs";
+import { auditDocs, auditDiff, auditHardcodedValues, auditDiataxis } from "./audit-guard.mjs";
+import {
+  scanTrackedFilesForPrivacy,
+  scanTextForPrivacy,
+  compilePrivacyAllow,
+  isFindingAllowedByConfig,
+  listTrackedFiles,
+  walkRepoFiles,
+  collectIdentityPatterns,
+  HARD_ZERO_TOLERANCE_KINDS,
+} from "./privacy-scan.mjs";
 import { inspectSyncLock, resolveRcloneConfig } from "./drive-code-sync.mjs";
 import { probeT3, compareT3Versions, T3_STATUS } from "./t3-ctl.mjs";
 
 const DEFAULT_ACTIVE_WINDOW_MIN = 5;
 const DEFAULT_VERIFY_HOOK_TIMEOUT_MS = 120000;
 const DEFAULT_SPAWN_MAX_BUFFER = 16 * 1024 * 1024;
+const RCLONE_PROBE_TIMEOUT_MS = 5000;
+const AUDIT_STAGES = new Set(["all", "privacy", "invariants", "hardcodes", "diataxis"]);
 const AGENT_SCRIPTS_TEST_CANDIDATES = [
   "tests/agentScripts.test.mjs",
   "scripts/agent/agentScripts.test.mjs",
@@ -48,6 +63,98 @@ function cleanChildTestEnv(baseEnv = process.env) {
 
 function isRelativeEscape(rel) {
   return rel === ".." || rel.startsWith(`..${path.sep}`) || rel.startsWith("../") || path.isAbsolute(rel);
+}
+
+function runExecFileAsync(bin, args, { cwd = process.cwd(), timeout = RCLONE_PROBE_TIMEOUT_MS, env, maxBuffer = DEFAULT_SPAWN_MAX_BUFFER, tracker = null } = {}) {
+  return new Promise((resolve) => {
+    let child = null;
+    try {
+      const execOpts = { cwd, encoding: "utf8", timeout, maxBuffer, windowsHide: true };
+      if (env) execOpts.env = env;
+      child = execFile(bin, args, execOpts, (error, stdout, stderr) => {
+        if (tracker && child) tracker.delete(child);
+        resolve({
+          ok: !error,
+          status: error ? (typeof error.code === "number" ? error.code : 1) : 0,
+          stdout: String(stdout || ""),
+          stderr: String(stderr || ""),
+          error: error || null,
+        });
+      });
+      if (tracker && child) tracker.add(child);
+    } catch (error) {
+      if (tracker && child) tracker.delete(child);
+      resolve({
+        ok: false,
+        status: 1,
+        stdout: "",
+        stderr: "",
+        error,
+      });
+    }
+  });
+}
+
+async function cleanupTrackedProbes(tracker, probesPromise) {
+  if (tracker) {
+    for (const child of tracker) {
+      try {
+        child.kill();
+      } catch {}
+    }
+    tracker.clear();
+  }
+  if (probesPromise) {
+    await probesPromise.catch(() => {});
+  }
+}
+
+async function runGitAsync(args, cwd, tracker = null) {
+  const res = await runExecFileAsync("git", args, {
+    cwd,
+    env: cleanGitEnv(),
+    timeout: RCLONE_PROBE_TIMEOUT_MS,
+    maxBuffer: DEFAULT_SPAWN_MAX_BUFFER,
+    tracker,
+  });
+  return res.ok ? res.stdout.trim() : null;
+}
+
+async function gitReportAsync(repoRoot, tracker = null) {
+  const res = await runExecFileAsync(
+    "git",
+    ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--untracked-files=all"],
+    { cwd: repoRoot, env: cleanGitEnv(), timeout: RCLONE_PROBE_TIMEOUT_MS, maxBuffer: DEFAULT_SPAWN_MAX_BUFFER, tracker },
+  );
+  if (!res.ok) {
+    return { isRepo: false, branch: null, head: null, dirtyTracked: 0, untracked: 0, dirtyTotal: 0 };
+  }
+  let branch = null;
+  let head = null;
+  let dirtyTracked = 0;
+  let untracked = 0;
+  for (const line of res.stdout.split(/\r?\n/)) {
+    if (!line) continue;
+    if (line.startsWith("# branch.oid ")) {
+      const oid = line.slice(13).trim();
+      head = oid && oid !== "(initial)" ? oid.slice(0, 7) : null;
+    } else if (line.startsWith("# branch.head ")) {
+      const name = line.slice(14).trim();
+      branch = name === "(detached)" ? "HEAD" : (name || null);
+    } else if (line.startsWith("? ")) {
+      untracked++;
+    } else if (line.startsWith("1 ") || line.startsWith("2 ") || line.startsWith("u ")) {
+      dirtyTracked++;
+    }
+  }
+  return {
+    isRepo: true,
+    branch,
+    head,
+    dirtyTracked,
+    untracked,
+    dirtyTotal: dirtyTracked + untracked,
+  };
 }
 
 function runGit(args, cwd) {
@@ -910,26 +1017,71 @@ function isRegularRepoFile(repoRoot, fullPath) {
 }
 
 export async function runDoctor(opts = {}) {
+  const startedAll = Date.now();
   const repoRoot = path.resolve(opts.repo || process.cwd());
-  const cfg = loadHarnessConfig(repoRoot);
+  const cfg = opts.cfg || loadHarnessConfig(repoRoot);
   const cockpit = cfg.cockpit || "t3";
   const t3Mode = (cfg.t3 && cfg.t3.mode) || "mcp";
   const legacyProbesEnabled = opts.includeLegacy === true || cockpit !== "t3";
   const checks = [];
-  const add = (name, status, detail) => checks.push({ name, status, detail });
+  const add = (name, status, detail, durationMs = 0) => checks.push({ name, status, detail, durationMs });
 
   const nodeMajor = Number.parseInt(process.versions.node.split(".")[0], 10);
-  add("node>=20", nodeMajor >= 20 ? "PASS" : "FAIL", process.versions.node);
-  const gitVer = runGit(["--version"], repoRoot);
-  add("git", gitVer ? "PASS" : "FAIL", gitVer || "missing");
+  add("node>=20", nodeMajor >= 20 ? "PASS" : "FAIL", process.versions.node, 0);
 
-  const gitInfo = gitReport(repoRoot);
-  add("git-repo", gitInfo.isRepo ? "PASS" : "FAIL", gitInfo.isRepo ? `${gitInfo.branch || "HEAD"} @ ${gitInfo.head || "(unborn)"}` : "not a git repository");
+  // Launch independent external probes (git, rclone, optional T3) early so they overlap with local FS/audit work!
+  const tProbes = Date.now();
+  const needsT3Probe = !opts.t3 && !(t3Mode === "mcp" && !opts.t3Bin && !opts.t3Runner) && t3Mode !== "disabled";
+  const probeChildren = opts.precomputedProbes ? null : new Set();
+  const probesPromise = opts.precomputedProbes
+    ? Promise.resolve(opts.precomputedProbes.results)
+    : Promise.all([
+      runGitAsync(["--version"], repoRoot, probeChildren),
+      gitReportAsync(repoRoot, probeChildren),
+      runExecFileAsync("rclone", ["version"], { cwd: repoRoot, timeout: RCLONE_PROBE_TIMEOUT_MS, tracker: probeChildren }),
+      needsT3Probe
+        ? probeT3({
+          repoRoot,
+          cfg,
+          timeoutMs: cfg.t3CliTimeoutMs || RCLONE_PROBE_TIMEOUT_MS,
+          runner: opts.t3Runner,
+          git: opts.gitRunner,
+          t3Bin: opts.t3Bin,
+          locate: opts.t3Locate,
+        }).catch((err) => ({
+          status: T3_STATUS.DEGRADED,
+          bin: null,
+          version: null,
+          reachable: false,
+          reason: err && err.message ? err.message : String(err),
+        }))
+        : Promise.resolve(null),
+    ]);
 
-  const rcloneVersion = spawnSync("rclone", ["version"], { encoding: "utf8", timeout: 5000, windowsHide: true });
-  add("rclone", !rcloneVersion.error && rcloneVersion.status === 0 ? "PASS" : "WARN", rcloneVersion.stdout ? rcloneVersion.stdout.split(/\r?\n/)[0] : "not found");
-  add("rclone-config", resolveRcloneConfig() ? "PASS" : "WARN", "resolved without reading credentials");
+  // Run local audit concurrently while external git/rclone subprocesses run in OS worker threads.
+  let audit;
+  let auditMs = 0;
+  let probesSettled = false;
+  try {
+    const tAudit = Date.now();
+    audit = opts.precomputedAudit || auditDocs(repoRoot, { cfg });
+    auditMs = opts.precomputedAudit ? 0 : (Date.now() - tAudit);
+  } finally {
+    if (!audit) {
+      await cleanupTrackedProbes(probeChildren, probesPromise);
+      probesSettled = true;
+    }
+  }
 
+  const [gitVer, gitInfo, rcloneRes, probedT3] = probesSettled ? [null, { isRepo: false }, null, null] : await probesPromise;
+  const probeMs = opts.precomputedProbes ? opts.precomputedProbes.durationMs : (Date.now() - tProbes);
+
+  add("git", gitVer ? "PASS" : "FAIL", gitVer || "missing", probeMs);
+  add("git-repo", gitInfo.isRepo ? "PASS" : "FAIL", gitInfo.isRepo ? `${gitInfo.branch || "HEAD"} @ ${gitInfo.head || "(unborn)"}` : "not a git repository", probeMs);
+  add("rclone", rcloneRes.ok && rcloneRes.status === 0 ? "PASS" : "WARN", rcloneRes.stdout ? rcloneRes.stdout.split(/\r?\n/)[0] : "not found", probeMs);
+  add("rclone-config", resolveRcloneConfig() ? "PASS" : "WARN", "resolved without reading credentials", 0);
+
+  const tTools = Date.now();
   const scriptsAgentDir = path.join(repoRoot, "scripts", "agent");
   const pkgToolsDir = path.join(repoRoot, "harness", "tools");
   const scriptsAgentSafetyError = inspectScriptsAgentSafety(repoRoot);
@@ -938,33 +1090,34 @@ export async function runDoctor(opts = {}) {
     : (isOverwatchPackageRepo(repoRoot) ? pkgToolsDir : scriptsAgentDir);
   const required = await resolveDoctorToolFiles(cockpit);
   if (scriptsAgentSafetyError) {
-    add("scripts/agent", "FAIL", scriptsAgentSafetyError);
+    add("scripts/agent", "FAIL", scriptsAgentSafetyError, Date.now() - tTools);
   } else {
     const missing = required.filter((name) => !isRegularRepoFile(repoRoot, path.join(toolDir, name)));
-    add("scripts/agent", missing.length === 0 ? "PASS" : "FAIL", missing.length === 0 ? `${required.length} tools present (cockpit=${cockpit})` : `missing or invalid ${missing.join(", ")}`);
+    add("scripts/agent", missing.length === 0 ? "PASS" : "FAIL", missing.length === 0 ? `${required.length} tools present (cockpit=${cockpit})` : `missing or invalid ${missing.join(", ")}`, Date.now() - tTools);
   }
 
+  const tManifest = Date.now();
   const manifestState = readToolManifest(repoRoot);
   if (manifestState.present) {
     if (!manifestState.valid) {
-      add("tool-manifest", "FAIL", manifestState.error || "invalid manifest");
+      add("tool-manifest", "FAIL", manifestState.error || "invalid manifest", Date.now() - tManifest);
     } else {
       const mv = verifyManifestFiles(repoRoot, manifestState.manifest);
       const untrackedExpected = required
         .map((name) => `scripts/agent/${name}`)
         .filter((rel) => !Object.prototype.hasOwnProperty.call(manifestState.manifest.files, rel));
       if (mv.invalidFiles.length > 0) {
-        add("tool-manifest", "FAIL", `invalid manifest entries: ${mv.invalidFiles.map((x) => `${x.rel} (${x.reason})`).join(", ")}`);
+        add("tool-manifest", "FAIL", `invalid manifest entries: ${mv.invalidFiles.map((x) => `${x.rel} (${x.reason})`).join(", ")}`, Date.now() - tManifest);
       } else if (mv.checkedCount === 0) {
-        add("tool-manifest", "FAIL", "manifest contains no verifiable files");
+        add("tool-manifest", "FAIL", "manifest contains no verifiable files", Date.now() - tManifest);
       } else if (untrackedExpected.length > 0) {
-        add("tool-manifest", "FAIL", `manifest missing expected core tools: ${untrackedExpected.join(", ")}`);
+        add("tool-manifest", "FAIL", `manifest missing expected core tools: ${untrackedExpected.join(", ")}`, Date.now() - tManifest);
       } else if (mv.missing.length > 0) {
-        add("tool-manifest", "FAIL", `missing ${mv.missing.length}: ${mv.missing.join(", ")}`);
+        add("tool-manifest", "FAIL", `missing ${mv.missing.length}: ${mv.missing.join(", ")}`, Date.now() - tManifest);
       } else if (mv.modified.length > 0) {
-        add("tool-manifest", "WARN", `${mv.modified.length} locally modified: ${mv.modified.join(", ")}`);
+        add("tool-manifest", "WARN", `${mv.modified.length} locally modified: ${mv.modified.join(", ")}`, Date.now() - tManifest);
       } else {
-        add("tool-manifest", "PASS", `${mv.checkedCount} core tools verified`);
+        add("tool-manifest", "PASS", `${mv.checkedCount} core tools verified`, Date.now() - tManifest);
       }
     }
   }
@@ -973,70 +1126,57 @@ export async function runDoctor(opts = {}) {
   try {
     const st = fs.lstatSync(agentsPath);
     if (st.isSymbolicLink() || !st.isFile() || !isRegularRepoFile(repoRoot, agentsPath)) {
-      add("agents-md", "FAIL", "AGENTS.md must be a regular in-repo file (symlinks/directories refused)");
+      add("agents-md", "FAIL", "AGENTS.md must be a regular in-repo file (symlinks/directories refused)", 0);
     } else {
       const block = inspectManagedBlock(fs.readFileSync(agentsPath, "utf8"));
       if (block.malformed) {
-        add("agents-md", "FAIL", block.reason || "malformed managed block");
+        add("agents-md", "FAIL", block.reason || "malformed managed block", 0);
       } else if (block.hasStart && block.hasEnd) {
-        add("agents-md", "PASS", `managed block v${block.version || "?"}`);
+        add("agents-md", "PASS", `managed block v${block.version || "?"}`, 0);
       } else {
-        add("agents-md", "PASS", "unmarked (project-owned)");
+        add("agents-md", "PASS", "unmarked (project-owned)", 0);
       }
     }
   } catch (err) {
     if (!err || err.code !== "ENOENT") {
-      add("agents-md", "FAIL", err && err.message ? err.message : "unable to inspect AGENTS.md");
+      add("agents-md", "FAIL", err && err.message ? err.message : "unable to inspect AGENTS.md", 0);
     }
   }
 
   const handoff = fs.existsSync(path.join(repoRoot, "_handoff", "inbox"));
   if (cockpit === "t3" && !handoff) {
-    add("handoff-inbox", "PASS", "not required in t3 cockpit");
+    add("handoff-inbox", "PASS", "not required in t3 cockpit", 0);
   } else {
-    add("handoff-inbox", handoff ? "PASS" : "WARN", handoff ? "_handoff/inbox present" : "run `agent-overwatch init`");
+    add("handoff-inbox", handoff ? "PASS" : "WARN", handoff ? "_handoff/inbox present" : "run `agent-overwatch init`", 0);
   }
 
   const disk = diskReport([repoRoot], { minFreeGiB: opts.minSystemFreeGiB ?? cfg.minSystemFreeGiB ?? 25 });
   const low = disk.rows.some((row) => row.low);
-  add("disk-headroom", low ? "FAIL" : "PASS", `${disk.rows[0] ? disk.rows[0].freeGiB : "?"} GiB free`);
+  add("disk-headroom", low ? "FAIL" : "PASS", `${disk.rows[0] ? disk.rows[0].freeGiB : "?"} GiB free`, 0);
 
   const lock = inspectSyncLock();
-  add("drive-lock", !lock.present ? "PASS" : "WARN", lock.present ? `${lock.alive ? "held" : "stale"} by pid ${lock.pid}` : "free");
+  add("drive-lock", !lock.present ? "PASS" : "WARN", lock.present ? `${lock.alive ? "held" : "stale"} by pid ${lock.pid}` : "free", 0);
 
   if (legacyProbesEnabled || Boolean(opts.agHome)) {
     const agHome = resolveAntigravityHome({ agHome: opts.agHome });
-    add("antigravity-data", agHome ? "PASS" : "WARN", agHome || "not found (pass --ag-home)");
+    add("antigravity-data", agHome ? "PASS" : "WARN", agHome || "not found (pass --ag-home)", 0);
   } else {
-    add("antigravity-data", "PASS", "disabled in t3 cockpit");
+    add("antigravity-data", "PASS", "disabled in t3 cockpit", 0);
   }
 
   if (opts.t3) {
     const t3 = opts.t3;
     const t3Usable = Boolean(t3.bin) && t3.status !== T3_STATUS.ABSENT && t3.status !== T3_STATUS.UNSUPPORTED_SHIM;
-    add("t3-cli", t3Usable ? "PASS" : "WARN", t3.bin || t3.reason || "not found (optional)");
+    add("t3-cli", t3Usable ? "PASS" : "WARN", t3.bin || t3.reason || "not found (optional)", 0);
     const t3VersionOk = Boolean(t3.version) && compareT3Versions(t3.version, cfg.t3MinVersion || "0.1.0") >= 0;
-    add("t3-version", t3VersionOk ? "PASS" : "WARN", t3.version ? `${t3.version} (min ${cfg.t3MinVersion || "0.1.0"})` : "not available");
-    add("t3-auth", t3.reachable ? "PASS" : "WARN", t3.reachable ? "local CLI reachable" : t3.reason || "not reachable (optional)");
+    add("t3-version", t3VersionOk ? "PASS" : "WARN", t3.version ? `${t3.version} (min ${cfg.t3MinVersion || "0.1.0"})` : "not available", 0);
+    add("t3-auth", t3.reachable ? "PASS" : "WARN", t3.reachable ? "local CLI reachable" : t3.reason || "not reachable (optional)", 0);
   } else if (t3Mode === "mcp" && !opts.t3Bin && !opts.t3Runner) {
-    add("t3-mode", "PASS", "mcp (orchestrated via T3 Code MCP; local CLI shim not required)");
+    add("t3-mode", "PASS", "mcp (orchestrated via T3 Code MCP; local CLI shim not required)", 0);
   } else if (t3Mode === "disabled") {
-    add("t3-mode", "PASS", "disabled by configuration");
+    add("t3-mode", "PASS", "disabled by configuration", 0);
   } else {
-    let t3;
-    try {
-      t3 = await probeT3({
-        repoRoot,
-        cfg,
-        timeoutMs: cfg.t3CliTimeoutMs || 5000,
-        runner: opts.t3Runner,
-        git: opts.gitRunner,
-        t3Bin: opts.t3Bin,
-        locate: opts.t3Locate,
-      });
-    } catch (err) {
-      t3 = { status: T3_STATUS.DEGRADED, bin: null, version: null, reachable: false, reason: err && err.message ? err.message : String(err) };
-    }
+    const t3 = probedT3 || { status: T3_STATUS.ABSENT, bin: null, version: null, reachable: false, reason: "not found" };
     if (
       t3Mode === "auto" &&
       !opts.t3Bin &&
@@ -1044,22 +1184,31 @@ export async function runDoctor(opts = {}) {
       !opts.t3Runner &&
       (t3.status === T3_STATUS.ABSENT || t3.status === T3_STATUS.UNSUPPORTED_SHIM)
     ) {
-      add("t3-mode", "PASS", "auto -> mcp fallback (local CLI absent/shim; orchestrated via T3 Code MCP)");
+      add("t3-mode", "PASS", "auto -> mcp fallback (local CLI absent/shim; orchestrated via T3 Code MCP)", probeMs);
     } else {
       const t3Usable = Boolean(t3.bin) && t3.status !== T3_STATUS.ABSENT && t3.status !== T3_STATUS.UNSUPPORTED_SHIM;
-      add("t3-cli", t3Usable ? "PASS" : "WARN", t3.bin || t3.reason || "not found (optional)");
+      add("t3-cli", t3Usable ? "PASS" : "WARN", t3.bin || t3.reason || "not found (optional)", probeMs);
       const t3VersionOk = Boolean(t3.version) && compareT3Versions(t3.version, cfg.t3MinVersion || "0.1.0") >= 0;
-      add("t3-version", t3VersionOk ? "PASS" : "WARN", t3.version ? `${t3.version} (min ${cfg.t3MinVersion || "0.1.0"})` : "not available");
-      add("t3-auth", t3.reachable ? "PASS" : "WARN", t3.reachable ? "local CLI reachable" : t3.reason || "not reachable (optional)");
+      add("t3-version", t3VersionOk ? "PASS" : "WARN", t3.version ? `${t3.version} (min ${cfg.t3MinVersion || "0.1.0"})` : "not available", 0);
+      add("t3-auth", t3.reachable ? "PASS" : "WARN", t3.reachable ? "local CLI reachable" : t3.reason || "not reachable (optional)", 0);
     }
   }
 
-  const audit = auditDocs(repoRoot);
-  add("privacy-audit", audit.leaks.length === 0 ? "PASS" : "FAIL", audit.leaks.length === 0 ? "0 leaks" : `${audit.leaks.length} leaks: ${audit.leaks.slice(0, 5).join(" | ")}`);
-  add("doc-links", audit.brokenLinks.length === 0 ? "PASS" : "FAIL", `${audit.brokenLinks.length} broken`);
-  add("encoding", audit.encodingIssues.length === 0 ? "PASS" : "FAIL", `${audit.encodingIssues.length} encoding issue(s)`);
-  add("operator-words", audit.owUnder15KB ? "PASS" : "FAIL", audit.owExists ? `${audit.owSize} B (<cap=${audit.owUnder15KB})` : "not present");
-  add("ai-packets", !audit.aiPackets || audit.aiPackets.length === 0 ? "PASS" : "FAIL", `${audit.aiPackets ? audit.aiPackets.length : 0} polluted operator-words entries`);
+  add("privacy-audit", audit.leaks.length === 0 ? "PASS" : "FAIL", audit.leaks.length === 0 ? "0 leaks" : `${audit.leaks.length} leaks: ${audit.leaks.slice(0, 5).join(" | ")}`, auditMs);
+  add("doc-links", audit.brokenLinks.length === 0 ? "PASS" : "FAIL", `${audit.brokenLinks.length} broken`, 0);
+  add("encoding", audit.encodingIssues.length === 0 ? "PASS" : "FAIL", `${audit.encodingIssues.length} encoding issue(s)`, 0);
+  add("operator-words", audit.owUnder15KB ? "PASS" : "FAIL", audit.owExists ? `${audit.owSize} B (<cap=${audit.owUnder15KB})` : "not present", 0);
+  add("ai-packets", !audit.aiPackets || audit.aiPackets.length === 0 ? "PASS" : "FAIL", `${audit.aiPackets ? audit.aiPackets.length : 0} polluted operator-words entries`, 0);
+  if (audit.diataxis) {
+    add(
+      "diataxis-docs",
+      audit.diataxis.ok ? "PASS" : "FAIL",
+      audit.diataxis.ok
+        ? `4 quadrants valid (${audit.diataxis.indexedCount} indexed links)`
+        : `${audit.diataxis.errors.length} error(s): ${audit.diataxis.errors.slice(0, 3).join(" | ")}`,
+      audit.diataxis.durationMs || 0,
+    );
+  }
   const forbiddenHits = Array.isArray(audit.forbiddenTerms) ? audit.forbiddenTerms : [];
   add(
     "forbidden-harness-terms",
@@ -1067,10 +1216,19 @@ export async function runDoctor(opts = {}) {
     forbiddenHits.length === 0
       ? ((cfg.forbiddenHarnessTerms || []).length > 0 ? `0 hits (${cfg.forbiddenHarnessTerms.length} rule(s))` : "not configured")
       : `${forbiddenHits.length} violations: ${forbiddenHits.slice(0, 5).join(" | ")}`,
+    0,
   );
 
   const failed = checks.filter((c) => c.status === "FAIL");
-  return { status: failed.length === 0 ? "ok" : "failed", cockpit, t3Mode, repo: repoRoot, checks, failed: failed.map((c) => c.name) };
+  return {
+    status: failed.length === 0 ? "ok" : "failed",
+    cockpit,
+    t3Mode,
+    repo: repoRoot,
+    durationMs: Date.now() - startedAll,
+    checks,
+    failed: failed.map((c) => c.name),
+  };
 }
 
 export function formatDoctor(result) {
@@ -1254,11 +1412,66 @@ export async function runVerify(opts = {}) {
   const t3Mode = (cfg.t3 && cfg.t3.mode) || "mcp";
   const checks = [];
 
-  // 1. audit-guard (docs + diff)
+  // Launch doctor's external process probes (git, rclone, optional T3) in parallel with privacy-scan + audit-guard!
+  const tProbes = Date.now();
+  const needsT3Probe = !opts.t3 && !(t3Mode === "mcp" && !opts.t3Bin && !opts.t3Runner) && t3Mode !== "disabled";
+  const verifyProbeChildren = new Set();
+  const doctorProbesPromise = Promise.all([
+    runGitAsync(["--version"], repoRoot, verifyProbeChildren),
+    gitReportAsync(repoRoot, verifyProbeChildren),
+    runExecFileAsync("rclone", ["version"], { cwd: repoRoot, timeout: RCLONE_PROBE_TIMEOUT_MS, tracker: verifyProbeChildren }),
+    needsT3Probe
+      ? probeT3({
+        repoRoot,
+        cfg,
+        timeoutMs: cfg.t3CliTimeoutMs || RCLONE_PROBE_TIMEOUT_MS,
+        runner: opts.t3Runner,
+        git: opts.gitRunner,
+        t3Bin: opts.t3Bin,
+        locate: opts.t3Locate,
+      }).catch((err) => ({
+        status: T3_STATUS.DEGRADED,
+        bin: null,
+        version: null,
+        reachable: false,
+        reason: err && err.message ? err.message : String(err),
+      }))
+      : Promise.resolve(null),
+  ]);
+
+  let precomputedProbes = null;
+  let docRes;
+  let diffRes;
+  let privacy;
+  let privacyDurationMs = 0;
+  let auditDurationMs = 0;
+  try {
+    // Shared read-only repo inventory computed ONCE across privacy-scan, audit-guard, and doctor.
+    const trackedFiles = listTrackedFiles(repoRoot) || walkRepoFiles(repoRoot);
+    const identities = collectIdentityPatterns(repoRoot);
+
+    // 1. privacy-scan (computed once, reused by audit-guard and doctor)
+    const tPrivacy = Date.now();
+    privacy = scanTrackedFilesForPrivacy(repoRoot, {
+      trackedOnly: true,
+      privacyAllow: cfg.privacyAllow,
+      trackedFiles,
+      identities,
+    });
+    privacyDurationMs = Date.now() - tPrivacy;
+
+    // 2. audit-guard (docs + diff, reusing privacy + trackedFiles + identities)
+    const tAudit = Date.now();
+    docRes = auditDocs(repoRoot, { cfg, trackedFiles, privacy, identities });
+    diffRes = auditDiff({ repoRoot, staged: Boolean(opts.staged) });
+    auditDurationMs = Date.now() - tAudit;
+    precomputedProbes = await doctorProbesPromise;
+  } finally {
+    if (!precomputedProbes) {
+      await cleanupTrackedProbes(verifyProbeChildren, doctorProbesPromise);
+    }
+  }
   {
-    const t0 = Date.now();
-    const docRes = auditDocs(repoRoot);
-    const diffRes = auditDiff({ repoRoot, staged: Boolean(opts.staged) });
     const reasons = [];
     if (!docRes.owUnder15KB) reasons.push(`operator-words.md over cap (${docRes.owSize}B)`);
     if (docRes.brokenLinks.length > 0) reasons.push(`${docRes.brokenLinks.length} broken link(s)`);
@@ -1266,6 +1479,8 @@ export async function runVerify(opts = {}) {
     if (docRes.encodingIssues.length > 0) reasons.push(`${docRes.encodingIssues.length} encoding issue(s)`);
     if ((docRes.forbiddenTerms || []).length > 0) reasons.push(`${docRes.forbiddenTerms.length} forbidden harness term(s)`);
     if ((docRes.aiPackets || []).length > 0) reasons.push(`${docRes.aiPackets.length} AI packet(s)`);
+    if (docRes.diataxis && !docRes.diataxis.ok) reasons.push(`${docRes.diataxis.errors.length} Diataxis error(s)`);
+    if (diffRes.error) reasons.push(`git diff failed: ${diffRes.error}`);
     if (diffRes.forbiddenArtifacts.length > 0) reasons.push(`${diffRes.forbiddenArtifacts.length} forbidden artifact(s)`);
     if (opts.strictDiff && diffRes.uiTokenViolations.length > 0) reasons.push(`${diffRes.uiTokenViolations.length} UI token violation(s)`);
     const ok = reasons.length === 0;
@@ -1273,9 +1488,9 @@ export async function runVerify(opts = {}) {
       name: "audit-guard",
       kind: "builtin",
       status: ok ? "PASS" : "FAIL",
-      durationMs: Date.now() - t0,
+      durationMs: auditDurationMs,
       detail: ok
-        ? `docs=${docRes.docsCount} broken=0 leaks=0 encoding=0 forbiddenTerms=0`
+        ? `docs=${docRes.docsCount} broken=0 leaks=0 encoding=0 forbiddenTerms=0${docRes.diataxis ? " diataxis=ok" : ""}`
         : reasons.join("; "),
       metrics: {
         docsCount: docRes.docsCount,
@@ -1284,21 +1499,19 @@ export async function runVerify(opts = {}) {
         encodingIssues: docRes.encodingIssues.length,
         forbiddenTerms: (docRes.forbiddenTerms || []).length,
         aiPackets: (docRes.aiPackets || []).length,
+        diataxisErrors: docRes.diataxis ? docRes.diataxis.errors.length : 0,
         forbiddenArtifacts: diffRes.forbiddenArtifacts.length,
       },
     });
   }
 
-  // 2. privacy-scan
   {
-    const t0 = Date.now();
-    const privacy = scanTrackedFilesForPrivacy(repoRoot, { trackedOnly: true });
     const ok = privacy.findings.length === 0 && !privacy.truncated;
     checks.push({
       name: "privacy-scan",
       kind: "builtin",
       status: ok ? "PASS" : "FAIL",
-      durationMs: Date.now() - t0,
+      durationMs: privacyDurationMs,
       detail: ok
         ? `files=${privacy.filesScanned} findings=0 allowed=${privacy.allowedCount || 0}`
         : `${privacy.findings.length} finding(s): ${privacy.findings.slice(0, 3).map((f) => `${f.kind}@${f.file}:${f.line}`).join(", ")}`,
@@ -1311,18 +1524,22 @@ export async function runVerify(opts = {}) {
     });
   }
 
-  // 3. doctor
+  // 3. doctor (reusing precomputed audit + already-launched async external probes)
   let doctorResult = null;
   {
     const t0 = Date.now();
     doctorResult = await runDoctor({
       repo: repoRoot,
+      cfg,
+      precomputedAudit: docRes,
+      precomputedProbes: { results: precomputedProbes, durationMs: Date.now() - tProbes },
       minSystemFreeGiB: opts.minSystemFreeGiB,
       includeLegacy: opts.includeLegacy,
       agHome: opts.agHome,
       t3: opts.t3,
       t3Bin: opts.t3Bin,
       t3Runner: opts.t3Runner,
+      t3Locate: opts.t3Locate,
       gitRunner: opts.gitRunner,
     });
     const ok = doctorResult.status === "ok";
@@ -1556,7 +1773,306 @@ export function formatVerify(result) {
   lines.push(
     result.ok
       ? `Verify: OK (${s.passed} passed, ${s.failed} failed, ${s.warned} warned, ${s.skipped} skipped in ${result.durationMs}ms)`
-      : `Verify: FAILED (${result.failed.join(", ")}; ${s.passed} passed, ${s.failed} failed, ${s.warned} warned, ${s.skipped} skipped in ${result.durationMs}ms)`,
+      : `Verify: FAILED (${result.failed.join(", ")}; ${s.passed} passed, ${s.failed} failed, ${s.warned} warned, ${s.skipped} skipped in ${result.durationMs}ms)\n  Next step: run "node scripts/agent/overwatch.mjs audit --repo ." for stage-by-stage diagnostics.`,
+  );
+  return lines.join("\n");
+}
+
+function runInvariantStage(repoRoot, cfg) {
+  const started = Date.now();
+  const checks = [];
+  const failures = [];
+
+  // 1. Config immutability invariant (deep-clone isolation from nested DEFAULT_HARNESS_CONFIG fields).
+  try {
+    const probe = loadHarnessConfig(repoRoot);
+    const origHardcodeLen = DEFAULT_HARNESS_CONFIG.hardcodeAudit.include.length;
+    const origRolesLen = DEFAULT_HARNESS_CONFIG.swarmRoles.length;
+    const origRole0Id = DEFAULT_HARNESS_CONFIG.swarmRoles[0].id;
+    probe.hardcodeAudit.include.push("__overwatch_invariant_probe__");
+    probe.swarmRoles.push({ id: "__probe__", kind: "scout", maxConcurrent: 1, readOnly: true });
+    if (probe.swarmRoles[0]) probe.swarmRoles[0].id = "__mutated__";
+    const intact =
+      DEFAULT_HARNESS_CONFIG.hardcodeAudit.include.length === origHardcodeLen &&
+      DEFAULT_HARNESS_CONFIG.swarmRoles.length === origRolesLen &&
+      DEFAULT_HARNESS_CONFIG.swarmRoles[0].id === origRole0Id;
+    checks.push({ name: "config-immutability", ok: intact });
+    if (!intact) failures.push("loadHarnessConfig mutated nested DEFAULT_HARNESS_CONFIG structures.");
+  } catch (err) {
+    checks.push({ name: "config-immutability", ok: false });
+    failures.push(`config-immutability failed: ${err && err.message ? err.message : String(err)}`);
+  }
+
+  // 2. HARD_ZERO_TOLERANCE_KINDS un-bypassability invariant.
+  const ztProbes = [
+    { kind: "github-token", line: `// privacy-allow: ${"ghp_" + "a".repeat(36)}` },
+    { kind: "t3-connect-url", line: `// privacy-allow: ${["https://probe", "t3.codes/ws"].join(".")}` },
+    { kind: "workstation-hostname", line: `// privacy-allow: ${["desktop", "ab12cd34"].join("-")}` },
+    { kind: "private-model-flag", line: `// privacy-allow: ${["--model", ["acme", "probe#max"].join("/")].join("=")}` },
+  ];
+  const wildcardAllow = compilePrivacyAllow(["**"]);
+  let ztOk = HARD_ZERO_TOLERANCE_KINDS.has("real-cloud-folder-url") && HARD_ZERO_TOLERANCE_KINDS.has("real-cloud-folder-id");
+  for (const probe of ztProbes) {
+    const hits = scanTextForPrivacy(probe.line, { allowTokens: [], identities: [] });
+    const matched = hits.find((h) => h.kind === probe.kind);
+    if (!matched || isFindingAllowedByConfig({ file: "tests/probe.mjs", hit: matched, compiledAllow: wildcardAllow })) {
+      ztOk = false;
+      failures.push(`zero-tolerance invariant violated for ${probe.kind}`);
+    }
+  }
+  checks.push({ name: "zero-tolerance-privacy", ok: ztOk });
+
+  // 3. AGENTS.md managed-block strict idempotency & regular-file invariant (catches symlinks/dangling symlinks/dirs).
+  const agentsPath = path.join(repoRoot, "AGENTS.md");
+  let agentsOk = true;
+  try {
+    const st = fs.lstatSync(agentsPath);
+    if (st.isSymbolicLink() || !st.isFile() || !isRegularRepoFile(repoRoot, agentsPath)) {
+      agentsOk = false;
+      failures.push("AGENTS.md must be a regular in-repo file (symlinks and directories refused).");
+    } else {
+      const raw = fs.readFileSync(agentsPath, "utf8");
+      const info = inspectManagedBlock(raw);
+      if (info.malformed) {
+        agentsOk = false;
+        failures.push(`AGENTS.md managed block is malformed: ${info.reason}`);
+      } else if (info.hasStart && info.hasEnd) {
+        const blk = extractManagedBlock(raw).block;
+        const once = reconcileManagedBlock(raw, blk);
+        const twice = reconcileManagedBlock(once.content, blk);
+        if (twice.status !== "unchanged" || twice.content !== once.content) {
+          agentsOk = false;
+          failures.push("AGENTS.md managed block reconciliation failed strict idempotency.");
+        }
+      }
+    }
+  } catch (err) {
+    if (!err || err.code !== "ENOENT") {
+      agentsOk = false;
+      failures.push(`AGENTS.md invariant failed: ${err && err.message ? err.message : String(err)}`);
+    }
+  }
+  checks.push({ name: "managed-block-idempotency", ok: agentsOk });
+
+  // 4. Manifest containment & SHA-256 regular-file invariant (when present).
+  const manifestState = readToolManifest(repoRoot);
+  let manifestOk = true;
+  if (manifestState.present) {
+    if (!manifestState.valid) {
+      manifestOk = false;
+      failures.push(`Invalid manifest: ${manifestState.error}`);
+    } else {
+      const mv = verifyManifestFiles(repoRoot, manifestState.manifest);
+      if (mv.invalidFiles.length > 0 || mv.checkedCount === 0 || mv.missing.length > 0) {
+        manifestOk = false;
+        failures.push(
+          `Manifest integrity failure (invalid=${mv.invalidFiles.length}, missing=${mv.missing.length}, checked=${mv.checkedCount}).`,
+        );
+      }
+    }
+  }
+  checks.push({ name: "manifest-containment", ok: manifestOk });
+
+  // 5. Fail-closed schema rejection invariant (proves validateHarnessConfig actively rejects invalid v1.3.2 config).
+  let failClosedOk = false;
+  try {
+    validateHarnessConfig({
+      ...structuredClone(DEFAULT_HARNESS_CONFIG),
+      hardcodeAudit: { enabled: "invalid", include: [], exclude: [], allowPatterns: [] },
+    });
+  } catch (err) {
+    failClosedOk = isHarnessConfigError(err) && err.code === "INVALID_HARNESS_CONFIG";
+  }
+  checks.push({ name: "schema-fail-closed", ok: failClosedOk });
+  if (!failClosedOk) failures.push("validateHarnessConfig failed to reject invalid hardcodeAudit configuration.");
+
+  return {
+    id: "invariants",
+    name: "Formal Invariants & Safety Checks",
+    status: failures.length === 0 ? "PASS" : "FAIL",
+    durationMs: Date.now() - started,
+    detail: failures.length === 0
+      ? `${checks.length}/${checks.length} invariants verified`
+      : `${failures.length} invariant failure(s): ${failures.slice(0, 3).join(" | ")}`,
+    metrics: { total: checks.length, passed: checks.filter((c) => c.ok).length, failed: failures.length },
+    findings: failures,
+  };
+}
+
+export async function runAudit(opts = {}) {
+  const startedAll = Date.now();
+  const repoRoot = path.resolve(opts.repo || process.cwd());
+  const stage = String(opts.stage || "all").trim().toLowerCase();
+  if (!AUDIT_STAGES.has(stage)) {
+    throw new Error(`Invalid --stage "${opts.stage}". Expected one of: ${[...AUDIT_STAGES].join(", ")}.`);
+  }
+  const cfg = loadHarnessConfig(repoRoot);
+  const cockpit = cfg.cockpit || "t3";
+  const stages = [];
+  const shouldRun = (id) => stage === "all" || stage === id;
+
+  // Compute shared file list & operator identities once across all stages.
+  const needsFiles = shouldRun("privacy") || shouldRun("hardcodes");
+  const trackedFiles = needsFiles ? (listTrackedFiles(repoRoot) || walkRepoFiles(repoRoot)) : null;
+  const identities = shouldRun("privacy") ? collectIdentityPatterns(repoRoot) : null;
+
+  // Stage 1: Bug, Hygiene & Privacy Scan
+  if (shouldRun("privacy")) {
+    const t0 = Date.now();
+    const privacy = scanTrackedFilesForPrivacy(repoRoot, {
+      trackedOnly: true,
+      privacyAllow: cfg.privacyAllow,
+      trackedFiles,
+      identities,
+    });
+    const docRes = auditDocs(repoRoot, { cfg, trackedFiles, privacy, identities, checkDiataxis: false });
+    const diffRes = auditDiff({ repoRoot, staged: Boolean(opts.staged) });
+    const manifestState = readToolManifest(repoRoot);
+    const manifestVerify = manifestState.present && manifestState.valid && manifestState.manifest
+      ? verifyManifestFiles(repoRoot, manifestState.manifest)
+      : null;
+    const agentsPath = path.join(repoRoot, "AGENTS.md");
+    let agentsIssue = null;
+    try {
+      const st = fs.lstatSync(agentsPath);
+      if (st.isSymbolicLink() || !st.isFile() || !isRegularRepoFile(repoRoot, agentsPath)) {
+        agentsIssue = "AGENTS_MANAGED_BLOCK: AGENTS.md must be a regular in-repo file (symlinks/directories refused)";
+      } else {
+        const block = inspectManagedBlock(fs.readFileSync(agentsPath, "utf8"));
+        if (block.malformed) agentsIssue = `AGENTS_MANAGED_BLOCK: ${block.reason || "malformed markers"}`;
+      }
+    } catch (err) {
+      if (!err || err.code !== "ENOENT") {
+        agentsIssue = `AGENTS_MANAGED_BLOCK: ${err && err.message ? err.message : "unable to inspect AGENTS.md"}`;
+      }
+    }
+
+    const findings = [
+      ...docRes.brokenLinks.map((x) => `BROKEN_LINK: ${x}`),
+      ...docRes.leaks.map((x) => `LEAK: ${x}`),
+      ...docRes.encodingIssues.map((x) => `ENCODING: ${x}`),
+      ...(docRes.forbiddenTerms || []).map((x) => `FORBIDDEN_TERM: ${x}`),
+      ...(docRes.aiPackets || []).map((x) => `AI_PACKET: ${x.file} (${x.entry})`),
+      ...diffRes.forbiddenArtifacts.map((x) => `FORBIDDEN_ARTIFACT: ${x}`),
+    ];
+    if (diffRes.error) findings.push(`DIFF_ERROR: ${diffRes.error}`);
+    if (!docRes.owUnder15KB) findings.push(`OPERATOR_WORDS_CAP: ${docRes.owSize}B exceeds cap`);
+    if (privacy.truncated) findings.push("PRIVACY_TRUNCATED: scan hit maxFindings cap");
+    if (manifestState.present && (!manifestState.valid || (manifestVerify && (manifestVerify.invalidFiles.length > 0 || manifestVerify.missing.length > 0)))) {
+      findings.push(`MANIFEST_INTEGRITY: ${manifestState.error || "missing or invalid manifest entries"}`);
+    }
+    if (agentsIssue) findings.push(agentsIssue);
+
+    stages.push({
+      id: "privacy",
+      name: "Bug, Hygiene & Privacy Scan",
+      status: findings.length === 0 ? "PASS" : "FAIL",
+      durationMs: Date.now() - t0,
+      detail: findings.length === 0
+        ? `docs=${docRes.docsCount} privacyFiles=${privacy.filesScanned} findings=0`
+        : `${findings.length} finding(s)`,
+      metrics: {
+        docsCount: docRes.docsCount,
+        privacyFiles: privacy.filesScanned,
+        brokenLinks: docRes.brokenLinks.length,
+        leaks: docRes.leaks.length,
+        encodingIssues: docRes.encodingIssues.length,
+        forbiddenTerms: (docRes.forbiddenTerms || []).length,
+        aiPackets: (docRes.aiPackets || []).length,
+      },
+      findings,
+    });
+  }
+
+  // Stage 2: Unnecessary Hardcoded Values Audit
+  if (shouldRun("hardcodes")) {
+    const hc = auditHardcodedValues(repoRoot, { cfg, files: trackedFiles });
+    stages.push({
+      id: "hardcodes",
+      name: "Unnecessary Hardcoded Values",
+      status: !hc.enabled ? "SKIP" : (hc.ok ? "PASS" : "FAIL"),
+      durationMs: hc.durationMs,
+      detail: !hc.enabled
+        ? "disabled in .agent-harness.json (hardcodeAudit.enabled=false)"
+        : (hc.ok
+          ? `files=${hc.filesScanned} findings=0`
+          : `${hc.findings.length} hardcoded literal(s) across ${hc.filesScanned} file(s)`),
+      metrics: { filesScanned: hc.filesScanned, findings: hc.findings.length },
+      findings: hc.findings.map((f) => `${f.file}:${f.line} [${f.kind}] ${f.detail}`),
+    });
+  }
+
+  // Stage 3: Strict Diataxis Documentation Gate
+  if (shouldRun("diataxis")) {
+    const dx = auditDiataxis(repoRoot, { cfg });
+    const strictGate = stage === "diataxis" || Boolean(cfg.diataxisEnforce);
+    const status = dx.ok ? "PASS" : (strictGate ? "FAIL" : "WARN");
+    stages.push({
+      id: "diataxis",
+      name: "Strict Diataxis Documentation Gate",
+      status,
+      durationMs: dx.durationMs,
+      detail: dx.ok
+        ? `4 quadrants valid (${dx.indexedCount} indexed links, ${dx.warnings.length} warning(s))`
+        : (strictGate
+          ? `${dx.errors.length} Diataxis violation(s)`
+          : `${dx.errors.length} advisory Diataxis note(s) (set diataxisEnforce: true to enforce strictly)`),
+      metrics: {
+        enforced: strictGate,
+        indexedCount: dx.indexedCount,
+        errors: dx.errors.length,
+        warnings: dx.warnings.length,
+      },
+      findings: [...dx.errors, ...dx.warnings.map((w) => `WARN: ${w}`)],
+    });
+  }
+
+  // Stage 4: Formal Invariants & Safety Checks
+  if (shouldRun("invariants")) {
+    stages.push(runInvariantStage(repoRoot, cfg));
+  }
+
+  const failed = stages.filter((s) => s.status === "FAIL").map((s) => s.id);
+  const summary = {
+    total: stages.length,
+    passed: stages.filter((s) => s.status === "PASS").length,
+    failed: failed.length,
+    warned: stages.filter((s) => s.status === "WARN").length,
+    skipped: stages.filter((s) => s.status === "SKIP").length,
+  };
+  return {
+    ok: failed.length === 0,
+    status: failed.length === 0 ? "ok" : "failed",
+    stage,
+    repo: repoRoot,
+    cockpit,
+    durationMs: Date.now() - startedAll,
+    summary,
+    stages,
+    failed,
+  };
+}
+
+export function formatAudit(result) {
+  const lines = [
+    `Agent Overwatch audit - ${result.repo} [cockpit=${result.cockpit}, stage=${result.stage}]`,
+  ];
+  for (const st of result.stages) {
+    lines.push(`  [${st.status}] ${st.id} - ${st.name} (${st.durationMs}ms): ${st.detail}`);
+    if ((st.status === "FAIL" || st.status === "WARN") && Array.isArray(st.findings) && st.findings.length > 0) {
+      for (const item of st.findings.slice(0, 10)) {
+        lines.push(`      - ${item}`);
+      }
+      if (st.findings.length > 10) {
+        lines.push(`      ...and ${st.findings.length - 10} more`);
+      }
+    }
+  }
+  const s = result.summary;
+  lines.push(
+    result.ok
+      ? `Audit: OK (${s.passed} passed, ${s.failed} failed, ${s.warned} warned, ${s.skipped} skipped in ${result.durationMs}ms)`
+      : `Audit: FAILED (${result.failed.join(", ")}; ${s.passed} passed, ${s.failed} failed, ${s.warned} warned, ${s.skipped} skipped in ${result.durationMs}ms)\n  Next step: fix the failing stage(s) above and re-run "node scripts/agent/overwatch.mjs audit --repo . --stage ${result.failed[0]}".`,
   );
   return lines.join("\n");
 }
@@ -1600,6 +2116,7 @@ function parseArgs(argv) {
     strict: false,
     strictDiff: false,
     staged: false,
+    stage: "all",
     skipHooks: false,
     skipVerify: false,
     includeLegacy: false,
@@ -1625,7 +2142,7 @@ function parseArgs(argv) {
   let i = 0;
   for (; i < argv.length; i++) {
     const a = argv[i];
-    if (!opts.commandExplicit && ["wakeup", "doctor", "verify", "init", "adopt", "upgrade", "sync", "oc", "t3", "ag"].includes(a)) {
+    if (!opts.commandExplicit && ["wakeup", "doctor", "verify", "audit", "init", "adopt", "upgrade", "sync", "oc", "t3", "ag"].includes(a)) {
       opts.command = a;
       opts.commandExplicit = true;
       if (a === "sync" || a === "oc" || a === "t3") {
@@ -1639,7 +2156,13 @@ function parseArgs(argv) {
     else if (a === "--strict") opts.strict = true;
     else if (a === "--strict-diff") opts.strictDiff = true;
     else if (a === "--staged") opts.staged = true;
-    else if (a === "--skip-hooks") opts.skipHooks = true;
+    else if (a === "--stage") {
+      const val = requireVal(argv, i++, "--stage").trim().toLowerCase();
+      if (!AUDIT_STAGES.has(val)) {
+        throw new Error(`Invalid --stage "${val}". Expected one of: ${[...AUDIT_STAGES].join(", ")}.`);
+      }
+      opts.stage = val;
+    } else if (a === "--skip-hooks") opts.skipHooks = true;
     else if (a === "--skip-verify") opts.skipVerify = true;
     else if (a === "--include-legacy") opts.includeLegacy = true;
     else if (a === "--cockpit") opts.cockpit = requireVal(argv, i++, "--cockpit");
@@ -1672,24 +2195,37 @@ function parseArgs(argv) {
 }
 
 export const HELP = [
-  "Usage: node scripts/agent/overwatch.mjs <verify|wakeup|doctor|init|adopt|upgrade|t3|sync|oc|ag> [flags]",
+  "Agent Overwatch CLI - verify, audit, adopt, and supervise coding harnesses safely",
   "",
+  "Usage: node scripts/agent/overwatch.mjs <command> [flags]",
+  "",
+  "Everyday Commands:",
+  "  init     Greenfield scaffold (T3 core tools, managed AGENTS.md, manifest, docs, tests)",
+  "           Example: node scripts/agent/overwatch.mjs init --repo . --dry-run",
+  "  adopt    Non-destructive brownfield adoption (dry-run by default; pass --apply to write)",
+  "           Example: node scripts/agent/overwatch.mjs adopt --repo . --apply",
+  "  upgrade  SHA-256 manifest-checked core tool & managed AGENTS.md upgrade (runs verify on --apply)",
+  "           Example: node scripts/agent/overwatch.mjs upgrade --repo . --apply",
   "  verify   Composite verification (audit-guard, privacy-scan, doctor, agentScripts.test.mjs, verifyHooks)",
+  "           Example: node scripts/agent/overwatch.mjs verify --repo .",
+  "  audit    Multi-stage adversarial audit (privacy, hardcodes, diataxis, invariants)",
+  "           Example: node scripts/agent/overwatch.mjs audit --repo . --stage all",
+  "",
+  "Diagnostics & Orchestration:",
+  "  doctor   Environment, manifest, managed-block, Diataxis, and governance checks",
   "  wakeup   Full status sweep (T3 MCP-first, disk, git, worktrees, audit, Drive; legacy probes opt-in)",
-  "  doctor   Environment, manifest, managed-block, and governance checks",
-  "  init     Greenfield scaffold (.agent-harness.json, managed AGENTS.md, docs, T3 core tools, manifest, test)",
-  "  adopt    Non-destructive brownfield adoption (defaults to --dry-run; pass --apply to write)",
-  "  upgrade  SHA-256 manifest-checked core tool & managed AGENTS.md upgrade (defaults to --dry-run; runs verify on --apply)",
   "  t3       Delegate to t3-ctl.mjs (pass flags after `t3`)",
   "  sync     Delegate to drive-code-sync.mjs (pass flags after `sync`)",
   "  oc       Delegate to opencode-ctl.mjs when installed (pass flags after `oc`)",
   "  ag       Antigravity composite liveness only",
   "",
-  "Flags: --repo <path> --cockpit <t3|opencode|antigravity|claude-code|kilo|codex|generic|all>",
-  "       --dry-run --apply --force --json --strict --staged --strict-diff --skip-hooks --skip-verify",
-  "       --include-legacy --with-docs --no-docs --with-tests --no-tests --source <dir>",
-  "       --ag-home <dir> --index <file> --index-max-age-h <n> --yellow <n> --red <n>",
-  "       --age-warn-min <n> --active-window-min <n> --timeout-ms <n> --min-free-gib <n> --redact-paths",
+  "Common Flags:",
+  "  --repo | --target <path> --cockpit | --harness <t3|opencode|antigravity|claude-code|kilo|codex|generic|all>",
+  "  --dry-run --apply --force --json --stage <all|privacy|invariants|hardcodes|diataxis>",
+  "  --strict --staged --strict-diff --skip-hooks --skip-verify --include-legacy",
+  "  --with-docs --no-docs --with-tests --no-tests --source <dir> --redact-paths --help",
+  "  --ag-home <dir> --index <file> --index-max-age-h <n> --yellow <n> --red <n>",
+  "  --age-warn-min <n> --active-window-min <n> --timeout-ms <n> --min-free-gib <n>",
 ].join("\n");
 
 export async function runCli(argv = process.argv.slice(2), io = {}) {
@@ -1843,10 +2379,27 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
     }
     return isCfgErr ? 2 : 1;
   };
+  if (opts.command === "audit") {
+    const redactor = buildRedactor(opts.repo);
+    try {
+      const result = await runAudit(opts);
+      const visible = opts.redactPaths ? redactValue(result, redactor) : result;
+      if (opts.json) out(JSON.stringify(visible, null, 2));
+      else {
+        const text = formatAudit(visible);
+        out(opts.redactPaths ? redactValue(text, redactor) : text);
+      }
+      return result.ok ? 0 : 1;
+    } catch (e) {
+      if (opts.json || isHarnessConfigError(e)) return emitCliError(e);
+      if (opts.redactPaths && e && e.message) e.message = redactValue(e.message, redactor);
+      throw e;
+    }
+  }
   if (opts.command === "verify") {
+    const redactor = buildRedactor(opts.repo);
     try {
       const result = await runVerify(opts);
-      const redactor = buildRedactor(result.repo);
       const visible = opts.redactPaths ? redactValue(result, redactor) : result;
       if (opts.json) out(JSON.stringify(visible, null, 2));
       else {
@@ -1856,13 +2409,14 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
       return result.ok ? 0 : 1;
     } catch (e) {
       if (opts.json || isHarnessConfigError(e)) return emitCliError(e);
+      if (opts.redactPaths && e && e.message) e.message = redactValue(e.message, redactor);
       throw e;
     }
   }
   if (opts.command === "doctor") {
+    const redactor = buildRedactor(opts.repo);
     try {
       const result = await runDoctor(opts);
-      const redactor = buildRedactor(result.repo);
       const visible = opts.redactPaths ? redactValue(result, redactor) : result;
       if (opts.json) out(JSON.stringify(visible, null, 2));
       else {
@@ -1872,12 +2426,13 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
       return result.status === "ok" ? 0 : 1;
     } catch (e) {
       if (opts.json || isHarnessConfigError(e)) return emitCliError(e);
+      if (opts.redactPaths && e && e.message) e.message = redactValue(e.message, redactor);
       throw e;
     }
   }
+  const redactor = buildRedactor(opts.repo || process.cwd());
   try {
     const report = await collectWakeup(opts);
-    const redactor = buildRedactor(opts.repo || process.cwd());
     const visible = opts.redactPaths ? redactValue(report, redactor) : report;
     if (opts.json) out(JSON.stringify(visible, null, 2));
     else {
@@ -1887,6 +2442,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
     return opts.strict && !report.ok ? 1 : 0;
   } catch (e) {
     if (opts.json || isHarnessConfigError(e)) return emitCliError(e);
+    if (opts.redactPaths && e && e.message) e.message = redactValue(e.message, redactor);
     throw e;
   }
 }

@@ -87,6 +87,13 @@ Tool-specific instructions for **Theo T3 Code**. Use it as the preferred cockpit
 - **Diagnostics:** `t3 status --json` prints settings only (it does not test connections), `t3 service status` checks the background service, `t3 doctor --dry-run` shows repairs without changing anything, and `t3 trace summary --since 30m` summarizes server latency.
 - **Windows shim rule:** `t3-ctl.mjs` refuses a `.cmd`/`.bat` shim with `UNSUPPORTED_SHIM` (exit `4`) because `execFile` cannot run it without a shell string. Point `--t3-bin` at the real `t3.exe` or an unambiguous install.
 
+## Skeptical Pre-Merge Audit, Performance, UI/UX & Diataxis Gates
+
+- **Always-on skeptical stance across both planes:** Never accept a worker thread's completion summary on faith. Cross-check APIs, flags, research papers, and developer forums/issues against Context7 and primary docs, inspect every `git diff` and test assertion for vacuous checks, and launch an independent read-only adversarial audit (`interactionMode: "plan"` or `edit: deny` verifier) on the isolated worktree branch before landing onto `main` or tagging.
+- **4-stage adversarial audit:** Run `node scripts/agent/overwatch.mjs audit --repo .` alongside `overwatch.mjs verify --repo .` to validate (1) bug/hygiene/privacy/manifest integrity, (2) zero unnecessary hardcoded values (`hardcodeAudit`), (3) strict Diataxis documentation compliance (`tutorials/`, `how-to/`, `reference/`, `explanation/` indexed in `docs/README.md`), and (4) deterministic property-based tests & formal invariant proofs/counterexamples.
+- **3-stage performance & hardware utilization:** Profile baseline timings and hardware load first (`t3_environment_read` + repeatable benchmarks), eliminate algorithmic/parallel/I/O/GPU bottlenecks, and verify efficient hardware utilization with measured before/after benchmarks and zero guardrail regression.
+- **Forum- & guideline-backed UI/UX usability proof:** Keep CLI/UI workflows discoverable for first-time users (everyday commands first, copy-paste examples, actionable errors with exact next steps, zero cryptic jargon) and verify usability empirically against UX guidelines (`clig.dev`, WCAG) and community feedback.
+
 ## Privacy & Never
 
 - **Never copy real environment IDs, project IDs, thread links, `*.t3.codes` URLs, machine hostnames, or private `--model` flags into tracked repository files.** Use `<environment-id>`, `<project-id>`, `<thread-id>`, `<provider-instance>`, and `provider/model#variant` placeholders; keep live values in untracked `.cache/` or `_handoff/` state only.

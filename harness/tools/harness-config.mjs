@@ -571,6 +571,14 @@ export const DEFAULT_HARNESS_CONFIG = {
   verifyHooks: [],
   privacyAllow: [],
   forbiddenHarnessTerms: [],
+  hardcodeAudit: {
+    enabled: true,
+    include: ["src", "lib", "app", "scripts", "harness/tools", "installer", "bin"],
+    exclude: ["tests/**", "test/**", "**/*.test.*", "**/*.spec.*", "**/fixtures/**", "docs/**", "examples/**"],
+    allowPatterns: [],
+  },
+  diataxisEnforce: false,
+  diataxisAllowedExtraDirs: ["releases", "progress"],
   maxOperatorWordsBytes: 15360,
   archiveHysteresisBytes: 15360,
   archiveWatermarkBytes: 10752,
@@ -858,6 +866,18 @@ export function validateHarnessConfig(config) {
     }
   }
 
+  if (!cfg.hardcodeAudit || typeof cfg.hardcodeAudit !== "object" || Array.isArray(cfg.hardcodeAudit)) {
+    configError("INVALID_HARNESS_CONFIG", "hardcodeAudit must be a JSON object.");
+  }
+  if (typeof cfg.hardcodeAudit.enabled !== "boolean") {
+    configError("INVALID_HARNESS_CONFIG", "hardcodeAudit.enabled must be a boolean.");
+  }
+  requireStringArray(cfg.hardcodeAudit, "include");
+  requireStringArray(cfg.hardcodeAudit, "exclude");
+  requireRegexArray(cfg.hardcodeAudit, "allowPatterns");
+  requireBoolean(cfg, "diataxisEnforce");
+  requireStringArray(cfg, "diataxisAllowedExtraDirs");
+
   // Legacy governance, doc, diff, and UI config validation (fail-closed).
   requireNumber(cfg, "maxOperatorWordsBytes", { integer: true, min: 1 });
   requireNumber(cfg, "archiveHysteresisBytes", { integer: true, min: 1 });
@@ -1046,7 +1066,13 @@ export function loadHarnessConfig(repoRoot) {
       ? { ...defaults.t3, ...structuredClone(userCfg.t3) }
       : userCfg.t3)
     : { ...defaults.t3 };
-  const merged = { ...defaults, ...structuredClone(userCfg), t3: mergedT3 };
+  const hasUserHardcode = Object.prototype.hasOwnProperty.call(userCfg, "hardcodeAudit");
+  const mergedHardcode = hasUserHardcode
+    ? (userCfg.hardcodeAudit && typeof userCfg.hardcodeAudit === "object" && !Array.isArray(userCfg.hardcodeAudit)
+      ? { ...defaults.hardcodeAudit, ...structuredClone(userCfg.hardcodeAudit) }
+      : userCfg.hardcodeAudit)
+    : structuredClone(defaults.hardcodeAudit);
+  const merged = { ...defaults, ...structuredClone(userCfg), t3: mergedT3, hardcodeAudit: mergedHardcode };
   if (merged.autoIncludeRequirementDocsAsStanding) {
     const set = new Set(merged.standingPureDocs);
     for (const sub of ["docs/reference/requirements", "docs/reference/requirements/operator-words-archive"]) {

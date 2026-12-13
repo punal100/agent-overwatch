@@ -6,10 +6,562 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { isMainModule, loadHarnessConfig, detectOperatorIdentities, cleanGitEnv } from "./harness-config.mjs";
-import { scanTrackedFilesForPrivacy, listTrackedFiles, walkRepoFiles } from "./privacy-scan.mjs";
+import {
+  scanTrackedFilesForPrivacy,
+  listTrackedFiles,
+  walkRepoFiles,
+  collectIdentityPatterns,
+  isPlaceholderPath,
+} from "./privacy-scan.mjs";
 import { analyzePromptText } from "./record-prompt.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const DIATAXIS_QUADRANTS = ["tutorials", "how-to", "reference", "explanation"];
+const MAX_HARDCODE_FILE_BYTES = 1 * 1024 * 1024;
+const HARDCODE_SOURCE_EXTS = new Set([".mjs", ".js", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".go", ".rs", ".sh", ".ps1"]);
+const JS_LIKE_EXTS = new Set([".mjs", ".js", ".cjs", ".ts", ".tsx", ".jsx"]);
+const HARDCODE_ALLOW_RE = /hardcode-allow\b/i;
+const NAMED_CONST_DECL_RE = /^\s*(?:export\s+)?(?:const|let|var|readonly|final|static)\s+[A-Z][A-Z0-9_]{2,}\b/;
+const UPPER_CONST_ASSIGN_RE = /^\s*(?:export\s+)?(?:(?:const|let|var|readonly|final|static)\s+)?[A-Z][A-Z0-9_]{2,}\s*[:=]/;
+const CONFIG_DEFAULT_KEY_RE = /^\s*["']?[a-z][A-Za-z0-9_]*(?:TimeoutMs|MaxBytes|Bytes|Port|Sec|Min|Hours|GiB|MiB|Px|Yellow|Red|Ms|Interval|Delay|Limit)["']?\s*:/;
+const LOOPBACK_PORT_RE = /\b(?:127\.0\.0\.1|localhost|0\.0\.0\.0):\d{2,5}\b|\.(?:listen)\s*\(\s*(\d{2,5})\b|\bport\s*[:=]\s*(\d{2,5})\b/gi;
+const RAW_SLEEP_TIMER_RE = /\b(?:setTimeout|setInterval)\s*\([^;\n]{1,200},\s*(\d{3,})\s*(?:,|\))|\b(?:sleep|sleepSync|Atomics\.wait)\s*\([^)\n]{0,120}\b(\d{3,})\s*\)/g;
+const RAW_MAX_BUFFER_RE = /\bmaxBuffer\s*:\s*(\d{5,})\b/g;
+const RAW_MAGIC_THRESHOLD_RE = /(?<!=)(?:>=|<=|>|<)\s*(\d{4,})\b/g;
+const RAW_LOCAL_PATH_RE = /["'`]((?:[A-Za-z]:(?:\\|\/(?!\/))[^"'`\r\n]+|\/(?:Users|home)\/[A-Za-z0-9._-]+(?: [A-Za-z0-9._-]+){0,2}(?:\/[^"'`\r\n]+)?))["'`]/g;
+const REGEX_PREV_KEYWORDS = new Set(["return", "case", "throw", "in", "of", "typeof", "void", "delete", "new", "yield", "await", "else", "do"]);
+
+function canStartRegexLiteral(codeBeforeSlash) {
+  const trimmed = codeBeforeSlash.trimEnd();
+  if (!trimmed) return true;
+  const last = trimmed[trimmed.length - 1];
+  if ("([{:;,=!&|?+-*%^~<>".includes(last)) return true;
+  const kwMatch = trimmed.match(/([A-Za-z_$][A-Za-z0-9_$]*)$/);
+  return Boolean(kwMatch && REGEX_PREV_KEYWORDS.has(kwMatch[1]));
+}
+
+function stripSourceCommentsFromLine(line, { ext, inBlockComment = false, inTemplate = false }) {
+  const hashComments = ext === ".py" || ext === ".sh" || ext === ".ps1";
+  const jsLike = JS_LIKE_EXTS.has(ext);
+  let out = "";
+  let inBlock = inBlockComment;
+  let inTpl = inTemplate;
+  let quote = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    const next = line[i + 1];
+    if (inBlock) {
+      if (ch === "*" && next === "/") {
+        inBlock = false;
+        i++;
+      }
+      continue;
+    }
+    if (inTpl) {
+      out += ch;
+      if (ch === "\\" && i + 1 < line.length) {
+        out += line[++i];
+      } else if (ch === "`") {
+        inTpl = false;
+      }
+      continue;
+    }
+    if (quote) {
+      out += ch;
+      if (ch === "\\" && i + 1 < line.length) {
+        out += line[++i];
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === "`" && jsLike) {
+      inTpl = true;
+      out += ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (!hashComments && ch === "/" && next === "*") {
+      inBlock = true;
+      i++;
+      continue;
+    }
+    if (!hashComments && ch === "/" && next === "/") {
+      break;
+    }
+    if (jsLike && ch === "/" && next !== "/" && next !== "*" && canStartRegexLiteral(out)) {
+      // Consume regex literal including [...] character classes so /[/*]/ never opens a block comment.
+      let j = i + 1;
+      let inClass = false;
+      let closed = false;
+      while (j < line.length) {
+        const rc = line[j];
+        if (rc === "\\" && j + 1 < line.length) {
+          j += 2;
+          continue;
+        }
+        if (rc === "[") inClass = true;
+        else if (rc === "]" && inClass) inClass = false;
+        else if (rc === "/" && !inClass) {
+          closed = true;
+          j++;
+          while (j < line.length && /[a-z]/i.test(line[j])) j++;
+          break;
+        }
+        j++;
+      }
+      if (closed) {
+        out += line.slice(i, j);
+        i = j - 1;
+        continue;
+      }
+    }
+    if (hashComments && ch === "#") {
+      break;
+    }
+    out += ch;
+  }
+  return { code: out, inBlockComment: inBlock, inTemplate: inTpl };
+}
+
+function stripJsxTags(line) {
+  let out = "";
+  let i = 0;
+  while (i < line.length) {
+    const ch = line[i];
+    if (ch === "<") {
+      if (line.startsWith("<>", i)) {
+        out += " ";
+        i += 2;
+        continue;
+      }
+      if (line.startsWith("</>", i)) {
+        out += " ";
+        i += 3;
+        continue;
+      }
+      if (line[i + 1] === "/" && /[A-Za-z]/.test(line[i + 2] || "")) {
+        const end = line.indexOf(">", i + 2);
+        if (end !== -1) {
+          out += " ";
+          i = end + 1;
+          continue;
+        }
+      }
+      const prevCh = i > 0 ? line[i - 1] : "";
+      if (/[A-Za-z]/.test(line[i + 1] || "") && !/[A-Za-z0-9_$)\]]/.test(prevCh)) {
+        // Walk JSX opening/self-closing tag respecting quotes and nested {...} expressions (such as arrow props).
+        let j = i + 1;
+        let braceDepth = 0;
+        let q = null;
+        let closedAt = -1;
+        while (j < line.length) {
+          const c = line[j];
+          if (q) {
+            if (c === "\\" && j + 1 < line.length) j += 2;
+            else {
+              if (c === q) q = null;
+              j++;
+            }
+            continue;
+          }
+          if (c === '"' || c === "'" || c === "`") {
+            q = c;
+            j++;
+            continue;
+          }
+          if (c === "{") {
+            braceDepth++;
+            j++;
+            continue;
+          }
+          if (c === "}" && braceDepth > 0) {
+            braceDepth--;
+            j++;
+            continue;
+          }
+          if (c === ">" && braceDepth === 0) {
+            closedAt = j;
+            break;
+          }
+          j++;
+        }
+        if (closedAt !== -1) {
+          out += " ";
+          i = closedAt + 1;
+          continue;
+        }
+      }
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function globToRegExp(glob) {
+  const normalized = String(glob || "").replace(/\\/g, "/").replace(/^\.\//, "");
+  let out = "^";
+  for (let i = 0; i < normalized.length; i++) {
+    const ch = normalized[i];
+    if (ch === "*") {
+      if (normalized[i + 1] === "*") {
+        if (normalized[i + 2] === "/") {
+          out += "(?:.*/)?";
+          i += 2;
+        } else {
+          out += ".*";
+          i += 1;
+        }
+      } else {
+        out += "[^/]*";
+      }
+    } else if (ch === "?") {
+      out += "[^/]";
+    } else {
+      out += escapeRegex(ch);
+    }
+  }
+  out += "$";
+  return new RegExp(out, "i");
+}
+
+function matchesIncludePrefix(rel, includes) {
+  const norm = rel.replace(/\\/g, "/").replace(/^\.\//, "");
+  for (const inc of includes) {
+    const clean = String(inc || "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+    if (!clean) continue;
+    if (clean.includes("*")) {
+      if (globToRegExp(clean).test(norm)) return true;
+    } else if (norm === clean || norm.startsWith(`${clean}/`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function auditHardcodedValues(repoRoot = REPO_ROOT, { cfg = null, files = null } = {}) {
+  const started = Date.now();
+  const root = path.resolve(repoRoot);
+  const effectiveCfg = cfg || loadHarnessConfig(root);
+  const hcCfg = effectiveCfg.hardcodeAudit || { enabled: true, include: [], exclude: [], allowPatterns: [] };
+  if (!hcCfg.enabled) {
+    return { enabled: false, ok: true, filesScanned: 0, findings: [], durationMs: Date.now() - started };
+  }
+  const allFiles = Array.isArray(files) ? files : (listTrackedFiles(root) || walkRepoFiles(root));
+  const includeList = Array.isArray(hcCfg.include) ? hcCfg.include : [];
+  const excludeRes = (hcCfg.exclude || []).map((g) => globToRegExp(g));
+  const allowRes = (hcCfg.allowPatterns || []).map((p) => new RegExp(p, "i"));
+  const findings = [];
+  let filesScanned = 0;
+
+  for (const rel of allFiles) {
+    const ext = path.extname(rel).toLowerCase();
+    if (!HARDCODE_SOURCE_EXTS.has(ext)) continue;
+    if (includeList.length > 0 && !matchesIncludePrefix(rel, includeList)) continue;
+    if (excludeRes.some((re) => re.test(rel))) continue;
+    const full = path.join(root, rel);
+    let text;
+    try {
+      const st = fs.lstatSync(full);
+      if (!st.isFile() || st.isSymbolicLink() || st.size > MAX_HARDCODE_FILE_BYTES) continue;
+      const buf = fs.readFileSync(full);
+      if (buf.subarray(0, Math.min(buf.length, 4096)).includes(0)) continue;
+      text = buf.toString("utf8");
+    } catch {
+      continue;
+    }
+    filesScanned++;
+    const lines = text.split(/\r?\n/);
+    let inBlockComment = false;
+    let inTemplate = false;
+    for (let i = 0; i < lines.length; i++) {
+      const rawLine = lines[i];
+      const stripped = stripSourceCommentsFromLine(rawLine, { ext, inBlockComment, inTemplate });
+      inBlockComment = stripped.inBlockComment;
+      inTemplate = stripped.inTemplate;
+      const codeLine = stripped.code;
+      const trimmed = codeLine.trim();
+      if (!trimmed) continue;
+      if (HARDCODE_ALLOW_RE.test(rawLine)) continue;
+      if (allowRes.some((re) => { re.lastIndex = 0; return re.test(rawLine); })) continue;
+
+      const isNamedConst = NAMED_CONST_DECL_RE.test(codeLine) || UPPER_CONST_ASSIGN_RE.test(codeLine);
+      const isConfigDefault = CONFIG_DEFAULT_KEY_RE.test(codeLine);
+
+      // 1. Suspicious hardcoded local paths in governed source code.
+      RAW_LOCAL_PATH_RE.lastIndex = 0;
+      let m;
+      while ((m = RAW_LOCAL_PATH_RE.exec(codeLine)) !== null) {
+        const candidate = m[1];
+        if (!candidate || isPlaceholderPath(candidate)) continue;
+        // Skip regex/doc usage strings that are not real local paths.
+        if (/[*?[\]{}()]/.test(candidate)) continue;
+        findings.push({
+          file: rel,
+          line: i + 1,
+          kind: "hardcoded-local-path",
+          detail: `Hardcoded local path literal (${candidate.slice(0, 48)}) - move to config or environment`,
+        });
+      }
+
+      if (isNamedConst) continue;
+
+      // 1b. Raw maxBuffer >= 100000 checked before CONFIG_DEFAULT_KEY_RE so options objects cannot bypass it.
+      if (codeLine.includes("maxBuffer")) {
+        RAW_MAX_BUFFER_RE.lastIndex = 0;
+        while ((m = RAW_MAX_BUFFER_RE.exec(codeLine)) !== null) {
+          const numStr = m[1];
+          findings.push({
+            file: rel,
+            line: i + 1,
+            kind: "magic-threshold",
+            detail: `Unexplained magic maxBuffer literal (${numStr}) - define a named UPPER_SNAKE_CASE constant`,
+          });
+        }
+      }
+
+      if (isConfigDefault) continue;
+
+      // 2. Hardcoded loopback/ephemeral port numbers outside named constants/config defaults.
+      LOOPBACK_PORT_RE.lastIndex = 0;
+      while ((m = LOOPBACK_PORT_RE.exec(codeLine)) !== null) {
+        const snippet = m[0];
+        if (/\b(?:usage\s*:|example\s*:|http:\/\/host:port)\b/i.test(codeLine)) continue;
+        // Allow clearly labeled default/config option objects like `defaultConfig = { port: 8080 }` while flagging live listen/loopback literals.
+        if (
+          /^port\s*[:=]/i.test(snippet) &&
+          codeLine.includes("{") &&
+          /(?:default|config|cfg|options|opts|schema)/i.test(codeLine)
+        ) {
+          continue;
+        }
+        findings.push({
+          file: rel,
+          line: i + 1,
+          kind: "hardcoded-port",
+          detail: `Hardcoded loopback/port literal "${snippet}" - hoist to an UPPER_SNAKE_CASE constant or config`,
+        });
+      }
+
+      // 3. Raw setTimeout / setInterval / sleep magic literals >= 100ms (bounded quantifier prevents ReDoS).
+      if (/\d{3}/.test(codeLine)) {
+        RAW_SLEEP_TIMER_RE.lastIndex = 0;
+        while ((m = RAW_SLEEP_TIMER_RE.exec(codeLine)) !== null) {
+          const msVal = m[1] || m[2];
+          findings.push({
+            file: rel,
+            line: i + 1,
+            kind: "magic-timer-literal",
+            detail: `Raw timer/sleep literal (${msVal}ms) - hoist to a named UPPER_SNAKE_CASE constant or config option`,
+          });
+        }
+      }
+
+      // 4. Unexplained large magic thresholds (>= 1000 in comparisons).
+      if (/\d{4}/.test(codeLine)) {
+        const thresholdCode = (ext === ".jsx" || ext === ".tsx")
+          ? stripJsxTags(codeLine)
+          : codeLine;
+        RAW_MAGIC_THRESHOLD_RE.lastIndex = 0;
+        while ((m = RAW_MAGIC_THRESHOLD_RE.exec(thresholdCode)) !== null) {
+          const numStr = m[1];
+          const num = Number(numStr);
+          // Allow standard calendar/year/unit conversions (1000, 1024, 3600, 60000) and non-magic expressions.
+          if ([1000, 1024, 2000, 2048, 3600, 4096, 60000, 86400].includes(num)) continue;
+          // Skip CLI range validation bounds (parseNumericFlag / max: ...).
+          if (/\b(?:parseNumericFlag|min:|max:|maxFindings|maxBytes|maxLines|timeoutMs|maxBuffer\s*>)/.test(codeLine)) continue;
+          findings.push({
+            file: rel,
+            line: i + 1,
+            kind: "magic-threshold",
+            detail: `Unexplained magic threshold literal (${numStr}) - define a named UPPER_SNAKE_CASE constant`,
+          });
+        }
+      }
+    }
+  }
+
+  return {
+    enabled: true,
+    ok: findings.length === 0,
+    filesScanned,
+    findings,
+    durationMs: Date.now() - started,
+  };
+}
+
+export function auditDiataxis(repoRoot = REPO_ROOT, { cfg = null } = {}) {
+  const started = Date.now();
+  const root = path.resolve(repoRoot);
+  const effectiveCfg = cfg || loadHarnessConfig(root);
+  const docsDir = path.join(root, "docs");
+  const errors = [];
+  const warnings = [];
+  const quadrants = {};
+  for (const q of DIATAXIS_QUADRANTS) quadrants[q] = [];
+
+  if (!fs.existsSync(docsDir) || !fs.statSync(docsDir).isDirectory()) {
+    errors.push("Missing docs/ directory required for Diataxis documentation structure.");
+    return { ok: false, enforced: Boolean(effectiveCfg.diataxisEnforce), quadrants, indexedCount: 0, errors, warnings, durationMs: Date.now() - started };
+  }
+
+  const allowedExtra = new Set((effectiveCfg.diataxisAllowedExtraDirs || ["releases", "progress"]).map((d) => d.trim().toLowerCase()));
+  const allowedTopDirs = new Set([...DIATAXIS_QUADRANTS, ...allowedExtra]);
+
+  // 1. Validate top-level entries under docs/.
+  for (const entry of fs.readdirSync(docsDir, { withFileTypes: true })) {
+    if (entry.name.startsWith(".")) continue;
+    if (entry.isDirectory()) {
+      const lower = entry.name.toLowerCase();
+      if (!allowedTopDirs.has(lower)) {
+        errors.push(`docs/${entry.name}/ is outside the four Diataxis quadrants (${DIATAXIS_QUADRANTS.join(", ")}) and allowed extra dirs (${[...allowedExtra].join(", ")}).`);
+      }
+    } else if (entry.isFile() && entry.name.endsWith(".md") && entry.name !== "README.md") {
+      errors.push(`Stray root doc docs/${entry.name} must be placed in one of the four Diataxis quadrants (${DIATAXIS_QUADRANTS.join(", ")}).`);
+    }
+  }
+
+  // 2. Collect quadrant markdown files and reject empty quadrant dirs.
+  function collectMd(dir, relBase) {
+    const out = [];
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.name.startsWith(".") || e.name === "archive") continue;
+      const full = path.join(dir, e.name);
+      const rel = `${relBase}/${e.name}`;
+      if (e.isDirectory()) out.push(...collectMd(full, rel));
+      else if (e.isFile() && e.name.endsWith(".md")) out.push(rel);
+    }
+    out.sort();
+    return out;
+  }
+
+  for (const q of DIATAXIS_QUADRANTS) {
+    const qDir = path.join(docsDir, q);
+    if (!fs.existsSync(qDir) || !fs.statSync(qDir).isDirectory()) {
+      errors.push(`Missing required Diataxis quadrant directory: docs/${q}/.`);
+      continue;
+    }
+    const mdList = collectMd(qDir, q);
+    quadrants[q] = mdList;
+    const substantiveDocs = q === "reference"
+      ? mdList.filter((relDoc) => !relDoc.startsWith("reference/requirements/"))
+      : mdList;
+    if (substantiveDocs.length === 0) {
+      errors.push(`Empty placeholder Diataxis quadrant directory: docs/${q}/ must contain at least one Markdown document${q === "reference" ? " outside reference/requirements/" : ""}.`);
+    }
+  }
+
+  const stripFencedCode = (mdText) => {
+    const outLines = [];
+    let fence = null;
+    for (const line of String(mdText || "").split(/\r?\n/)) {
+      const stepped = stepFenceState(line, fence);
+      fence = stepped.fence;
+      if (stepped.isDelimiter || fence) continue;
+      outLines.push(line);
+    }
+    return outLines;
+  };
+
+  // 3. Validate docs/README.md exists and indexes every quadrant doc with valid links.
+  const indexPath = path.join(docsDir, "README.md");
+  let indexedLinks = new Set();
+  let indexIsFile = false;
+  try {
+    indexIsFile = fs.lstatSync(indexPath).isFile();
+  } catch {}
+  if (!indexIsFile) {
+    errors.push("Missing docs/README.md regular file index mapping all four Diataxis quadrants.");
+  } else {
+    const indexLines = stripFencedCode(fs.readFileSync(indexPath, "utf8"));
+    const linkRe = /\[[^\]]*\]\(([^)]+)\)/g;
+    for (const rawLine of indexLines) {
+      const cleanLine = rawLine.includes("`") ? rawLine.replace(INLINE_CODE_SPAN_RE, "") : rawLine;
+      linkRe.lastIndex = 0;
+      let lm;
+      while ((lm = linkRe.exec(cleanLine)) !== null) {
+        const rawTarget = lm[1].trim().split(/\s+/)[0];
+        const target = rawTarget.split("#")[0].split("?")[0].replace(/^\.\//, "");
+        if (!target || /^(?:https?:|mailto:|data:|javascript:)/i.test(target)) continue;
+        const resolved = path.resolve(docsDir, target);
+        if (fs.existsSync(resolved)) {
+          const relFromDocs = path.relative(docsDir, resolved).replace(/\\/g, "/");
+          indexedLinks.add(relFromDocs);
+        } else {
+          errors.push(`docs/README.md contains broken link "${rawTarget}".`);
+        }
+      }
+    }
+    for (const q of DIATAXIS_QUADRANTS) {
+      for (const relDoc of quadrants[q]) {
+        // Ignore nested requirements/ archive shards if auto-scaffolded; index all direct quadrant docs.
+        if (relDoc.startsWith("reference/requirements/")) continue;
+        if (!indexedLinks.has(relDoc)) {
+          errors.push(`Unindexed Diataxis document docs/${relDoc} is not linked from docs/README.md.`);
+        }
+      }
+    }
+  }
+
+  // 4. Quadrant-purity lint checks (outside fenced code blocks).
+  for (const q of DIATAXIS_QUADRANTS) {
+    for (const relDoc of quadrants[q]) {
+      if (relDoc.startsWith("reference/requirements/")) continue;
+      const full = path.join(docsDir, relDoc);
+      const nonCodeLines = stripFencedCode(fs.readFileSync(full, "utf8"));
+      const nonCodeText = nonCodeLines.join("\n");
+      const proseOnlyText = nonCodeLines
+        .map((l) => (l.includes("`") ? l.replace(INLINE_CODE_SPAN_RE, "") : l))
+        .join("\n");
+      const hasHeading = /^#\s+\S/m.test(nonCodeText);
+      if (!hasHeading) {
+        errors.push(`docs/${relDoc} is missing a top-level '# ' Markdown title.`);
+      }
+      if (q === "tutorials") {
+        const hasSteps = /^\s*(?:1\.|#{2,3}\s+(?:Step\b|\d+\.))/m.test(nonCodeText);
+        if (!hasSteps) {
+          errors.push(`docs/${relDoc} (tutorial) must contain numbered walkthrough steps or 'Step' sections.`);
+        }
+        const tableRows = (nonCodeText.match(/^\|[^|\n]+\|[^|\n]+\|/gm) || []).length;
+        if (tableRows > 25) {
+          warnings.push(`docs/${relDoc} (tutorial) has ${tableRows} table rows; move exhaustive schemas to docs/reference/.`);
+        }
+      } else if (q === "how-to") {
+        const hasStepsOrBullets = /^\s*(?:1\.|- |\* )/m.test(nonCodeText);
+        if (!hasStepsOrBullets) {
+          errors.push(`docs/${relDoc} (how-to) must contain actionable task steps or procedure bullets.`);
+        }
+      } else if (q === "reference") {
+        if (/\bin this tutorial\b|\byou will learn\b/i.test(proseOnlyText)) {
+          errors.push(`docs/${relDoc} (reference) mixes tutorial prose ("in this tutorial" / "you will learn") into technical reference.`);
+        }
+      } else if (q === "explanation") {
+        const proseLines = nonCodeLines.filter((l) => {
+          const t = l.trim();
+          return t.length >= 40 && !t.startsWith("#") && !t.startsWith("|") && !t.startsWith("node ");
+        });
+        if (proseLines.length < 3) {
+          errors.push(`docs/${relDoc} (explanation) must provide conceptual prose explaining design rationale and trade-offs.`);
+        }
+      }
+    }
+  }
+
+  return {
+    ok: errors.length === 0,
+    enforced: Boolean(effectiveCfg.diataxisEnforce),
+    quadrants,
+    indexedCount: indexedLinks.size,
+    errors,
+    warnings,
+    durationMs: Date.now() - started,
+  };
+}
 
 function gfmSlug(heading) {
   return heading
@@ -34,7 +586,7 @@ function buildForbiddenTermRegex(term) {
 
 function stepFenceState(line, currentFence) {
   if (!currentFence) {
-    const openMatch = line.match(/^\s{0,3}(`{3,}|~{3,})(.*)$/);
+    const openMatch = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
     if (!openMatch) return { fence: null, isDelimiter: false };
     const ch = openMatch[1][0];
     const info = openMatch[2] || "";
@@ -42,7 +594,7 @@ function stepFenceState(line, currentFence) {
     if (ch === "`" && info.includes("`")) return { fence: null, isDelimiter: false };
     return { fence: { ch, len: openMatch[1].length }, isDelimiter: true };
   }
-  const closeMatch = line.match(/^\s{0,3}(`{3,}|~{3,})\s*$/);
+  const closeMatch = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
   if (closeMatch && closeMatch[1][0] === currentFence.ch && closeMatch[1].length >= currentFence.len) {
     return { fence: null, isDelimiter: true };
   }
@@ -62,11 +614,11 @@ function detectPublicRepoSlug(repoRoot) {
   }
 }
 
-function collectMarkdownSlugs(mdPath) {
+function collectMarkdownSlugsFromLines(lines) {
   const slugs = new Set();
   const counts = new Map();
   let fence = null;
-  for (const line of fs.readFileSync(mdPath, "utf8").split(/\r?\n/)) {
+  for (const line of lines) {
     const stepped = stepFenceState(line, fence);
     fence = stepped.fence;
     if (stepped.isDelimiter || fence) continue;
@@ -81,6 +633,10 @@ function collectMarkdownSlugs(mdPath) {
   return slugs;
 }
 
+const MD_LINK_RE = /\[([^\]]*)\]\(([^)]+)\)/g;
+const HTML_HREF_RE = /<a\b[^>]*\bhref="([^"]+)"/gi;
+const INLINE_CODE_SPAN_RE = /(`+)[^`]*?\1/g;
+
 export function detectLineEncodingCorruption(line, { inCode = false } = {}) {
   if (line.includes("\uFFFD")) return "U+FFFD replacement character";
   if (/\u00c3\u00a2\u20ac|\u00e2\u20ac[\u201c\u201d\u2013\u2014\u00a2]/.test(line)) return "UTF-8 mojibake sequence";
@@ -94,15 +650,22 @@ export function detectLineEncodingCorruption(line, { inCode = false } = {}) {
   return null;
 }
 
-export function auditDocs(repoRoot = REPO_ROOT) {
-  const cfg = loadHarnessConfig(repoRoot);
+export function auditDocs(repoRoot = REPO_ROOT, opts = {}) {
+  const started = Date.now();
+  const cfg = opts.cfg || loadHarnessConfig(repoRoot);
   const mdSet = new Set();
   for (const rootDoc of ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "README.md", "ARCHITECTURE.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md"]) {
     const p = path.join(repoRoot, rootDoc);
-    if (fs.existsSync(p)) mdSet.add(path.resolve(p));
+    try {
+      if (fs.statSync(p).isFile()) mdSet.add(path.resolve(p));
+    } catch {}
   }
   function walkDocs(dir) {
-    if (!fs.existsSync(dir)) return;
+    try {
+      if (!fs.statSync(dir).isDirectory()) return;
+    } catch {
+      return;
+    }
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       if (e.name === "archive" || e.name === "node_modules" || e.name.startsWith(".")) continue;
       const full = path.join(dir, e.name);
@@ -113,10 +676,27 @@ export function auditDocs(repoRoot = REPO_ROOT) {
   for (const relDir of cfg.docScanDirs || ["docs"]) walkDocs(path.join(repoRoot, relDir));
   const mdFiles = [...mdSet];
 
+  const linesCache = new Map();
+  const readLinesCached = (resolvedPath) => {
+    let cached = linesCache.get(resolvedPath);
+    if (!cached) {
+      try {
+        if (!fs.statSync(resolvedPath).isFile()) {
+          cached = [];
+        } else {
+          cached = fs.readFileSync(resolvedPath, "utf8").split(/\r?\n/);
+        }
+      } catch {
+        cached = [];
+      }
+      linesCache.set(resolvedPath, cached);
+    }
+    return cached;
+  };
   const anchors = new Map();
   const getSlugsForFile = (resolvedPath) => {
     if (!anchors.has(resolvedPath) && fs.existsSync(resolvedPath) && fs.statSync(resolvedPath).isFile() && resolvedPath.endsWith(".md")) {
-      anchors.set(resolvedPath, collectMarkdownSlugs(resolvedPath));
+      anchors.set(resolvedPath, collectMarkdownSlugsFromLines(readLinesCached(resolvedPath)));
     }
     return anchors.get(resolvedPath);
   };
@@ -130,7 +710,10 @@ export function auditDocs(repoRoot = REPO_ROOT) {
     term: String(term).trim(),
     re: buildForbiddenTermRegex(term),
   }));
-  const identityRegexes = detectOperatorIdentities(repoRoot);
+  const sharedIdentities = Array.isArray(opts.identities) ? opts.identities : collectIdentityPatterns(repoRoot);
+  const identityRegexes = sharedIdentities.length > 0
+    ? sharedIdentities.map((p) => p.re)
+    : detectOperatorIdentities(repoRoot);
   const publicSlug = detectPublicRepoSlug(repoRoot);
   const publicUrlStripRe = publicSlug
     ? new RegExp(`https?://(?:github\\.com|img\\.shields\\.io)/[^\\s)"'<>]*${escapeRegex(publicSlug)}[^\\s)"'<>]*`, "gi")
@@ -165,7 +748,8 @@ export function auditDocs(repoRoot = REPO_ROOT) {
 
   for (const md of mdFiles) {
     const rel = path.relative(repoRoot, md).replace(/\\/g, "/");
-    const lines = fs.readFileSync(md, "utf8").split(/\r?\n/);
+    const lines = readLinesCached(md);
+    const isStanding = standingPureDocs.has(rel);
     let fence = null;
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
@@ -174,11 +758,20 @@ export function auditDocs(repoRoot = REPO_ROOT) {
       const inFence = stepped.isDelimiter || Boolean(fence);
       const encErr = detectLineEncodingCorruption(line, { inCode: inFence });
       if (encErr) encodingIssues.push(`${rel}:${i + 1}: ${encErr}`);
-      const lineForIdentity = publicUrlStripRe ? line.replace(publicUrlStripRe, "<public-repo-url>") : line;
-      if (identityRegexes.some((re) => { re.lastIndex = 0; return re.test(lineForIdentity); })) {
-        leaks.push(`${rel}:${i + 1}: personal-identity leak`);
+      if (identityRegexes.length > 0) {
+        let rawHit = false;
+        for (const re of identityRegexes) {
+          re.lastIndex = 0;
+          if (re.test(line)) { rawHit = true; break; }
+        }
+        if (rawHit) {
+          const lineForIdentity = publicUrlStripRe ? line.replace(publicUrlStripRe, "<public-repo-url>") : line;
+          if (identityRegexes.some((re) => { re.lastIndex = 0; return re.test(lineForIdentity); })) {
+            leaks.push(`${rel}:${i + 1}: personal-identity leak`);
+          }
+        }
       }
-      if (standingPureDocs.has(rel)) {
+      if (isStanding) {
         if (standingPathRe.test(line)) leaks.push(`${rel}:${i + 1}: machine-local path leak`);
         if (extraLeakRegexes.some((re) => re.test(line))) leaks.push(`${rel}:${i + 1}: machine/project-specific leak`);
       }
@@ -188,21 +781,43 @@ export function auditDocs(repoRoot = REPO_ROOT) {
         }
       }
       if (inFence) continue;
-      const lineWithoutInlineCode = line.replace(/(`+)[^`]*?\1/g, "");
-      const mdLinkRe = /\[([^\]]*)\]\(([^)]+)\)/g;
+      const hasMdLink = line.includes("](");
+      const hasHtmlHref = line.includes("<a") || line.includes("<A");
+      if (!hasMdLink && !hasHtmlHref) continue;
+      const lineWithoutInlineCode = line.includes("`") ? line.replace(INLINE_CODE_SPAN_RE, "") : line;
       let m;
-      while ((m = mdLinkRe.exec(lineWithoutInlineCode)) !== null) verifyLocalTarget(md, rel, i + 1, m[2]);
-      const htmlHrefRe = /<a\b[^>]*\bhref="([^"]+)"/gi;
-      while ((m = htmlHrefRe.exec(lineWithoutInlineCode)) !== null) verifyLocalTarget(md, rel, i + 1, m[1]);
+      if (hasMdLink) {
+        MD_LINK_RE.lastIndex = 0;
+        while ((m = MD_LINK_RE.exec(lineWithoutInlineCode)) !== null) verifyLocalTarget(md, rel, i + 1, m[2]);
+      }
+      if (hasHtmlHref) {
+        HTML_HREF_RE.lastIndex = 0;
+        while ((m = HTML_HREF_RE.exec(lineWithoutInlineCode)) !== null) verifyLocalTarget(md, rel, i + 1, m[1]);
+      }
     }
   }
 
   const owPath = path.join(repoRoot, "docs/reference/requirements/operator-words.md");
-  const owExists = fs.existsSync(owPath);
-  const owSize = owExists ? fs.statSync(owPath).size : 0;
+  let owExists = false;
+  let owSize = 0;
+  try {
+    const owStat = fs.statSync(owPath);
+    if (owStat.isFile()) {
+      owExists = true;
+      owSize = owStat.size;
+    }
+  } catch {}
   const maxBytes = cfg.maxOperatorWordsBytes ?? 15360;
 
-  const privacy = scanTrackedFilesForPrivacy(repoRoot, { trackedOnly: true });
+  const trackedFiles = Array.isArray(opts.trackedFiles)
+    ? opts.trackedFiles
+    : (listTrackedFiles(repoRoot) || walkRepoFiles(repoRoot));
+  const privacy = opts.privacy || scanTrackedFilesForPrivacy(repoRoot, {
+    trackedOnly: true,
+    privacyAllow: cfg.privacyAllow,
+    trackedFiles,
+    identities: sharedIdentities,
+  });
   for (const finding of privacy.findings) {
     leaks.push(`${finding.file}:${finding.line}: privacy ${finding.kind} (${finding.detail})`);
   }
@@ -216,7 +831,11 @@ export function auditDocs(repoRoot = REPO_ROOT) {
     }
   } catch {}
   for (const target of scanTargets) {
-    if (!fs.existsSync(target)) continue;
+    try {
+      if (!fs.statSync(target).isFile()) continue;
+    } catch {
+      continue;
+    }
     const rel = path.relative(repoRoot, target).replace(/\\/g, "/");
     const blocks = fs.readFileSync(target, "utf8").split(/^(?=###\s)/m);
     for (const block of blocks) {
@@ -227,8 +846,7 @@ export function auditDocs(repoRoot = REPO_ROOT) {
   }
 
   if (forbiddenTermRules.length > 0) {
-    const tracked = listTrackedFiles(repoRoot) || walkRepoFiles(repoRoot);
-    for (const rel of tracked) {
+    for (const rel of trackedFiles) {
       if (rel === ".agent-harness.json" || rel === ".agent-harness.manifest.json") continue;
       for (const rule of forbiddenTermRules) {
         if (rule.re.test(rel)) {
@@ -237,6 +855,11 @@ export function auditDocs(repoRoot = REPO_ROOT) {
       }
     }
   }
+
+  const runDiataxis = opts.checkDiataxis === false
+    ? false
+    : (opts.checkDiataxis === true || Boolean(cfg.diataxisEnforce));
+  const diataxis = runDiataxis ? auditDiataxis(repoRoot, { cfg }) : null;
 
   return {
     docsCount: mdFiles.length,
@@ -249,11 +872,17 @@ export function auditDocs(repoRoot = REPO_ROOT) {
     forbiddenTerms,
     privacy,
     aiPackets,
+    diataxis,
+    durationMs: Date.now() - started,
   };
 }
 
 export function auditDiff({ repoRoot = REPO_ROOT, staged = false } = {}) {
   const cfg = loadHarnessConfig(repoRoot);
+  const gitEnv = { ...process.env, GIT_OPTIONAL_LOCKS: "0" };
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR"]) {
+    delete gitEnv[key];
+  }
   let rawDiff = "";
   try {
     rawDiff = execFileSync("git", staged ? ["diff", "--cached", "-U0"] : ["diff", "-U0"], {
@@ -261,11 +890,28 @@ export function auditDiff({ repoRoot = REPO_ROOT, staged = false } = {}) {
       env: cleanGitEnv(),
       encoding: "utf8",
       maxBuffer: 16 * 1024 * 1024,
-      stdio: ["ignore", "pipe", "ignore"],
+      stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
-  } catch {
-    return { files: 0, forbiddenArtifacts: [], uiTokenViolations: [] };
+  } catch (err) {
+    let insideRepo = false;
+    try {
+      const insideOut = execFileSync("git", ["rev-parse", "--is-inside-work-tree"], {
+        cwd: repoRoot,
+        env: gitEnv,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        windowsHide: true,
+      }).trim();
+      insideRepo = insideOut === "true";
+    } catch {
+      insideRepo = false;
+    }
+    if (!insideRepo) {
+      return { files: 0, forbiddenArtifacts: [], uiTokenViolations: [], error: null };
+    }
+    const msg = (err && err.stderr ? String(err.stderr).trim() : "") || (err && err.message ? err.message : "git diff failed");
+    return { files: 0, forbiddenArtifacts: [], uiTokenViolations: [], error: msg };
   }
 
   const forbiddenExts = new Set((cfg.forbiddenArtifactExts || []).map((e) => e.toLowerCase()));
@@ -304,7 +950,7 @@ export function auditDiff({ repoRoot = REPO_ROOT, staged = false } = {}) {
       }
     }
   }
-  return { files: touchedFiles.size, forbiddenArtifacts, uiTokenViolations };
+  return { files: touchedFiles.size, forbiddenArtifacts, uiTokenViolations, error: null };
 }
 
 export function runCmakeGates(repoRoot = REPO_ROOT) {
@@ -324,6 +970,8 @@ if (isMainModule(import.meta.url)) {
     let staged = false;
     let strict = false;
     let withCmake = false;
+    let checkDiataxis = undefined;
+    let asJson = false;
     let repoRoot = REPO_ROOT;
 
     for (let i = 0; i < args.length; i++) {
@@ -331,34 +979,26 @@ if (isMainModule(import.meta.url)) {
       if (a === "--staged") staged = true;
       else if (a === "--strict-diff") strict = true;
       else if (a === "--cmake") withCmake = true;
+      else if (a === "--diataxis") checkDiataxis = true;
+      else if (a === "--no-diataxis") checkDiataxis = false;
+      else if (a === "--json") asJson = true;
       else if (a === "--repo") {
         const raw = args[++i];
         if (!raw || raw.startsWith("-")) throw new Error("Missing value for --repo.");
         repoRoot = path.resolve(raw);
       } else if (a === "-h" || a === "--help") {
-        console.log("Usage: node scripts/agent/audit-guard.mjs [--repo <dir>] [--staged] [--strict-diff] [--cmake]");
+        console.log("Usage: node scripts/agent/audit-guard.mjs [--repo <dir>] [--staged] [--strict-diff] [--diataxis|--no-diataxis] [--cmake] [--json]");
         process.exit(0);
       } else {
         throw new Error(`Unknown option "${a}". Run with --help for usage.`);
       }
     }
 
-    const docRes = auditDocs(repoRoot);
+    const docRes = auditDocs(repoRoot, { checkDiataxis });
     const diffRes = auditDiff({ repoRoot, staged });
-    console.log(
-      `Docs audit: files=${docRes.docsCount}, operator-words.md=${docRes.owSize} B (<15KB=${docRes.owUnder15KB}), broken=${docRes.brokenLinks.length}, leaks=${docRes.leaks.length}, encoding=${docRes.encodingIssues.length}, forbiddenTerms=${docRes.forbiddenTerms.length}, privacyFiles=${docRes.privacy.filesScanned}, aiPackets=${docRes.aiPackets.length}`,
-    );
-    for (const b of docRes.brokenLinks) console.log(`  BROKEN_LINK: ${b}`);
-    for (const l of docRes.leaks) console.log(`  LEAK: ${l}`);
-    for (const e of docRes.encodingIssues) console.log(`  ENCODING_CORRUPTION: ${e}`);
-    for (const ft of docRes.forbiddenTerms) console.log(`  FORBIDDEN_HARNESS_TERM: ${ft}`);
-    for (const ap of docRes.aiPackets) console.log(`  AI_PACKET: ${ap.file} (${ap.entry}): ${(ap.signals || []).join(", ")}`);
-    console.log(`Diff audit (${staged ? "staged" : "working-tree"}): files=${diffRes.files}, forbidden=${diffRes.forbiddenArtifacts.length}, uiTokens=${diffRes.uiTokenViolations.length}`);
-    for (const f of diffRes.forbiddenArtifacts) console.log(`  FORBIDDEN_ARTIFACT: ${f}`);
-    for (const u of diffRes.uiTokenViolations) console.log(`  UI_TOKEN_VIOLATION: ${u}`);
+    let cmakePassed = [];
     if (withCmake) {
-      const cmakePassed = runCmakeGates(repoRoot);
-      console.log(`CMake script gates passed (${cmakePassed.length}): ${cmakePassed.join(", ")}`);
+      cmakePassed = runCmakeGates(repoRoot);
     }
     let failed =
       !docRes.owUnder15KB ||
@@ -367,8 +1007,33 @@ if (isMainModule(import.meta.url)) {
       docRes.encodingIssues.length > 0 ||
       docRes.forbiddenTerms.length > 0 ||
       docRes.aiPackets.length > 0 ||
+      (docRes.diataxis && !docRes.diataxis.ok) ||
+      Boolean(diffRes.error) ||
       diffRes.forbiddenArtifacts.length > 0;
     if (strict && diffRes.uiTokenViolations.length > 0) failed = true;
+    if (asJson) {
+      console.log(JSON.stringify({ ok: !failed, docs: docRes, diff: diffRes, cmakePassed }, null, 2));
+    } else {
+      console.log(
+        `Docs audit: files=${docRes.docsCount}, operator-words.md=${docRes.owSize} B (<15KB=${docRes.owUnder15KB}), broken=${docRes.brokenLinks.length}, leaks=${docRes.leaks.length}, encoding=${docRes.encodingIssues.length}, forbiddenTerms=${docRes.forbiddenTerms.length}, privacyFiles=${docRes.privacy.filesScanned}, aiPackets=${docRes.aiPackets.length}${docRes.diataxis ? `, diataxisErrors=${docRes.diataxis.errors.length}` : ""}`,
+      );
+      for (const b of docRes.brokenLinks) console.log(`  BROKEN_LINK: ${b}`);
+      for (const l of docRes.leaks) console.log(`  LEAK: ${l}`);
+      for (const e of docRes.encodingIssues) console.log(`  ENCODING_CORRUPTION: ${e}`);
+      for (const ft of docRes.forbiddenTerms) console.log(`  FORBIDDEN_HARNESS_TERM: ${ft}`);
+      for (const ap of docRes.aiPackets) console.log(`  AI_PACKET: ${ap.file} (${ap.entry}): ${(ap.signals || []).join(", ")}`);
+      if (docRes.diataxis) {
+        for (const de of docRes.diataxis.errors) console.log(`  DIATAXIS_ERROR: ${de}`);
+        for (const dw of docRes.diataxis.warnings) console.log(`  DIATAXIS_WARN: ${dw}`);
+      }
+      console.log(`Diff audit (${staged ? "staged" : "working-tree"}): files=${diffRes.files}, forbidden=${diffRes.forbiddenArtifacts.length}, uiTokens=${diffRes.uiTokenViolations.length}${diffRes.error ? `, error=${diffRes.error}` : ""}`);
+      if (diffRes.error) console.log(`  DIFF_ERROR: ${diffRes.error}`);
+      for (const f of diffRes.forbiddenArtifacts) console.log(`  FORBIDDEN_ARTIFACT: ${f}`);
+      for (const u of diffRes.uiTokenViolations) console.log(`  UI_TOKEN_VIOLATION: ${u}`);
+      if (withCmake) {
+        console.log(`CMake script gates passed (${cmakePassed.length}): ${cmakePassed.join(", ")}`);
+      }
+    }
     process.exit(failed ? 1 : 0);
   } catch (err) {
     console.error(`Error: ${err && err.message ? err.message : String(err)}`);

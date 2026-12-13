@@ -6,6 +6,33 @@
   "verifyHooks": [],
   "privacyAllow": [],
   "forbiddenHarnessTerms": [],
+  "hardcodeAudit": {
+    "enabled": true,
+    "include": [
+      "src",
+      "lib",
+      "app",
+      "scripts",
+      "harness/tools",
+      "installer",
+      "bin"
+    ],
+    "exclude": [
+      "tests/**",
+      "test/**",
+      "**/*.test.*",
+      "**/*.spec.*",
+      "**/fixtures/**",
+      "docs/**",
+      "examples/**"
+    ],
+    "allowPatterns": []
+  },
+  "diataxisEnforce": false,
+  "diataxisAllowedExtraDirs": [
+    "releases",
+    "progress"
+  ],
   "maxOperatorWordsBytes": 15360,
   "archiveHysteresisBytes": 15360,
   "archiveWatermarkBytes": 10752,

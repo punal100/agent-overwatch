@@ -5,6 +5,21 @@ All notable changes to **Agent Overwatch** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+## [1.3.2] - 2026-12-13
+Full release notes: [`docs/releases/v1.3.2.md`](docs/releases/v1.3.2.md)
+### Added
+- **Multi-Stage Adversarial Audit Command (`harness/tools/overwatch.mjs`, `harness/tools/audit-guard.mjs`, `installer/cli.mjs`):** Adds `overwatch.mjs audit` and `agent-overwatch audit` (`--stage all|privacy|hardcodes|diataxis|invariants`, `--json`, `--redact-paths`) reporting stage-by-stage pass/warn/fail verdicts and millisecond timings across bug/hygiene/privacy/integrity, configurable `hardcodeAudit` static checks, strict Diataxis documentation validation (`diataxisEnforce`, `diataxisAllowedExtraDirs`), and runtime formal invariant probes. Also exposes `agent-overwatch verify` directly on the package CLI and `--json` / `--diataxis` on `audit-guard.mjs`.
+- **Zero-Dependency Deterministic Property-Based Test Suite (`tests/properties.test.mjs`):** Adds 10 deterministic seeded property suites (`OVERWATCH_PROP_SEED`) covering `reconcileManagedBlock` idempotency/BOM/CRLF/fences, malformed marker rejection, `HARD_ZERO_TOLERANCE_KINDS` un-bypassability, same-line token isolation, whole-file vs. line-by-line privacy scanner formal equivalence, UNC/literal-`$`/dot-dir/spaced-username detection, adversarial manifest rejection, dry-run zero-mutation, `checkGitSafety` subdirectory/worktree/`GIT_DIR` containment, `hardcodeAudit`, and strict Diataxis validation.
+- **Diataxis Architecture Essay (`docs/explanation/multi-stage-audit-and-invariants.md`):** Documents the always-on skeptical dual-plane stance, 4-stage audit, formal invariants, 3-stage performance protocol, forum/guideline-backed UI/UX usability proof, and Diataxis compass.
+### Changed
+- **Profiled Performance Optimizations (`harness/tools/overwatch.mjs`, `harness/tools/audit-guard.mjs`, `harness/tools/privacy-scan.mjs`, `harness/tools/drive-code-sync.mjs`):** Eliminates triple privacy/doc scans inside `overwatch.mjs verify`, shares tracked-file and identity inventories across stages, overlaps async external probes (`git`, `rclone`, optional T3 CLI) with local filesystem scanning, caches Markdown reads once per file in `audit-guard.mjs`, adds formally verified whole-file candidate-line pre-filtering in `privacy-scan.mjs`, emits `durationMs` per check/stage, and hoists raw sleep literal in `drive-code-sync.mjs` to `LOCK_POLL_INTERVAL_MS`.
+- **`clig.dev` CLI Ergonomics & Always-On Skeptical Governance (`installer/cli.mjs`, `harness/tools/overwatch.mjs`, `harness/templates/AGENTS*.md`, `orchestrator/skills/`):** Groups the five everyday commands (`init`, `adopt`, `upgrade`, `verify`, `audit`) first in `--help` with copy-paste examples, improves actionable refusal/error next-step hints, embeds the skeptical research, 4-stage audit, 3-stage optimization, UI/UX usability proof, and strict Diataxis protocols across public governance templates and skills, enables `diataxisEnforce: true` in `.agent-harness.json`, and adds `--allow-untagged` + Diataxis enforcement to `scripts/verify-release.mjs`.
+- **Release Bump `v1.3.2`:** Updates `package.json`, `README.md`, `docs/README.md`, `docs/tutorials/quickstart.md`, `docs/reference/cli-tools.md`, `docs/reference/configuration.md`, `orchestrator/README.md`, managed-block template versions (`1.3.2`), `.agent-harness.json`, `CHANGELOG.md`, and `docs/releases/v1.3.2.md`.
+### Fixed
+- **Trailing-Hyphen Secret & Drive ID Word-Boundary Bypass (`harness/tools/privacy-scan.mjs`):** Property-based testing uncovered that `\b` failed to match Google API keys, OpenAI keys, Slack tokens, JWTs, and bare Google Drive IDs ending in `-`; switched boundaries to `(?<![A-Za-z0-9_-])` / `(?![A-Za-z0-9_-])`.
+### Security
+- Enforces `diataxisEnforce`, `hardcodeAudit`, `privacy.truncated === false`, and 100% config/CLI doc coverage continuously through `overwatch.mjs audit` and `scripts/verify-release.mjs`.
+
 ## [1.3.1] - 2026-12-13
 Full release notes: [`docs/releases/v1.3.1.md`](docs/releases/v1.3.1.md)
 ### Added
@@ -248,7 +263,8 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.1...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.2...HEAD
+[1.3.2]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.2
 [1.3.1]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.1
 [1.3.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.0
 [1.2.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.2.0
