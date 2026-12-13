@@ -16,6 +16,8 @@ test("installOverwatch scaffolds all runtime adapters, backs up overwritten file
     assert.ok(first.copied.includes("scripts/agent/drive-code-sync.mjs"));
     assert.ok(first.copied.includes("scripts/agent/overwatch.mjs"));
     assert.ok(first.copied.includes("scripts/agent/privacy-scan.mjs"));
+    assert.ok(first.copied.includes("scripts/agent/t3-ctl.mjs"));
+    assert.ok(first.copied.includes("scripts/agent/swarm-plan.mjs"));
     assert.ok(first.copied.includes(".opencode/agents/explorer.md"));
     assert.ok(first.copied.includes(".opencode/agents/verifier.md"));
     assert.ok(first.copied.includes(".agents/antigravity-self-rotate.ps1"));

@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { isMainModule, loadHarnessConfig } from "./harness-config.mjs";
 import { acquireSyncLock, releaseSyncLock } from "./drive-code-sync.mjs";
@@ -295,10 +295,26 @@ function classifyCommand(command, { scope } = {}) {
       const token = m[0].replace(/[.,;:]+$/, "");
       // Git Bash / MSYS spell an absolute Windows path as `/d/Projects/...`; normalize it so
       // an in-repo path still passes while any other drive path is denied as out of scope.
-      const probe = process.platform === "win32" && /^\/[A-Za-z]\//.test(token)
-        ? `${token[1].toUpperCase()}:${token.slice(2).replace(/\//g, "\\")}`
-        : token;
-      if (!isScopedDir(probe, scope)) {
+      const probeFor = (value) => (process.platform === "win32" && /^\/[A-Za-z]\//.test(value)
+        ? `${value[1].toUpperCase()}:${value.slice(2).replace(/\//g, "\\")}`
+        : value);
+      let inScope = isScopedDir(probeFor(token), scope);
+      if (!inScope && /\s/.test(command.slice(m.index + m[0].length))) {
+        // A real workspace path can contain spaces, while the tokenizer stops at the first
+        // one. Extend the candidate across whitespace until it resolves in scope; an
+        // out-of-scope path followed by an unrelated in-repo path still fails the prefix
+        // check, so this cannot widen the deny decision.
+        const tailWords = command.slice(m.index + m[0].length).split(/\s+/).filter(Boolean);
+        let candidate = token;
+        for (const word of tailWords) {
+          candidate = `${candidate} ${word}`;
+          if (isScopedDir(probeFor(candidate), scope)) {
+            inScope = true;
+            break;
+          }
+        }
+      }
+      if (!inScope) {
         if (writeish) return { decision: "deny", reason: "out-of-repo-write" };
         // Default-deny: anything path-shaped that resolves outside the scope is refused,
         // rather than allowlisting only a handful of well-known prefixes.
@@ -350,11 +366,12 @@ export function chooseDedupKeepers(sessions, { keepId } = {}) {
 }
 
 export class ApiError extends Error {
-  constructor(message, { status = null, body = null } = {}) {
+  constructor(message, { status = null, body = null, code = null } = {}) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.body = body;
+    this.code = code;
   }
 }
 
@@ -363,6 +380,7 @@ export class OpenCodeClient {
     this.baseUrl = String(baseUrl).replace(/\/+$/, "");
     this.timeoutMs = timeoutMs;
     this.schema = null;
+    this.transport = "http";
     this.auth = password ? `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}` : null;
   }
 
@@ -379,7 +397,12 @@ export class OpenCodeClient {
         signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (err) {
-      throw new ApiError(`Cannot reach OpenCode at ${this.baseUrl}: ${err && err.message ? err.message : String(err)}`);
+      const cause = err && err.cause && err.cause.code ? err.cause.code : err && err.code ? err.code : null;
+      const code = cause || (err && (err.name === "TimeoutError" || err.name === "AbortError") ? "ETIMEDOUT" : null);
+      throw new ApiError(
+        `Cannot reach OpenCode at ${this.baseUrl}: ${err && err.message ? err.message : String(err)}`,
+        { code },
+      );
     }
     const text = await response.text();
     let data = null;
@@ -390,7 +413,7 @@ export class OpenCodeClient {
     }
     if (!response.ok) {
       const detail = typeof data === "string" ? data.slice(0, 300) : JSON.stringify(data || {}).slice(0, 300);
-      throw new ApiError(`${method} ${route} -> HTTP ${response.status}: ${detail}`, { status: response.status, body: data });
+      throw new ApiError(`${method} ${route} -> HTTP ${response.status}: ${detail}`, { status: response.status, body: data, code: `HTTP_${response.status}` });
     }
     return data;
   }
@@ -486,24 +509,150 @@ async function fetchUsage(client, id) {
   }
 }
 
-function resolveBaseUrl(opts) {
+function resolveBaseUrl(opts, env = process.env) {
   const fromFlag = opts.url;
-  const fromEnv = process.env.OPENCODE_SERVER_URL;
+  const fromEnv = env.OPENCODE_SERVER_URL;
   const base = fromFlag || fromEnv || DEFAULT_BASE_URL;
   if (!/^https?:\/\//i.test(base)) throw new Error(`Invalid OpenCode URL "${base}". Expected http(s)://host:port.`);
   return base.replace(/\/+$/, "");
 }
 
-function createClient(opts) {
-  const password = process.env.OPENCODE_SERVER_PASSWORD || "";
-  const username = process.env.OPENCODE_SERVER_USERNAME || "opencode";
-  const timeoutMs = Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0 ? opts.timeoutMs : 15000;
-  return new OpenCodeClient({
-    baseUrl: resolveBaseUrl(opts),
+export function openCodeCliBin({ bin = null, env = process.env } = {}) {
+  if (typeof bin === "string" && bin.trim()) return bin.trim();
+  if (typeof env.OPENCODE_BIN === "string" && env.OPENCODE_BIN.trim()) return env.OPENCODE_BIN.trim();
+  return "opencode";
+}
+
+export function openCodeCliEnv(env = process.env) {
+  const next = { ...env };
+  // Credentials are never forwarded to a child process. `opencode api` discovers the
+  // auth-gated desktop port through its own local control plane.
+  delete next.OPENCODE_SERVER_PASSWORD;
+  delete next.OPENCODE_SERVER_USERNAME;
+  return next;
+}
+
+export function defaultOpenCodeCliRunner({ bin, argv, timeoutMs = 60000, env = process.env, cwd = process.cwd() } = {}) {
+  return new Promise((resolve) => {
+    execFile(
+      bin,
+      argv,
+      { cwd, encoding: "utf8", timeout: timeoutMs, windowsHide: true, maxBuffer: 16 * 1024 * 1024, env },
+      (error, stdout, stderr) => {
+        const timedOut = Boolean(error && (error.killed || error.code === "ETIMEDOUT"));
+        let status = 0;
+        if (error) status = typeof error.code === "number" ? error.code : 1;
+        resolve({
+          stdout: stdout || "",
+          stderr: stderr || "",
+          status,
+          timedOut,
+          error: error ? { code: error.code === undefined ? null : error.code, message: error.message } : null,
+        });
+      },
+    );
+  });
+}
+
+export class CliOpenCodeClient extends OpenCodeClient {
+  constructor({ bin = null, env = process.env, timeoutMs = 60000, serverUrl = null, runner = defaultOpenCodeCliRunner, cwd = process.cwd() } = {}) {
+    super({ timeoutMs });
+    this.transport = "cli";
+    this.bin = openCodeCliBin({ bin, env });
+    this.env = openCodeCliEnv(env);
+    this.serverUrl = serverUrl ? String(serverUrl).replace(/\/+$/, "") : null;
+    this.runner = runner;
+    this.cwd = cwd;
+  }
+
+  async request(method, route, body) {
+    const verb = String(method || "GET").toUpperCase();
+    const pathName = String(route || "/");
+    const argv = ["api", verb, pathName];
+    if (body !== undefined) argv.push("--data", JSON.stringify(body));
+    if (this.serverUrl) argv.push("--server", this.serverUrl);
+    let result;
+    try {
+      result = await this.runner({ bin: this.bin, argv, timeoutMs: this.timeoutMs, env: this.env, cwd: this.cwd });
+    } catch (err) {
+      throw new ApiError(`opencode api ${verb} ${pathName} failed: ${err && err.message ? err.message : String(err)}`, {
+        code: err && err.code ? err.code : null,
+      });
+    }
+    if (result && result.timedOut) {
+      throw new ApiError(`opencode api ${verb} ${pathName} exceeded ${this.timeoutMs}ms.`, { code: "ETIMEDOUT" });
+    }
+    if (result && result.error && result.error.code === "ENOENT") {
+      throw new ApiError(`OpenCode CLI "${this.bin}" was not found. Set OPENCODE_BIN or --bin.`, { code: "ENOENT" });
+    }
+    if (!result || result.status !== 0) {
+      const detail = String((result && result.stderr) || "").trim().slice(0, 400);
+      throw new ApiError(`opencode api ${verb} ${pathName} exited ${result ? result.status : "unknown"}${detail ? `: ${detail}` : ""}`, {
+        code: result && result.error && result.error.code ? result.error.code : null,
+      });
+    }
+    const text = String(result.stdout || "").trim();
+    if (!text) return null;
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new ApiError(`opencode api ${verb} ${pathName} returned non-JSON output.`, { code: "CLI_BAD_JSON" });
+    }
+  }
+}
+
+export function isTransportFallbackEligible(err) {
+  if (!err) return false;
+  if (err.status === 401) return true;
+  const code = String(err.code || "");
+  if (["ECONNREFUSED", "ECONNRESET", "EHOSTUNREACH", "ENETUNREACH", "ETIMEDOUT", "ENOTFOUND"].includes(code)) return true;
+  return err.name === "TimeoutError" || err.name === "AbortError";
+}
+
+export async function createClient(opts = {}, cfg = {}, deps = {}) {
+  const env = deps.env || process.env;
+  const transport = opts.transport || cfg.openCodeTransport || "auto";
+  if (!["auto", "http", "cli"].includes(transport)) {
+    throw new Error(`Invalid OpenCode transport "${transport}". Expected auto, http, or cli.`);
+  }
+  const explicitUrl = Boolean(opts.url || env.OPENCODE_SERVER_URL);
+  const requestTimeoutMs = Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0 ? opts.timeoutMs : 15000;
+  const probeTimeoutMs = Number.isFinite(cfg.openCodeProbeTimeoutMs) && cfg.openCodeProbeTimeoutMs > 0 ? cfg.openCodeProbeTimeoutMs : 1500;
+  const cliTimeoutMs = Number.isFinite(cfg.openCodeCliTimeoutMs) && cfg.openCodeCliTimeoutMs > 0 ? cfg.openCodeCliTimeoutMs : 60000;
+  const password = env.OPENCODE_SERVER_PASSWORD || "";
+  const username = env.OPENCODE_SERVER_USERNAME || "opencode";
+
+  const makeHttp = (timeoutMs) => deps.httpClient || new OpenCodeClient({
+    baseUrl: resolveBaseUrl(opts, env),
     timeoutMs,
     username,
     password,
   });
+  const makeCli = () => deps.cliClient || new CliOpenCodeClient({
+    bin: opts.bin || env.OPENCODE_BIN || "opencode",
+    env,
+    timeoutMs: cliTimeoutMs,
+    serverUrl: explicitUrl ? resolveBaseUrl(opts, env) : null,
+    runner: deps.cliRunner,
+    cwd: opts.cwd || process.cwd(),
+  });
+
+  if (transport === "http") return makeHttp(requestTimeoutMs);
+  if (transport === "cli") return makeCli();
+  // An explicit URL always means HTTP. Auto fallback must never silently switch daemons.
+  if (explicitUrl) return makeHttp(requestTimeoutMs);
+
+  const candidate = makeHttp(probeTimeoutMs);
+  try {
+    await candidate.request("GET", "/api/session/active");
+    candidate.timeoutMs = requestTimeoutMs;
+    return candidate;
+  } catch (err) {
+    if (!isTransportFallbackEligible(err)) throw err;
+    const reason = err.status ? `HTTP ${err.status}` : err.code || err.message;
+    (deps.stderr || process.stderr).write(`WARN: transport=cli (http probe failed: ${reason})\n`);
+    return makeCli();
+  }
 }
 
 function requireRepo(opts) {
@@ -537,8 +686,8 @@ function readTextOption(opts) {
 
 export async function cmdActive(opts) {
   const scope = buildScope(requireRepo(opts));
-  const client = createClient(opts);
   const cfg = loadHarnessConfig(scope.root);
+  const client = await createClient(opts, cfg);
   const sessions = await client.scopedActive(scope);
   const described = [];
   for (const info of sessions) {
@@ -551,6 +700,7 @@ export async function cmdActive(opts) {
   if (opts.json) {
     printJson({
       status: "ok",
+      transport: client.transport,
       repo: scope.root,
       count: described.length,
       liveness: described.length === 0 ? "unknown" : "known",
@@ -558,7 +708,7 @@ export async function cmdActive(opts) {
     });
     return 0;
   }
-  console.log(`Scoped active sessions: ${described.length} (repo=${scope.root})${described.length === 0 ? " [liveness=unknown: /api/session/active is daemon-scoped]" : ""}`);
+  console.log(`Scoped active sessions: ${described.length} (repo=${scope.root}, transport=${client.transport})${described.length === 0 ? " [liveness=unknown: /api/session/active is daemon-scoped]" : ""}`);
   for (const s of described) {
     const pct = s.percent === null ? "?" : `${Math.round(s.percent * 100)}%`;
     console.log(`  ${s.id} | ${s.ageMinutes}m | ${s.pressure} ${s.tokens === null ? "?" : s.tokens} (${pct}) | ${s.model} | ${s.directory} | ${s.title}`);
@@ -570,7 +720,8 @@ export async function cmdSpawn(opts) {
   const scope = buildScope(requireRepo(opts));
   const dir = assertSpawnDir(opts.dir, scope, { allowHome: opts.allowHome });
   const model = parseModelRef(opts.model);
-  const client = createClient(opts);
+  const cfg = loadHarnessConfig(scope.root);
+  const client = await createClient(opts, cfg);
 
   const lockKey = createHash("sha256").update(`spawn:${dir}`).digest("hex").slice(0, 16);
   const lock = acquireSyncLock({
@@ -607,7 +758,7 @@ export async function cmdSpawn(opts) {
     if (!model) process.stderr.write("WARN: MODEL_UNPINNED - no --model supplied; OpenCode may resolve a catalog default and store it silently.\n");
 
     if (opts.dryRun) {
-      printJson({ status: "dry-run", request: body, scope: scope.dirs, modelPinned: Boolean(model) });
+      printJson({ status: "dry-run", transport: client.transport, request: body, scope: scope.dirs, modelPinned: Boolean(model) });
       return 0;
     }
 
@@ -619,6 +770,7 @@ export async function cmdSpawn(opts) {
     if (dirDrift || modelDrift) {
       printJson({
         status: "DRIFT",
+        transport: client.transport,
         sessionID: info.id,
         requestedDirectory: dir,
         createdDirectory: info.location && info.location.directory,
@@ -659,7 +811,8 @@ export async function cmdSpawn(opts) {
 
 export async function cmdSteer(opts) {
   const scope = buildScope(requireRepo(opts));
-  const client = createClient(opts);
+  const cfg = loadHarnessConfig(scope.root);
+  const client = await createClient(opts, cfg);
   if (!opts.id) throw new Error("steer requires a session id.");
   const info = await client.sessionInfo(opts.id);
   if (!info.location || !isScopedDir(info.location.directory, scope)) {
@@ -675,7 +828,7 @@ export async function cmdSteer(opts) {
     text,
     delivery: opts.delivery || "steer",
   });
-  const payload = { status: "steered", sessionID: opts.id, delivery: opts.delivery || "steer", bytes: Buffer.byteLength(text, "utf8") };
+  const payload = { status: "steered", transport: client.transport, sessionID: opts.id, delivery: opts.delivery || "steer", bytes: Buffer.byteLength(text, "utf8") };
   if (opts.json) printJson(payload);
   else console.log(`Steered ${opts.id} (${payload.delivery}, ${payload.bytes} bytes)`);
   return 0;
@@ -683,20 +836,22 @@ export async function cmdSteer(opts) {
 
 export async function cmdInterrupt(opts) {
   const scope = buildScope(requireRepo(opts));
-  const client = createClient(opts);
+  const cfg = loadHarnessConfig(scope.root);
+  const client = await createClient(opts, cfg);
   if (!opts.id) throw new Error("interrupt requires a session id.");
   const info = await client.sessionInfo(opts.id);
   if (!info.location || !isScopedDir(info.location.directory, scope)) {
     throw new Error(`CROSS_REPO_REFUSED: session ${opts.id} belongs to ${info.location ? info.location.directory : "an unknown directory"}, outside --repo scope.`);
   }
   if (opts.dryRun) {
-    printJson({ status: "dry-run", action: "interrupt", sessionID: opts.id, directory: info.location.directory });
+    printJson({ status: "dry-run", transport: client.transport, action: "interrupt", sessionID: opts.id, directory: info.location.directory });
     return 0;
   }
   const res = await client.request("POST", `/api/session/${encodeURIComponent(opts.id)}/interrupt${opts.resume ? "?resume=true" : ""}`);
   const interrupted = Boolean(res && res.interrupted);
   const payload = {
     status: interrupted ? "interrupted" : "unknown",
+    transport: client.transport,
     sessionID: opts.id,
     interrupted,
     note: interrupted ? "This OpenCode process stopped an active execution." : "Nothing was running in THIS daemon; the session may still be active elsewhere.",
@@ -785,11 +940,11 @@ function appendApprovalAudit(repoRoot, entry) {
 
 export async function cmdApproveSafe(opts) {
   const scope = buildScope(requireRepo(opts));
-  const client = createClient(opts);
+  const cfg = loadHarnessConfig(scope.root);
+  const client = await createClient(opts, cfg);
   if (opts.decision && opts.decision !== "once") {
     throw new Error('approve-safe only ever replies "once"; blanket "always" approvals are refused because save[] can widen the rule.');
   }
-  const cfg = loadHarnessConfig(scope.root);
   const schema = await client.loadSchema();
   const replyKey = choosePermissionReplyKey(schema);
   const active = await client.scopedActive(scope);
@@ -864,6 +1019,7 @@ export async function cmdApproveSafe(opts) {
   writePermissionDwell(scope.root, dwellState);
   const summary = {
     status: opts.apply ? "applied" : "dry-run",
+    transport: client.transport,
     repo: scope.root,
     sessions: active.length,
     allowed: results.filter((r) => r.decision === "allow").length,
@@ -894,7 +1050,8 @@ export async function cmdApproveSafe(opts) {
 
 export async function cmdDedup(opts) {
   const scope = buildScope(requireRepo(opts));
-  const client = createClient(opts);
+  const cfg = loadHarnessConfig(scope.root);
+  const client = await createClient(opts, cfg);
   const active = await client.scopedActive(scope);
   const plans = chooseDedupKeepers(active, { keepId: opts.keep });
   const acted = [];
@@ -908,7 +1065,7 @@ export async function cmdDedup(opts) {
       acted.push({ directory: plan.directory, keeper: plan.keeper, duplicate: dup, interrupted });
     }
   }
-  const summary = { status: opts.apply ? "applied" : "dry-run", repo: scope.root, groups: plans.length, actions: acted };
+  const summary = { status: opts.apply ? "applied" : "dry-run", transport: client.transport, repo: scope.root, groups: plans.length, actions: acted };
   if (opts.json) printJson(summary);
   else {
     console.log(`dedup (${summary.status}): duplicate groups=${plans.length}`);
@@ -921,8 +1078,8 @@ export async function cmdDedup(opts) {
 
 export async function cmdContext(opts) {
   const scope = buildScope(requireRepo(opts));
-  const client = createClient(opts);
   const cfg = loadHarnessConfig(scope.root);
+  const client = await createClient(opts, cfg);
   if (!opts.id) throw new Error("context requires a session id.");
   const info = await client.sessionInfo(opts.id);
   if (!info.location || !isScopedDir(info.location.directory, scope)) {
@@ -939,6 +1096,7 @@ export async function cmdContext(opts) {
   const age = sessionAgeMinutes(info);
   const payload = {
     sessionID: opts.id,
+    transport: client.transport,
     directory: info.location.directory,
     model: info.model || null,
     tokens,
@@ -961,7 +1119,7 @@ function requireVal(argv, idx, flag) {
 }
 
 function parseArgs(argv) {
-  const opts = { command: null, repo: null, json: false, dryRun: false, apply: false, timeoutMs: 15000, delivery: "steer" };
+  const opts = { command: null, repo: null, json: false, dryRun: false, apply: false, timeoutMs: 15000, delivery: "steer", transport: null, bin: null };
   let i = 0;
   if (argv.length === 0) throw new Error("Missing command. Expected active, spawn, steer, interrupt, approve-safe, dedup, or context.");
   opts.command = argv[i++];
@@ -969,6 +1127,8 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === "--repo") opts.repo = path.resolve(requireVal(argv, i++, "--repo"));
     else if (a === "--url") opts.url = requireVal(argv, i++, "--url");
+    else if (a === "--transport") opts.transport = requireVal(argv, i++, "--transport");
+    else if (a === "--bin") opts.bin = requireVal(argv, i++, "--bin");
     else if (a === "--json") opts.json = true;
     else if (a === "--dry-run") opts.dryRun = true;
     else if (a === "--apply") opts.apply = true;
@@ -992,6 +1152,9 @@ function parseArgs(argv) {
     else if (!a.startsWith("-") && !opts.id) opts.id = a;
     else throw new Error(`Unknown option "${a}". Run with --help for usage.`);
   }
+  if (opts.transport && !["auto", "http", "cli"].includes(opts.transport)) {
+    throw new Error(`Invalid --transport "${opts.transport}". Expected auto, http, or cli.`);
+  }
   return opts;
 }
 
@@ -1009,6 +1172,7 @@ export const HELP = [
   "  context <sessionID>",
   "",
   "Global flags: --repo <path> (required), --url <http://host:port>, --json, --dry-run,",
+  "              --transport <auto|http|cli>, --bin <opencode>, --timeout-ms <n>",
   "              --timeout-ms <n>. Cross-repo sessions are always refused.",
 ].join("\n");
 
