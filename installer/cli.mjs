@@ -6,39 +6,78 @@ import {
   formatLifecycleResult,
   formatDoctorOverwatch,
   runVerifySubprocess,
+  runAuditSubprocess,
   GitSafetyError,
 } from "./install.mjs";
 import { PACKAGE_VERSION, getVersionPayload } from "./version.mjs";
 import { buildRedactor, redactValue } from "../harness/tools/overwatch.mjs";
 
-export const HELP_TEXT = `Agent Overwatch v${PACKAGE_VERSION}
+const VALID_AUDIT_STAGES = new Set(["all", "privacy", "invariants", "hardcodes", "diataxis"]);
 
-Usage:
-  agent-overwatch init [--repo|--target <dir>] [--cockpit t3|opencode|antigravity|claude-code|kilo|codex|generic|all] [--harness <name>] [--with-docs|--no-docs] [--with-tests|--no-tests] [--include-legacy] [--source <dir>] [--dry-run] [--force] [--json]
-  agent-overwatch adopt [--repo|--target <dir>] [--cockpit <name>] [--harness <name>] [--with-docs|--no-docs] [--with-tests|--no-tests] [--include-legacy] [--source <dir>] [--dry-run | --apply] [--force] [--json]
-  agent-overwatch upgrade [--repo|--target <dir>] [--cockpit <name>] [--harness <name>] [--include-legacy] [--source <dir>] [--skip-verify] [--skip-hooks] [--min-free-gib <N>] [--dry-run | --apply] [--force] [--json]
+export const HELP_TEXT = `Agent Overwatch v${PACKAGE_VERSION} - Safe onboarding, verification, and multi-stage audit for coding harnesses
+
+Everyday Commands:
+  agent-overwatch init [--repo|--target <dir>] [--cockpit t3|opencode|antigravity|claude-code|kilo|codex|generic|all] [--no-docs] [--no-tests] [--dry-run] [--force] [--json]
+      Example: agent-overwatch init --repo . --dry-run
+  agent-overwatch adopt [--repo|--target <dir>] [--cockpit <name>] [--no-docs] [--no-tests] [--dry-run | --apply] [--force] [--json]
+      Example: agent-overwatch adopt --repo . --apply
+  agent-overwatch upgrade [--repo|--target <dir>] [--skip-verify] [--skip-hooks] [--source <dir>] [--dry-run | --apply] [--force] [--json]
+      Example: agent-overwatch upgrade --repo . --apply
+  agent-overwatch verify [--repo|--target <dir>] [--skip-hooks] [--staged] [--strict-diff] [--min-free-gib <N>] [--redact-paths] [--json]
+      Example: agent-overwatch verify --repo .
+  agent-overwatch audit [--repo|--target <dir>] [--stage all|privacy|invariants|hardcodes|diataxis] [--staged] [--redact-paths] [--json]
+      Example: agent-overwatch audit --repo . --stage all
+
+Diagnostics & Utility Commands:
   agent-overwatch doctor [--repo|--target <dir>] [--min-free-gib <N>] [--redact-paths] [--json]
   agent-overwatch version [--json]
   agent-overwatch --version | -v [--json]
   agent-overwatch --help | -h
+
+Lifecycle Flags:
+  --harness <name>  --with-docs | --no-docs  --with-tests | --no-tests
+  --include-legacy  --source <dir>  --dry-run | --apply  --force  --json
 `;
 
 function requireFlagValue(argv, idx, flag, { allowNegativeNumber = false } = {}) {
   const val = argv[idx + 1];
   if (val === undefined || (val.startsWith("-") && !(allowNegativeNumber && /^-\d/.test(val)))) {
-    throw new Error(`Missing value for ${flag}.`);
+    throw new Error(`Missing value for ${flag}. Run "agent-overwatch --help" for usage.`);
   }
   return val;
 }
 
-function formatVerifyBrief(verify) {
+function formatVerifyBrief(verify, heading = "Agent Overwatch verify") {
   if (!verify) return "";
-  const lines = [`Post-upgrade verify (${verify.status || (verify.ok ? "ok" : "failed")}):`];
+  const lines = [`${heading} (${verify.status || (verify.ok ? "ok" : "failed")})${verify.repo ? ` - ${verify.repo}` : ""}:`];
   for (const check of verify.checks || []) {
     lines.push(`  [${check.status}] ${check.name}${typeof check.durationMs === "number" ? ` (${check.durationMs}ms)` : ""}: ${check.detail}`);
   }
   if (verify.error) lines.push(`  [FAIL] verify-runner: ${verify.error}`);
-  lines.push(verify.ok ? "Verify: OK" : `Verify: FAILED (${(verify.failed || []).join(", ") || "error"})`);
+  lines.push(
+    verify.ok
+      ? `Verify: OK${typeof verify.durationMs === "number" ? ` (${verify.durationMs}ms)` : ""}`
+      : `Verify: FAILED (${(verify.failed || []).join(", ") || "error"})\n  Next step: run "agent-overwatch audit --repo ." for stage-by-stage diagnostics.`,
+  );
+  return lines.join("\n");
+}
+
+function formatAuditBrief(audit) {
+  if (!audit) return "";
+  const lines = [`Agent Overwatch audit - ${audit.repo || "."} [stage=${audit.stage || "all"}]`];
+  for (const st of audit.stages || []) {
+    lines.push(`  [${st.status}] ${st.id} - ${st.name}${typeof st.durationMs === "number" ? ` (${st.durationMs}ms)` : ""}: ${st.detail}`);
+    if ((st.status === "FAIL" || st.status === "WARN") && Array.isArray(st.findings) && st.findings.length > 0) {
+      for (const item of st.findings.slice(0, 10)) lines.push(`      - ${item}`);
+      if (st.findings.length > 10) lines.push(`      ...and ${st.findings.length - 10} more`);
+    }
+  }
+  if (audit.error) lines.push(`  [FAIL] audit-runner: ${audit.error}`);
+  lines.push(
+    audit.ok
+      ? `Audit: OK${typeof audit.durationMs === "number" ? ` (${audit.durationMs}ms)` : ""}`
+      : `Audit: FAILED (${(audit.failed || []).join(", ") || "error"})\n  Next step: fix the failing stage(s) above and re-run "agent-overwatch audit --repo . --stage ${(audit.failed && audit.failed[0]) || audit.stage || "all"}".`,
+  );
   return lines.join("\n");
 }
 
@@ -68,8 +107,10 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
     return 0;
   }
 
-  if (!["init", "adopt", "upgrade", "doctor", "status"].includes(sub)) {
-    throw new Error(`Unknown command "${sub}". Expected "init", "adopt", "upgrade", "doctor", or "version".`);
+  if (!["init", "adopt", "upgrade", "verify", "audit", "doctor", "status"].includes(sub)) {
+    throw new Error(
+      `Unknown command "${sub}". Expected "init", "adopt", "upgrade", "verify", "audit", "doctor", or "version". Run "agent-overwatch --help" for examples.`,
+    );
   }
 
   let targetDir = process.cwd();
@@ -84,7 +125,10 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
   let asJson = false;
   let skipVerify = false;
   let skipHooks = false;
+  let staged = false;
+  let strictDiff = false;
   let redactPaths = false;
+  let stage = "all";
   let sourceDir = null;
   let minSystemFreeGiB;
 
@@ -92,7 +136,7 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
     const a = argv[i];
     if (a === "--target" || a === "--repo") {
       targetDir = requireFlagValue(argv, i++, a);
-    } else if (a === "--json" && ["init", "adopt", "upgrade", "doctor", "status"].includes(sub)) {
+    } else if (a === "--json" && ["init", "adopt", "upgrade", "verify", "audit", "doctor", "status"].includes(sub)) {
       asJson = true;
     } else if (["init", "adopt", "upgrade"].includes(sub) && (
       a === "--cockpit" || a === "--harness" || a === "--include-legacy" ||
@@ -117,11 +161,25 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
       else if (a === "--skip-hooks") skipHooks = true;
     } else if (a === "--redact-paths" && (sub === "doctor" || sub === "status")) {
       redactPaths = true;
-    } else if (a === "--min-free-gib" && (sub === "doctor" || sub === "status" || sub === "upgrade")) {
+    } else if (sub === "verify" && (a === "--skip-hooks" || a === "--staged" || a === "--strict-diff" || a === "--redact-paths")) {
+      if (a === "--skip-hooks") skipHooks = true;
+      else if (a === "--staged") staged = true;
+      else if (a === "--strict-diff") strictDiff = true;
+      else if (a === "--redact-paths") redactPaths = true;
+    } else if (sub === "audit" && (a === "--stage" || a === "--staged" || a === "--redact-paths")) {
+      if (a === "--stage") {
+        const raw = requireFlagValue(argv, i++, "--stage").trim().toLowerCase();
+        if (!VALID_AUDIT_STAGES.has(raw)) {
+          throw new Error(`Invalid --stage "${raw}". Expected one of: ${[...VALID_AUDIT_STAGES].join(", ")}.`);
+        }
+        stage = raw;
+      } else if (a === "--staged") staged = true;
+      else if (a === "--redact-paths") redactPaths = true;
+    } else if (a === "--min-free-gib" && (sub === "doctor" || sub === "status" || sub === "upgrade" || sub === "verify")) {
       const raw = requireFlagValue(argv, i++, "--min-free-gib", { allowNegativeNumber: true });
       const parsed = Number(raw);
       if (!Number.isFinite(parsed) || parsed <= 0) {
-        throw new Error(`Invalid --min-free-gib "${raw}". Expected a positive number.`);
+        throw new Error(`Invalid --min-free-gib "${raw}". Expected a positive number (for example: --min-free-gib 10).`);
       }
       minSystemFreeGiB = parsed;
     } else {
@@ -131,7 +189,7 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
 
   try {
     if (sub === "init") {
-      if (apply && dryRun) throw new Error("Cannot combine --apply and --dry-run.");
+      if (apply && dryRun) throw new Error("Cannot combine --apply and --dry-run. Remove one flag and re-run.");
       const res = initRepo({
         targetDir,
         cockpit,
@@ -182,11 +240,21 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
         log(JSON.stringify(res, null, 2));
       } else {
         log(formatLifecycleResult(res));
-        if (res.verify) log(`\n${formatVerifyBrief(res.verify)}`);
+        if (res.verify) log(`\n${formatVerifyBrief(res.verify, "Post-upgrade verify")}`);
       }
       if (!res.dryRun && res.conflicts.length > 0) return 2;
       if (res.verify && !res.verify.ok) return 1;
       return 0;
+    }
+    if (sub === "verify") {
+      const res = runVerifySubprocess(targetDir, { skipHooks, staged, strictDiff, redactPaths, minSystemFreeGiB });
+      log(asJson ? JSON.stringify(res, null, 2) : formatVerifyBrief(res));
+      return res.ok ? 0 : 1;
+    }
+    if (sub === "audit") {
+      const res = runAuditSubprocess(targetDir, { stage, staged, redactPaths });
+      log(asJson ? JSON.stringify(res, null, 2) : formatAuditBrief(res));
+      return res.ok ? 0 : 1;
     }
 
     const res = doctorOverwatch({ targetDir, minSystemFreeGiB, redactPaths });

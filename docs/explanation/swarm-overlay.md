@@ -17,19 +17,9 @@ These invariants are defined in [`context-engineering.md`](context-engineering.m
 
 ## Opt-in Swarm Overlay
 
-The overlay is inert until `.agent-harness.json` sets `swarmEnabled: true`. Its purpose is to scale the base to the work that actually exists, without inventing a fixed fleet size:
+The overlay stays completely inert until `.agent-harness.json` opts in with `swarmEnabled: true`. Instead of assuming a hardcoded fleet size, the design models concurrency as a demand-driven property (`swarmConcurrencyMode: "demand"`, optional `swarmMinConcurrentSessions` / `swarmMaxConcurrentSessions` policy bounds, customizable `swarmRoles`, mandatory verifier gating via `swarmRequireVerifier`, and provider ToS separation via `swarmInteractiveOnlyProviders`).
 
-| Key | Default | Meaning |
-| --- | --- | --- |
-| `swarmEnabled` | `false` | Master switch. Every other swarm key is inert while false. |
-| `swarmConcurrencyMode` | `"demand"` | Scale from independent demand plus live telemetry. A fixed fleet size is a policy choice, not the default. |
-| `swarmMinConcurrentSessions` | `null` | Optional numeric floor. `null` means no fixed floor; the minimum is the roster the current demand needs (one coordinator plus whatever the task requires). |
-| `swarmMaxConcurrentSessions` | `null` | Optional numeric ceiling. `null` means no fixed ceiling; demand, pressure, and provider limits throttle the plan. |
-| `swarmRoles` | role list | Coordinator, implementer, scout, and verifier definitions, with optional per-role concurrency limits. |
-| `swarmInteractiveOnlyProviders` | `["antigravity"]` | Providers that may never take an automated batch, scout, or verifier lane. |
-| `swarmRequireVerifier` | `true` | Refuse a plan with no verifier lane when true. |
-
-The full key table, including validation, lives in [`../reference/configuration.md`](../reference/configuration.md).
+For the full schema, defaults, and fail-closed validation rules, see [`../reference/configuration.md`](../reference/configuration.md).
 
 ### Demand and telemetry-driven scaling
 

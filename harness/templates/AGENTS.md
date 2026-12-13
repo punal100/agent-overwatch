@@ -1,4 +1,4 @@
-<!-- overwatch:managed:start version="1.3.1" -->
+<!-- overwatch:managed:start version="1.3.2" -->
 # Repository Instructions for Coding Agents
 
 Standing instructions for local coding agents (default cockpit: **T3 Code** in MCP mode, with optional multi-harness adapters for OpenCode, Antigravity, Claude Code, Codex CLI, Kilo, Cursor, etc.). Keep this managed block intact — `overwatch upgrade` updates only the delimited block and leaves all project-owned sections outside the markers untouched.
@@ -9,7 +9,7 @@ Standing instructions for local coding agents (default cockpit: **T3 Code** in M
 2. Read `docs/progress/GOAL.md`, `docs/progress/TODO.md`, and `_handoff/HANDOFF.md` (if rotating in from a previous session).
 3. On the default **T3 Code** cockpit (`cockpit: "t3"`, `t3.mode: "mcp"`), use native T3 threads, worktrees, messaging, and `schedule_task` — do not arm a blocking inbox polling loop. On non-T3 harnesses that opt into `_handoff/inbox/`, keep **one** singular reactive watcher armed via `node scripts/agent/inbox-watchdog.mjs --wait` (PID-locked, zero idle token burn) and archive finished packets to `_handoff/archive/<id>/` with `RESULT.md` **only** after all verification commands exit `0`.
 4. **Script-first context discipline:** Never dump whole large files into context:
-   - `node scripts/agent/overwatch.mjs <verify|wakeup|doctor|t3|sync|oc|ag>` — composite verification (`audit-guard`, `privacy-scan`, `doctor`, `agentScripts.test.mjs`, and `verifyHooks`), status sweep, environment checks, and delegated T3/Drive/legacy tools
+   - `node scripts/agent/overwatch.mjs <verify|audit|wakeup|doctor|t3|sync|oc|ag>` — composite verification (`audit-guard`, `privacy-scan`, `doctor`, `agentScripts.test.mjs`, and `verifyHooks`), multi-stage adversarial audit (`privacy`, `hardcodes`, `diataxis`, `invariants`), status sweep, environment checks, and delegated T3/Drive/legacy tools
    - `node scripts/agent/query-reqs.mjs <topic>` — ranked requirement & operator-quote search
    - `node scripts/agent/code-outline.mjs <file | --tokens-check>` — exact `start..end` symbol line ranges before bounded reads
    - `node scripts/agent/record-prompt.mjs --kind <operator|goal>` — record verbatim prompts (`15 KiB` active cap with auto-archiving)
@@ -60,12 +60,16 @@ Standing instructions for local coding agents (default cockpit: **T3 Code** in M
 - **4 pitfalls & no-search rule:** Guard against **Configuration Scope Blindness** (inspect global/project/local/workspace layers), **Deprecated Features** (check changelogs/dates), **Negative Claims Without Evidence** (verify impossibility via official docs), and **Single Source Reliance** (corroborate critical claims). If the active runtime lacks web/Context7 search, **never fabricate URLs, signatures, or findings** — emit a compact `RESEARCH_NEEDED` block with exact questions and target versions for the supervising orchestrator.
 - **Context protection:** Run multi-source research inside read-only `explorer` subagents returning a compact brief (`Verified Answer`, `Target Version`, `Confidence: HIGH/MEDIUM/LOW`, `Sources`, `Pitfalls / Don't Hand-Roll`).
 
-## Multi-Project Compute Policy & Fidelity Gate
+## Multi-Project Compute Policy, Skeptical Audits, Optimization, UI/UX & Diataxis
+- **Always-On Skeptical Research & Dual-Plane Verification:** Treat model memory, worker claims, and single-source answers as unverified hypotheses. Cross-check claims against Context7, official primary docs, research papers, and developer forums/issues, tighten assumptions before editing, and run an independent read-only adversarial audit (`edit: deny`) before merge or release.
+- **4-Stage Adversarial Audit (`overwatch.mjs audit --repo .`):** Run (1) bug/hygiene/privacy/manifest scan, (2) unnecessary hardcoded-value audit (`hardcodeAudit`, flagging raw local paths, loopback/ephemeral ports, raw timer/sleep literals, and unexplained magic thresholds outside named `UPPER_SNAKE_CASE` constants), (3) strict Diataxis documentation gate (`tutorials/`, `how-to/`, `reference/`, `explanation/` indexed in `docs/README.md`), and (4) deterministic property-based tests + formal invariant proofs/counterexamples.
+- **3-Stage Performance & Hardware Utilization Protocol:** Never optimize blindly: (1) **Profile & locate bottlenecks** with measured baseline timings/profiles (`ms`, I/O, CPU/GPU utilization), (2) **Eliminate algorithmic, parallelization, redundant I/O, and GPU bottlenecks**, and (3) **Verify efficient max hardware utilization** with empirical before/after benchmarks and zero semantic or guardrail regression.
+- **Forum- & Guideline-Backed UI/UX Usability Proof:** For any CLI or graphical surface, require first-time-user clarity (everyday commands/flows first, copy-paste examples), informative actionable errors (what happened + exact next command), zero cryptic jargon, empirical usability walkthroughs/visual checks, and cross-checking real user expectations against UX guidelines (e.g., `clig.dev`, WCAG) and community feedback.
 - **Compute fence:** When two repositories share one workstation's GPU/CPU/disk, declare the exclusive resource and owning project for the current wave in `_handoff/HANDOFF.md`; pause the other project's heavy work and never let two harnesses saturate the same accelerator. See `docs/explanation/multi-project-compute-policy.md`.
 - **Anti-Substitution Fidelity Gate:** Never mark `DONE` when a lower-fidelity proxy (procedural render, placeholder asset, mocked service, trimmed dataset, or synthetic fixture) replaced the requested artifact. Mark `PARTIAL`, name the exact substitution, and keep completion blocked until the operator signs off.
 ## Atomic Commits
 
-- One concern per commit (`<REQ-ID> <imperative>`, `<= 72` chars, present tense, code + test together, `overwatch.mjs verify` / `audit-guard.mjs` green). Never report an unrun check as passing.
+- One concern per commit (`<REQ-ID> <imperative>`, `<= 72` chars, present tense, code + test together, `overwatch.mjs verify` + `overwatch.mjs audit` green). Never report an unrun check as passing.
 <!-- overwatch:managed:end -->
 
 <!-- Project-owned rules below this line are preserved untouched by `overwatch upgrade`. -->

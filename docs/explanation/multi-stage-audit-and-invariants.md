@@ -1,0 +1,59 @@
+# Multi-Stage Adversarial Audits, Formal Invariants, Performance & Diataxis
+
+Agent Overwatch `v1.3.2` elevates repository governance from single-pass lint checks to an **always-on skeptical dual-plane discipline** backed by four composable audit stages, deterministic zero-dependency property-based tests, profiled performance optimization, guideline-backed CLI/UI ergonomics, and strict Diataxis documentation structure.
+
+## Why Always-On Skepticism Matters Across Both Planes
+
+Autonomous engineering breaks down when either plane accepts unverified assumptions:
+
+- **Memory drift:** Model training data is routinely 6–18 months behind installed CLI versions, SDK flags, and OS quirks. Treating memory as a hypothesis and checking Context7, official primary docs, research papers, and developer forums/issues prevents shipping outdated or broken workarounds.
+- **Self-grading blindness:** An implementing session that validates its own diff naturally overlooks edge cases (such as Windows symlink ancestors, minified JSON lines, trailing regex word boundaries, or vacuous assertions that pass even when the code under test is broken).
+- **Pre-merge read-only audit gate:** Keeping all edits in an isolated feature worktree and running an independent read-only adversarial audit (`edit: deny`) before landing onto `main` or tagging catches regressions while they are cheap to fix.
+
+## The Four-Stage Adversarial Audit (`overwatch.mjs audit`)
+
+Running `node scripts/agent/overwatch.mjs audit --repo .` (or `agent-overwatch audit --repo .`) executes four focused stages with per-stage pass/warn/fail verdicts and millisecond timings:
+
+1. **Stage 1 — Bug, Hygiene & Privacy Scan (`--stage privacy`):** Runs `audit-guard` (broken Markdown/HTML links, UTF-8/`?`/mojibake corruption, `15 KiB` `operator-words.md` cap, AI-packet guard, `forbiddenHarnessTerms`), tracked-tree `privacy-scan`, `.agent-harness.manifest.json` SHA-256 + symlink/containment verification, and `AGENTS.md` managed-block marker validation using a single shared tracked-file inventory.
+2. **Stage 2 — Unnecessary Hardcoded Values (`--stage hardcodes`):** Statically scans governed source directories (`hardcodeAudit` in `.agent-harness.json`) for hardcoded workstation paths, loopback/ephemeral port numbers, raw `setTimeout`/`sleep` magic literals, and unexplained magic numeric thresholds while keeping zero false positives on named `UPPER_SNAKE_CASE` constants, configuration defaults, or justified `// hardcode-allow: <reason>` annotations.
+3. **Stage 3 — Strict Diataxis Documentation Gate (`--stage diataxis`):** Validates that `docs/` follows the four Diataxis quadrants (`tutorials/`, `how-to/`, `reference/`, `explanation/`, plus configured `diataxisAllowedExtraDirs` such as `releases/` and `progress/`), verifies `docs/README.md` indexes every quadrant document with live links, refuses empty placeholder directories and stray root docs, and checks quadrant-purity rules (for example, keeping tutorial prose out of reference schemas). Enforced strictly when `diataxisEnforce: true` (enabled in `agent-overwatch` itself) and opt-in advisory for brownfield repositories so existing projects adopt incrementally without disruption.
+4. **Stage 4 — Formal Invariants & Property-Based Verification (`--stage invariants` + `tests/properties.test.mjs`):** Executes fast runtime invariant probes inside `overwatch.mjs audit` and pairs them with a deterministic seeded PRNG property-testing suite (`tests/properties.test.mjs`, `0` external dependencies, reproducible via `OVERWATCH_PROP_SEED`) that converts every historical audit finding into combinatorial counterexample checks.
+
+## Formal Invariants Verified Continuously
+
+Every security and integrity guarantee is expressed as a falsifiable invariant rather than a one-off happy-path example:
+
+| Invariant | Statement | Counterexample Defense |
+| --- | --- | --- |
+| **Managed-Block Idempotency** | `reconcile(reconcile(doc, blk), blk) === reconcile(doc, blk)` with user-owned prefix/suffix, leading BOM, and dominant EOL preserved byte-for-byte | Random CRLF/LF, fenced decoy markers (`` ``` `` / `~~~`), marker padding, and wrapper text outside markers |
+| **Fail-Closed Malformed Markers** | Missing, reversed, duplicated, or `>`-corrupted managed markers always throw `MALFORMED_MANAGED_BLOCK` | Randomized malformed marker permutations |
+| **Zero-Tolerance Privacy** | Inline `// privacy-allow` and wildcard `privacyAllow: ["**"]` never waive `HARD_ZERO_TOLERANCE_KINDS`, and raw zero-tolerance tokens never serialize into JSON output | Randomized secrets (`AIza`, `ghp_`, `sk-`, `AKIA`, JWT, including trailing `-`), `*.t3.codes`, case-mixed hostnames, `--model=` flags, Drive URLs/IDs, operator identities |
+| **Same-Line Token Isolation** | Declarative `privacyAllow` pattern rules match only the matched token, never the whole line | Randomized `(allowedPath, realLeakPath)` pairs on one line, including minified `.agent-harness.json` |
+| **Optimization Equivalence** | Whole-file candidate-line privacy pre-filtering returns results identical to brute-force line-by-line scanning | Randomized multi-line CRLF/LF documents mixing clean code, leaks, placeholders, and inline exemptions |
+| **Dry-Run Zero Mutation** | `init --dry-run`, default `adopt`, and default `upgrade` leave files, directories, and symlinks unchanged | Directory- and symlink-aware `snapshotTree()` equality checks |
+| **Manifest & Git Containment** | Manifest keys stay POSIX-relative under `scripts/agent/` with 64-hex SHA-256 on regular in-repo files; `checkGitSafety` strips inherited `GIT_DIR` and translates `--show-prefix` in subdirectories | Randomized traversal keys, arrays, empty maps, directories, symlinks, worktree common-dir locks, and decoy `GIT_DIR` |
+
+## Three-Stage Performance & Hardware Utilization Discipline
+
+Performance optimization follows three strictly ordered stages:
+
+1. **Profile & locate bottlenecks:** Record repeatable multi-run baseline timings (`ms`) and isolate exact I/O, regex, and subprocess hot spots before changing a single line.
+2. **Eliminate algorithmic, parallelization, and redundant I/O bottlenecks:** Share tracked-file and identity inventories across `privacy-scan`, `audit-guard`, and `doctor` inside `overwatch.mjs verify`; overlap async external probes (`git`, `rclone`, optional T3 CLI) with local filesystem scanning; read each Markdown document once; and use formally verified whole-file candidate-line pre-filtering to cut regex transitions by an order of magnitude.
+3. **Verify efficient utilization & zero regression:** Re-measure after optimization, emit `durationMs` per check/stage in `verify`, `doctor`, and `audit`, and prove semantic equivalence through the property suite.
+
+## Guideline- & Forum-Backed CLI/UI Usability Proof
+
+Human-facing tools follow [`clig.dev`](https://clig.dev/) conventions and empirical first-time-user checks:
+
+- **Discoverability first:** `--help` groups the five everyday commands (`init`, `adopt`, `upgrade`, `verify`, `audit`) at the top with one-line copy-paste examples before advanced diagnostics and legacy delegates.
+- **Actionable refusals:** Every error explains *what happened* and gives the *exact next command* to resolve or inspect it (for example, `init --dry-run` instructs `Re-run without --dry-run` rather than an invalid `--apply` hint; `verify` failures point directly to `overwatch.mjs audit --repo .`).
+- **Dual-audience output:** Consistent human-readable summaries by default with deterministic `--json` output for scripts, CI pipelines, and Web AI orchestrators.
+
+## Strict Diataxis Documentation Compass
+
+Keeping documentation separated into four purpose-built quadrants prevents reference tables from bloating quickstart tutorials and prevents conceptual architecture rationale from getting buried inside CLI flag lists:
+
+- **Tutorials (`docs/tutorials/`):** Learning-oriented numbered walkthroughs that get a first-time user to a working result quickly.
+- **How-To Guides (`docs/how-to/`):** Goal-oriented recipes for specific operational tasks (Web AI supervision, safe session rotation, opt-in swarms).
+- **Reference (`docs/reference/`):** Dry, accurate lookup tables for every CLI flag, exit code, and `.agent-harness.json` key (verified at 100% coverage by `scripts/verify-release.mjs`).
+- **Explanation (`docs/explanation/`):** Conceptual architecture, failure taxonomy, compute policy, invariants, and design trade-offs.

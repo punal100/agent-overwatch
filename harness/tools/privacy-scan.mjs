@@ -50,37 +50,51 @@ const BINARY_EXTS = new Set([
 ]);
 
 const SECRET_RULES = [
-  { kind: "google-api-key", re: /(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])/g },
-  { kind: "github-token", re: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/g },
-  { kind: "github-fine-grained-token", re: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g },
-  { kind: "openai-style-key", re: /(?<![A-Za-z0-9_-])sk-(?:ant-)?[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])/g },
-  { kind: "slack-token", re: /(?<![A-Za-z0-9_-])xox[abprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9_-])/g },
-  { kind: "aws-access-key", re: /\bAKIA[0-9A-Z]{16}\b/g },
-  { kind: "private-key-block", re: /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/g },
-  { kind: "jwt", re: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])/g },
-  { kind: "google-oauth-client", re: /\b[0-9]{6,}-[a-z0-9]{16,}\.apps\.googleusercontent\.com\b/gi },
+  { kind: "google-api-key", hint: "AIza", re: /(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])/g },
+  { kind: "github-token", hint: "gh", re: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/g },
+  { kind: "github-fine-grained-token", hint: "github_pat_", re: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g },
+  { kind: "openai-style-key", hint: "sk-", re: /(?<![A-Za-z0-9_-])sk-(?:ant-)?[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])/g },
+  { kind: "slack-token", hint: "xox", re: /(?<![A-Za-z0-9_-])xox[abprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9_-])/g },
+  { kind: "aws-access-key", hint: "AKIA", re: /\bAKIA[0-9A-Z]{16}\b/g },
+  { kind: "private-key-block", hint: "PRIVATE KEY", re: /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/g },
+  { kind: "jwt", hint: "eyJ", re: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])/g },
+  { kind: "google-oauth-client", hintLower: "googleusercontent.com", re: /\b[0-9]{6,}-[a-z0-9]{16,}\.apps\.googleusercontent\.com\b/gi },
   {
     kind: "assigned-secret",
-    re: /(?<![A-Za-z0-9_-])([A-Za-z0-9_-]{0,48}?(?:client[_-]?secret|refresh[_-]?token|access[_-]?token|api[_-]?key|password|passwd|secret))(?![A-Za-z0-9_])\s*([:=])\s*(?:(["'])([A-Za-z0-9._/+=-]{10,})\3|([A-Za-z0-9._/+=-]{10,}))/gi,
+    hintChar: /[:=]/,
+    re: /(?<![A-Za-z0-9_-])([A-Za-z0-9_-]{0,48}?(?:client[_-]?secret|refresh[_-]?token|access[_-]?token|api[_-]?key|password|passwd|secret))(?![A-Za-z0-9_])[ \t]*([:=])[ \t]*(?:(["'])([A-Za-z0-9._/+=-]{10,})\3|([A-Za-z0-9._/+=-]{10,}))/gi,
   },
 ];
 
 const NETWORK_RULES = [
-  { kind: "rfc1918-address", re: /\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b/g },
-  { kind: "cgnat-address", re: /\b(?:169\.254\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3})\b/g },
-  { kind: "private-hostname", re: /\b[A-Za-z0-9][A-Za-z0-9-]{1,62}\.(?:local|lan|internal|home\.arpa|home|corp)\b/g },
-  { kind: "workstation-hostname", re: /\b(?:DESKTOP|LAPTOP|MACBOOK|THINKPAD|SURFACE|WIN)-[A-Za-z0-9]{4,}\b/gi },
-  { kind: "t3-connect-url", re: /(?:https?:\/\/|wss?:\/\/)?(?:[A-Za-z0-9-]+\.)+t3\.codes(?::\d+)?(?:\/[^\s"'`<>)]*)?/gi },
+  { kind: "rfc1918-address", hint: ".", re: /\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b/g },
+  { kind: "cgnat-address", hint: ".", re: /\b(?:169\.254\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3})\b/g },
+  { kind: "private-hostname", hint: ".", re: /\b[A-Za-z0-9][A-Za-z0-9-]{1,62}\.(?:local|lan|internal|home\.arpa|home|corp)\b/g },
+  { kind: "workstation-hostname", hint: "-", re: /\b(?:DESKTOP|LAPTOP|MACBOOK|THINKPAD|SURFACE|WIN)-[A-Za-z0-9]{4,}\b/gi },
+  { kind: "t3-connect-url", hintLower: "t3.codes", re: /(?:https?:\/\/|wss?:\/\/)?(?:[A-Za-z0-9-]+\.)+t3\.codes(?::\d+)?(?:\/[^\s"'`<>)]*)?/gi },
   {
     kind: "unc-share",
-    re: /(?:(?<![A-Za-z0-9_:\\/])(?:\\{2,4}(?:\?|\.)\\{1,2}UNC\\{1,2}|\/\/(?:\?|\.)\/UNC\/)|file:\/{2,4}(?:\?|\.)\/UNC\/)[A-Za-z0-9._$-]+(?:(?:\\{1,2}|\/)[^\s"'`<>|,;)]+(?:(?: [A-Za-z0-9._-]+){1,2}(?=[\\/]|["']|$)[^\s"'`<>|,;)]*)*)+|(?<![A-Za-z0-9_:\\/])\\{2,4}(?:[A-Za-z0-9][A-Za-z0-9._$-]+\\{1,2}[A-Za-z0-9$._-]+|[A-Za-z0-9]\\{1,2}[A-Za-z0-9$._-]{2,})(?:\\{1,2}[^\s"'`<>|,;)]+(?:(?: [A-Za-z0-9._-]+){1,2}(?=\\|["']|$)[^\s"'`<>|,;)]*)*)*/gi,
+    hintAny: ["\\\\", "//"],
+    re: /(?:(?<![A-Za-z0-9_:\\/])(?:\\{2,4}(?:\?|\.)\\{1,2}UNC\\{1,2}|\/\/(?:\?|\.)\/UNC\/)|file:\/{2,4}(?:\?|\.)\/UNC\/)[A-Za-z0-9._$-]+(?:(?:\\{1,2}|\/)[^\s"'`<>|,;)]+(?:(?: [A-Za-z0-9._-]+){1,2}(?=[\\/]|["'\r]|$)[^\s"'`<>|,;)]*)*)+|(?<![A-Za-z0-9_:\\/])\\{2,4}(?:[A-Za-z0-9][A-Za-z0-9._$-]+\\{1,2}[A-Za-z0-9$._-]+|[A-Za-z0-9]\\{1,2}[A-Za-z0-9$._-]{2,})(?:\\{1,2}[^\s"'`<>|,;)]+(?:(?: [A-Za-z0-9._-]+){1,2}(?=\\|["'\r]|$)[^\s"'`<>|,;)]*)*)*/gim,
   },
-  { kind: "wsl-user-path", re: /\/mnt\/[A-Za-z]\/Users\/[A-Za-z0-9._-]+(?: [A-Za-z0-9._-]+){0,2}(?:\/[^\s"'`<>|,;)]*)?/gi },
-  { kind: "external-volume-path", re: /\/Volumes\/[A-Za-z0-9 ._-]{2,}\//g },
-  { kind: "mac-address", re: /\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b/g },
-  { kind: "email-address", re: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g },
-  { kind: "private-model-flag", re: /(?:^|[\s"'`([,])(?:-m|--model)(?:\s+|=)['"]?[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+(?:#[A-Za-z0-9._-]+)?['"]?/g },
+  { kind: "wsl-user-path", hintLower: "/mnt/", re: /\/mnt\/[A-Za-z]\/Users\/[A-Za-z0-9._-]+(?: [A-Za-z0-9._-]+){0,2}(?:\/[^\s"'`<>|,;)]*)?/gi },
+  { kind: "external-volume-path", hint: "/Volumes/", re: /\/Volumes\/[A-Za-z0-9 ._-]{2,}\//g },
+  { kind: "mac-address", hintAny: [":", "-"], re: /\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b/g },
+  { kind: "email-address", hint: "@", re: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g },
+  { kind: "private-model-flag", hintAny: ["-m", "--model"], re: /(?:^|[\s"'`([,])(?:-m|--model)(?:\s+|=)['"]?[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+(?:#[A-Za-z0-9._-]+)?['"]?/gm },
 ];
+
+const WINDOWS_PATH_RE = /(?:^|[\s("'`=:[{,;>]|[Ff][Ii][Ll][Ee]:\/\/(?:[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt])?\/?)(?:(?:\\{1,4}\?\\{1,2}|\\{1,4}\.\\{1,2}|\/{1,2}\?\/|\/{1,2}\.\/))?[A-Za-z]:(?:\\[^\s"'`<>|,;)]+(?:(?: [A-Za-z0-9._-]+){1,2}(?=\\|["'])[^\s"'`<>|,;)]*| [A-Z][A-Za-z0-9._-]+(?=$|[\s.,;!?)\]"'<]))*|\/(?!\/)[^\s"'`<>|,;)]+(?:(?: [A-Za-z0-9._-]+){1,2}(?=\/|["'])[^\s"'`<>|,;)]*| [A-Z][A-Za-z0-9._-]+(?=$|[\s.,;!?)\]"'<]))*)/gm;
+const POSIX_HOME_RE = /(?:^|[\s("'`=:[{,;>]|[Ff][Ii][Ll][Ee]:\/\/(?:[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt])?)\/(?:Users|home)\/([^/\s"'`<>|,;)]+(?:(?: [A-Za-z0-9._-]+){1,2}(?=\/|["'])| [A-Z][A-Za-z0-9._-]+(?=$|[\s.,;!?)\]"'<]))?)(?:\/[^\s"'`<>|,;)]*)?/gm;
+const GENERIC_MODEL_SEGMENTS = new Set(["provider", "providerid", "model", "modelid", "your-provider", "your-model", "vendor", "name"]);
+
+function ruleCouldMatch(line, lineLower, rule) {
+  if (rule.hint && !line.includes(rule.hint)) return false;
+  if (rule.hintLower && !lineLower.includes(rule.hintLower)) return false;
+  if (rule.hintAny && !rule.hintAny.some((h) => line.includes(h))) return false;
+  if (rule.hintChar && !rule.hintChar.test(line)) return false;
+  return true;
+}
 
 // Hard zero-tolerance categories that inline privacy-allow and declarative privacyAllow rules can never waive.
 export const HARD_ZERO_TOLERANCE_KINDS = new Set([
@@ -112,9 +126,7 @@ function extractInlinePrivacyAllow(line) {
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (quote) {
-      if (ch === "\\" && quote !== "`") {
-        i++;
-      } else if (ch === "\\" && quote === "`") {
+      if (ch === "\\") {
         i++;
       } else if (ch === quote) {
         quote = null;
@@ -385,7 +397,7 @@ function isLikelyAssignedSecret(line, match, endIndex) {
   return true;
 }
 
-function collectIdentityPatterns(repoRoot) {
+export function collectIdentityPatterns(repoRoot) {
   const candidates = new Set();
   try {
     const user = os.userInfo().username;
@@ -424,7 +436,7 @@ function collectIdentityPatterns(repoRoot) {
   return patterns;
 }
 
-function collectPublicAllowTokens(repoRoot) {
+export function collectPublicAllowTokens(repoRoot) {
   const tokens = new Set(["agent-overwatch"]);
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8").replace(/^\uFEFF/, ""));
@@ -436,7 +448,19 @@ function collectPublicAllowTokens(repoRoot) {
   return [...tokens].filter((t) => t.length >= 3);
 }
 
-function stripPublicAllowTokens(line, tokens) {
+function compileAllowTokenRegexes(tokens) {
+  return (tokens || []).map((token) => new RegExp(escapeRegex(token), "gi"));
+}
+
+function stripPublicAllowTokens(line, tokens, compiledRes = null) {
+  if (compiledRes && compiledRes.length > 0) {
+    let next = line;
+    for (const re of compiledRes) {
+      re.lastIndex = 0;
+      next = next.replace(re, "<public>");
+    }
+    return next;
+  }
   let next = line;
   for (const token of tokens) {
     next = next.replace(new RegExp(escapeRegex(token), "gi"), "<public>");
@@ -447,56 +471,65 @@ function stripPublicAllowTokens(line, tokens) {
 export function scanTextForPrivacy(text, context = {}) {
   const findings = [];
   const line = String(text || "");
+  if (!line) return findings;
+  const lineLower = line.toLowerCase();
   const allowTokens = context.allowTokens || [];
   const identities = context.identities || [];
-  const inlineAllow = extractInlinePrivacyAllow(line);
+  const inlineAllow = lineLower.includes("privacy-allow") ? extractInlinePrivacyAllow(line) : { matched: false, body: "" };
   const add = (kind, detail, rawMatch = detail) => {
     const entry = { kind, detail };
     Object.defineProperty(entry, RAW_MATCH, { value: String(rawMatch || ""), enumerable: false });
     findings.push(entry);
   };
 
-  const windowsPathRe = /(?:^|[\s("'`=:[{,;>]|[Ff][Ii][Ll][Ee]:\/\/(?:[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt])?\/?)(?:(?:\\{1,4}\?\\{1,2}|\\{1,4}\.\\{1,2}|\/{1,2}\?\/|\/{1,2}\.\/))?[A-Za-z]:(?:\\[^\s"'`<>|,;)]+(?:(?: [A-Za-z0-9._-]+){1,2}(?=\\|["'])[^\s"'`<>|,;)]*| [A-Z][A-Za-z0-9._-]+(?=$|[\s.,;!?)\]"'<]))*|\/[^\s"'`<>|,;)]+(?:(?: [A-Za-z0-9._-]+){1,2}(?=\/|["'])[^\s"'`<>|,;)]*| [A-Z][A-Za-z0-9._-]+(?=$|[\s.,;!?)\]"'<]))*)/g;
   let m;
-  while ((m = windowsPathRe.exec(line)) !== null) {
-    const raw = m[0]
-      .replace(/^[\s("'`=:[{,;>]+/, "")
-      .replace(/^file:\/\/(?:localhost)?/i, "")
-      .replace(/^\/+(?=[A-Za-z]:)/, "")
-      .replace(/[.,;:]+$/, "");
-    if (!raw || isPlaceholderPath(raw)) continue;
-    add("personal-windows-path", raw, raw);
-  }
-
-  const posixHomeRe = /(?:^|[\s("'`=:[{,;>]|[Ff][Ii][Ll][Ee]:\/\/(?:[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt])?)\/(?:Users|home)\/([^/\s"'`<>|,;)]+(?:(?: [A-Za-z0-9._-]+){1,2}(?=\/|["'])| [A-Z][A-Za-z0-9._-]+(?=$|[\s.,;!?)\]"'<]))?)(?:\/[^\s"'`<>|,;)]*)?/g;
-  while ((m = posixHomeRe.exec(line)) !== null) {
-    const raw = m[0]
-      .replace(/^[\s("'`=:[{,;>]+/, "")
-      .replace(/^file:\/\/(?:localhost)?/i, "")
-      .replace(/[.,;:]+$/, "");
-    if (!raw) continue;
-    const segments = raw.split("/").filter(Boolean);
-    const username = segments[1] || "";
-    if (!username || isPlaceholderName(username) || isTemplateTokenSegment(username)) {
-      // Even when the username is a placeholder, catch explicit non-generic trailing literal-$ segments
-      if (segments.length <= 2) continue;
-      const trailing = segments.slice(2);
-      const hasLiteralDollarSegment = trailing.some((s) => s.includes("$") && !isTemplateTokenSegment(s));
-      if (!hasLiteralDollarSegment) continue;
+  if (line.includes(":")) {
+    WINDOWS_PATH_RE.lastIndex = 0;
+    while ((m = WINDOWS_PATH_RE.exec(line)) !== null) {
+      const raw = m[0]
+        .replace(/^[\s("'`=:[{,;>]+/, "")
+        .replace(/^file:\/\/(?:localhost)?/i, "")
+        .replace(/^\/+(?=[A-Za-z]:)/, "")
+        .replace(/[.,;:]+$/, "");
+      if (!raw || isPlaceholderPath(raw)) continue;
+      add("personal-windows-path", raw, raw);
     }
-    add("personal-home-path", raw, raw);
   }
 
-  for (const { kind, re } of SECRET_RULES) {
-    re.lastIndex = 0;
+  if (line.includes("/Users/") || line.includes("/home/")) {
+    POSIX_HOME_RE.lastIndex = 0;
+    while ((m = POSIX_HOME_RE.exec(line)) !== null) {
+      const raw = m[0]
+        .replace(/^[\s("'`=:[{,;>]+/, "")
+        .replace(/^file:\/\/(?:localhost)?/i, "")
+        .replace(/[.,;:]+$/, "");
+      if (!raw) continue;
+      const segments = raw.split("/").filter(Boolean);
+      const username = segments[1] || "";
+      if (!username || isPlaceholderName(username) || isTemplateTokenSegment(username)) {
+        // Even when the username is a placeholder, catch explicit non-generic trailing literal-$ segments
+        if (segments.length <= 2) continue;
+        const trailing = segments.slice(2);
+        const hasLiteralDollarSegment = trailing.some((s) => s.includes("$") && !isTemplateTokenSegment(s));
+        if (!hasLiteralDollarSegment) continue;
+      }
+      add("personal-home-path", raw, raw);
+    }
+  }
+
+  for (const rule of SECRET_RULES) {
+    if (!ruleCouldMatch(line, lineLower, rule)) continue;
+    rule.re.lastIndex = 0;
     let sm;
-    while ((sm = re.exec(line)) !== null) {
-      if (kind === "assigned-secret" && !isLikelyAssignedSecret(line, sm, re.lastIndex)) continue;
-      add(kind, redact(sm[0]), sm[0]);
+    while ((sm = rule.re.exec(line)) !== null) {
+      if (rule.kind === "assigned-secret" && !isLikelyAssignedSecret(line, sm, rule.re.lastIndex)) continue;
+      add(rule.kind, redact(sm[0]), sm[0]);
     }
   }
 
-  for (const { kind, re } of NETWORK_RULES) {
+  for (const rule of NETWORK_RULES) {
+    if (!ruleCouldMatch(line, lineLower, rule)) continue;
+    const { kind, re } = rule;
     re.lastIndex = 0;
     let nm;
     while ((nm = re.exec(line)) !== null) {
@@ -511,8 +544,7 @@ export function scanTextForPrivacy(text, context = {}) {
         const pair = (cleanHit.match(/(?:-m|--model)(?:\s+|=)['"]?([^\s'"]+)/) || [])[1] || "";
         if (/[<>]/.test(pair)) continue;
         const segments = pair.split("/").map((s) => s.split("#")[0].toLowerCase());
-        const generic = new Set(["provider", "providerid", "model", "modelid", "your-provider", "your-model", "vendor", "name"]);
-        if (segments.every((s) => generic.has(s) || isPlaceholderName(s))) continue;
+        if (segments.every((s) => GENERIC_MODEL_SEGMENTS.has(s) || isPlaceholderName(s))) continue;
         add(kind, redact(cleanHit), cleanHit);
         continue;
       }
@@ -533,27 +565,44 @@ export function scanTextForPrivacy(text, context = {}) {
     }
   }
 
-  for (const re of [DRIVE_URL_RE, DRIVE_DOCS_RE]) {
-    re.lastIndex = 0;
-    let dm;
-    while ((dm = re.exec(line)) !== null) {
-      const url = dm[0];
-      const idMatch = url.match(/[A-Za-z0-9_-]{20,}/);
-      if (idMatch) add("real-cloud-folder-url", redact(url), url);
+  if (lineLower.includes("google.com")) {
+    for (const re of [DRIVE_URL_RE, DRIVE_DOCS_RE]) {
+      re.lastIndex = 0;
+      let dm;
+      while ((dm = re.exec(line)) !== null) {
+        const url = dm[0];
+        const idMatch = url.match(/[A-Za-z0-9_-]{20,}/);
+        if (idMatch) add("real-cloud-folder-url", redact(url), url);
+      }
     }
   }
-  DRIVE_BARE_ID_RE.lastIndex = 0;
-  while ((m = DRIVE_BARE_ID_RE.exec(line)) !== null) {
-    const candidate = m[0];
-    if (/^[0-9a-f]+$/.test(candidate) || /^[0-9A-F]+$/.test(candidate)) continue;
-    add("real-cloud-folder-id", redact(candidate), candidate);
+  if (line.length >= 28 && (line.includes("0") || line.includes("1"))) {
+    DRIVE_BARE_ID_RE.lastIndex = 0;
+    while ((m = DRIVE_BARE_ID_RE.exec(line)) !== null) {
+      const candidate = m[0];
+      if (/^[0-9a-f]+$/.test(candidate) || /^[0-9A-F]+$/.test(candidate)) continue;
+      add("real-cloud-folder-id", redact(candidate), candidate);
+    }
   }
 
-  const identityLine = stripPublicAllowTokens(line, allowTokens);
-  for (const pattern of identities) {
-    pattern.re.lastIndex = 0;
-    const im = pattern.re.exec(identityLine);
-    if (im) add(pattern.label, "operator identity from this machine", im[0]);
+  if (identities.length > 0) {
+    // Fast-path: only strip public allow tokens when an identity regex actually hits the raw line.
+    let rawHit = false;
+    for (const pattern of identities) {
+      pattern.re.lastIndex = 0;
+      if (pattern.re.test(line)) {
+        rawHit = true;
+        break;
+      }
+    }
+    if (rawHit) {
+      const identityLine = stripPublicAllowTokens(line, allowTokens, context.allowTokenRes || null);
+      for (const pattern of identities) {
+        pattern.re.lastIndex = 0;
+        const im = pattern.re.exec(identityLine);
+        if (im) add(pattern.label, "operator identity from this machine", im[0]);
+      }
+    }
   }
 
   if (inlineAllow.matched) {
@@ -612,15 +661,106 @@ function looksBinary(filePath, buffer) {
   return probe.includes(0);
 }
 
-export function scanTrackedFilesForPrivacy(repoRoot, { trackedOnly = true, maxFindings = 400, privacyAllow = null } = {}) {
+function buildLineStarts(text) {
+  const starts = [0];
+  let idx = text.indexOf("\n");
+  while (idx !== -1) {
+    starts.push(idx + 1);
+    idx = text.indexOf("\n", idx + 1);
+  }
+  return starts;
+}
+
+function lineIndexForOffset(lineStarts, offset) {
+  let lo = 0;
+  let hi = lineStarts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (lineStarts[mid] <= offset) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+function findCandidateLineIndices(fileText, identities) {
+  const textLower = fileText.toLowerCase();
+  const candidates = new Set();
+  let lineStarts = null;
+  const markSpan = (startOffset, length) => {
+    if (!lineStarts) lineStarts = buildLineStarts(fileText);
+    const first = lineIndexForOffset(lineStarts, startOffset);
+    candidates.add(first);
+    if (length > 1) {
+      const last = lineIndexForOffset(lineStarts, startOffset + length - 1);
+      for (let li = first + 1; li <= last; li++) candidates.add(li);
+    }
+  };
+  const scanRe = (rawRe) => {
+    // Strip sticky (/y) and ensure multiline (/m) + global (/g) so anchored (^/$) and sticky regexes match across whole-file text.
+    const flags = rawRe.flags.replace(/y/g, "") + (rawRe.multiline ? "" : "m") + (rawRe.global ? "" : "g");
+    const re = flags === rawRe.flags ? rawRe : new RegExp(rawRe.source, flags);
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(fileText)) !== null) {
+      markSpan(m.index, m[0].length);
+      if (m[0].length === 0) re.lastIndex++;
+    }
+  };
+
+  if (fileText.includes(":")) scanRe(WINDOWS_PATH_RE);
+  if (fileText.includes("/Users/") || fileText.includes("/home/")) scanRe(POSIX_HOME_RE);
+  for (const rule of SECRET_RULES) {
+    if (ruleCouldMatch(fileText, textLower, rule)) scanRe(rule.re);
+  }
+  for (const rule of NETWORK_RULES) {
+    if (ruleCouldMatch(fileText, textLower, rule)) scanRe(rule.re);
+  }
+  if (textLower.includes("google.com")) {
+    scanRe(DRIVE_URL_RE);
+    scanRe(DRIVE_DOCS_RE);
+  }
+  if (fileText.length >= 28 && (fileText.includes("0") || fileText.includes("1"))) {
+    scanRe(DRIVE_BARE_ID_RE);
+  }
+  for (const pattern of identities) {
+    scanRe(pattern.re);
+  }
+  if (candidates.size === 0) return [];
+  return [...candidates].sort((a, b) => a - b);
+}
+
+export function scanFileTextForPrivacy(fileText, scanCtx = {}) {
+  const ctx = scanCtx || {};
+  const text = String(fileText || "");
+  if (!text) return [];
+  const candidateLines = findCandidateLineIndices(text, ctx.identities || []);
+  if (candidateLines.length === 0) return [];
+  const lines = text.split(/\r?\n/);
+  const out = [];
+  for (const idx of candidateLines) {
+    const hits = scanTextForPrivacy(lines[idx], ctx);
+    for (const hit of hits) out.push({ line: idx + 1, hit });
+  }
+  return out;
+}
+
+export function scanTrackedFilesForPrivacy(
+  repoRoot,
+  { trackedOnly = true, maxFindings = 400, privacyAllow = null, trackedFiles = null, identities = null, allowTokens = null } = {},
+) {
+  const started = Date.now();
   const root = path.resolve(repoRoot);
   const allowEntries = Array.isArray(privacyAllow)
     ? privacyAllow
     : (fs.existsSync(path.join(root, ".agent-harness.json")) ? (loadHarnessConfig(root).privacyAllow || []) : []);
   const compiledAllow = compilePrivacyAllow(allowEntries);
-  const files = (trackedOnly ? listTrackedFiles(root) : null) || walkRepoFiles(root);
-  const identities = collectIdentityPatterns(root);
-  const allowTokens = collectPublicAllowTokens(root);
+  const files = Array.isArray(trackedFiles)
+    ? trackedFiles
+    : ((trackedOnly ? listTrackedFiles(root) : null) || walkRepoFiles(root));
+  const resolvedIdentities = Array.isArray(identities) ? identities : collectIdentityPatterns(root);
+  const resolvedAllowTokens = Array.isArray(allowTokens) ? allowTokens : collectPublicAllowTokens(root);
+  const allowTokenRes = compileAllowTokenRegexes(resolvedAllowTokens);
+  const scanCtx = { identities: resolvedIdentities, allowTokens: resolvedAllowTokens, allowTokenRes };
   const findings = [];
   let filesScanned = 0;
   let filesSkipped = 0;
@@ -651,21 +791,24 @@ export function scanTrackedFilesForPrivacy(repoRoot, { trackedOnly = true, maxFi
       continue;
     }
     filesScanned++;
-    const lines = buffer.toString("utf8").split(/\r?\n/);
-    for (let i = 0; i < lines.length; i++) {
-      const hits = scanTextForPrivacy(lines[i], { identities, allowTokens });
-      for (const hit of hits) {
-        if (isFindingAllowedByConfig({ file: rel, lineText: lines[i], hit, compiledAllow })) {
-          allowedCount++;
-          continue;
-        }
-        findings.push({ file: rel, line: i + 1, kind: hit.kind, detail: hit.detail });
-        if (findings.length >= maxFindings) break;
+    const fileHits = scanFileTextForPrivacy(buffer.toString("utf8"), scanCtx);
+    for (const { line, hit } of fileHits) {
+      if (isFindingAllowedByConfig({ file: rel, hit, compiledAllow })) {
+        allowedCount++;
+        continue;
       }
+      findings.push({ file: rel, line, kind: hit.kind, detail: hit.detail });
       if (findings.length >= maxFindings) break;
     }
   }
-  return { filesScanned, filesSkipped, allowedCount, findings, truncated: findings.length >= maxFindings };
+  return {
+    filesScanned,
+    filesSkipped,
+    allowedCount,
+    findings,
+    truncated: findings.length >= maxFindings,
+    durationMs: Date.now() - started,
+  };
 }
 
 if (isMainModule(import.meta.url)) {

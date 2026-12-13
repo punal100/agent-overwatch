@@ -1,0 +1,829 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
+import { performance } from "node:perf_hooks";
+import { fileURLToPath } from "node:url";
+
+import {
+  DEFAULT_HARNESS_CONFIG,
+  MANIFEST_FILENAME,
+  loadHarnessConfig,
+  validateHarnessConfig,
+  HarnessConfigError,
+  inspectManagedBlock,
+  reconcileManagedBlock,
+  readToolManifest,
+  sha256Text,
+  sha256File,
+} from "../harness/tools/harness-config.mjs";
+import {
+  scanTextForPrivacy,
+  scanFileTextForPrivacy,
+  compilePrivacyAllow,
+  isFindingAllowedByConfig,
+  isPlaceholderPath,
+  HARD_ZERO_TOLERANCE_KINDS,
+} from "../harness/tools/privacy-scan.mjs";
+import { auditHardcodedValues, auditDiataxis, auditDocs, auditDiff } from "../harness/tools/audit-guard.mjs";
+import { runAudit } from "../harness/tools/overwatch.mjs";
+import { initRepo, adoptRepo, upgradeRepo, checkGitSafety, runAuditSubprocess } from "../installer/install.mjs";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const AUDIT_GUARD_BIN = path.join(REPO_ROOT, "harness", "tools", "audit-guard.mjs");
+const RM_OPTS = { recursive: true, force: true, maxRetries: 5, retryDelay: 50 };
+
+const DEFAULT_SEED = 0x0a6e1320;
+const PROP_SEED = Number.parseInt(process.env.OVERWATCH_PROP_SEED || "", 10) || DEFAULT_SEED;
+
+function createRng(seed = PROP_SEED) {
+  let state = seed >>> 0;
+  return {
+    seed: state,
+    next() {
+      state = (state + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    },
+    int(min, max) {
+      return min + Math.floor(this.next() * (max - min + 1));
+    },
+    bool(prob = 0.5) {
+      return this.next() < prob;
+    },
+    pick(items) {
+      return items[this.int(0, items.length - 1)];
+    },
+    token(len, alphabet = "abcdefghijklmnopqrstuvwxyz0123456789") {
+      let out = "";
+      for (let i = 0; i < len; i++) out += alphabet[this.int(0, alphabet.length - 1)];
+      return out;
+    },
+  };
+}
+
+function git(cwd, args) {
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+  }).trim();
+}
+
+function createTempGitRepo(prefix = "overwatch-prop-") {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  git(dir, ["init", "-b", "main"]);
+  git(dir, ["config", "user.email", "prop@example.com"]);
+  git(dir, ["config", "user.name", "Prop Runner"]);
+  fs.writeFileSync(path.join(dir, "README.md"), "# Property Repo\n", "utf8");
+  git(dir, ["add", "README.md"]);
+  git(dir, ["commit", "-m", "chore: init"]);
+  return dir;
+}
+
+function snapshotTree(rootDir) {
+  const dirs = [];
+  const files = {};
+  const symlinks = {};
+  function walk(dir) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === ".git") continue;
+      const full = path.join(dir, entry.name);
+      const rel = path.relative(rootDir, full).replace(/\\/g, "/");
+      if (entry.isSymbolicLink()) symlinks[rel] = fs.readlinkSync(full);
+      else if (entry.isDirectory()) {
+        dirs.push(rel);
+        walk(full);
+      } else if (entry.isFile()) {
+        files[rel] = fs.readFileSync(full, "utf8");
+      }
+    }
+  }
+  walk(rootDir);
+  dirs.sort();
+  return { dirs, files, symlinks };
+}
+
+test("property 1: reconcileManagedBlock is strictly idempotent, fence-safe, BOM-safe, and preserves user content + dominant EOL", () => {
+  const rng = createRng(PROP_SEED ^ 0x101);
+  const fenceChars = ["```", "````", "~~~"];
+  for (let trial = 0; trial < 100; trial++) {
+    const eol = rng.bool() ? "\r\n" : "\n";
+    const hasBom = rng.bool(0.35);
+    const hasExistingMarkers = rng.bool(0.75);
+    const fence = rng.pick(fenceChars);
+    const includeDecoyFence = rng.bool(0.6);
+
+    const prefixLines = [];
+    for (let i = 0; i < rng.int(0, 3); i++) prefixLines.push(`# User Prefix ${trial}-${i}`);
+    if (includeDecoyFence) {
+      prefixLines.push(
+        `${fence}markdown`,
+        '<!-- overwatch:managed:start version="0.0.0" -->',
+        "Decoy fenced example",
+        "<!-- overwatch:managed:end -->",
+        fence,
+      );
+    }
+    const suffixLines = [];
+    for (let i = 0; i < rng.int(0, 3); i++) suffixLines.push(`- Custom Rule ${trial}-${i}`);
+
+    const oldVer = `1.3.${rng.int(0, 1)}`;
+    const newVer = `1.3.${rng.int(1, 9)}`;
+    const padL = " ".repeat(rng.int(0, 3));
+    const padR = "\t".repeat(rng.int(0, 2));
+
+    const docParts = [...prefixLines];
+    if (hasExistingMarkers) {
+      docParts.push(
+        `${padL}<!-- overwatch:managed:start version="${oldVer}" -->${padR}`,
+        `Old body ${trial}`,
+        `${padL}<!-- overwatch:managed:end -->${padR}`,
+      );
+    }
+    docParts.push(...suffixLines);
+    const rawDoc = (hasBom ? "\uFEFF" : "") + docParts.join(eol) + (docParts.length > 0 ? eol : "");
+
+    const newBlockBody = [
+      rng.bool() ? "EXTRA PREFIX OUTSIDE MARKERS" : "",
+      `  <!-- overwatch:managed:start version="${newVer}" -->  `,
+      `# Managed v${newVer} trial ${trial}`,
+      "  <!-- overwatch:managed:end -->  ",
+      rng.bool() ? "EXTRA SUFFIX OUTSIDE MARKERS" : "",
+    ].filter(Boolean).join("\n");
+
+    const r1 = reconcileManagedBlock(rawDoc, newBlockBody, { injectIfMissing: true });
+    const r2 = reconcileManagedBlock(r1.content, newBlockBody, { injectIfMissing: true });
+
+    assert.equal(r2.status, "unchanged", `seed=${rng.seed} trial=${trial}: second reconcile must be unchanged`);
+    assert.equal(r2.content, r1.content, `seed=${rng.seed} trial=${trial}: strict idempotency failed`);
+    assert.equal(r1.content.includes("EXTRA PREFIX OUTSIDE MARKERS"), false, `seed=${rng.seed} trial=${trial}: must slice prefix`);
+    assert.equal(r1.content.includes("EXTRA SUFFIX OUTSIDE MARKERS"), false, `seed=${rng.seed} trial=${trial}: must slice suffix`);
+
+    if (hasBom) {
+      assert.equal(r1.content.startsWith("\uFEFF"), true, `seed=${rng.seed} trial=${trial}: BOM must stay at index 0`);
+      assert.equal(r1.content.slice(1).includes("\uFEFF"), false, `seed=${rng.seed} trial=${trial}: BOM must never appear mid-file`);
+    }
+    for (const pLine of prefixLines) {
+      assert.equal(r1.content.includes(pLine), true, `seed=${rng.seed} trial=${trial}: lost prefix line`);
+    }
+    for (const sLine of suffixLines) {
+      assert.equal(r1.content.includes(sLine), true, `seed=${rng.seed} trial=${trial}: lost suffix line`);
+    }
+    if (eol === "\r\n" && (prefixLines.length > 0 || suffixLines.length > 0)) {
+      assert.equal(r1.content.includes("\r\n"), true, `seed=${rng.seed} trial=${trial}: dominant CRLF lost`);
+      assert.equal(r1.content.replace(/\r\n/g, "").includes("\n"), false, `seed=${rng.seed} trial=${trial}: mixed bare LF introduced`);
+    }
+    assert.equal(sha256Text(r1.content), sha256Text(r1.content.replace(/\r\n/g, "\n")));
+  }
+});
+
+test("property 2: malformed managed blocks always fail closed with MALFORMED_MANAGED_BLOCK", () => {
+  const rng = createRng(PROP_SEED ^ 0x202);
+  const validReplacement = '<!-- overwatch:managed:start version="1.3.2" -->\n# Ok\n<!-- overwatch:managed:end -->';
+  for (let trial = 0; trial < 60; trial++) {
+    const mode = trial % 6;
+    const tag = rng.token(6);
+    let malformed;
+    if (mode === 0) {
+      malformed = `<!-- overwatch:managed:start version="1.3.1" -->\nBody ${tag}\n`;
+    } else if (mode === 1) {
+      malformed = `Body ${tag}\n<!-- overwatch:managed:end -->\n`;
+    } else if (mode === 2) {
+      malformed = `<!-- overwatch:managed:end -->\n<!-- overwatch:managed:start version="1.3.1" -->\n`;
+    } else if (mode === 3) {
+      malformed = '<!-- overwatch:managed:start version="1.3.1" -->\n<!-- overwatch:managed:start version="1.3.2" -->\n<!-- overwatch:managed:end -->\n';
+    } else if (mode === 4) {
+      malformed = '<!-- overwatch:managed:start version="1.3.1" -->\n<!-- overwatch:managed:end -->\n<!-- overwatch:managed:end -->\n';
+    } else {
+      malformed = `<!-- overwatch:managed:start version="1.3>${tag}" -->\n<!-- overwatch:managed:end -->\n`;
+    }
+    const info = inspectManagedBlock(malformed);
+    assert.equal(info.malformed, true, `seed=${rng.seed} trial=${trial} mode=${mode}: expected malformed=true`);
+    assert.throws(
+      () => reconcileManagedBlock(malformed, validReplacement, { injectIfMissing: true }),
+      (err) => err instanceof HarnessConfigError && err.code === "MALFORMED_MANAGED_BLOCK",
+      `seed=${rng.seed} trial=${trial} mode=${mode}: must throw MALFORMED_MANAGED_BLOCK`,
+    );
+  }
+});
+
+test("property 3: ALL 16/16 HARD_ZERO_TOLERANCE_KINDS can never be waived by inline privacy-allow or wildcard privacyAllow and never leak raw tokens in JSON", () => {
+  const rng = createRng(PROP_SEED ^ 0x303);
+  const wildcardAllow = compilePrivacyAllow(["**", "tests/**", "re:.*"]);
+  const hostPrefixes = ["DESKTOP", "desktop", "Laptop", "MACBOOK", "MacBook", "ThinkPad", "Surface", "WIN"];
+  const alnum = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+  const alnumDash = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
+  const alnumHyphen = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-";
+  const nonHexLetters = "GHIJKLMNOPQRSTUVWXYZghijklmnopqrstuvwxyz";
+  const coveredKinds = new Set();
+
+  for (let trial = 0; trial < 160; trial++) {
+    const kindCase = trial % 16;
+    let rawSecret;
+    let expectedKind;
+    let ctx = { allowTokens: [], identities: [] };
+
+    if (kindCase === 0) {
+      rawSecret = "ghp_" + rng.token(28, alnum);
+      expectedKind = "github-token";
+    } else if (kindCase === 1) {
+      rawSecret = ["github", "pat", rng.token(24, alnum)].join("_");
+      expectedKind = "github-fine-grained-token";
+    } else if (kindCase === 2) {
+      const tail = rng.bool() ? "-" : rng.token(1, alnumDash);
+      rawSecret = "AIza" + rng.token(34, alnumDash) + tail;
+      expectedKind = "google-api-key";
+    } else if (kindCase === 3) {
+      const tail = rng.bool() ? "-" : rng.token(1, alnumDash);
+      rawSecret = ["sk", "-", rng.token(22, alnumDash), tail].join("");
+      expectedKind = "openai-style-key";
+    } else if (kindCase === 4) {
+      const tail = rng.bool() ? "-" : rng.token(1, alnumHyphen);
+      rawSecret = ["xox", "b-", rng.token(14, alnumHyphen), tail].join("");
+      expectedKind = "slack-token";
+    } else if (kindCase === 5) {
+      rawSecret = ["AKIA", rng.token(16, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")].join("");
+      expectedKind = "aws-access-key";
+    } else if (kindCase === 6) {
+      rawSecret = ["-----BEGIN ", rng.pick(["RSA ", "EC ", ""]), "PRIVATE KEY-----"].join("");
+      expectedKind = "private-key-block";
+    } else if (kindCase === 7) {
+      const tail = rng.bool() ? "-" : rng.token(1, alnumDash);
+      rawSecret = ["eyJ", rng.token(10, alnumDash), ".", rng.token(10, alnumDash), ".", rng.token(9, alnumDash), tail].join("");
+      expectedKind = "jwt";
+    } else if (kindCase === 8) {
+      rawSecret = [rng.token(9, "0123456789"), "-", rng.token(18, "abcdefghijklmnopqrstuvwxyz0123456789"), ".apps.googleusercontent.com"].join("");
+      expectedKind = "google-oauth-client";
+    } else if (kindCase === 9) {
+      const varName = rng.pick([["OPENAI", "API_KEY"].join("_"), ["DB", "PASSWORD"].join("_"), ["APP", "SECRET"].join("_")]);
+      rawSecret = `${varName}=${rng.token(18, alnum)}`;
+      expectedKind = "assigned-secret";
+    } else if (kindCase === 10) {
+      const tail = rng.bool() ? "-" : rng.token(1, alnumDash);
+      rawSecret = ["1", rng.token(1, nonHexLetters), rng.token(30, alnumDash), tail].join("");
+      expectedKind = "real-cloud-folder-id";
+    } else if (kindCase === 11) {
+      rawSecret = ["https://", rng.token(8), ".", "t3.codes/ws/", rng.token(6)].join("");
+      expectedKind = "t3-connect-url";
+    } else if (kindCase === 12) {
+      rawSecret = [rng.pick(hostPrefixes), rng.token(8, "ABCDEF0123456789abcdef")].join("-");
+      expectedKind = "workstation-hostname";
+    } else if (kindCase === 13) {
+      const sep = rng.bool() ? "=" : " ";
+      rawSecret = [`--model${sep}`, `corp${rng.token(4)}`, "/", `priv${rng.token(5)}#max`].join("");
+      expectedKind = "private-model-flag";
+    } else if (kindCase === 14) {
+      rawSecret = ["https://drive.google.com/drive/folders/", "1", rng.token(32, alnumDash)].join("");
+      expectedKind = "real-cloud-folder-url";
+    } else {
+      const opName = `Operator${rng.token(6, "abcdefghijklmnopqrstuvwxyz")}`;
+      rawSecret = opName;
+      expectedKind = "operator-identity";
+      ctx = { allowTokens: [], identities: [{ label: "operator-identity", re: new RegExp(`\\b${opName}\\b`, "gi") }] };
+    }
+
+    assert.equal(HARD_ZERO_TOLERANCE_KINDS.has(expectedKind), true, `OVERWATCH_PROP_SEED=${PROP_SEED} kind=${expectedKind}`);
+    coveredKinds.add(expectedKind);
+    const line = kindCase === 9
+      ? `${rawSecret} # privacy-allow: attempt to bypass zero tolerance`
+      : `const x = "${rawSecret}"; // privacy-allow: attempt to bypass zero tolerance`;
+    const hits = scanTextForPrivacy(line, ctx);
+    const match = hits.find((h) => h.kind === expectedKind);
+    assert.ok(match, `OVERWATCH_PROP_SEED=${PROP_SEED} trial=${trial}: inline privacy-allow bypassed ${expectedKind}`);
+    assert.equal(
+      isFindingAllowedByConfig({ file: "tests/fixture.mjs", hit: match, compiledAllow: wildcardAllow }),
+      false,
+      `OVERWATCH_PROP_SEED=${PROP_SEED} trial=${trial}: declarative wildcard privacyAllow bypassed ${expectedKind}`,
+    );
+    const serialized = JSON.stringify(match);
+    assert.equal(serialized.includes(rawSecret), false, `OVERWATCH_PROP_SEED=${PROP_SEED} trial=${trial}: raw zero-tolerance token leaked into JSON`);
+  }
+  assert.equal(
+    coveredKinds.size,
+    HARD_ZERO_TOLERANCE_KINDS.size,
+    `OVERWATCH_PROP_SEED=${PROP_SEED}: property 3 must cover 100% of HARD_ZERO_TOLERANCE_KINDS (missing: ${[...HARD_ZERO_TOLERANCE_KINDS].filter((k) => !coveredKinds.has(k)).join(", ")})`,
+  );
+});
+
+test("property 4: declarative privacyAllow isolates matched tokens on the same line (including minified .agent-harness.json)", () => {
+  const rng = createRng(PROP_SEED ^ 0x404);
+  for (let trial = 0; trial < 50; trial++) {
+    const allowedTag = `SynthMount${rng.token(5)}`;
+    const realName = `Person${rng.token(6)}`;
+    const allowedPath = ["Z:", allowedTag, "alpha.dat"].join("/");
+    const leakedPath = ["C:", "Users", realName, "secret-repo"].join("/");
+    const compiled = compilePrivacyAllow([{ file: "tests/**", pattern: allowedTag }]);
+
+    for (const file of ["tests/sample.mjs", ".agent-harness.json"]) {
+      const singleLine = file === ".agent-harness.json"
+        ? `{"privacyAllow":[{"file":"tests/**","pattern":"${allowedTag}"}],"leak":"${leakedPath}"}`
+        : `const a = "${allowedPath}"; const b = "${leakedPath}";`;
+      const hits = scanTextForPrivacy(singleLine, { allowTokens: [], identities: [] });
+      const leakHit = hits.find((h) => h.detail.includes(realName));
+      assert.ok(leakHit, `seed=${rng.seed} trial=${trial} file=${file}: must detect real leak on same line`);
+      assert.equal(
+        isFindingAllowedByConfig({ file, hit: leakHit, compiledAllow: compiled }),
+        false,
+        `seed=${rng.seed} trial=${trial} file=${file}: allowing sibling token must NEVER waive real leak`,
+      );
+      if (file === "tests/sample.mjs") {
+        const allowedHit = hits.find((h) => h.detail.includes(allowedTag));
+        assert.ok(allowedHit, `seed=${rng.seed} trial=${trial}: must detect allowedPath token so positive allow check is non-vacuous`);
+        assert.equal(
+          isFindingAllowedByConfig({ file, hit: allowedHit, compiledAllow: compiled }),
+          true,
+          `seed=${rng.seed} trial=${trial}: matching sibling token must be allowed on tests/sample.mjs`,
+        );
+      }
+    }
+  }
+});
+
+test("property 5: optimized whole-file scanFileTextForPrivacy is formally equivalent to line-by-line scanTextForPrivacy", () => {
+  const rng = createRng(PROP_SEED ^ 0x505);
+  const cleanPool = [
+    "export function helper(a, b) { return a + b; }",
+    "const cfg = { cockpit: 't3', mode: 'mcp' };",
+    "See C:/path/to/repo and /home/user/project for examples.",
+    "Contact dev@example.com or visit https://github.com/org/repo",
+    "const regex = /foo\\bar/g;",
+    "",
+  ];
+  for (let trial = 0; trial < 80; trial++) {
+    const eol = rng.bool() ? "\r\n" : "\n";
+    const opName = `UniqueOp${rng.token(5)}`;
+    const scanCtx = {
+      identities: [{ label: "operator-identity", re: new RegExp(`\\b${opName}\\b`, "gi") }],
+      allowTokens: ["agent-overwatch"],
+    };
+    const lines = [];
+    const lineCount = rng.int(1, 25);
+    for (let i = 0; i < lineCount; i++) {
+      if (rng.bool(0.75)) {
+        lines.push(rng.pick(cleanPool));
+      } else {
+        const leakKind = rng.int(0, 7);
+        if (leakKind === 0) lines.push(`const p = "${["C:", "Users", `Real${rng.token(4)}`, "app"].join("\\")}";`);
+        else if (leakKind === 1) lines.push(`const h = "${["", "Users", `Real${rng.token(4)}`, "src"].join("/")}";`);
+        else if (leakKind === 2) lines.push(`const u = "${["\\\\?\\UNC", `nas${rng.token(3)}`, "share", "secret.txt"].join("\\")}";`);
+        else if (leakKind === 3) lines.push(`const t = "${["https://sub", rng.token(4), ".t3.codes/ws"].join("")}";`);
+        else if (leakKind === 4) lines.push(`const m = "${["--model", [`corp${rng.token(3)}`, "priv#max"].join("/")].join("=")}";`);
+        else if (leakKind === 5) lines.push(`const s = "${"ghp_" + rng.token(26)}";`);
+        else if (leakKind === 6) lines.push(`const o = "author ${opName}";`);
+        else lines.push(`Inspect ${["C:", "Users", "John", `Smith${rng.token(3)}`].join("\\").replace("John\\", "John ")}`);
+        if (rng.bool(0.25)) lines[lines.length - 1] += " // privacy-allow: fixture";
+      }
+    }
+    const text = lines.join(eol);
+    const fast = scanFileTextForPrivacy(text, scanCtx).map(({ line, hit }) => ({
+      line,
+      kind: hit.kind,
+      detail: hit.detail,
+    }));
+    const reference = [];
+    const splitLines = text.split(/\r?\n/);
+    for (let i = 0; i < splitLines.length; i++) {
+      for (const hit of scanTextForPrivacy(splitLines[i], scanCtx)) {
+        reference.push({ line: i + 1, kind: hit.kind, detail: hit.detail });
+      }
+    }
+    assert.deepEqual(
+      fast,
+      reference,
+      `seed=${rng.seed} trial=${trial}: fast whole-file scan diverged from line-by-line reference`,
+    );
+  }
+  // 1-arg default scanCtx and non-global identity regex must terminate cleanly and detect hits.
+  const oneArgHits = scanFileTextForPrivacy(`const x = "${"ghp_" + "a".repeat(28)}";\n`);
+  assert.equal(oneArgHits.length, 1);
+  assert.equal(oneArgHits[0].hit.kind, "github-token");
+  const nonGlobalId = `OpNonGlobal${rng.token(5)}`;
+  const nonGlobalHits = scanFileTextForPrivacy(`const a = "${nonGlobalId}";\nconst b = "${nonGlobalId}";\n`, {
+    identities: [{ label: "operator-identity", re: new RegExp(nonGlobalId, "i") }],
+    allowTokens: [],
+  });
+  assert.equal(nonGlobalHits.length, 2);
+
+  // P1-D: anchored (^/$) and sticky (/y) custom identity regexes must never miss in scanFileTextForPrivacy.
+  const anchoredToken = `OpAnchored${rng.token(5)}`;
+  const stickyToken = `OpSticky${rng.token(5)}`;
+  const p1dText = `clean line\n${anchoredToken}\nmiddle ${stickyToken}\n`;
+  const p1dAnchored = scanFileTextForPrivacy(p1dText, {
+    identities: [{ label: "operator-identity", re: new RegExp(`^${anchoredToken}$`, "i") }],
+    allowTokens: [],
+  });
+  assert.equal(p1dAnchored.length, 1, `OVERWATCH_PROP_SEED=${PROP_SEED}: anchored identity regex missed`);
+  assert.equal(p1dAnchored[0].line, 2);
+  const p1dSticky = scanFileTextForPrivacy(p1dText, {
+    identities: [{ label: "operator-identity", re: new RegExp(stickyToken, "iy") }],
+    allowTokens: [],
+  });
+  assert.equal(p1dSticky.length, 0, "sticky /y without offset 0 in line-by-line scanTextForPrivacy matches equivalence");
+  const p1dStickyLineStart = scanFileTextForPrivacy(`clean line\n${stickyToken} trailing\n`, {
+    identities: [{ label: "operator-identity", re: new RegExp(stickyToken, "iy") }],
+    allowTokens: [],
+  });
+  assert.equal(p1dStickyLineStart.length, 1, `OVERWATCH_PROP_SEED=${PROP_SEED}: sticky /y identity regex at line start missed`);
+  assert.equal(p1dStickyLineStart[0].line, 2);
+});
+
+test("property 6: UNC variants, literal-$ segments, leading-dot dirs, dotted/spaced usernames are caught while valid env-var paths stay clean", () => {
+  const rng = createRng(PROP_SEED ^ 0x606);
+  const uncPrefixes = [
+    ["\\\\?\\UNC", "\\"],
+    ["\\\\.\\UNC", "\\"],
+    ["//?/UNC", "/"],
+    ["file:////?/UNC", "/"],
+  ];
+  for (let trial = 0; trial < 80; trial++) {
+    const [prefix, sep] = rng.pick(uncPrefixes);
+    const host = `corp${rng.token(4)}`;
+    const share = rng.bool() ? rng.token(1, "abcdefxyz") : `share${rng.token(3)}`;
+    const unc = [prefix, host, share, "secret.txt"].join(sep);
+    assert.ok(
+      scanTextForPrivacy(unc, { allowTokens: [], identities: [] }).some((f) => f.kind === "unc-share"),
+      `seed=${rng.seed} trial=${trial}: missed UNC ${unc}`,
+    );
+
+    const trailingLeakUnc = ["\\\\server", "share", "Users", `Real${rng.token(4)}`, "app"].join("\\");
+    assert.ok(
+      scanTextForPrivacy(trailingLeakUnc, { allowTokens: [], identities: [] }).some((f) => f.kind === "unc-share"),
+      `seed=${rng.seed} trial=${trial}: missed trailing-segment UNC ${trailingLeakUnc}`,
+    );
+
+    const literalDollar = ["C:", "Users", "jane", `$${rng.pick(["cache", "work", "alice", "test", "$"])}`, "app"].join("\\");
+    assert.equal(isPlaceholderPath(literalDollar), false, `seed=${rng.seed} trial=${trial}: literal-$ bypassed ${literalDollar}`);
+
+    const dotDir = ["C:", "Users", "jane", `.${rng.pick(["ssh", "corp", "vault", "secret"])}`].join("\\");
+    assert.equal(isPlaceholderPath(dotDir), false, `seed=${rng.seed} trial=${trial}: dot-dir bypassed ${dotDir}`);
+
+    const dottedUser = ["C:", "Users", `john.${rng.token(5)}`, "repo"].join("\\");
+    assert.equal(isPlaceholderPath(dottedUser), false, `seed=${rng.seed} trial=${trial}: dotted username bypassed ${dottedUser}`);
+
+    const envTok = rng.pick(["$USER", "$HOME", "%USERNAME%", "${USER}", "$env:USERNAME"]);
+    const validEnv = ["C:", "Users", envTok, "project"].join("\\");
+    assert.deepEqual(
+      scanTextForPrivacy(validEnv, { allowTokens: [], identities: [] }),
+      [],
+      `seed=${rng.seed} trial=${trial}: false positive on valid env path ${validEnv}`,
+    );
+  }
+});
+
+test("property 7: manifest reader rejects every adversarial path, type, and hash mutation fail-closed", () => {
+  const rng = createRng(PROP_SEED ^ 0x707);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-prop-manifest-"));
+  try {
+    const manifestPath = path.join(tmp, MANIFEST_FILENAME);
+    const validHash = "a".repeat(64);
+    for (let trial = 0; trial < 60; trial++) {
+      const kind = trial % 6;
+      let payload;
+      if (kind === 0) payload = { files: [] };
+      else if (kind === 1) payload = { files: {} };
+      else if (kind === 2) payload = { files: { [`../escape-${rng.token(4)}.mjs`]: { sha256: validHash } } };
+      else if (kind === 3) payload = { files: { [`scripts\\agent\\${rng.token(4)}.mjs`]: { sha256: validHash } } };
+      else if (kind === 4) payload = { files: { [`other/${rng.token(4)}.mjs`]: { sha256: validHash } } };
+      else payload = { files: { "scripts/agent/overwatch.mjs": { sha256: rng.token(rng.int(1, 63), "0123456789abcdefg") } } };
+
+      fs.writeFileSync(manifestPath, `${JSON.stringify(payload)}\n`, "utf8");
+      const res = readToolManifest(tmp);
+      assert.equal(res.valid, false, `seed=${rng.seed} trial=${trial} kind=${kind}: adversarial manifest accepted`);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("property 8: dry-run zero-mutation invariant across init, adopt, and upgrade", () => {
+  const repo = createTempGitRepo("overwatch-prop-dry-");
+  try {
+    const beforeInit = snapshotTree(repo);
+    const initDry = initRepo({ targetDir: repo, dryRun: true });
+    assert.equal(initDry.dryRun, true);
+    assert.deepEqual(snapshotTree(repo), beforeInit, "init --dry-run mutated filesystem");
+
+    fs.writeFileSync(path.join(repo, "AGENTS.md"), "# Brownfield Custom\n", "utf8");
+    git(repo, ["add", "AGENTS.md"]);
+    git(repo, ["commit", "-m", "chore: add brownfield AGENTS"]);
+    const beforeAdopt = snapshotTree(repo);
+    const adoptDry = adoptRepo({ targetDir: repo });
+    assert.equal(adoptDry.dryRun, true);
+    assert.deepEqual(snapshotTree(repo), beforeAdopt, "adopt default dry-run mutated filesystem");
+
+    adoptRepo({ targetDir: repo, apply: true });
+    // Non-vacuous upgrade dry-run: stage an older unmodified tool + older managed block so upgrade actually plans writes!
+    const queryReqsPath = path.join(repo, "scripts", "agent", "query-reqs.mjs");
+    fs.writeFileSync(queryReqsPath, "// older v1.3.0 unmodified tool\n", "utf8");
+    const mfPath = path.join(repo, MANIFEST_FILENAME);
+    const mf = JSON.parse(fs.readFileSync(mfPath, "utf8"));
+    mf.files["scripts/agent/query-reqs.mjs"].sha256 = sha256File(queryReqsPath);
+    fs.writeFileSync(mfPath, `${JSON.stringify(mf, null, 2)}\n`, "utf8");
+    const agentsPath = path.join(repo, "AGENTS.md");
+    fs.writeFileSync(agentsPath, fs.readFileSync(agentsPath, "utf8").replace(/version="[^"]+"/, 'version="1.3.0"'), "utf8");
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-m", "chore: stage older tool and managed block for non-vacuous upgrade dry-run"]);
+    const beforeUpgrade = snapshotTree(repo);
+    const upgDry = upgradeRepo({ targetDir: repo });
+    assert.equal(upgDry.dryRun, true);
+    assert.ok(upgDry.updated.includes("scripts/agent/query-reqs.mjs"), "upgrade dry-run must actually plan tool update");
+    assert.ok(upgDry.updated.includes("AGENTS.md"), "upgrade dry-run must actually plan AGENTS.md update");
+    assert.deepEqual(snapshotTree(repo), beforeUpgrade, "upgrade default dry-run mutated filesystem");
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
+});
+
+test("property 9: checkGitSafety enforces subdirectory containment and ignores inherited GIT_DIR", () => {
+  const rng = createRng(PROP_SEED ^ 0x909);
+  const repo = createTempGitRepo("overwatch-prop-git-");
+  const decoy = createTempGitRepo("overwatch-prop-decoy-");
+  const prevGitDir = process.env.GIT_DIR;
+  try {
+    for (let trial = 0; trial < 5; trial++) {
+      const subName = `pkg-${rng.token(4)}`;
+      const subDir = path.join(repo, "packages", subName);
+      fs.mkdirSync(subDir, { recursive: true });
+      fs.writeFileSync(path.join(subDir, "AGENTS.md"), `# ${subName}\n`, "utf8");
+      git(repo, ["add", "-A"]);
+      git(repo, ["commit", "-m", `chore: add ${subName}`]);
+
+      // Dirty an unrelated root file: subdir planned write to AGENTS.md must stay safe even with bogus inherited GIT_DIR.
+      fs.appendFileSync(path.join(repo, "README.md"), `edit ${trial}\n`, "utf8");
+      process.env.GIT_DIR = path.join(decoy, ".git");
+      try {
+        const cleanSub = checkGitSafety(subDir, ["AGENTS.md"]);
+        assert.equal(cleanSub.ok, true, `trial=${trial}: unrelated root dirty file must not block subdir`);
+
+        // Dirty subdir AGENTS.md: must overlap via --show-prefix even with bogus inherited GIT_DIR.
+        fs.appendFileSync(path.join(subDir, "AGENTS.md"), `dirty ${trial}\n`, "utf8");
+        const dirtySub = checkGitSafety(subDir, ["AGENTS.md"]);
+        assert.equal(dirtySub.ok, false, `trial=${trial}: dirty subdir AGENTS.md must be detected`);
+        assert.ok(dirtySub.overlappingDirtyFiles.includes("AGENTS.md"));
+      } finally {
+        if (prevGitDir === undefined) delete process.env.GIT_DIR;
+        else process.env.GIT_DIR = prevGitDir;
+      }
+
+      git(repo, ["checkout", "--", "."]);
+    }
+  } finally {
+    if (prevGitDir === undefined) delete process.env.GIT_DIR;
+    else process.env.GIT_DIR = prevGitDir;
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(decoy, { recursive: true, force: true });
+  }
+});
+
+test("property 10: multi-stage hardcodeAudit, strict Diataxis validator, overwatch audit stages, and config immutability", async () => {
+  const rng = createRng(PROP_SEED ^ 0xa0a);
+  const repo = createTempGitRepo("overwatch-prop-audit-");
+  try {
+    fs.mkdirSync(path.join(repo, "src"), { recursive: true });
+    // 1. Named UPPER_SNAKE_CASE constants & hardcode-allow pass with 0 findings.
+    fs.writeFileSync(
+      path.join(repo, "src", "clean.mjs"),
+      [
+        "const DEFAULT_PORT = 4096;",
+        "const RETRY_DELAY_MS = 2500;",
+        "const MAX_PAYLOAD_BYTES = 65536;",
+        "export function run(x) { return x > MAX_PAYLOAD_BYTES ? DEFAULT_PORT : RETRY_DELAY_MS; }",
+        "export function explicit() { return setTimeout(() => {}, 1500); } // hardcode-allow: documented backoff",
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    const cleanHc = auditHardcodedValues(repo, { files: ["src/clean.mjs"] });
+    assert.equal(cleanHc.ok, true, `clean named constants must produce 0 findings: ${JSON.stringify(cleanHc.findings)}`);
+
+    // 2. Randomized raw ports, raw setTimeout literals, and magic thresholds are caught.
+    for (let trial = 0; trial < 10; trial++) {
+      const port = rng.int(3001, 9999);
+      const delay = rng.int(250, 9500);
+      const threshold = rng.int(12345, 59999);
+      const rel = `src/bad-${trial}.mjs`;
+      fs.writeFileSync(
+        path.join(repo, rel),
+        [
+          `export function start(srv) { return srv.listen(${port}); }`,
+          `export function wait(fn) { return setTimeout(fn, ${delay}); }`,
+          `export function check(n) { return n > ${threshold}; }`,
+        ].join("\n") + "\n",
+        "utf8",
+      );
+      const badHc = auditHardcodedValues(repo, { files: [rel] });
+      assert.equal(badHc.ok, false);
+      const kinds = new Set(badHc.findings.map((f) => f.kind));
+      assert.equal(kinds.has("hardcoded-port"), true);
+      assert.equal(kinds.has("magic-timer-literal"), true);
+      assert.equal(kinds.has("magic-threshold"), true);
+    }
+
+    // 2b. P1-C: Comment-stripping (regex /[/*]/, multiline template `\n src/*\n`, URL //), maxBuffer, fallback ops, arrow funcs, JSX fragments/props, config objects, URI schemes, ReDoS, binary NUL guard.
+    const spacedWinPath = ["C:", "Users", "John Smith", "repo"].join("\\\\");
+    fs.writeFileSync(
+      path.join(repo, "src", "edge-cases.mjs"),
+      [
+        "export function a(srv) { return srv.listen(8080); // TODO: configurable }",
+        "export function b(srv) { /* note */ return srv.listen(8081); }",
+        `export const p = "${spacedWinPath}";`,
+        "export function c(run, x, y) { return setTimeout(() => run(x, y), 5000); }",
+        "export function u(srv) { const url = \"https://example.com/a//b\"; return srv.listen(8089); }",
+        "export const reSlashStar = /[/*]/; export function afterRe(srv) { return srv.listen(8082); }",
+        "export const tpl = `",
+        "  src/*",
+        "`;",
+        "export function afterTpl(srv) { return srv.listen(8083); }",
+        "export const execOpts = { maxBuffer: 500000 };",
+        "export function withFallback(n, srv) { const x = n || 1; return srv.listen(8084); }",
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    const edgeHc = auditHardcodedValues(repo, { files: ["src/edge-cases.mjs"] });
+    assert.equal(edgeHc.ok, false);
+    assert.equal(edgeHc.findings.filter((f) => f.kind === "hardcoded-port").length, 6, `expected 6 ports caught: ${JSON.stringify(edgeHc.findings)}`);
+    assert.equal(edgeHc.findings.filter((f) => f.kind === "hardcoded-local-path").length, 1);
+    assert.equal(edgeHc.findings.filter((f) => f.kind === "magic-timer-literal").length, 1);
+    assert.equal(edgeHc.findings.filter((f) => f.kind === "magic-threshold").length, 1, "maxBuffer: 500000 must be caught before CONFIG_DEFAULT_KEY_RE");
+
+    fs.writeFileSync(
+      path.join(repo, "src", "clean-p1c.tsx"),
+      [
+        "export const arrowYear = () => 2026;",
+        "export const defaultConfig = { port: 8080 };",
+        "export const uriScheme = \"s://api/v1\";",
+        "export function Badge() { return <span>2026</span>; }",
+        "export function Frag() { return <>2026</>; }",
+        "export function Btn(save) { return <button onClick={() => save()}>2026</button>; }",
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    const cleanP1c = auditHardcodedValues(repo, { files: ["src/clean-p1c.tsx"] });
+    assert.equal(cleanP1c.ok, true, `P1-C non-FP fixtures must produce 0 findings: ${JSON.stringify(cleanP1c.findings)}`);
+
+    // P1-C ReDoS & NUL binary guard: "setTimeout(".repeat(4000) must finish in < 20ms.
+    fs.writeFileSync(path.join(repo, "src", "redos.mjs"), "setTimeout(".repeat(4000) + "\n", "utf8");
+    const tRedos = performance.now();
+    const redosRes = auditHardcodedValues(repo, { files: ["src/redos.mjs"] });
+    const redosMs = performance.now() - tRedos;
+    assert.equal(redosRes.ok, true);
+    assert.ok(redosMs < 20, `P1-C ReDoS guard failed: took ${redosMs.toFixed(1)}ms (expected < 20ms)`);
+
+    fs.writeFileSync(path.join(repo, "src", "binary.mjs"), Buffer.from([0x63, 0x6f, 0x00, 0x73, 0x72, 0x76]));
+    assert.equal(auditHardcodedValues(repo, { files: ["src/binary.mjs"] }).filesScanned, 0, "NUL-byte file must be skipped");
+
+    // 3. P1-J & P1-B: Strict Diataxis gate catches missing quadrants, empty dirs, reference/requirements-only dir, inline-code non-FP, README.md dir EISDIR safety, and CLI diataxisEnforce default.
+    fs.mkdirSync(path.join(repo, "docs", "tutorials"), { recursive: true });
+    fs.mkdirSync(path.join(repo, "docs", "how-to"), { recursive: true });
+    fs.mkdirSync(path.join(repo, "docs", "reference", "requirements"), { recursive: true });
+    fs.mkdirSync(path.join(repo, "docs", "explanation"), { recursive: true });
+    fs.writeFileSync(path.join(repo, "docs", "reference", "requirements", "operator-words.md"), "# Operator Words\n", "utf8");
+    fs.writeFileSync(path.join(repo, "docs", "stray.md"), "# Stray\n", "utf8");
+    fs.writeFileSync(path.join(repo, "docs", "README.md"), "# Docs\n", "utf8");
+    fs.writeFileSync(path.join(repo, "docs", "tutorials", "start.md"), "# Start\n\n## 1. Run\n\nRun it.\n", "utf8");
+    fs.writeFileSync(path.join(repo, "docs", "how-to", "do-it.md"), "# Do It\n\n1. Step one.\n", "utf8");
+    const onlyReqsDx = auditDiataxis(repo);
+    assert.equal(onlyReqsDx.ok, false);
+    assert.ok(onlyReqsDx.errors.some((e) => e.includes("docs/reference/")), "P1-J: reference/ containing only reference/requirements/* must fail empty-reference check");
+
+    fs.writeFileSync(path.join(repo, "docs", "reference", "api.md"), "# API\n\nIn this tutorial you will learn APIs.\n", "utf8");
+    const badDx = auditDiataxis(repo);
+    assert.equal(badDx.ok, false);
+    assert.ok(badDx.errors.some((e) => e.includes("stray.md")));
+    assert.ok(badDx.errors.some((e) => e.includes("Empty placeholder")));
+    assert.ok(badDx.errors.some((e) => e.includes("Unindexed")));
+    assert.ok(badDx.errors.some((e) => e.includes("mixes tutorial prose")));
+
+    // P1-B: CLI audit-guard.mjs honors cfg.diataxisEnforce: true WITHOUT requiring --diataxis.
+    fs.writeFileSync(path.join(repo, ".agent-harness.json"), `${JSON.stringify({ diataxisEnforce: true }, null, 2)}\n`, "utf8");
+    const cliFailDx = spawnSync(process.execPath, [AUDIT_GUARD_BIN, "--repo", repo], { encoding: "utf8", windowsHide: true });
+    assert.equal(cliFailDx.status, 1, `P1-B: audit-guard CLI must enforce diataxisEnforce:true by default:\n${cliFailDx.stdout}\n${cliFailDx.stderr}`);
+    assert.match(cliFailDx.stdout, /DIATAXIS_ERROR:/);
+
+    // Fix all Diataxis issues (including inline backtick code span in reference doc!) and verify CLI passes cleanly.
+    fs.unlinkSync(path.join(repo, "docs", "stray.md"));
+    fs.writeFileSync(
+      path.join(repo, "docs", "reference", "api.md"),
+      '# API Reference\n\n- `--repo <dir>`: target repository; linter rejects prose like `"in this tutorial"` outside code spans.\n',
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(repo, "docs", "explanation", "design.md"),
+      [
+        "# Architecture Explanation",
+        "",
+        "This document explains why the architecture separates supervision from local execution.",
+        "Separating the two planes prevents context bloat and preserves deterministic verification gates.",
+        "Each stage enforces explicit invariants so changes can be audited without runtime dependencies.",
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(repo, "docs", "README.md"),
+      [
+        "# Docs",
+        "- [Start](tutorials/start.md)",
+        "- [Do It](how-to/do-it.md)",
+        "- [API](reference/api.md)",
+        "- [Design](explanation/design.md)",
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    const cleanDx = auditDiataxis(repo);
+    assert.equal(cleanDx.ok, true, `expected clean Diataxis (including inline code span in reference): ${JSON.stringify(cleanDx.errors)}`);
+    const cliPassDx = spawnSync(process.execPath, [AUDIT_GUARD_BIN, "--repo", repo], { encoding: "utf8", windowsHide: true });
+    assert.equal(cliPassDx.status, 0, `P1-B: audit-guard CLI must pass once Diataxis is fixed:\n${cliPassDx.stdout}\n${cliPassDx.stderr}`);
+
+    // P1-J: directory named README.md must not crash auditDocs or auditDiataxis with EISDIR.
+    const eisdirRepo = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-prop-eisdir-"));
+    try {
+      fs.mkdirSync(path.join(eisdirRepo, "README.md"), { recursive: true });
+      fs.mkdirSync(path.join(eisdirRepo, "docs", "README.md"), { recursive: true });
+      const eisDocs = auditDocs(eisdirRepo);
+      assert.ok(typeof eisDocs.docsCount === "number");
+      const eisDx = auditDiataxis(eisdirRepo);
+      assert.equal(eisDx.ok, false);
+      assert.ok(eisDx.errors.some((e) => e.includes("docs/README.md")));
+    } finally {
+      fs.rmSync(eisdirRepo, RM_OPTS);
+    }
+
+    // 4. Multi-stage overwatch audit runs stage=all cleanly AND catches failures across stages.
+    // Remove synthetic bad-* and edge-cases files from src/ so stage=all passes cleanly first.
+    for (const fn of fs.readdirSync(path.join(repo, "src"))) {
+      if (fn !== "clean.mjs" && fn !== "clean-p1c.tsx") fs.unlinkSync(path.join(repo, "src", fn));
+    }
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-m", "chore: clean repo for full stage=all audit"]);
+    const allPass = await runAudit({ repo, stage: "all" });
+    assert.equal(allPass.ok, true, `expected stage=all pass: ${JSON.stringify(allPass.stages)}`);
+    assert.equal(allPass.stages.length, 4);
+    assert.deepEqual(allPass.stages.map((s) => s.id), ["privacy", "hardcodes", "diataxis", "invariants"]);
+
+    // Inject failures into hardcodes + invariants and assert stage=all catches both!
+    fs.writeFileSync(path.join(repo, "src", "fail-hc.mjs"), "export const go = (s) => s.listen(8123);\n", "utf8");
+    fs.writeFileSync(path.join(repo, "AGENTS.md"), '<!-- overwatch:managed:start version="1.3.2" -->\n# missing end\n', "utf8");
+    git(repo, ["add", "src/fail-hc.mjs", "AGENTS.md"]);
+    const allFail = await runAudit({ repo, stage: "all" });
+    assert.equal(allFail.ok, false);
+    assert.equal(allFail.stages.find((s) => s.id === "hardcodes").status, "FAIL");
+    assert.equal(allFail.stages.find((s) => s.id === "invariants").status, "FAIL");
+    assert.equal(allFail.stages.find((s) => s.id === "privacy").status, "FAIL");
+    fs.unlinkSync(path.join(repo, "src", "fail-hc.mjs"));
+    fs.unlinkSync(path.join(repo, "AGENTS.md"));
+    git(repo, ["reset", "--hard", "HEAD"]);
+
+    // P1-H: auditDiff fails closed when git diff errors inside a git repo.
+    const badGitRepo = createTempGitRepo("overwatch-prop-baddiff-");
+    try {
+      fs.writeFileSync(path.join(badGitRepo, ".git", "index"), "corrupted-index-bytes", "utf8");
+      const badDiff = auditDiff({ repoRoot: badGitRepo });
+      assert.ok(badDiff.error, "P1-H: auditDiff must report error fail-closed when git diff errors");
+    } finally {
+      fs.rmSync(badGitRepo, RM_OPTS);
+    }
+
+    // 5. Config validation rejects invalid hardcodeAudit / diataxisEnforce fail-closed and preserves DEFAULT_HARNESS_CONFIG immutability.
+    const loaded = loadHarnessConfig(repo);
+    loaded.hardcodeAudit.include.push("mutated-only-in-copy");
+    assert.equal(DEFAULT_HARNESS_CONFIG.hardcodeAudit.include.includes("mutated-only-in-copy"), false);
+    assert.throws(
+      () => validateHarnessConfig({ ...structuredClone(DEFAULT_HARNESS_CONFIG), hardcodeAudit: { enabled: "yes", include: [], exclude: [], allowPatterns: [] } }),
+      HarnessConfigError,
+    );
+    assert.throws(
+      () => validateHarnessConfig({ ...structuredClone(DEFAULT_HARNESS_CONFIG), diataxisEnforce: "strict" }),
+      HarnessConfigError,
+    );
+
+    // 6. Partial hardcodeAudit config survives adoptRepo without losing user overrides or dropping defaults.
+    fs.writeFileSync(
+      path.join(repo, ".agent-harness.json"),
+      `${JSON.stringify({ cockpit: "t3", hardcodeAudit: { enabled: false }, diataxisEnforce: true }, null, 2)}\n`,
+      "utf8",
+    );
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-m", "chore: commit partial hardcodeAudit config"]);
+    const adoptMerged = adoptRepo({ targetDir: repo, apply: true });
+    assert.equal(adoptMerged.applied, true);
+    const mergedCfg = JSON.parse(fs.readFileSync(path.join(repo, ".agent-harness.json"), "utf8"));
+    assert.equal(mergedCfg.hardcodeAudit.enabled, false, "user hardcodeAudit.enabled=false must survive adopt");
+    assert.equal(mergedCfg.diataxisEnforce, true);
+    const loadedMerged = loadHarnessConfig(repo);
+    assert.equal(loadedMerged.hardcodeAudit.enabled, false, "loadHarnessConfig must honor partial hardcodeAudit.enabled=false");
+    assert.ok(Array.isArray(loadedMerged.hardcodeAudit.include) && loadedMerged.hardcodeAudit.include.length > 0);
+
+    // 7. runAuditSubprocess honors --redact-paths even when failing on a nonexistent repo path.
+    const missingRepo = path.join(repo, "does-not-exist-audit");
+    const redactedAudit = runAuditSubprocess(missingRepo, { redactPaths: true });
+    assert.equal(redactedAudit.ok, false);
+    const redactedJson = JSON.stringify(redactedAudit);
+    assert.equal(redactedJson.includes(missingRepo), false, "redacted audit fallback must not leak raw target path");
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
+});

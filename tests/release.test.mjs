@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { verifyReleaseIntegrity } from "../scripts/verify-release.mjs";
 import { PACKAGE_VERSION } from "../installer/version.mjs";
@@ -10,14 +11,32 @@ import { listTrackedFiles, scanTrackedFilesForPrivacy, scanTextForPrivacy } from
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 test("release integrity, SemVer tag parity, 100% CLI/config documentation coverage, and tracked-tree privacy pass", () => {
-  assert.equal(PACKAGE_VERSION, "1.3.1");
+  assert.equal(PACKAGE_VERSION, "1.3.2");
   const okRes = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: `v${PACKAGE_VERSION}` });
   assert.equal(okRes.ok, true, `release errors: ${okRes.errors.join("; ")}`);
   assert.equal(okRes.privacy.findings.length, 0);
   assert.equal(okRes.privacy.truncated, false);
+  assert.ok(okRes.diataxis && okRes.diataxis.ok === true, "strict Diataxis check must pass in verifyReleaseIntegrity");
+
+  const untaggedRes = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, allowUntagged: true });
+  assert.equal(untaggedRes.ok, true, `allowUntagged errors: ${untaggedRes.errors.join("; ")}`);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
   assert.equal(pkg.files.includes("examples/"), true, "package files must ship the example sets");
+
+  const v132Notes = fs.readFileSync(path.join(REPO_ROOT, "docs", "releases", "v1.3.2.md"), "utf8");
+  for (const token of [
+    "overwatch.mjs audit",
+    "agent-overwatch audit",
+    "`hardcodeAudit`",
+    "`diataxisEnforce`",
+    "tests/properties.test.mjs",
+    "`clig.dev`",
+    "multi-stage-audit-and-invariants.md",
+    "--allow-untagged",
+  ]) {
+    assert.equal(v132Notes.includes(token), true, `v1.3.2 release notes missing required token: ${token}`);
+  }
 
   const v131Notes = fs.readFileSync(path.join(REPO_ROOT, "docs", "releases", "v1.3.1.md"), "utf8");
   for (const token of [
@@ -77,6 +96,34 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
   const mismatchRes = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: "v9.9.9" });
   assert.equal(mismatchRes.ok, false);
   assert.match(mismatchRes.errors.join(" "), /does not match package\.json version/);
+
+  // CLI option hygiene and --allow-untagged enforcement.
+  const verifyScript = path.join(REPO_ROOT, "scripts", "verify-release.mjs");
+  const missingTagVal = spawnSync(process.execPath, [verifyScript, "--tag"], { encoding: "utf8", windowsHide: true });
+  assert.equal(missingTagVal.status, 1);
+  assert.match(missingTagVal.stderr, /Missing value for --tag/);
+  const missingRepoVal = spawnSync(process.execPath, [verifyScript, "--repo", "--allow-untagged"], { encoding: "utf8", windowsHide: true });
+  assert.equal(missingRepoVal.status, 1);
+  assert.match(missingRepoVal.stderr, /Missing value for --repo/);
+  const untaggedCli = spawnSync(process.execPath, [verifyScript, "--tag", `v${PACKAGE_VERSION}`, "--allow-untagged"], { encoding: "utf8", windowsHide: true });
+  assert.equal(untaggedCli.status, 0, `expected --tag --allow-untagged exit 0: ${untaggedCli.stderr}`);
+  assert.match(untaggedCli.stdout, /untagged-ok/);
+
+  // Negative check: requiring a local git tag that does not exist must fail closed when allowUntagged is false.
+  const nonexistentTagRes = verifyReleaseIntegrity({
+    repoRoot: REPO_ROOT,
+    expectedTag: `v${PACKAGE_VERSION}`,
+    allowUntagged: false,
+    requireGitTag: true,
+  });
+  const localTags = spawnSync("git", ["tag", "-l", `v${PACKAGE_VERSION}`], { cwd: REPO_ROOT, encoding: "utf8", windowsHide: true }).stdout.trim();
+  if (!localTags) {
+    assert.equal(nonexistentTagRes.ok, false, "requireGitTag without local tag must fail closed");
+    assert.match(nonexistentTagRes.errors.join(" "), /does not exist locally/);
+    const missingLocalTagCli = spawnSync(process.execPath, [verifyScript, "--tag", `v${PACKAGE_VERSION}`], { encoding: "utf8", windowsHide: true });
+    assert.equal(missingLocalTagCli.status, 1, "verify-release.mjs --tag vX.Y.Z without --allow-untagged must exit 1 when untagged");
+    assert.match(missingLocalTagCli.stderr, /--allow-untagged/);
+  }
 
   // Positive detection: real-looking leaks must fail, documentation placeholders must pass.
   assert.equal(scanTrackedFilesForPrivacy(REPO_ROOT, { trackedOnly: true }).findings.length, 0);

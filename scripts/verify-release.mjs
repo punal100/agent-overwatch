@@ -2,15 +2,41 @@
 // Release, documentation coverage, and EditorConfig hygiene verifier (zero dependencies, pure 7-bit ASCII).
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_HARNESS_CONFIG, isMainModule } from "../harness/tools/harness-config.mjs";
+import { DEFAULT_HARNESS_CONFIG, isMainModule, loadHarnessConfig } from "../harness/tools/harness-config.mjs";
 import { scanTrackedFilesForPrivacy } from "../harness/tools/privacy-scan.mjs";
+import { auditDiataxis } from "../harness/tools/audit-guard.mjs";
 import { VALID_HARNESSES } from "../installer/install.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
-export function verifyReleaseIntegrity({ repoRoot = REPO_ROOT, expectedTag = null } = {}) {
+function hasLocalGitTag(repoRoot, tagName) {
+  const env = { ...process.env };
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  delete env.GIT_INDEX_FILE;
+  try {
+    const out = execFileSync("git", ["tag", "-l", tagName], {
+      cwd: repoRoot,
+      env,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    return out.split(/\r?\n/).map((line) => line.trim()).includes(tagName);
+  } catch {
+    return false;
+  }
+}
+
+export function verifyReleaseIntegrity({
+  repoRoot = REPO_ROOT,
+  expectedTag = null,
+  allowUntagged = false,
+  requireGitTag = false,
+} = {}) {
   const errors = [];
   const pkgPath = path.join(repoRoot, "package.json");
   if (!fs.existsSync(pkgPath)) {
@@ -30,6 +56,8 @@ export function verifyReleaseIntegrity({ repoRoot = REPO_ROOT, expectedTag = nul
   }
   if (expectedTag && expectedTag !== `v${version}`) {
     errors.push(`Git tag "${expectedTag}" does not match package.json version "v${version}".`);
+  } else if (expectedTag && requireGitTag && !allowUntagged && !hasLocalGitTag(repoRoot, expectedTag)) {
+    errors.push(`Git tag "${expectedTag}" does not exist locally (re-run with --allow-untagged before tagging).`);
   }
 
   for (const entry of pkg.files || []) {
@@ -101,6 +129,8 @@ export function verifyReleaseIntegrity({ repoRoot = REPO_ROOT, expectedTag = nul
       "agent-overwatch init",
       "agent-overwatch adopt",
       "agent-overwatch upgrade",
+      "agent-overwatch verify",
+      "agent-overwatch audit",
       "agent-overwatch doctor",
       "agent-overwatch version",
       "--version",
@@ -131,9 +161,13 @@ export function verifyReleaseIntegrity({ repoRoot = REPO_ROOT, expectedTag = nul
       "drive-code-sync.mjs",
       "overwatch.mjs",
       "overwatch.mjs verify",
+      "overwatch.mjs audit",
       "overwatch.mjs init",
       "overwatch.mjs adopt",
       "overwatch.mjs upgrade",
+      "--stage",
+      "--diataxis",
+      "--allow-untagged",
       "--skip-hooks",
       "--skip-verify",
       "--repo",
@@ -227,6 +261,16 @@ export function verifyReleaseIntegrity({ repoRoot = REPO_ROOT, expectedTag = nul
     }
   }
 
+  // Strict Diataxis documentation structure check (when enabled in .agent-harness.json).
+  const cfg = loadHarnessConfig(repoRoot);
+  let diataxis = null;
+  if (cfg.diataxisEnforce) {
+    diataxis = auditDiataxis(repoRoot, { cfg });
+    if (!diataxis.ok) {
+      for (const err of diataxis.errors) errors.push(`Diataxis violation: ${err}`);
+    }
+  }
+
   // Public-release privacy scan over every git-tracked file.
   const privacy = scanTrackedFilesForPrivacy(repoRoot, { trackedOnly: true });
   if (privacy.truncated) {
@@ -239,29 +283,51 @@ export function verifyReleaseIntegrity({ repoRoot = REPO_ROOT, expectedTag = nul
     errors.push(`...and ${privacy.findings.length - 25} more privacy findings.`);
   }
 
-  return { ok: errors.length === 0, version, releaseNoteRel, privacy, errors };
+  return { ok: errors.length === 0, version, releaseNoteRel, allowUntagged: Boolean(allowUntagged), diataxis, privacy, errors };
 }
 
 if (isMainModule(import.meta.url)) {
   const args = process.argv.slice(2);
   let expectedTag = null;
+  let allowUntagged = false;
   let repoRoot = REPO_ROOT;
+  function requireOptValue(flag, idx) {
+    const val = args[idx + 1];
+    if (val === undefined || val === "" || val.startsWith("-")) {
+      console.error(`Error: Missing value for ${flag}.`);
+      process.exit(1);
+    }
+    return val;
+  }
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === "--tag") expectedTag = args[++i];
-    else if (args[i] === "--repo") repoRoot = path.resolve(args[++i]);
-    else if (args[i] === "-h" || args[i] === "--help") {
-      console.log("Usage: node scripts/verify-release.mjs [--tag vX.Y.Z] [--repo <dir>]");
+    if (args[i] === "--tag") {
+      expectedTag = requireOptValue("--tag", i);
+      i++;
+    } else if (args[i] === "--allow-untagged") {
+      allowUntagged = true;
+    } else if (args[i] === "--repo") {
+      repoRoot = path.resolve(requireOptValue("--repo", i));
+      i++;
+    } else if (args[i] === "-h" || args[i] === "--help") {
+      console.log("Usage: node scripts/verify-release.mjs [--tag vX.Y.Z] [--allow-untagged] [--repo <dir>]");
       process.exit(0);
     } else {
       console.error(`Error: Unknown option "${args[i]}".`);
       process.exit(1);
     }
   }
-  const res = verifyReleaseIntegrity({ repoRoot, expectedTag });
+  const res = verifyReleaseIntegrity({
+    repoRoot,
+    expectedTag,
+    allowUntagged,
+    requireGitTag: Boolean(expectedTag) && !allowUntagged,
+  });
   if (!res.ok) {
     console.error(`Release verification FAILED for v${res.version}:`);
     for (const e of res.errors) console.error(`  - ${e}`);
     process.exit(1);
   }
-  console.log(`Release verification OK: v${res.version} (${res.releaseNoteRel}, coverage=100%, deps=0, ascii-mjs=true, editorconfig=true, privacy=${res.privacy ? res.privacy.filesScanned : 0}-files)`);
+  console.log(
+    `Release verification OK: v${res.version} (${res.releaseNoteRel}, coverage=100%, deps=0, ascii-mjs=true, editorconfig=true, diataxis=${res.diataxis ? "strict-ok" : "opt-in"}, privacy=${res.privacy ? res.privacy.filesScanned : 0}-files${res.allowUntagged ? ", untagged-ok" : ""})`,
+  );
 }

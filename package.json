@@ -1,6 +1,6 @@
 {
   "name": "agent-overwatch",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "description": "Two-plane context engineering, autonomous supervision, thin-coordinator subagent delegation, and harness-agnostic CLI tools for Web AI orchestrators and PC coding harnesses.",
   "type": "module",
   "bin": {
@@ -22,7 +22,7 @@
     "examples/"
   ],
   "scripts": {
-    "test": "node --test installer/install.test.mjs tests/tools.test.mjs tests/v131.test.mjs tests/release.test.mjs",
+    "test": "node --test installer/install.test.mjs tests/tools.test.mjs tests/v131.test.mjs tests/properties.test.mjs tests/release.test.mjs",
     "test:installer": "node --test installer/install.test.mjs",
     "audit:docs": "node harness/tools/audit-guard.mjs",
     "release:check": "node scripts/verify-release.mjs",

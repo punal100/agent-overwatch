@@ -18,6 +18,7 @@ export const DEFAULT_MAX_MIB = 250;
 export const DEFAULT_TRANSFERS = 3;
 export const DEFAULT_CHECKERS = 6;
 export const DEFAULT_PACER_MIN_SLEEP = "100ms";
+const LOCK_POLL_INTERVAL_MS = 1000;
 
 const SECRET_PATTERNS = [
   { reason: "env-file", re: /(^|\/)\.env(?:$|\.[^/]*$)/i },
@@ -168,7 +169,6 @@ export function writeFileList(files, { dir = os.tmpdir(), name } = {}) {
 }
 
 const EMPTY_LOCK_GRACE_MS = 5000;
-const LOCK_POLL_INTERVAL_MS = 1000;
 const MAX_LOCK_RECLAIM_ATTEMPTS = 8;
 
 function createLockFileAtomically(target, jsonPayload) {
@@ -232,7 +232,7 @@ export function acquireSyncLock({ lockPath, waitSec = 0, repoRoot = process.cwd(
     let alive = existingPid ? isPidAlive(existingPid) : false;
     if (!existing && stat && stat.isFile() && !stat.isSymbolicLink()) {
       const ageMs = Date.now() - stat.mtimeMs;
-      if (ageMs < emptyGraceMs) {
+      if (emptyGraceMs > 0 && ageMs < emptyGraceMs) {
         alive = true;
       }
     }

@@ -1,4 +1,4 @@
-<!-- overwatch:managed:start version="1.3.1" -->
+<!-- overwatch:managed:start version="1.3.2" -->
 # Repository Instructions for Coding Agents (T3 Code Cockpit)
 
 Standing governance instructions managed by Agent Overwatch for a **T3 Code** cockpit (`cockpit: "t3"`, `t3.mode: "mcp"`). `overwatch upgrade` atomically replaces only this delimited block and leaves 100% of project-owned sections outside the markers untouched.
@@ -10,6 +10,7 @@ Standing governance instructions managed by Agent Overwatch for a **T3 Code** co
 3. Use native T3 Code threads, isolated git worktrees, `t3_thread_send`/`t3_thread_read`, `schedule_task`, and `watch_pull_request`. Keep one writer per worktree, parallel read-only scouts for multi-file exploration, and a read-only verifier (`edit: deny`) before declaring any slice done.
 4. **Script-first context discipline:** Never dump whole large files into context:
    - `node scripts/agent/overwatch.mjs verify --repo .` — composite verification gate (`audit-guard`, `privacy-scan`, `doctor`, `agentScripts.test.mjs`, and configured `verifyHooks`)
+   - `node scripts/agent/overwatch.mjs audit --repo .` — multi-stage adversarial audit (bug/hygiene/privacy, unnecessary hardcoded values, strict Diataxis docs, formal invariants)
    - `node scripts/agent/overwatch.mjs wakeup --repo . --json` — deterministic status sweep (T3 MCP mode, git/worktrees, disk headroom, audit summary, Drive lock/index)
    - `node scripts/agent/overwatch.mjs doctor --repo .` — environment, manifest, managed-block, and governance checks
    - `node scripts/agent/query-reqs.mjs <topic>` — ranked requirement & operator-quote search
@@ -33,9 +34,12 @@ Standing governance instructions managed by Agent Overwatch for a **T3 Code** co
 
 - Open every dispatched or rotated thread with a scoped `/goal` (Objective, Target Worktree/Files, Hard Constraints, Evidence-Backed Completion Conditions).
 - **Thin-Coordinator execution:** Delegate multi-file exploration (`> 2` files) to `2-4` parallel read-only scouts, keep `<= 1` scoped implementer per worktree, and run an independent read-only verifier (`edit: deny`) before marking work done.
-- **External Research & Verification:** Treat training data as a hypothesis; verify third-party APIs/flags against Context7 (`resolve-library-id` -> `query-docs`, or installed `ctx7` CLI — never `npx --yes`) and official docs (`HIGH` / `MEDIUM` / `LOW` confidence; emit `RESEARCH_NEEDED` if offline).
+- **Always-On Skeptical Research & Verification:** Treat training data and worker summaries as hypotheses; cross-check APIs, flags, research papers, and developer forums/issues against Context7 (`resolve-library-id` -> `query-docs`, or installed `ctx7` CLI — never `npx --yes`) and official docs (`HIGH` / `MEDIUM` / `LOW` confidence; emit `RESEARCH_NEEDED` if offline), and run an independent read-only adversarial audit (`edit: deny`) before merge or release.
+- **4-Stage Adversarial Audit:** Before landing changes, verify (1) bug/hygiene/privacy/manifest integrity, (2) zero unnecessary hardcoded values (`hardcodeAudit`), (3) strict Diataxis documentation structure (`tutorials/`, `how-to/`, `reference/`, `explanation/` indexed in `docs/README.md`), and (4) deterministic property-based tests & formal invariants.
+- **3-Stage Performance & Hardware Utilization:** (1) Profile & locate real bottlenecks with baseline timings, (2) eliminate algorithmic, parallelization, I/O, and GPU bottlenecks, and (3) verify efficient hardware utilization with measured before/after benchmarks and zero regression.
+- **Forum- & Guideline-Backed UI/UX Usability Proof:** Keep CLIs and interfaces clear for first-time users (everyday commands first, copy-paste examples, actionable errors stating what happened and the exact next command, zero cryptic jargon) and validate usability empirically against guidelines (`clig.dev`, WCAG) and community feedback.
 - **Anti-Substitution Fidelity Gate:** Never mark `DONE` when a placeholder, mocked service, trimmed dataset, or synthetic fixture replaced the requested deliverable; mark `PARTIAL` until the operator signs off.
-- **Atomic Commits & Composite Verify:** One concern per commit (`<= 72` chars, code + tests together), gated on `node scripts/agent/overwatch.mjs verify --repo .` exiting `0`.
+- **Atomic Commits & Composite Verify:** One concern per commit (`<= 72` chars, code + tests together), gated on `node scripts/agent/overwatch.mjs verify --repo .` and `node scripts/agent/overwatch.mjs audit --repo .` exiting `0`.
 <!-- overwatch:managed:end -->
 
 <!-- Project-owned rules below this line are preserved untouched by `overwatch upgrade`. -->
