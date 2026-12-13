@@ -1,10 +1,17 @@
 ---
 name: opencode-agent
-description: Web Orchestrator skill for supervising and steering OpenCode Desktop (v2) via its official local shared background service over the self-hosted Remote MCP ultra-minimal 3-tool profile (run_command handles every launch and auto-promotes long runs into tracked background jobs; read_image and write_file complete the surface), Thin-Coordinator subagents, WAL-safe CLI inspection, single-quoted PowerShell dispatch, and direct 1.5-3h HANDOFF.md session rotation.
+description: Web Orchestrator skill for supervising and steering OpenCode Desktop (v2) via its official local shared background service over the self-hosted Remote MCP ultra-minimal 3-tool profile (run_command handles every launch and auto-promotes long runs into tracked background jobs; read_image and write_file complete the surface), Thin-Coordinator subagents, WAL-safe CLI inspection, single-quoted PowerShell dispatch, and direct 1.5-3h HANDOFF.md session rotation. Distinguishes T3-managed OpenCode threads from direct local daemon control with opencode-ctl.mjs --transport auto|http|cli and the opencode api fallback.
 ---
 # OpenCode Agent (Web Orchestrator Skill)
 
 Tool-specific instructions for **OpenCode Desktop** (v2). Combine with `pc-dev-workspace`.
+
+## T3-Managed Threads vs. Direct Local Daemon
+
+- **T3-managed session (`provider = opencode` inside a T3 Code thread):** the T3 thread is the control surface. Use `t3_thread_send` / `t3_thread_read` / `t3_thread_wait` / `t3_thread_interrupt` / `t3_thread_configure` (see [`t3-code-agent`](../t3-code-agent/SKILL.md)) and do not spawn a second `opencode-ctl.mjs` writer against the same worktree. T3 enforces one running turn per thread, but it does **not** enforce one writer per path, so the shared launch lease and a `git worktree list` check still apply.
+- **Direct local daemon (no T3 thread owns it):** use `opencode-ctl.mjs`. `--transport <auto|http|cli>` selects the control channel: `http` speaks the live `/api` surface, `cli` shells out to `opencode api` for dynamic auth-gated Desktop ports, and `auto` (default) probes HTTP first and falls back to the CLI on `ECONNREFUSED`, `401`, or a probe timeout. An explicit `--url` or `OPENCODE_SERVER_URL` **disables fallback** so a supervisor never silently acts on a different daemon; `OPENCODE_BIN` points at a non-PATH CLI.
+- **Evidence:** structured JSON from `opencode-ctl.mjs` carries `transport: "http" | "cli"`. `opencode api` may start the background service, so `overwatch.mjs wakeup` remains HTTP-only under `auto` and uses the CLI only when `openCodeTransport: "cli"` is explicit.
+- **Shared launch lease:** `opencode-ctl.mjs spawn` and host-local `t3-ctl.mjs launch` contend on the same OS-temp lease. T3 assigns worktree paths server-side, so the pre-launch lease is keyed by project/base ref and the resulting path is reconciled with `t3_worktree_list`. The residual gap is explicit: T3 serializes turns per thread, not writers per path.
 
 ## Direct Live Dispatch & Session Rotation
 
@@ -33,7 +40,7 @@ OpenCode Desktop runs against an official local shared background service (`open
 
 ## Native `opencode api` Control Surface (v2.5+, Anti-Stuck & Anti-Duplicate)
 
-Every v2.5+ HTTP route carries the `/api/...` prefix. Legacy v1 paths (`/session/...`, `/abort`) are **not** aliases - they answer with HTML or `HTTP 405`, which is exactly why a blocking-wrapper timeout or PID hunt must never be the first reaction. Always go through `opencode api`, which handles service discovery and auth:
+Every v2.5+ HTTP route carries the `/api/...` prefix. Legacy v1 paths (`/session/...`, `/abort`) are **not** aliases - they answer with HTML or `HTTP 405`, which is exactly why a blocking-wrapper timeout or PID hunt must never be the first reaction. Always go through `opencode api`, which handles service discovery and auth. When Desktop's auth-gated port is not the configured `127.0.0.1:4096`, `opencode-ctl.mjs --transport auto|cli` reaches the same surface without hand-rolled HTTP:
 
 1. **Check before you dispatch (anti-collision):** `opencode api GET /api/session/active` returns the active-session map, but it has **no directory field** and is scoped to *this* OpenCode process. Filter by repo with two calls - list sessions with `?directory=<abs repo>` (and each worktree), then intersect with `/api/session/active` - via `node scripts/agent/opencode-ctl.mjs active --repo <path>`. An empty intersection means `liveness=unknown`, not "idle": a different daemon can own the session. A lingering session for the same step is the one to interrupt, not a second writer to launch beside it.
 2. **Interrupt stuck turns cleanly:** `opencode api POST /api/session/<id>/interrupt` takes no body and stops the turn in place. `interrupted:false` means *this* daemon had nothing to stop - treat it as `unknown`, never as proof the session is idle. Only if the child subprocess survives that interrupt do you inspect and kill orphaned child PIDs - never as the opening move.
@@ -43,7 +50,7 @@ Every v2.5+ HTTP route carries the `/api/...` prefix. Legacy v1 paths (`/session
 
 ## Workspace Isolation, Safe Permission Unblock & Single-Writer Spawns
 
-Use `node scripts/agent/opencode-ctl.mjs` rather than hand-written HTTP payloads. It reads the live `/openapi.json`, refuses cross-repo sessions, and makes the colliding duplicate writer failure modes from long dual-harness runs explicit:
+Use `node scripts/agent/opencode-ctl.mjs` rather than hand-written HTTP payloads. It reads the live `/openapi.json`, refuses cross-repo sessions, and makes the colliding duplicate writer failure modes from long dual-harness runs explicit. Pass `--transport auto|http|cli` when the daemon port is dynamic; both transports re-run the same repo-scope checks:
 
 - **Always pass `--repo <path>`.** Every command (`active`, `spawn`, `steer`, `interrupt`, `approve-safe`, `dedup`, `context`) refuses a session whose `location.directory` is outside that repo and its registered `git worktree` directories.
 - **Spawn with an explicit absolute workspace:** `opencode-ctl.mjs spawn --repo <path> --dir <abs-path> --model <provider/model#variant>`. The tool refuses the user home, filesystem roots, home ancestors, and any directory outside repo scope; takes a per-worktree single-writer lock; sends `location.directory` plus the full `{providerID, id, variant}` tuple; and verifies the returned directory and model. `DIR_DRIFT`/`MODEL_DRIFT` exit `3`, and a missing `--model` emits `MODEL_UNPINNED` because OpenCode otherwise stores a silent catalog default.
