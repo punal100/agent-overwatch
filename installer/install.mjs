@@ -11,7 +11,7 @@ export const VALID_HARNESSES = new Set(["opencode", "antigravity", "claude-code"
 
 const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const HARNESS_ROOT = path.join(PKG_ROOT, "harness");
-const TOOL_FILES = [
+export const TOOL_FILES = [
   "harness-config.mjs",
   "privacy-scan.mjs",
   "inbox-watchdog.mjs",
@@ -20,6 +20,8 @@ const TOOL_FILES = [
   "record-prompt.mjs",
   "audit-guard.mjs",
   "opencode-ctl.mjs",
+  "t3-ctl.mjs",
+  "swarm-plan.mjs",
   "drive-code-sync.mjs",
   "overwatch.mjs",
 ];

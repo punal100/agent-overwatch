@@ -56,7 +56,192 @@ export const DEFAULT_HARNESS_CONFIG = {
   minUiFontPx: 12,
   cmakeGateScripts: [],
   extraLeakRegexes: [],
+  t3AutoDetect: true,
+  t3Bin: null,
+  t3CliTimeoutMs: 5000,
+  t3StaleThreadMin: 180,
+  t3MinVersion: "0.1.0",
+  t3WakeupCritical: false,
+  t3DefaultWorkspaceStrategy: "worktree",
+  openCodeTransport: "auto",
+  openCodeProbeTimeoutMs: 1500,
+  openCodeCliTimeoutMs: 60000,
+  swarmEnabled: false,
+  swarmConcurrencyMode: "demand",
+  swarmMinConcurrentSessions: null,
+  swarmMaxConcurrentSessions: null,
+  swarmRoles: [
+    { id: "coordinator", kind: "coordinator", maxConcurrent: 1, readOnly: false },
+    { id: "implementer", kind: "implementer", maxConcurrent: null, readOnly: false },
+    { id: "scout", kind: "scout", maxConcurrent: null, readOnly: true },
+    { id: "verifier", kind: "verifier", maxConcurrent: null, readOnly: true },
+  ],
+  swarmInteractiveOnlyProviders: ["antigravity"],
+  swarmRequireVerifier: true,
 };
+
+export const OPENCODE_TRANSPORTS = new Set(["auto", "http", "cli"]);
+export const T3_WORKSPACE_STRATEGIES = new Set(["worktree", "root", "existing_worktree"]);
+export const SWARM_ROLE_KINDS = new Set(["coordinator", "implementer", "scout", "verifier"]);
+export const SWARM_CONCURRENCY_MODES = new Set(["demand", "bounded"]);
+const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
+export class HarnessConfigError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = "HarnessConfigError";
+    this.code = code;
+  }
+}
+
+function configError(code, message) {
+  throw new HarnessConfigError(code, message);
+}
+
+function requireBoolean(cfg, key) {
+  if (typeof cfg[key] !== "boolean") configError("INVALID_HARNESS_CONFIG", `${key} must be a boolean.`);
+}
+
+function requireNumber(cfg, key, { integer = false, min = null } = {}) {
+  const value = cfg[key];
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    configError("INVALID_HARNESS_CONFIG", `${key} must be a finite number.`);
+  }
+  if (integer && !Number.isInteger(value)) {
+    configError("INVALID_HARNESS_CONFIG", `${key} must be an integer.`);
+  }
+  if (min !== null && value < min) {
+    configError("INVALID_HARNESS_CONFIG", `${key} must be >= ${min}.`);
+  }
+}
+
+function requireString(cfg, key, { nullable = false } = {}) {
+  const value = cfg[key];
+  if (nullable && value === null) return;
+  if (typeof value !== "string" || value.trim().length === 0) {
+    configError("INVALID_HARNESS_CONFIG", `${key} must be a non-empty string${nullable ? " or null" : ""}.`);
+  }
+}
+
+function requireNullableInteger(cfg, key, min) {
+  const value = cfg[key];
+  if (value === null) return;
+  if (!Number.isInteger(value) || value < min) {
+    configError("INVALID_HARNESS_CONFIG", `${key} must be null or an integer >= ${min}.`);
+  }
+}
+
+function requireEnum(cfg, key, allowed) {
+  if (!allowed.has(cfg[key])) {
+    configError("INVALID_HARNESS_CONFIG", `${key} must be one of: ${[...allowed].join(", ")}.`);
+  }
+}
+
+function roleProvider(role) {
+  for (const key of ["provider", "providerID", "providerInstance", "providerInstanceId"]) {
+    if (typeof role[key] === "string" && role[key].trim()) return role[key].trim();
+  }
+  return null;
+}
+
+export function validateHarnessConfig(config) {
+  if (!config || typeof config !== "object" || Array.isArray(config)) {
+    configError("INVALID_HARNESS_CONFIG", "Harness configuration must be a JSON object.");
+  }
+  const cfg = config;
+
+  requireBoolean(cfg, "t3AutoDetect");
+  requireString(cfg, "t3Bin", { nullable: true });
+  requireNumber(cfg, "t3CliTimeoutMs", { integer: true, min: 1 });
+  requireNumber(cfg, "t3StaleThreadMin", { min: 0 });
+  if (typeof cfg.t3MinVersion !== "string" || !SEMVER_RE.test(cfg.t3MinVersion)) {
+    configError("INVALID_HARNESS_CONFIG", "t3MinVersion must be a Semantic Versioning string.");
+  }
+  requireBoolean(cfg, "t3WakeupCritical");
+  requireEnum(cfg, "t3DefaultWorkspaceStrategy", T3_WORKSPACE_STRATEGIES);
+
+  requireEnum(cfg, "openCodeTransport", OPENCODE_TRANSPORTS);
+  requireNumber(cfg, "openCodeProbeTimeoutMs", { integer: true, min: 1 });
+  requireNumber(cfg, "openCodeCliTimeoutMs", { integer: true, min: 1 });
+
+  requireBoolean(cfg, "swarmEnabled");
+  requireEnum(cfg, "swarmConcurrencyMode", SWARM_CONCURRENCY_MODES);
+  requireNullableInteger(cfg, "swarmMinConcurrentSessions", 1);
+  requireNullableInteger(cfg, "swarmMaxConcurrentSessions", 1);
+  const hasMin = typeof cfg.swarmMinConcurrentSessions === "number";
+  const hasMax = typeof cfg.swarmMaxConcurrentSessions === "number";
+  if (hasMin && hasMax && cfg.swarmMinConcurrentSessions > cfg.swarmMaxConcurrentSessions) {
+    configError(
+      "SWARM_BOUNDS",
+      `swarmMinConcurrentSessions (${cfg.swarmMinConcurrentSessions}) must be <= swarmMaxConcurrentSessions (${cfg.swarmMaxConcurrentSessions}).`,
+    );
+  }
+  if (cfg.swarmConcurrencyMode === "bounded" && !hasMin && !hasMax) {
+    configError(
+      "SWARM_BOUNDS",
+      "swarmConcurrencyMode \"bounded\" requires swarmMinConcurrentSessions and/or swarmMaxConcurrentSessions.",
+    );
+  }
+
+  if (!Array.isArray(cfg.swarmRoles) || cfg.swarmRoles.length === 0) {
+    configError("INVALID_HARNESS_CONFIG", "swarmRoles must be a non-empty array.");
+  }
+  const roleIds = new Set();
+  for (const [index, role] of cfg.swarmRoles.entries()) {
+    if (!role || typeof role !== "object" || Array.isArray(role)) {
+      configError("INVALID_HARNESS_CONFIG", `swarmRoles[${index}] must be an object.`);
+    }
+    if (typeof role.id !== "string" || role.id.trim().length === 0) {
+      configError("INVALID_HARNESS_CONFIG", `swarmRoles[${index}].id must be a non-empty string.`);
+    }
+    if (roleIds.has(role.id)) {
+      configError("INVALID_HARNESS_CONFIG", `swarmRoles contains duplicate id "${role.id}".`);
+    }
+    roleIds.add(role.id);
+    if (!SWARM_ROLE_KINDS.has(role.kind)) {
+      configError("INVALID_HARNESS_CONFIG", `swarmRoles[${index}].kind must be one of: ${[...SWARM_ROLE_KINDS].join(", ")}.`);
+    }
+    if (role.maxConcurrent !== null && (!Number.isInteger(role.maxConcurrent) || role.maxConcurrent < 1)) {
+      configError("INVALID_HARNESS_CONFIG", `swarmRoles[${index}].maxConcurrent must be null or a positive integer.`);
+    }
+    if (typeof role.readOnly !== "boolean") {
+      configError("INVALID_HARNESS_CONFIG", `swarmRoles[${index}].readOnly must be a boolean.`);
+    }
+    const provider = roleProvider(role);
+    if (provider !== null && (typeof provider !== "string" || provider.length === 0)) {
+      configError("INVALID_HARNESS_CONFIG", `swarmRoles[${index}] provider must be a non-empty string when present.`);
+    }
+  }
+
+  if (!Array.isArray(cfg.swarmInteractiveOnlyProviders)) {
+    configError("INVALID_HARNESS_CONFIG", "swarmInteractiveOnlyProviders must be an array of provider names.");
+  }
+  const interactiveOnly = new Set();
+  for (const [index, provider] of cfg.swarmInteractiveOnlyProviders.entries()) {
+    if (typeof provider !== "string" || provider.trim().length === 0) {
+      configError("INVALID_HARNESS_CONFIG", `swarmInteractiveOnlyProviders[${index}] must be a non-empty string.`);
+    }
+    interactiveOnly.add(provider.trim().toLowerCase());
+  }
+  requireBoolean(cfg, "swarmRequireVerifier");
+
+  // Terms-of-service invariant: an interactive-only provider (for example an IDE
+  // subscription) may drive at most one human-paced session. It must never be assigned
+  // to an automated implementer/scout lane or to any lane that fans out in parallel.
+  for (const role of cfg.swarmRoles) {
+    const provider = roleProvider(role);
+    if (!provider || !interactiveOnly.has(provider.toLowerCase())) continue;
+    const automated = role.kind === "implementer" || role.kind === "scout";
+    if (automated || role.maxConcurrent !== 1) {
+      configError(
+        "SWARM_TOS_VIOLATION",
+        `Swarm role "${role.id}" assigns interactive-only provider "${provider}" to an automated or parallel lane.`,
+      );
+    }
+  }
+
+  return cfg;
+}
 
 export function loadHarnessConfig(repoRoot) {
   const cfgPath = path.join(repoRoot, ".agent-harness.json");
@@ -85,7 +270,7 @@ export function loadHarnessConfig(repoRoot) {
     }
     merged.standingPureDocs = [...set];
   }
-  return merged;
+  return validateHarnessConfig(merged);
 }
 
 function escapeRegex(str) {
