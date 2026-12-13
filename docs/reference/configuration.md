@@ -32,6 +32,25 @@ Every field in `.agent-harness.json` is optional; tools fall back to portable de
 | `minUiFontPx` | `12` | Minimum allowed pixel font size in scanned UI directories |
 | `cmakeGateScripts` | `[]` | Optional array of `{ "script": "path.cmake", "withSourceDir": false }` run with `--cmake` |
 | `extraLeakRegexes` | `[]` | Project-specific regexes prohibited in `standingPureDocs` |
+| `t3AutoDetect` | `true` | Allow automatic `where t3` / `which t3` discovery after `--t3-bin`, `AGENT_OVERWATCH_T3_BIN`, and `t3Bin` |
+| `t3Bin` | `null` | Optional explicit T3 CLI executable path; Windows `.cmd`/`.bat` shims are refused with `UNSUPPORTED_SHIM` instead of being run through a shell |
+| `t3CliTimeoutMs` | `5000` | Bounded per-call timeout for every T3 CLI probe, list, launch, send, read, and interrupt (`T3_TIMEOUT`, exit `4`) |
+| `t3StaleThreadMin` | `180` | Minutes without a T3 thread update after which a running thread is counted stale in wakeup telemetry |
+| `t3MinVersion` | `"0.1.0"` | Minimum accepted T3 CLI SemVer; older binaries report `DEGRADED` and never fail a read-only wakeup |
+| `t3WakeupCritical` | `false` | Promote `T3_THREAD_NEEDS_INPUT`, `T3_THREAD_STALE`, and `T3_DUPLICATE_WRITERS` from `warnings[]` into `critical[]` |
+| `t3DefaultWorkspaceStrategy` | `"worktree"` | Launch strategy when `--workspace` is omitted: `worktree`, `root`, or `existing_worktree` (the CLI cannot bind an existing worktree, so that value fails closed) |
+| `openCodeTransport` | `"auto"` | OpenCode control transport: `auto` probes HTTP then falls back to `opencode api`, `http` is HTTP only, `cli` is CLI only; an explicit `--url` or `OPENCODE_SERVER_URL` always disables fallback |
+| `openCodeProbeTimeoutMs` | `1500` | Bounded HTTP reachability probe used by `openCodeTransport: "auto"` and read-only wakeup before deciding transport |
+| `openCodeCliTimeoutMs` | `60000` | Bounded timeout for each `opencode api` subprocess in CLI transport |
+| `swarmEnabled` | `false` | Opt-in switch for the swarm overlay; planning remains a deterministic dry run |
+| `swarmConcurrencyMode` | `"demand"` | `demand` scales lanes from actual independent work items and host pressure; `bounded` requires an explicit `swarmMinConcurrentSessions` and/or `swarmMaxConcurrentSessions` |
+| `swarmMinConcurrentSessions` | `null` | Optional explicit floor; `null` means no artificial floor. A numeric value must be a positive integer `<= swarmMaxConcurrentSessions` when both are set (`SWARM_BOUNDS`) |
+| `swarmMaxConcurrentSessions` | `null` | Optional explicit ceiling; `null` means no artificial ceiling. `--max-sessions` adds a per-plan cap on top of this value |
+| `swarmRoles` | coordinator `maxConcurrent: 1`; implementer, scout, verifier `maxConcurrent: null` | Lane roster. Each role uses `id`, `kind` (`coordinator`, `implementer`, `scout`, `verifier`), `maxConcurrent` (`null` = demand-scaled, or a positive integer), and `readOnly`. Optional `provider`/`providerID`/`providerInstance` metadata participates in the ToS check |
+| `swarmInteractiveOnlyProviders` | `["antigravity"]` | Providers allowed only for one human-paced session. Assigning one to an `implementer`/`scout` lane, or to any role whose `maxConcurrent` is not exactly `1`, fails closed with `SWARM_TOS_VIOLATION` |
+| `swarmRequireVerifier` | `true` | Require a verifier gate; the planner emits the verifier lane last and fails closed when no verifier role exists |
+
+All v1.3.0 keys are validated fail-closed by `loadHarnessConfig` and the exported `validateHarnessConfig`: invalid types, enums, role rosters, and numeric bounds throw a `HarnessConfigError` with an explicit code before any tool acts. Unknown keys remain tolerated so existing project files keep loading. `SWARM_TOS_VIOLATION` and `SWARM_BOUNDS` exit `2`.
 
 The privacy scanner additionally flags machine paths, home-directory identities, hostnames, RFC1918/link-local addresses, UNC shares, WSL user paths, real cloud folder IDs, and credential-shaped tokens across **every git-tracked text file**, so a project does not need to enumerate them in `extraLeakRegexes`.
 

@@ -44,5 +44,49 @@
   "uiCssDiffRegex": null,
   "minUiFontPx": 12,
   "extraLeakRegexes": [],
-  "cmakeGateScripts": []
+  "cmakeGateScripts": [],
+  "t3AutoDetect": true,
+  "t3Bin": null,
+  "t3CliTimeoutMs": 5000,
+  "t3StaleThreadMin": 180,
+  "t3MinVersion": "0.1.0",
+  "t3WakeupCritical": false,
+  "t3DefaultWorkspaceStrategy": "worktree",
+  "openCodeTransport": "auto",
+  "openCodeProbeTimeoutMs": 1500,
+  "openCodeCliTimeoutMs": 60000,
+  "swarmEnabled": false,
+  "swarmConcurrencyMode": "demand",
+  "swarmMinConcurrentSessions": null,
+  "swarmMaxConcurrentSessions": null,
+  "swarmRoles": [
+    {
+      "id": "coordinator",
+      "kind": "coordinator",
+      "maxConcurrent": 1,
+      "readOnly": false
+    },
+    {
+      "id": "implementer",
+      "kind": "implementer",
+      "maxConcurrent": null,
+      "readOnly": false
+    },
+    {
+      "id": "scout",
+      "kind": "scout",
+      "maxConcurrent": null,
+      "readOnly": true
+    },
+    {
+      "id": "verifier",
+      "kind": "verifier",
+      "maxConcurrent": null,
+      "readOnly": true
+    }
+  ],
+  "swarmInteractiveOnlyProviders": [
+    "antigravity"
+  ],
+  "swarmRequireVerifier": true
 }

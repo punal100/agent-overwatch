@@ -9,12 +9,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { isMainModule, loadHarnessConfig } from "./harness-config.mjs";
 import { auditDocs } from "./audit-guard.mjs";
 import { collectHealth, scanInboxDetailed, DEFAULT_STALE_READY_SEC } from "./inbox-watchdog.mjs";
 import {
   OpenCodeClient,
+  CliOpenCodeClient,
   buildScope,
   describeSession,
   chooseDedupKeepers,
@@ -28,6 +29,7 @@ import {
   writePermissionDwell,
 } from "./opencode-ctl.mjs";
 import { inspectSyncLock, resolveRcloneConfig } from "./drive-code-sync.mjs";
+import { probeT3, compareT3Versions, T3_STATUS } from "./t3-ctl.mjs";
 
 const DEFAULT_ACTIVE_WINDOW_MIN = 5;
 
@@ -490,19 +492,30 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
     },
     opencode: null,
     antigravity: null,
+    t3: null,
+    warnings: [],
     drive: {
       lock: inspectSyncLock(),
       index: driveIndexReport({ indexPath: findDriveIndex(repoRoot, opts.index), maxAgeHours: opts.indexMaxAgeHours ?? cfg.driveIndexMaxAgeHours ?? 24, nowMs }),
     },
   };
 
+  const openCodeTransport = cfg.openCodeTransport || "auto";
   try {
     const scope = buildScope(repoRoot);
-    const client = new OpenCodeClient({
-      baseUrl: (process.env.OPENCODE_SERVER_URL || DEFAULT_BASE_URL).replace(/\/+$/, ""),
-      password: process.env.OPENCODE_SERVER_PASSWORD || "",
-      timeoutMs: opts.timeoutMs || 4000,
-    });
+    // Read-only wakeup is HTTP-only in auto mode: it must never spawn a stopped OpenCode
+    // daemon. CLI transport runs only when the operator explicitly selects it.
+    const client = opts.openCodeClient || (openCodeTransport === "cli"
+      ? new CliOpenCodeClient({
+          env: process.env,
+          timeoutMs: cfg.openCodeCliTimeoutMs || 60000,
+          cwd: repoRoot,
+        })
+      : new OpenCodeClient({
+          baseUrl: (process.env.OPENCODE_SERVER_URL || DEFAULT_BASE_URL).replace(/\/+$/, ""),
+          password: process.env.OPENCODE_SERVER_PASSWORD || "",
+          timeoutMs: opts.timeoutMs || cfg.openCodeProbeTimeoutMs || 4000,
+        }));
     const sessions = await client.scopedActive(scope);
     const described = [];
     const dwellMs = permissionDwellMs(cfg);
@@ -529,6 +542,7 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
     const dedupPlans = chooseDedupKeepers(sessions);
     report.opencode = {
       reachable: true,
+      transport: client.transport || (openCodeTransport === "cli" ? "cli" : "http"),
       liveness: described.length === 0 ? "unknown" : "known",
       scope: scope.dirs,
       count: described.length,
@@ -556,6 +570,40 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
     report.antigravity = { status: "UNKNOWN", reason: err && err.message ? err.message : String(err) };
   }
 
+  try {
+    const t3TimeoutMs = cfg.t3CliTimeoutMs || 5000;
+    report.t3 = opts.t3Probe
+      ? await opts.t3Probe({ repoRoot, cfg, timeoutMs: t3TimeoutMs, nowMs })
+      : await probeT3({
+          repoRoot,
+          cfg,
+          timeoutMs: t3TimeoutMs,
+          runner: opts.t3Runner,
+          git: opts.gitRunner,
+          t3Bin: opts.t3Bin,
+          nowMs,
+        });
+  } catch (err) {
+    report.t3 = {
+      status: T3_STATUS.DEGRADED,
+      bin: null,
+      version: null,
+      reachable: false,
+      projectId: null,
+      threads: { running: 0, needsInput: 0, stale: 0, duplicateWriters: [] },
+      worktrees: [],
+      reason: err && err.message ? err.message : String(err),
+    };
+  }
+
+  const t3Warnings = [];
+  if (report.t3 && report.t3.status === T3_STATUS.OK) {
+    if (report.t3.threads.needsInput > 0) t3Warnings.push("T3_THREAD_NEEDS_INPUT");
+    if (report.t3.threads.stale > 0) t3Warnings.push("T3_THREAD_STALE");
+    if (report.t3.threads.duplicateWriters.length > 0) t3Warnings.push("T3_DUPLICATE_WRITERS");
+  }
+  report.warnings = t3Warnings;
+
   const critical = [];
   if (disk.rows.some((row) => row.low)) critical.push("DISK_LOW");
   if (report.audit.leaks > 0) critical.push("PRIVACY_LEAKS");
@@ -567,6 +615,11 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   if (report.opencode && report.opencode.reachable && report.opencode.sessions.some((s) => s.pressure === "RED")) critical.push("CONTEXT_RED");
   if (report.antigravity && report.antigravity.pressure === "RED") critical.push("ANTIGRAVITY_RED");
   if (report.inbox.staleReady.length > 0 && !report.inbox.watcherAlive) critical.push("STALE_INBOX_NO_WATCHER");
+  if (cfg.t3WakeupCritical === true) {
+    for (const warning of report.warnings) {
+      if (!critical.includes(warning)) critical.push(warning);
+    }
+  }
   report.critical = critical;
   report.ok = critical.length === 0;
   return report;
@@ -600,14 +653,44 @@ export function formatWakeup(report) {
     if (ag.status === "UNKNOWN") lines.push(`Antigravity: UNKNOWN (${ag.reason})`);
     else lines.push(`Antigravity: ${ag.status} composite=${JSON.stringify(ag.composite)} tokens=${ag.tokens === null ? "?" : ag.tokens} ${ag.pressure} lastWrite=${ag.lastWriteMinutes}m`);
   }
+  const t3 = report.t3;
+  if (t3) {
+    if (t3.status === T3_STATUS.OK) {
+      const threads = t3.threads || { running: 0, needsInput: 0, stale: 0, duplicateWriters: [] };
+      lines.push(
+        `T3: OK ${t3.version || "?"} running=${threads.running} needsInput=${threads.needsInput} stale=${threads.stale} ` +
+          `worktrees=${Array.isArray(t3.worktrees) ? t3.worktrees.length : 0}`,
+      );
+    } else {
+      lines.push(`T3: ${t3.status}${t3.reason ? ` (${t3.reason})` : ""}`);
+    }
+  }
+  if (Array.isArray(report.warnings) && report.warnings.length > 0) lines.push(`Warnings: ${report.warnings.join(", ")}`);
   const d = report.drive;
   lines.push(`Drive: lock=${d.lock.present ? `${d.lock.alive ? "held" : "stale"} pid=${d.lock.pid}` : "free"}${d.index.present ? ` | INDEX age=${d.index.ageHours}h${d.index.stale ? " STALE" : ""}` : " | INDEX not found"}`);
   lines.push(report.ok ? "Status: OK" : `Status: ATTENTION (${report.critical.join(", ")})`);
   return lines.join("\n");
 }
 
+async function resolveDoctorToolFiles(toolDir) {
+  // Source checkouts share TOOL_FILES with the installer so the required-tool list can
+  // never diverge. Installed projects copy only scripts/agent/*, so fall back to the
+  // installed .mjs set rather than a hardcoded second list.
+  try {
+    const installerUrl = pathToFileURL(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "installer", "install.mjs")).href;
+    const installer = await import(installerUrl);
+    if (Array.isArray(installer.TOOL_FILES) && installer.TOOL_FILES.length > 0) return installer.TOOL_FILES;
+  } catch {}
+  try {
+    return fs.readdirSync(toolDir).filter((name) => name.endsWith(".mjs")).sort();
+  } catch {
+    return [];
+  }
+}
+
 export async function runDoctor(opts = {}) {
   const repoRoot = path.resolve(opts.repo || process.cwd());
+  const cfg = loadHarnessConfig(repoRoot);
   const checks = [];
   const add = (name, status, detail) => checks.push({ name, status, detail });
 
@@ -625,14 +708,14 @@ export async function runDoctor(opts = {}) {
   const toolDir = fs.existsSync(path.join(repoRoot, "scripts", "agent"))
     ? path.join(repoRoot, "scripts", "agent")
     : path.dirname(fileURLToPath(import.meta.url));
-  const required = ["inbox-watchdog.mjs", "audit-guard.mjs", "record-prompt.mjs", "harness-config.mjs", "opencode-ctl.mjs", "drive-code-sync.mjs", "overwatch.mjs", "privacy-scan.mjs"];
+  const required = await resolveDoctorToolFiles(toolDir);
   const missing = required.filter((name) => !fs.existsSync(path.join(toolDir, name)));
   add("scripts/agent", missing.length === 0 ? "PASS" : "FAIL", missing.length === 0 ? `${required.length} tools present` : `missing ${missing.join(", ")}`);
 
   const handoff = fs.existsSync(path.join(repoRoot, "_handoff", "inbox"));
   add("handoff-inbox", handoff ? "PASS" : "WARN", handoff ? "_handoff/inbox present" : "run `agent-overwatch init`");
 
-  const disk = diskReport([repoRoot], { minFreeGiB: loadHarnessConfig(repoRoot).minSystemFreeGiB ?? 25 });
+  const disk = diskReport([repoRoot], { minFreeGiB: cfg.minSystemFreeGiB ?? 25 });
   const low = disk.rows.some((row) => row.low);
   add("disk-headroom", low ? "FAIL" : "PASS", `${disk.rows[0] ? disk.rows[0].freeGiB : "?"} GiB free`);
 
@@ -641,6 +724,27 @@ export async function runDoctor(opts = {}) {
 
   const agHome = resolveAntigravityHome({ agHome: opts.agHome });
   add("antigravity-data", agHome ? "PASS" : "WARN", agHome || "not found (pass --ag-home)");
+
+  let t3 = opts.t3 || null;
+  if (!t3) {
+    try {
+      t3 = await probeT3({
+        repoRoot,
+        cfg,
+        timeoutMs: cfg.t3CliTimeoutMs || 5000,
+        runner: opts.t3Runner,
+        git: opts.gitRunner,
+        t3Bin: opts.t3Bin,
+      });
+    } catch (err) {
+      t3 = { status: T3_STATUS.DEGRADED, bin: null, version: null, reachable: false, reason: err && err.message ? err.message : String(err) };
+    }
+  }
+  const t3Usable = t3.status !== T3_STATUS.ABSENT && t3.status !== T3_STATUS.UNSUPPORTED_SHIM;
+  add("t3-cli", t3Usable ? "PASS" : "WARN", t3.bin || t3.reason || "not found (optional)");
+  const t3VersionOk = Boolean(t3.version) && compareT3Versions(t3.version, cfg.t3MinVersion || "0.1.0") >= 0;
+  add("t3-version", t3VersionOk ? "PASS" : "WARN", t3.version ? `${t3.version} (min ${cfg.t3MinVersion || "0.1.0"})` : "not available");
+  add("t3-auth", t3.reachable ? "PASS" : "WARN", t3.reachable ? "local CLI reachable" : t3.reason || "not reachable (optional)");
 
   const audit = auditDocs(repoRoot);
   add("privacy-audit", audit.leaks.length === 0 ? "PASS" : "FAIL", audit.leaks.length === 0 ? "0 leaks" : `${audit.leaks.length} leaks: ${audit.leaks.slice(0, 5).join(" | ")}`);
@@ -683,10 +787,10 @@ function parseArgs(argv) {
   let i = 0;
   for (; i < argv.length; i++) {
     const a = argv[i];
-    if (!opts.commandExplicit && ["wakeup", "doctor", "sync", "oc", "ag"].includes(a)) {
+    if (!opts.commandExplicit && ["wakeup", "doctor", "sync", "oc", "t3", "ag"].includes(a)) {
       opts.command = a;
       opts.commandExplicit = true;
-      if (a === "sync" || a === "oc") {
+      if (a === "sync" || a === "oc" || a === "t3") {
         opts.passthrough = argv.slice(i + 1);
         break;
       }
@@ -711,12 +815,13 @@ function parseArgs(argv) {
 }
 
 export const HELP = [
-  "Usage: node scripts/agent/overwatch.mjs <wakeup|doctor|sync|oc|ag> [flags]",
+  "Usage: node scripts/agent/overwatch.mjs <wakeup|doctor|sync|oc|t3|ag> [flags]",
   "",
-  "  wakeup   Full status sweep (disk, git, worktrees, audit, inbox, OpenCode, Antigravity, Drive)",
+  "  wakeup   Full status sweep (disk, git, worktrees, audit, inbox, OpenCode, Antigravity, T3, Drive)",
   "  doctor   Environment and installation checks",
   "  sync     Delegate to drive-code-sync.mjs (pass flags after `sync`)",
   "  oc       Delegate to opencode-ctl.mjs (pass flags after `oc`)",
+  "  t3       Delegate to t3-ctl.mjs (pass flags after `t3`)",
   "  ag       Antigravity composite liveness only",
   "",
   "Flags: --repo <path> --json --strict --ag-home <dir> --index <file>",
@@ -740,6 +845,10 @@ export async function runCli(argv = process.argv.slice(2)) {
     const mod = await import("./opencode-ctl.mjs");
     return mod.runCli(opts.passthrough);
   }
+  if (opts.command === "t3") {
+    const mod = await import("./t3-ctl.mjs");
+    return mod.runT3Cli(opts.passthrough);
+  }
   if (opts.command === "ag") {
     const ag = await inspectAntigravity({ agHome: opts.agHome, activeWindowMin: opts.activeWindowMin });
     if (opts.json) console.log(JSON.stringify(ag, null, 2));
@@ -753,7 +862,8 @@ export async function runCli(argv = process.argv.slice(2)) {
     if (opts.json) console.log(JSON.stringify(visible, null, 2));
     else console.log(formatDoctor(visible));
     return result.status === "ok" ? 0 : 1;
-  }  const report = await collectWakeup(opts);
+  }
+  const report = await collectWakeup(opts);
   const redactor = {
     repoRoot: path.resolve(opts.repo || process.cwd()),
     home: os.homedir(),
