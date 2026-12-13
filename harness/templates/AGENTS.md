@@ -1,24 +1,24 @@
+<!-- overwatch:managed:start version="1.3.1" -->
 # Repository Instructions for Coding Agents
 
-Standing instructions for local coding agents across any harness (OpenCode, Antigravity, Claude Code, Codex CLI, Kilo, Cursor, etc.). Keep this root file concise so every turn stays lean.
+Standing instructions for local coding agents (default cockpit: **T3 Code** in MCP mode, with optional multi-harness adapters for OpenCode, Antigravity, Claude Code, Codex CLI, Kilo, Cursor, etc.). Keep this managed block intact — `overwatch upgrade` updates only the delimited block and leaves all project-owned sections outside the markers untouched.
 
 ## Every Session, in Order
 
 1. Read `docs/reference/requirements/operator-words.md` **first** (Rank-1 authority: verbatim human operator directives outrank code, comments, and older docs).
 2. Read `docs/progress/GOAL.md`, `docs/progress/TODO.md`, and `_handoff/HANDOFF.md` (if rotating in from a previous session).
-3. Check `_handoff/inbox/` before starting work and before idling. During unattended runs, keep **one** singular reactive watcher armed via `node scripts/agent/inbox-watchdog.mjs --wait` (PID-locked, zero idle token burn). Archive finished packets to `_handoff/archive/<id>/` with `RESULT.md` **only** after all verification commands exit `0`.
+3. On the default **T3 Code** cockpit (`cockpit: "t3"`, `t3.mode: "mcp"`), use native T3 threads, worktrees, messaging, and `schedule_task` — do not arm a blocking inbox polling loop. On non-T3 harnesses that opt into `_handoff/inbox/`, keep **one** singular reactive watcher armed via `node scripts/agent/inbox-watchdog.mjs --wait` (PID-locked, zero idle token burn) and archive finished packets to `_handoff/archive/<id>/` with `RESULT.md` **only** after all verification commands exit `0`.
 4. **Script-first context discipline:** Never dump whole large files into context:
+   - `node scripts/agent/overwatch.mjs <verify|wakeup|doctor|t3|sync|oc|ag>` — composite verification (`audit-guard`, `privacy-scan`, `doctor`, `agentScripts.test.mjs`, and `verifyHooks`), status sweep, environment checks, and delegated T3/Drive/legacy tools
    - `node scripts/agent/query-reqs.mjs <topic>` — ranked requirement & operator-quote search
    - `node scripts/agent/code-outline.mjs <file | --tokens-check>` — exact `start..end` symbol line ranges before bounded reads
    - `node scripts/agent/record-prompt.mjs --kind <operator|goal>` — record verbatim prompts (`15 KiB` active cap with auto-archiving)
-   - `node scripts/agent/inbox-watchdog.mjs <--check|--wait|--draft|--send|--recall|--stage|--write-handoff>` — reactive inbox (with `_staging/` workspace & `30s` settle queue) & rotation handoff helper
-   - `node scripts/agent/audit-guard.mjs [--staged] [--strict-diff]` — doc links, `15 KiB` cap, tracked-tree privacy/leak/encoding check, AI-packet pollution, and diff hygiene
-   - `node scripts/agent/overwatch.mjs <wakeup|doctor|sync|oc|t3|ag>` — one deterministic status sweep, environment checks, and delegated Drive/OpenCode/T3 tools
+   - `node scripts/agent/audit-guard.mjs [--staged] [--strict-diff]` — doc links, `15 KiB` cap, tracked-tree privacy/leak/encoding check, forbidden harness terms, AI-packet pollution, and diff hygiene
+   - `node scripts/agent/privacy-scan.mjs [--json]` — tracked-tree privacy scan honoring declarative `privacyAllow` rules while enforcing zero tolerance on real identities, hostnames, `*.t3.codes` URLs, secrets, and private router slugs
    - `node scripts/agent/t3-ctl.mjs <status|threads|launch|send|wait|read|interrupt|worktrees|env> --repo <path>` — host-local T3 Code cockpit control with project/model/dirty-tree guards, `--plan` validation, and shared launch leases (`overwatch t3` delegates)
    - `node scripts/agent/swarm-plan.mjs --repo <path> --tasks <n> --phase <active|feature-complete|turn-end> --pressure <none|elevated|severe>` — dry-run opt-in swarm roster with demand-driven lanes, worktree `workspaceStrategy`, read-only scouts, and a verifier gate; never launches
-   - `node scripts/agent/opencode-ctl.mjs <active|spawn|steer|interrupt|approve-safe|dedup|context> --repo <path> [--transport <auto|http|cli>]` — repo-scoped OpenCode control with single-writer leases, drift checks, and CLI fallback for auth-gated Desktop ports
    - `node scripts/agent/drive-code-sync.mjs --repo <path> --remote <name:subdir>` — git-whitelist one-way Drive sync (secrets filtered, anti-wipe guards, machine-wide lock)
-   - `node scripts/agent/privacy-scan.mjs [--json]` — tracked-tree privacy scan for paths, identities, hostnames, cloud IDs, and secrets
+   - Optional non-T3 helpers (only when opted in): `node scripts/agent/opencode-ctl.mjs <active|spawn|steer|interrupt|approve-safe|dedup|context> --repo <path> [--transport <auto|http|cli>]` and `node scripts/agent/inbox-watchdog.mjs <--check|--wait|--draft|--send|--recall|--stage|--write-handoff>`
 5. Protect the OS drive: keep system-drive free space `>= 25 GiB`, redirect heavy `TEMP`/`TMP`/build caches to gitignored scratch directories on the project data drive, and never delete OS-drive files without operator permission.
 
 ## Operator Words & Atomic Requirements Commit Gate (Priority #0)
@@ -65,5 +65,11 @@ Standing instructions for local coding agents across any harness (OpenCode, Anti
 - **Anti-Substitution Fidelity Gate:** Never mark `DONE` when a lower-fidelity proxy (procedural render, placeholder asset, mocked service, trimmed dataset, or synthetic fixture) replaced the requested artifact. Mark `PARTIAL`, name the exact substitution, and keep completion blocked until the operator signs off.
 ## Atomic Commits
 
-- One concern per commit (`<REQ-ID> <imperative>`, `<= 72` chars, present tense, code + test together, `audit-guard.mjs` green). Never report an unrun check as passing.
+- One concern per commit (`<REQ-ID> <imperative>`, `<= 72` chars, present tense, code + test together, `overwatch.mjs verify` / `audit-guard.mjs` green). Never report an unrun check as passing.
+<!-- overwatch:managed:end -->
+
+<!-- Project-owned rules below this line are preserved untouched by `overwatch upgrade`. -->
+## Project-Specific Rules
+
+- Add repository build/test commands, domain conventions, and project-specific guardrails here.
 

@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/punal100/agent-overwatch/releases/tag/v1.3.0"><img alt="Release v1.3.0" src="https://img.shields.io/github/v/release/punal100/agent-overwatch?label=release"></a>
+  <a href="https://github.com/punal100/agent-overwatch/releases/tag/v1.3.1"><img alt="Release v1.3.1" src="https://img.shields.io/github/v/release/punal100/agent-overwatch?label=release"></a>
   <a href="https://github.com/punal100/agent-overwatch/actions/workflows/test.yml"><img alt="Tests" src="https://img.shields.io/github/actions/workflow/status/punal100/agent-overwatch/test.yml?branch=main&label=tests"></a>
   <a href="https://github.com/punal100/agent-overwatch/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <img alt="Node 20+" src="https://img.shields.io/badge/node-%3E%3D20.0.0-brightgreen">
@@ -37,7 +37,7 @@ Long coding-agent sessions fail in three predictable ways:
 **Agent Overwatch** separates autonomous software engineering into two purpose-built planes:
 
 - **[`orchestrator/`](orchestrator/README.md) - Web AI Supervisor Plane:** Portable `SKILL.md` manuals and recovery workflows for Web-based AI assistants (**Gemini Web**, **Claude Web**, **ChatGPT Web**) connected to a workstation via a self-hosted Remote MCP bridge and Cloud Storage (Google Drive). Ships an **ultra-minimal 3-tool Remote MCP profile** (`run_command`, `read_image`, `write_file`) with the job quartet, `read_file`, `notify_user`, `git_*`/GUI/browser/Obsidian/redundant OS tools disabled (~`95%` less tool-schema context bloat, zero `git_*` single-writer overlap); `run_command` carries batched checks, git/log reads, and every harness launch (auto-promoted into tracked background jobs with a `job_id` and log path), `read_image` covers local visual spot-checks, `write_file` avoids shell quoting hazards, and a 2-tool `run_command` + `read_image` variant is also viable. Adds a strict **0-1 call-per-turn budget** with zero-probe / no-polling discipline, initial + in-between verbatim operator-words capture, and harness-first offload. Also codifies the **OpenCode v2.5+ native `opencode api` control surface** - `/api/...` routes only, `/api/session/active` intersected with `directory`-scoped listings to prevent colliding duplicate turns, `POST /api/session/<id>/interrupt` before any PID hunting, durable-inbox `POST /api/session` + `/prompt` dispatch so long runs never block the wrapper into a timeout, `/api/experimental/session/<id>/context/usage` for live window-relative checks, and `/inbox`, `/permission`, `/form`, `/background` probes - plus a **single-flight `rclone` rule** (verify zero active processes, one sequential sync at a time, `--transfers 3 --checkers 6 --fast-list --drive-pacer-min-sleep 100ms --tpslimit=8`) so Google Drive's ~`2-3` files/sec write cap never causes `403 userRateLimitExceeded` collisions. Dispatches external research verification, adversarial `git diff`/pixel audits, and heavy repository work to the local harness; the Web AI keeps scheduled supervision wakeups (defaulting to a recurring 1-hour minimum never-expiring schedule on Gemini Web), minimal read-only telemetry/steering, `1-2` image spot-checks, and 7-scenario recovery steering.
-- **[`harness/`](harness/README.md) - Local PC Coding Harness Plane:** Twelve zero-dependency, **100% harness-agnostic Node `.mjs` CLI tools**, Thin-Coordinator subagent definitions, `_handoff/` governance templates, and native adapters for **OpenCode**, **Antigravity**, **Claude Code**, and **Kilo**, plus a generic CLI projection for **Codex CLI**, **Cursor**, **Windsurf**, **Kimi CLI**, and other harnesses. The v1.3.0 helpers add the host-local T3 Code cockpit (`t3-ctl.mjs`), OpenCode HTTP-to-CLI transport fallback, and a demand-driven, opt-in swarm planner that fails closed on terms-of-service violations.
+- **[`harness/`](harness/README.md) - Local PC Coding Harness Plane:** Twelve zero-dependency, **100% harness-agnostic Node `.mjs` CLI tools** (with a lean 10-tool T3-first default core installed when `cockpit: "t3"`), Thin-Coordinator subagent definitions, managed-block `_handoff/`/`AGENTS.md` governance templates, and optional runtime adapters for **OpenCode**, **Antigravity**, **Claude Code**, and **Kilo**, plus a generic CLI projection for **Codex CLI**, **Cursor**, **Windsurf**, **Kimi CLI**, and other harnesses. v1.3.1 hardens T3 MCP-first governance, versioned managed `AGENTS.md` blocks, declarative `verifyHooks`/`privacyAllow`/`forbiddenHarnessTerms`, SHA-256 manifest-checked `init`/`adopt`/`upgrade` CLI flows with Git safety guards, and composite `overwatch.mjs verify`.
 - **[`examples/`](examples/README.md) - Ready-to-Use Cockpit Sets:** `theo-t3-recommended/` for a pure Theo T3 Code cockpit, `single-harness-non-t3/` for one local harness, and `combined-harness-non-t3/` for OpenCode plus Antigravity. `inbox-watchdog.mjs` wait loops and `_handoff/inbox/` polling remain optional compatibility boilerplate for non-T3 harnesses.
 
 ---
@@ -68,17 +68,17 @@ Long coding-agent sessions fail in three predictable ways:
 
 | Path | Role |
 | --- | --- |
-| [`bin/agent-overwatch.mjs`](bin/agent-overwatch.mjs) | CLI entrypoint (`init`, `doctor`, `version`, `--version`) |
-| [`installer/`](installer/install.mjs) | Idempotent cross-harness installer with symlink refusal and backup protection on `--force` |
+| [`bin/agent-overwatch.mjs`](bin/agent-overwatch.mjs) | CLI entrypoint (`init`, `adopt`, `upgrade`, `doctor`, `version`, `--version`) |
+| [`installer/`](installer/install.mjs) | Idempotent T3-first greenfield/brownfield adoption engine with managed `AGENTS.md` blocks, SHA-256 tool manifests, Git safety guards, symlink refusal, and `--force` backup protection |
 | [`orchestrator/skills/`](orchestrator/README.md) | Web AI skills (`t3-code-agent`, `pc-dev-workspace`, `opencode-agent`, `antigravity-agent`, `project-drive-sync`) |
 | [`orchestrator/workflows/`](orchestrator/README.md) | Scheduled supervision wakeup template (with T3 `schedule_task` + fresh sessions, Gemini Web 1-hour recurring default) & 7-scenario recovery playbooks |
-| [`harness/tools/`](harness/README.md) | Twelve zero-dependency harness-agnostic `.mjs` CLI helpers installed into `<repo>/scripts/agent/` |
+| [`harness/tools/`](harness/README.md) | Twelve zero-dependency harness-agnostic `.mjs` CLI helpers (10 T3 core tools installed by default into `<repo>/scripts/agent/`) |
 | [`harness/agents/`](harness/README.md) | Canonical `explorer`, `implementer`, and read-only `verifier` (`edit: deny`) subagent specs |
-| [`harness/adapters/`](harness/README.md) | Runtime projections for `opencode`, `antigravity`, `claude-code`, `kilo`, and `generic` |
-| [`harness/templates/`](harness/README.md) | Lean `AGENTS.md`, `.agent-harness.example.json`, `HANDOFF.template.md`, `PROMPT.template.md`, and `docs-scaffold/` |
+| [`harness/adapters/`](harness/README.md) | Optional non-T3 runtime projections for `opencode`, `antigravity`, `claude-code`, `kilo`, and `generic` |
+| [`harness/templates/`](harness/README.md) | Managed-block `AGENTS.md` & `AGENTS.t3.md`, `.agent-harness.example.json`, `agentScripts.test.mjs`, `HANDOFF.template.md`, `PROMPT.template.md`, and `docs-scaffold/` |
 | [`examples/`](examples/README.md) | Three copy-ready cockpit sets: Theo T3 recommended, single non-T3 harness, and combined non-T3 harnesses |
 | [`scripts/verify-release.mjs`](scripts/verify-release.mjs) | SemVer, `CHANGELOG.md`, release-notes, and `100%` CLI/config documentation coverage gate |
-| [`docs/`](docs/README.md) | Four-quadrant documentation (`tutorials/`, `how-to/`, `reference/`, `explanation/`) and [`releases/`](docs/releases/v1.3.0.md) |
+| [`docs/`](docs/README.md) | Four-quadrant documentation (`tutorials/`, `how-to/`, `reference/`, `explanation/`) and [`releases/`](docs/releases/v1.3.1.md) |
 
 ---
 
@@ -87,21 +87,28 @@ Long coding-agent sessions fail in three predictable ways:
 Clone a tagged release (or `main`) and scaffold any target repository:
 
 ```bash
-git clone --branch v1.3.0 https://github.com/punal100/agent-overwatch.git
+git clone --branch v1.3.1 https://github.com/punal100/agent-overwatch.git
 cd agent-overwatch
 
 # Check installed version:
 node bin/agent-overwatch.mjs --version
 
-# Install harness-agnostic scripts/agent/*.mjs, _handoff/, and a runtime adapter:
-node bin/agent-overwatch.mjs init --target /path/to/repo --harness opencode --with-docs
-node bin/agent-overwatch.mjs init --target /path/to/repo --harness antigravity --with-docs
-node bin/agent-overwatch.mjs init --target /path/to/repo --harness claude-code --with-docs
-node bin/agent-overwatch.mjs init --target /path/to/repo --harness kilo --with-docs
-node bin/agent-overwatch.mjs init --target /path/to/repo --harness generic --with-docs
+# Greenfield T3-first scaffold (preview with --dry-run, or write directly):
+node harness/tools/overwatch.mjs init --repo /path/to/repo --cockpit t3 --dry-run
+node harness/tools/overwatch.mjs init --repo /path/to/repo --cockpit t3
 
-# Verify an installed repository's Overwatch setup and health:
-node bin/agent-overwatch.mjs doctor --target /path/to/repo
+# Non-destructive brownfield adoption (defaults to --dry-run preview; pass --apply to write):
+node harness/tools/overwatch.mjs adopt --repo /path/to/existing-repo --cockpit t3
+node harness/tools/overwatch.mjs adopt --repo /path/to/existing-repo --cockpit t3 --apply
+
+# SHA-256 manifest-checked upgrade (updates unmodified core tools + managed AGENTS.md block; runs verify on --apply):
+node harness/tools/overwatch.mjs upgrade --repo /path/to/existing-repo --cockpit t3 --apply
+
+# Composite verification gate inside an adopted repository:
+node scripts/agent/overwatch.mjs verify --repo /path/to/repo
+
+# Optional legacy / non-T3 harness adapter install:
+node bin/agent-overwatch.mjs init --target /path/to/repo --harness opencode --with-docs
 ```
 
 For the Web AI side, import the skills under [`orchestrator/skills/`](orchestrator/README.md) into your Web AI assistant's Skills Manager and follow [`docs/how-to/supervise-from-web-ai.md`](docs/how-to/supervise-from-web-ai.md).
@@ -118,14 +125,14 @@ Every script under [`harness/tools/`](harness/README.md) runs on Node.js `>= 20`
 | `query-reqs.mjs` | Ranked spec lookup: Rank 1 `operator-words.md` → Rank 2 requirement rows → Rank 3 specs → Rank 4 `GOAL`/`TODO`/`HANDOFF` → Rank 5 `AGENTS.md` |
 | `code-outline.mjs` | Bounded symbol & `start..end` line-range outliner for TS/JS, CSS, C/C++/CUDA, Go, Rust, Python, and CMake, plus `--tokens-check` |
 | `record-prompt.mjs` | Numbered `/goal` provenance (`GP-NN`) and verbatim operator prompt (`P-NN`) recorder with dynamic identity redaction, `15 KiB` hysteresis archiving (`> 15 KiB` → `~10.5 KiB`), and a high-precision AI-packet guard (`--allow-ai-packet` override) |
-| `audit-guard.mjs` | Pre-commit discipline guard checking the `15 KiB` cap, GFM & HTML links/anchors, tracked-tree privacy leaks (paths, identities, hostnames, RFC1918, cloud IDs, secrets), AI-packet pollution, UTF-8 encoding corruption, and diff hygiene |
-| `privacy-scan.mjs` | Standalone tracked-tree privacy scanner shared by `audit-guard.mjs` and `verify-release.mjs` (`--json`, `--all-files`, inline `privacy-allow`) |
-| `opencode-ctl.mjs` | Repo-scoped, schema-aware OpenCode control: `active`, `spawn` (single-writer lease + `DIR_DRIFT`/`MODEL_DRIFT`), `steer`, `interrupt`, `approve-safe` (deny-by-default, `once` only), `dedup`, `context` (window-relative pressure), and `--transport auto\|http\|cli` HTTP-to-`opencode api` fallback |
+| `audit-guard.mjs` | Pre-commit discipline guard checking the `15 KiB` cap, GFM & HTML links/anchors, tracked-tree privacy leaks, `forbiddenHarnessTerms`, AI-packet pollution, UTF-8 encoding corruption, and diff hygiene |
+| `privacy-scan.mjs` | Standalone tracked-tree privacy scanner shared by `audit-guard.mjs` and `verify-release.mjs` (`--json`, `--all-files`, declarative `privacyAllow`, synthetic Windows verbatim fixture handling, zero-tolerance on real identities, hostnames, `*.t3.codes`, secrets, and private routers) |
+| `opencode-ctl.mjs` | Optional non-T3 repo-scoped, schema-aware OpenCode control (omitted by default in `cockpit: "t3"`): `active`, `spawn`, `steer`, `interrupt`, `approve-safe`, `dedup`, `context`, and `--transport auto\|http\|cli` |
 | `t3-ctl.mjs` | Host-local Theo T3 Code cockpit: `status`, `threads`, `launch` (pinned model, shared lease, `--plan` dry run), `send`, `wait`, `read`, `interrupt`, `worktrees`, `env`; refuses Windows `.cmd` shims and cross-repo threads |
 | `swarm-plan.mjs` | Deterministic opt-in swarm dry run: demand-driven roster (`--tasks`, `--scouts`), `--phase`/`--pressure`, configured/CLI caps, verifier gate, and fail-closed `SWARM_TOS_VIOLATION` |
 | `drive-code-sync.mjs` | `git ls-files` whitelist Drive sync: JS secret/binary filtering, UTF-8 no-BOM list, anti-wipe guards, machine-wide lock, explicit `rclone.conf`, safe pacing, opt-in `--prune-remote` preflight |
-| `overwatch.mjs` | Unified `wakeup` / `doctor` / `sync` / `oc` / `t3` / `ag` CLI: disk, git, worktrees, audit, inbox, repo-scoped OpenCode telemetry, additive T3 telemetry (`report.t3`), Antigravity composite liveness, rclone lock, Drive `INDEX` freshness, `--redact-paths` |
-| `harness-config.mjs` | Symlink/case-safe `isMainModule`, `.agent-harness.json` loader, fail-closed `validateHarnessConfig()` schema for T3, OpenCode transport, and swarm keys, and runtime git/OS identity detector |
+| `overwatch.mjs` | Unified `verify` / `wakeup` / `doctor` / `init` / `adopt` / `upgrade` / `t3` / `sync` / `oc` / `ag` CLI: composite verification with `verifyHooks`, T3 MCP-first wakeup (`t3.mode: "mcp"`), manifest & managed-block checks, and safe greenfield/brownfield adoption with Git safety guards |
+| `harness-config.mjs` | Symlink/case-safe `isMainModule`, `.agent-harness.json` loader, fail-closed `validateHarnessConfig()` schema (`cockpit`, `t3.mode`, `verifyHooks`, `privacyAllow`, `forbiddenHarnessTerms`, swarm/T3), managed `AGENTS.md` block reconciler, LF-normalized SHA-256 manifest helpers, and runtime git/OS identity detector |
 
 ---
 
@@ -157,7 +164,7 @@ Read the full manual in [`orchestrator/skills/t3-code-agent/SKILL.md`](orchestra
 
 Full documentation lives in [`docs/README.md`](docs/README.md):
 
-- **Releases:** [Agent Overwatch v1.3.0 Release Notes](docs/releases/v1.3.0.md) · [Changelog](CHANGELOG.md)
+- **Releases:** [Agent Overwatch v1.3.1 Release Notes](docs/releases/v1.3.1.md) · [v1.3.0 Release Notes](docs/releases/v1.3.0.md) · [Changelog](CHANGELOG.md)
 - **Example sets:** [Choose Your Cockpit](examples/README.md) · [Theo T3 Code Recommended](examples/theo-t3-recommended/README.md) · [Single Non-T3 Harness](examples/single-harness-non-t3/README.md) · [Combined Non-T3 Harnesses](examples/combined-harness-non-t3/README.md)
 - **Tutorials:** [Quickstart — Onboard a Repository](docs/tutorials/quickstart.md)
 - **How-To Guides:** [Supervise from a Web AI](docs/how-to/supervise-from-web-ai.md) · [Rotate Sessions Safely](docs/how-to/rotate-sessions-safely.md) · [Run an Opt-In Swarm](docs/how-to/run-an-opt-in-swarm.md)
@@ -172,8 +179,9 @@ Full documentation lives in [`docs/README.md`](docs/README.md):
 npm test
 npm run audit:docs
 node harness/tools/privacy-scan.mjs --repo .
+node harness/tools/overwatch.mjs verify --repo .
 npm run pack:check
-node scripts/verify-release.mjs --tag v1.3.0
+node scripts/verify-release.mjs --tag v1.3.1
 ```
 
 Released under the [MIT License](LICENSE).

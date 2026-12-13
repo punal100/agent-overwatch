@@ -1,37 +1,53 @@
 # Quickstart — Onboard a Repository
 
-This tutorial installs Agent Overwatch into a target repository, verifies health with `doctor`, arms the reactive inbox watchdog, and stages your first atomic task packet.
+This tutorial onboards a greenfield or brownfield repository with Agent Overwatch's default **T3 Code** cockpit (`cockpit: "t3"`, `t3.mode: "mcp"`), runs composite `overwatch.mjs verify`, and shows how to upgrade safely without touching project-owned rules.
 
-## 1. Install into Your Project
-
-```bash
-node bin/agent-overwatch.mjs init --target /path/to/your-repo --harness opencode --with-docs
-```
-
-Supported `--harness` values: `opencode`, `antigravity`, `claude-code`, `kilo`, `codex`, `generic`, or `all`.
-
-## 2. Run Diagnostics
+## 1. Onboard a Greenfield or Brownfield Repository
 
 ```bash
-node bin/agent-overwatch.mjs doctor --target /path/to/your-repo
+# Greenfield scaffold (preview first with --dry-run):
+node harness/tools/overwatch.mjs init --repo /path/to/your-repo --cockpit t3 --dry-run
+node harness/tools/overwatch.mjs init --repo /path/to/your-repo --cockpit t3
+
+# Existing (brownfield) repository: preview safely first (default --dry-run), then --apply:
+node harness/tools/overwatch.mjs adopt --repo /path/to/existing-repo --cockpit t3
+node harness/tools/overwatch.mjs adopt --repo /path/to/existing-repo --cockpit t3 --apply
 ```
 
-`doctor` verifies all ten `scripts/agent/*.mjs` tools, `_handoff/{inbox,archive}/`, system-drive free space (`>= 25 GiB`), and documentation integrity (`audit-guard.mjs`).
+Supported `--cockpit` / `--harness` values: `t3` (default), `opencode`, `antigravity`, `claude-code`, `kilo`, `codex`, `generic`, or `all`. Under `cockpit: "t3"`, only the 10 T3 core tools are installed into `scripts/agent/` (omitting `opencode-ctl.mjs`, `inbox-watchdog.mjs`, and non-T3 adapters), tracked by `.agent-harness.manifest.json`.
 
-## 3. Draft, Promote & Test Reactive Watchdog Wakeup
+## 2. Run Composite Verification & Diagnostics
 
 ```bash
 cd /path/to/your-repo
-# 1. Draft safely in _handoff/inbox/_staging/<slug>/ (ignored by --wait / cron)
-node scripts/agent/inbox-watchdog.mjs --draft 2026-12-12-01-smoke --text "# Task: Run initial audit"
-
-# 2. Promote atomically into _handoff/inbox/<slug>/ (30s settle queue by default; pass --immediate to skip)
-node scripts/agent/inbox-watchdog.mjs --send 2026-12-12-01-smoke
-node scripts/agent/inbox-watchdog.mjs --check
-
-# Optional: Recall back into _staging/ during the 30s grace window if edits are still needed
-node scripts/agent/inbox-watchdog.mjs --recall 2026-12-12-01-smoke
+node scripts/agent/overwatch.mjs verify --repo .
+node scripts/agent/overwatch.mjs wakeup --repo . --json
+node scripts/agent/overwatch.mjs doctor --repo .
 ```
 
-Drafting inside `_handoff/inbox/_staging/` lets users or Web AI sessions edit `PROMPT.md` and attach `refs/` files freely without triggering the watchdog early. Once promoted with `--send` (or manually copy-pasted into `_handoff/inbox/`), packets remain in a `30`-second quiescence queue (`minPacketAgeSec`) so partial copies or follow-up edits never fire a half-finished handoff.
+`verify` runs `audit-guard`, `privacy-scan` (respecting `privacyAllow`), `doctor`, `tests/agentScripts.test.mjs`, and all declarative `verifyHooks` from `.agent-harness.json` with a single deterministic exit code.
+
+## 3. Upgrade Safely
+
+```bash
+# Preview changes and detect any locally modified core scripts first (default --dry-run):
+node /path/to/agent-overwatch/harness/tools/overwatch.mjs upgrade --repo /path/to/your-repo
+
+# Apply updates to unmodified core tools + managed AGENTS.md block and run verify:
+node /path/to/agent-overwatch/harness/tools/overwatch.mjs upgrade --repo /path/to/your-repo --apply
+```
+
+Project-owned sections outside `<!-- overwatch:managed:start ... -->` ... `<!-- overwatch:managed:end -->` in `AGENTS.md` and custom scripts under `scripts/agent/` are preserved untouched.
+
+## 4. Optional Non-T3 Inbox Watchdog (Legacy Compatibility)
+
+When opting into a non-T3 harness (`--harness opencode|antigravity|claude-code|kilo|generic|all` or `--include-legacy`), `_handoff/inbox/` and `inbox-watchdog.mjs` remain available:
+
+```bash
+cd /path/to/your-repo
+node scripts/agent/inbox-watchdog.mjs --draft 2026-12-12-01-smoke --text "# Task: Run initial audit"
+node scripts/agent/inbox-watchdog.mjs --send 2026-12-12-01-smoke
+node scripts/agent/inbox-watchdog.mjs --check
+node scripts/agent/inbox-watchdog.mjs --recall 2026-12-12-01-smoke
+```
 

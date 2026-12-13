@@ -1,13 +1,13 @@
 # Harness Plane (PC-Installed Coding Agents)
 
-The `harness/` directory contains the **zero-dependency, 100% harness-agnostic Node `.mjs` CLI suite**, canonical Thin-Coordinator subagent role specs, repository governance templates, and runtime adapters for locally installed coding agents (**OpenCode**, **Antigravity**, **Claude Code**, **Codex CLI**, **Kilo**, **Cursor**, and generic CLI harnesses).
+The `harness/` directory contains the **zero-dependency, 100% harness-agnostic Node `.mjs` CLI suite**, canonical Thin-Coordinator subagent role specs, versioned managed-block repository governance templates, and optional non-T3 runtime adapters. **T3 Code (`cockpit: "t3"`, `t3.mode: "mcp"`)** is the default cockpit; optional adapters remain available for **OpenCode**, **Antigravity**, **Claude Code**, **Codex CLI**, **Kilo**, **Cursor**, and generic CLI harnesses.
 
 ## Layout
 
 | Subdirectory | Role |
 | --- | --- |
-| `tools/` | Twelve pure-ESM Node `>= 20` CLI tools copied into `<target-repo>/scripts/agent/` by `installer/install.mjs` |
+| `tools/` | Twelve pure-ESM Node `>= 20` CLI tools (10 T3 core tools copied into `<target-repo>/scripts/agent/` by default under `cockpit: "t3"`, tracked via `.agent-harness.manifest.json`) |
 | `agents/` | Canonical subagent definitions: `explorer.md` (parallel scout), `implementer.md` (single-writer), and `verifier.md` (`edit: deny` adversarial verifier) |
-| `adapters/` | Runtime-specific projections (`opencode/`, `antigravity/`, `claude-code/`, `kilo/`, `generic/`) |
-| `templates/` | Drop-in `AGENTS.md`, `.agent-harness.example.json`, `HANDOFF.template.md`, `PROMPT.template.md`, and `docs-scaffold/` |
+| `adapters/` | Optional non-T3 runtime projections (`opencode/`, `antigravity/`, `claude-code/`, `kilo/`, `generic/`) |
+| `templates/` | Managed-block `AGENTS.md` & `AGENTS.t3.md`, `.agent-harness.example.json`, `agentScripts.test.mjs`, `HANDOFF.template.md`, `PROMPT.template.md`, and `docs-scaffold/` |
 

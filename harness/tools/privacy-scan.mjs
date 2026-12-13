@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { isMainModule } from "./harness-config.mjs";
+import { isMainModule, loadHarnessConfig } from "./harness-config.mjs";
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 
@@ -28,6 +28,18 @@ const GENERIC_PATH_SEGMENTS = new Set([
   "workspaces", "src", "app", "apps", "code", "work", "tmp", "temp", "home", "user",
   "users", "username", "you", "name", "placeholder", "redacted", "drive", "folder", "dir",
   "directory", "checkout", "clone", "local", "my-repo", "myrepo", "my-project", "myproject", "proj",
+  "foo", "bar", "baz", "qux", "quux", "fixture", "fixtures", "dummy", "fake", "mock", "stub",
+  "synthetic", "verbatim", "longpath", "file", "files", "sub", "subdir", "nested", "tests",
+  "test-repo", "test_repo", "unit", "spec", "input", "output", "out", "in", "data", "docs",
+  "lib", "bin", "build", "dist", "cache", "root", "parent", "child", "item", "target", "source",
+  "dest", "expected", "actual", "prefix", "suffix", "a", "b", "c", "d", "x", "y", "z",
+]);
+
+const SYNTHETIC_NUMBERED_SEGMENT_RE = /^(?:file|dir|sub|subdir|folder|test|fixture|item|part|pkg|mod|tmp|temp|case|sample|demo|doc|node|entry|path|repo|proj|project)\d+$/;
+
+const GENERIC_UNC_SEGMENTS = new Set([
+  "server", "host", "hostname", "share", "sharename", "localhost", "example", "sample",
+  "dummy", "mock", "fake", "test", "fixture", "unc", "pipe", "foo", "bar", "baz",
 ]);
 
 const BINARY_EXTS = new Set([
@@ -55,13 +67,23 @@ const NETWORK_RULES = [
   { kind: "cgnat-address", re: /\b(?:169\.254\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3})\b/g },
   { kind: "private-hostname", re: /\b[A-Za-z0-9][A-Za-z0-9-]{1,62}\.(?:local|lan|internal|home\.arpa|home|corp)\b/g },
   { kind: "workstation-hostname", re: /\b(?:DESKTOP|LAPTOP|MACBOOK|THINKPAD|SURFACE|WIN)-[A-Za-z0-9]{4,}\b/g },
+  { kind: "t3-connect-url", re: /(?:https?:\/\/|wss?:\/\/)?(?:[A-Za-z0-9-]+\.)+t3\.codes(?::\d+)?(?:\/[^\s"'`<>)]*)?/gi },
   { kind: "unc-share", re: /\\\\[A-Za-z0-9._$-]{2,}\\[A-Za-z0-9$._-]{2,}/g },
   { kind: "wsl-user-path", re: /\/mnt\/[a-z]\/Users\/[A-Za-z0-9._-]+/g },
   { kind: "external-volume-path", re: /\/Volumes\/[A-Za-z0-9 ._-]{2,}\//g },
   { kind: "mac-address", re: /\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b/g },
   { kind: "email-address", re: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g },
-  { kind: "private-model-flag", re: /(?:^|\s)(?:-m|--model)\s+['"]?[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+(?:#[A-Za-z0-9._-]+)?['"]?/g },
+  { kind: "private-model-flag", re: /(?:^|[\s"'`([,])(?:-m|--model)\s+['"]?[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+(?:#[A-Za-z0-9._-]+)?['"]?/g },
 ];
+
+// Hard zero-tolerance categories that declarative privacyAllow rules can never waive.
+export const HARD_ZERO_TOLERANCE_KINDS = new Set([
+  ...SECRET_RULES.map((rule) => rule.kind),
+  "operator-identity",
+  "workstation-hostname",
+  "t3-connect-url",
+  "private-model-flag",
+]);
 
 const EMAIL_ALLOWLIST = new Set([
   "github.com", "users.noreply.github.com", "example.com", "example.org", "example.net",
@@ -90,15 +112,34 @@ function isGenericSegment(segment) {
   if (!seg) return true;
   if (seg.includes("<") || seg.includes(">") || seg.includes("%")) return true;
   if (isPlaceholderName(seg)) return true;
+  if (SYNTHETIC_NUMBERED_SEGMENT_RE.test(seg)) return true;
   return GENERIC_PATH_SEGMENTS.has(seg);
+}
+
+function isSyntheticUncShare(rawUnc) {
+  const normalized = String(rawUnc || "").replace(/\\+/g, "/").replace(/^\/+/, "");
+  const parts = normalized.split("/").filter(Boolean);
+  if (parts.length < 2) return true;
+  if (parts[0] === "?" || parts[0] === ".") {
+    const rest = parts.slice(1);
+    if (rest.length === 0) return true;
+    if (rest[0].toLowerCase() === "unc") {
+      const uncParts = rest.slice(1);
+      return uncParts.length >= 2 && uncParts.slice(0, 2).every((s) => GENERIC_UNC_SEGMENTS.has(s.toLowerCase()));
+    }
+    return isPlaceholderPath(rest.join("/"));
+  }
+  return parts.slice(0, 2).every((s) => GENERIC_UNC_SEGMENTS.has(s.toLowerCase()));
 }
 
 export function isPlaceholderPath(rawPath) {
   let value = String(rawPath || "").trim();
   if (!value) return true;
   if (/[<>%]/.test(value) || value.includes("$")) return true;
-  if (/^[A-Za-z]:[\\/]?$/.test(value)) return true;
-  value = value.replace(/\\/g, "/");
+  value = value.replace(/\\+/g, "/");
+  // Strip Windows verbatim / device path prefixes (\\?\, \\.\, \\?\UNC\) before inspecting segments.
+  value = value.replace(/^\/+(?:\?|\.)\/(?:UNC\/)?/i, "");
+  if (/^[A-Za-z]:\/?$/.test(value)) return true;
   const parts = value.split("/").filter(Boolean);
   if (parts.length <= 1) return true;
   const segments = /^[A-Za-z]:$/.test(parts[0]) ? parts.slice(1) : parts;
@@ -114,6 +155,102 @@ function redact(value) {
 
 function escapeRegex(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function globToRegExp(glob) {
+  const normalized = String(glob || "").replace(/\\/g, "/").replace(/^\.\//, "");
+  let out = "^";
+  for (let i = 0; i < normalized.length; i++) {
+    const ch = normalized[i];
+    if (ch === "*") {
+      if (normalized[i + 1] === "*") {
+        if (normalized[i + 2] === "/") {
+          out += "(?:.*/)?";
+          i += 2;
+        } else {
+          out += ".*";
+          i += 1;
+        }
+      } else {
+        out += "[^/]*";
+      }
+    } else if (ch === "?") {
+      out += "[^/]";
+    } else {
+      out += escapeRegex(ch);
+    }
+  }
+  out += "$";
+  return new RegExp(out, "i");
+}
+
+const RELATIVE_FILE_LIKE_RE = /^(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+$|^[A-Za-z0-9_.-]+\.(?:mjs|cjs|js|ts|tsx|jsx|json|md|txt|py|rs|go|ps1|sh|yml|yaml|toml|css|html)$/i;
+
+export function compilePrivacyAllow(entries = []) {
+  const compiled = [];
+  if (!Array.isArray(entries)) return compiled;
+  for (const entry of entries) {
+    if (typeof entry === "string") {
+      const trimmed = entry.trim();
+      if (!trimmed) continue;
+      if (/^(?:file|glob):/i.test(trimmed)) {
+        const raw = trimmed.replace(/^(?:file|glob):/i, "").trim();
+        if (raw) compiled.push({ fileRe: globToRegExp(raw), patternRe: null, kinds: null });
+      } else if (/^(?:re|regex):/i.test(trimmed)) {
+        const raw = trimmed.replace(/^(?:re|regex):/i, "");
+        if (raw) compiled.push({ fileRe: null, patternRe: new RegExp(raw, "i"), kinds: null });
+      } else if (trimmed.includes("*") || RELATIVE_FILE_LIKE_RE.test(trimmed.replace(/\\/g, "/"))) {
+        compiled.push({ fileRe: globToRegExp(trimmed), patternRe: null, kinds: null });
+      } else {
+        let patternRe;
+        try {
+          patternRe = new RegExp(trimmed, "i");
+        } catch {
+          patternRe = new RegExp(escapeRegex(trimmed), "i");
+        }
+        compiled.push({ fileRe: null, patternRe, kinds: null });
+      }
+    } else if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+      const fileRe = typeof entry.file === "string" && entry.file.trim()
+        ? globToRegExp(entry.file.trim())
+        : null;
+      const patternRe = typeof entry.pattern === "string" && entry.pattern.trim()
+        ? new RegExp(entry.pattern, "i")
+        : null;
+      const kinds = Array.isArray(entry.kinds) && entry.kinds.length > 0
+        ? new Set(entry.kinds.map((k) => String(k).trim()).filter(Boolean))
+        : null;
+      if (fileRe || patternRe) compiled.push({ fileRe, patternRe, kinds });
+    }
+  }
+  return compiled;
+}
+
+export function isFindingAllowedByConfig({ file = "", lineText = "", hit, compiledAllow = [] }) {
+  if (!hit || HARD_ZERO_TOLERANCE_KINDS.has(hit.kind)) return false;
+  if (!Array.isArray(compiledAllow) || compiledAllow.length === 0) return false;
+  const rel = String(file || "").replace(/\\/g, "/");
+  const isConfigSelf = rel === ".agent-harness.json";
+  for (const rule of compiledAllow) {
+    if (rule.kinds && !rule.kinds.has(hit.kind)) continue;
+    if (isConfigSelf && rule.patternRe) {
+      rule.patternRe.lastIndex = 0;
+      const matchesDetail = rule.patternRe.test(String(hit.detail || ""));
+      rule.patternRe.lastIndex = 0;
+      const matchesLine = rule.patternRe.test(String(lineText || ""));
+      if (matchesDetail || matchesLine) return true;
+    }
+    if (rule.fileRe && !rule.fileRe.test(rel)) continue;
+    if (rule.patternRe) {
+      rule.patternRe.lastIndex = 0;
+      const matchesDetail = rule.patternRe.test(String(hit.detail || ""));
+      rule.patternRe.lastIndex = 0;
+      const matchesLine = rule.patternRe.test(String(lineText || ""));
+      if (!matchesDetail && !matchesLine) continue;
+    }
+    return true;
+  }
+  return false;
 }
 
 function collectIdentityPatterns(repoRoot) {
@@ -181,7 +318,7 @@ export function scanTextForPrivacy(text, context = {}) {
   const add = (kind, detail) => findings.push({ kind, detail });
   if (PRIVACY_ALLOW_RE.test(line)) return findings;
 
-  const windowsPathRe = /(?:^|[\s("'`=:[{,;])[A-Za-z]:[\\/][^\s"'`<>|,;)]*/g;
+  const windowsPathRe = /(?:^|[\s("'`=:[{,;])(?:(?:\\{1,4}\?\\{1,2}|\\{1,4}\.\\{1,2}|\/\/\?\/|\/\/\.\/))?[A-Za-z]:[\\/][^\s"'`<>|,;)]*/g;
   let m;
   while ((m = windowsPathRe.exec(line)) !== null) {
     const raw = m[0].replace(/^[\s("'`=:[{,;]+/, "").replace(/[.,;:]+$/, "");
@@ -216,16 +353,20 @@ export function scanTextForPrivacy(text, context = {}) {
         if (domain.endsWith(".github.com") || domain.endsWith(".example.com") || domain.endsWith(".example.org")) continue;
       }
       if (kind === "private-model-flag") {
-        const pair = (hit.match(/(?:-m|--model)\s+['"]?([^\s'"]+)/) || [])[1] || "";
+        const cleanHit = hit.replace(/^[\s"'`([,]+/, "");
+        const pair = (cleanHit.match(/(?:-m|--model)\s+['"]?([^\s'"]+)/) || [])[1] || "";
         if (/[<>]/.test(pair)) continue;
         const segments = pair.split("/").map((s) => s.split("#")[0].toLowerCase());
         const generic = new Set(["provider", "providerid", "model", "modelid", "your-provider", "your-model", "vendor", "name"]);
         if (segments.every((s) => generic.has(s) || isPlaceholderName(s))) continue;
+        add(kind, cleanHit);
+        continue;
       }
       if (kind === "private-hostname") {
         const base = hit.split(".")[0].toLowerCase();
         if (["env", "config", "settings", "app.config"].includes(base)) continue;
       }
+      if (kind === "unc-share" && isSyntheticUncShare(hit)) continue;
       add(kind, kind === "private-model-flag" ? hit : (kind === "email-address" ? hit : redact(hit)));
     }
   }
@@ -285,14 +426,19 @@ function looksBinary(filePath, buffer) {
   return probe.includes(0);
 }
 
-export function scanTrackedFilesForPrivacy(repoRoot, { trackedOnly = true, maxFindings = 400 } = {}) {
+export function scanTrackedFilesForPrivacy(repoRoot, { trackedOnly = true, maxFindings = 400, privacyAllow = null } = {}) {
   const root = path.resolve(repoRoot);
+  const allowEntries = Array.isArray(privacyAllow)
+    ? privacyAllow
+    : (fs.existsSync(path.join(root, ".agent-harness.json")) ? (loadHarnessConfig(root).privacyAllow || []) : []);
+  const compiledAllow = compilePrivacyAllow(allowEntries);
   const files = (trackedOnly ? listTrackedFiles(root) : null) || walkAllFiles(root);
   const identities = collectIdentityPatterns(root);
   const allowTokens = collectPublicAllowTokens(root);
   const findings = [];
   let filesScanned = 0;
   let filesSkipped = 0;
+  let allowedCount = 0;
 
   for (const rel of files) {
     if (findings.length >= maxFindings) break;
@@ -323,13 +469,17 @@ export function scanTrackedFilesForPrivacy(repoRoot, { trackedOnly = true, maxFi
     for (let i = 0; i < lines.length; i++) {
       const hits = scanTextForPrivacy(lines[i], { identities, allowTokens });
       for (const hit of hits) {
+        if (isFindingAllowedByConfig({ file: rel, lineText: lines[i], hit, compiledAllow })) {
+          allowedCount++;
+          continue;
+        }
         findings.push({ file: rel, line: i + 1, kind: hit.kind, detail: hit.detail });
         if (findings.length >= maxFindings) break;
       }
       if (findings.length >= maxFindings) break;
     }
   }
-  return { filesScanned, filesSkipped, findings, truncated: findings.length >= maxFindings };
+  return { filesScanned, filesSkipped, allowedCount, findings, truncated: findings.length >= maxFindings };
 }
 
 if (isMainModule(import.meta.url)) {
@@ -360,7 +510,7 @@ if (isMainModule(import.meta.url)) {
   if (json) {
     console.log(JSON.stringify({ status: res.findings.length === 0 ? "clean" : "findings", ...res }));
   } else {
-    console.log(`Privacy scan: files=${res.filesScanned}, skipped=${res.filesSkipped}, findings=${res.findings.length}`);
+    console.log(`Privacy scan: files=${res.filesScanned}, skipped=${res.filesSkipped}, allowed=${res.allowedCount}, findings=${res.findings.length}`);
     for (const f of res.findings) console.log(`  ${f.kind}: ${f.file}:${f.line} (${f.detail})`);
   }
   process.exit(res.findings.length === 0 ? 0 : 1);

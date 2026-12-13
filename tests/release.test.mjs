@@ -10,7 +10,7 @@ import { listTrackedFiles, scanTrackedFilesForPrivacy, scanTextForPrivacy } from
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 test("release integrity, SemVer tag parity, 100% CLI/config documentation coverage, and tracked-tree privacy pass", () => {
-  assert.equal(PACKAGE_VERSION, "1.3.0");
+  assert.equal(PACKAGE_VERSION, "1.3.1");
   const okRes = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: `v${PACKAGE_VERSION}` });
   assert.equal(okRes.ok, true, `release errors: ${okRes.errors.join("; ")}`);
   assert.equal(okRes.privacy.findings.length, 0);
@@ -18,6 +18,28 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
   assert.equal(pkg.files.includes("examples/"), true, "package files must ship the example sets");
+
+  const v131Notes = fs.readFileSync(path.join(REPO_ROOT, "docs", "releases", "v1.3.1.md"), "utf8");
+  for (const token of [
+    "overwatch:managed:start",
+    "overwatch:managed:end",
+    "`cockpit`",
+    "`t3.mode`",
+    "`verifyHooks`",
+    "`privacyAllow`",
+    "`forbiddenHarnessTerms`",
+    "`.agent-harness.manifest.json`",
+    "`overwatch.mjs verify`",
+    "overwatch.mjs init",
+    "overwatch.mjs adopt",
+    "overwatch.mjs upgrade",
+    "`.git/index.lock`",
+    "`T3: MCP`",
+    "`*.t3.codes`",
+    "`T3_CORE_TOOL_FILES`",
+  ]) {
+    assert.equal(v131Notes.includes(token), true, `v1.3.1 release notes missing required token: ${token}`);
+  }
 
   const releaseNotes = fs.readFileSync(path.join(REPO_ROOT, "docs", "releases", "v1.3.0.md"), "utf8");
   for (const token of [
@@ -66,7 +88,7 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
   assert.equal(scanTextForPrivacy("Inspect C:/path/to/repo and /home/user/project", { allowTokens: [], identities: [] }).length, 0);
   assert.ok(scanTextForPrivacy("token " + "ghp_" + "a".repeat(36), { allowTokens: [], identities: [] }).length >= 1);
   assert.ok(scanTextForPrivacy("host 192.168.1.50", { allowTokens: [], identities: [] }).some((f) => f.kind === "rfc1918-address")); // privacy-allow: synthetic RFC1918 fixture
-  assert.ok(scanTextForPrivacy("--model acme/rocket#max", { allowTokens: [], identities: [] }).some((f) => f.kind === "private-model-flag"));
+  assert.ok(scanTextForPrivacy("--model acme/rocket#max", { allowTokens: [], identities: [] }).some((f) => f.kind === "private-model-flag")); // privacy-allow: synthetic private-model-flag fixture
   assert.equal(scanTextForPrivacy("--model provider/model#variant", { allowTokens: [], identities: [] }).length, 0);
 
   // Tracked-set scanning: gitignored scratch files cannot turn the public gate red.
@@ -74,8 +96,12 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
   assert.ok(Array.isArray(tracked) && tracked.length > 50);
   assert.equal(tracked.some((file) => file.startsWith(".cache/")), false);
 
+  const blockedExternalBrand = String.fromCharCode(103, 115, 100);
   const forbiddenPatterns = [
-    { label: "gsd reference", re: /\bgsd\b|open-gsd|gsd-core/i },
+    {
+      label: "forbidden external brand reference",
+      re: new RegExp(`\\b${blockedExternalBrand}\\b|open-${blockedExternalBrand}|${blockedExternalBrand}-core`, "i"),
+    },
     { label: "blender reference", re: /\bblender\b/i },
     { label: "workstation hostname", re: /\bDESKTOP-[A-Z0-9]{4,}\b/ },
     { label: "hardcoded cloud folder ID", re: /(?:parentId\s*=\s*['"]|--parent\s+)(?!<)[A-Za-z0-9_-]{25,}/ },

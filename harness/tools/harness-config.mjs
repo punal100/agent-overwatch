@@ -27,6 +27,198 @@ export const TOOL_FILES = [
   "overwatch.mjs",
 ];
 
+// Core toolset installed when cockpit === "t3" (omits non-T3 tools such as opencode-ctl.mjs
+// and legacy inbox-watchdog.mjs unless explicitly opted in).
+export const T3_CORE_TOOL_FILES = [
+  "harness-config.mjs",
+  "privacy-scan.mjs",
+  "query-reqs.mjs",
+  "code-outline.mjs",
+  "record-prompt.mjs",
+  "audit-guard.mjs",
+  "t3-ctl.mjs",
+  "swarm-plan.mjs",
+  "drive-code-sync.mjs",
+  "overwatch.mjs",
+];
+
+export const LEGACY_TOOL_FILES = [
+  "inbox-watchdog.mjs",
+  "opencode-ctl.mjs",
+];
+
+export const COCKPITS = new Set([
+  "t3",
+  "opencode",
+  "antigravity",
+  "claude-code",
+  "kilo",
+  "codex",
+  "generic",
+  "all",
+]);
+
+export const T3_MODES = new Set(["mcp", "cli", "auto", "disabled"]);
+
+export const MANIFEST_FILENAME = ".agent-harness.manifest.json";
+export const MANIFEST_SCHEMA_VERSION = 1;
+
+export const MANAGED_BLOCK_END = "<!-- overwatch:managed:end -->";
+const MANAGED_START_RE = /<!--\s*overwatch:managed:start(?:\s+version="([^"]*)")?\s*-->/g;
+const MANAGED_END_RE = /<!--\s*overwatch:managed:end\s*-->/g;
+
+export function resolveToolFilesForCockpit(cockpit = "t3", { includeLegacy = false } = {}) {
+  if (cockpit === "t3" && !includeLegacy) return [...T3_CORE_TOOL_FILES];
+  return [...TOOL_FILES];
+}
+
+export function normalizeLf(text) {
+  return String(text || "").replace(/\r\n/g, "\n");
+}
+
+export function sha256Text(text) {
+  return createHash("sha256").update(normalizeLf(text), "utf8").digest("hex");
+}
+
+export function sha256File(filePath) {
+  return sha256Text(fs.readFileSync(filePath, "utf8"));
+}
+
+export function formatManagedStartMarker(version) {
+  return `<!-- overwatch:managed:start version="${version}" -->`;
+}
+
+export function inspectManagedBlock(content) {
+  const text = normalizeLf(content);
+  const starts = [...text.matchAll(MANAGED_START_RE)];
+  const ends = [...text.matchAll(MANAGED_END_RE)];
+  if (starts.length === 0 && ends.length === 0) {
+    return { hasStart: false, hasEnd: false, malformed: false, reason: null, version: null };
+  }
+  if (starts.length !== 1 || ends.length !== 1) {
+    return {
+      hasStart: starts.length > 0,
+      hasEnd: ends.length > 0,
+      malformed: true,
+      reason: `Expected exactly 1 managed start and 1 managed end marker (found ${starts.length} start, ${ends.length} end).`,
+      version: null,
+    };
+  }
+  const s = starts[0];
+  const e = ends[0];
+  if (e.index <= s.index) {
+    return {
+      hasStart: true,
+      hasEnd: true,
+      malformed: true,
+      reason: "Managed end marker appears before start marker.",
+      version: s[1] || null,
+    };
+  }
+  return {
+    hasStart: true,
+    hasEnd: true,
+    malformed: false,
+    reason: null,
+    version: s[1] || null,
+    startIndex: s.index,
+    startLength: s[0].length,
+    endIndex: e.index,
+    endLength: e[0].length,
+  };
+}
+
+export function extractManagedBlock(templateContent) {
+  const text = normalizeLf(templateContent);
+  const info = inspectManagedBlock(text);
+  if (info.malformed || !info.hasStart || !info.hasEnd) {
+    throw new HarnessConfigError(
+      "MALFORMED_MANAGED_BLOCK",
+      info.reason || "Template is missing overwatch managed block markers.",
+    );
+  }
+  return {
+    version: info.version,
+    block: text.slice(info.startIndex, info.endIndex + info.endLength),
+  };
+}
+
+export function reconcileManagedBlock(existingContent, newManagedBlock, { injectIfMissing = false } = {}) {
+  const normalizedExisting = normalizeLf(existingContent);
+  const normalizedBlock = normalizeLf(newManagedBlock).trim();
+  const blockInfo = inspectManagedBlock(normalizedBlock);
+  if (blockInfo.malformed || !blockInfo.hasStart || !blockInfo.hasEnd) {
+    throw new HarnessConfigError(
+      "MALFORMED_MANAGED_BLOCK",
+      blockInfo.reason || "Replacement managed block is missing valid start/end markers.",
+    );
+  }
+  const info = inspectManagedBlock(normalizedExisting);
+  if (info.malformed) {
+    throw new HarnessConfigError("MALFORMED_MANAGED_BLOCK", info.reason);
+  }
+  if (info.hasStart && info.hasEnd) {
+    const before = normalizedExisting.slice(0, info.startIndex);
+    const after = normalizedExisting.slice(info.endIndex + info.endLength);
+    const next = `${before}${normalizedBlock}${after}`;
+    const finalText = next.endsWith("\n") ? next : `${next}\n`;
+    return {
+      status: finalText === normalizedExisting ? "unchanged" : "updated",
+      content: finalText,
+      previousVersion: info.version,
+      nextVersion: blockInfo.version,
+    };
+  }
+  if (!injectIfMissing) {
+    return {
+      status: "unmarked",
+      content: normalizedExisting,
+      previousVersion: null,
+      nextVersion: blockInfo.version,
+    };
+  }
+  const trimmedExisting = normalizedExisting.replace(/^\n+/, "");
+  const combined = trimmedExisting
+    ? `${normalizedBlock}\n\n${trimmedExisting}`
+    : `${normalizedBlock}\n`;
+  const finalText = combined.endsWith("\n") ? combined : `${combined}\n`;
+  return {
+    status: "injected",
+    content: finalText,
+    previousVersion: null,
+    nextVersion: blockInfo.version,
+  };
+}
+
+export function readToolManifest(repoRoot) {
+  const manifestPath = path.join(repoRoot, MANIFEST_FILENAME);
+  if (!fs.existsSync(manifestPath)) {
+    return { present: false, valid: true, path: manifestPath, manifest: null, error: null };
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(manifestPath, "utf8").replace(/^\uFEFF/, ""));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !parsed.files || typeof parsed.files !== "object") {
+      return { present: true, valid: false, path: manifestPath, manifest: null, error: "Manifest must be a JSON object with a files map." };
+    }
+    return { present: true, valid: true, path: manifestPath, manifest: parsed, error: null };
+  } catch (err) {
+    return {
+      present: true,
+      valid: false,
+      path: manifestPath,
+      manifest: null,
+      error: err && err.message ? err.message : String(err),
+    };
+  }
+}
+
+export function tokenPressure(tokens, { yellow = 180000, red = 220000 } = {}) {
+  if (!Number.isFinite(tokens)) return "UNKNOWN";
+  if (tokens >= red) return "RED";
+  if (tokens >= yellow) return "YELLOW";
+  return "OK";
+}
+
 // Canonical, cross-platform lease identity for a workspace directory. Both the T3 cockpit
 // and the OpenCode spawn path hash this exact normalized value, so their OS-temp lock files
 // collide by design and two cockpits can never become two writers on one tree.
@@ -63,6 +255,13 @@ export function isMainModule(importMetaUrl) {
 }
 
 export const DEFAULT_HARNESS_CONFIG = {
+  cockpit: "t3",
+  t3: {
+    mode: "mcp",
+  },
+  verifyHooks: [],
+  privacyAllow: [],
+  forbiddenHarnessTerms: [],
   maxOperatorWordsBytes: 15360,
   archiveHysteresisBytes: 15360,
   archiveWatermarkBytes: 10752,
@@ -191,6 +390,114 @@ export function validateHarnessConfig(config) {
   }
   const cfg = config;
 
+  requireEnum(cfg, "cockpit", COCKPITS);
+  if (!cfg.t3 || typeof cfg.t3 !== "object" || Array.isArray(cfg.t3)) {
+    configError("INVALID_HARNESS_CONFIG", "t3 must be a JSON object.");
+  }
+  requireEnum(cfg.t3, "mode", T3_MODES);
+
+  if (!Array.isArray(cfg.verifyHooks)) {
+    configError("INVALID_HARNESS_CONFIG", "verifyHooks must be an array.");
+  }
+  const hookNames = new Set();
+  for (const [index, hook] of cfg.verifyHooks.entries()) {
+    if (!hook || typeof hook !== "object" || Array.isArray(hook)) {
+      configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}] must be an object.`);
+    }
+    if (typeof hook.name !== "string" || hook.name.trim().length === 0) {
+      configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].name must be a non-empty string.`);
+    }
+    if (hookNames.has(hook.name.trim())) {
+      configError("INVALID_HARNESS_CONFIG", `verifyHooks contains duplicate name "${hook.name.trim()}".`);
+    }
+    hookNames.add(hook.name.trim());
+    if (typeof hook.command !== "string" || hook.command.trim().length === 0) {
+      configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].command must be a non-empty string.`);
+    }
+    if (hook.args !== undefined) {
+      if (!Array.isArray(hook.args) || !hook.args.every((arg) => typeof arg === "string")) {
+        configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].args must be an array of strings.`);
+      }
+    }
+    if (hook.cwd !== undefined) {
+      if (typeof hook.cwd !== "string" || hook.cwd.trim().length === 0 || path.isAbsolute(hook.cwd) || path.win32.isAbsolute(hook.cwd)) {
+        configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].cwd must be a repo-relative path.`);
+      }
+      const norm = path.posix.normalize(hook.cwd.replace(/\\/g, "/"));
+      if (norm === ".." || norm.startsWith("../")) {
+        configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].cwd must stay inside the repository.`);
+      }
+    }
+    if (hook.timeoutMs !== undefined && (!Number.isInteger(hook.timeoutMs) || hook.timeoutMs < 1)) {
+      configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].timeoutMs must be a positive integer.`);
+    }
+    if (hook.required !== undefined && typeof hook.required !== "boolean") {
+      configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].required must be a boolean.`);
+    }
+    if (hook.enabled !== undefined && typeof hook.enabled !== "boolean") {
+      configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].enabled must be a boolean.`);
+    }
+  }
+
+  if (!Array.isArray(cfg.privacyAllow)) {
+    configError("INVALID_HARNESS_CONFIG", "privacyAllow must be an array.");
+  }
+  for (const [index, entry] of cfg.privacyAllow.entries()) {
+    if (typeof entry === "string") {
+      const trimmed = entry.trim();
+      if (!trimmed) {
+        configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}] must be a non-empty string or object.`);
+      }
+      if (/^(?:re|regex):/i.test(trimmed)) {
+        const rawRe = trimmed.replace(/^(?:re|regex):/i, "");
+        if (!rawRe) configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}] regex cannot be empty.`);
+        try {
+          new RegExp(rawRe, "i");
+        } catch (err) {
+          configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}] has invalid regex: ${err.message}`);
+        }
+      }
+    } else if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+      const hasFile = typeof entry.file === "string" && entry.file.trim().length > 0;
+      const hasPattern = typeof entry.pattern === "string" && entry.pattern.trim().length > 0;
+      if (!hasFile && !hasPattern) {
+        configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}] must specify a non-empty file and/or pattern.`);
+      }
+      if (entry.file !== undefined && !hasFile) {
+        configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}].file must be a non-empty string.`);
+      }
+      if (entry.pattern !== undefined) {
+        if (!hasPattern) {
+          configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}].pattern must be a non-empty string.`);
+        }
+        try {
+          new RegExp(entry.pattern, "i");
+        } catch (err) {
+          configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}].pattern is invalid regex: ${err.message}`);
+        }
+      }
+      if (entry.kinds !== undefined) {
+        if (!Array.isArray(entry.kinds) || entry.kinds.length === 0 || !entry.kinds.every((k) => typeof k === "string" && k.trim().length > 0)) {
+          configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}].kinds must be a non-empty array of strings.`);
+        }
+      }
+      if (entry.reason !== undefined && typeof entry.reason !== "string") {
+        configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}].reason must be a string.`);
+      }
+    } else {
+      configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}] must be a string or object.`);
+    }
+  }
+
+  if (!Array.isArray(cfg.forbiddenHarnessTerms)) {
+    configError("INVALID_HARNESS_CONFIG", "forbiddenHarnessTerms must be an array of non-empty strings.");
+  }
+  for (const [index, term] of cfg.forbiddenHarnessTerms.entries()) {
+    if (typeof term !== "string" || term.trim().length === 0) {
+      configError("INVALID_HARNESS_CONFIG", `forbiddenHarnessTerms[${index}] must be a non-empty string.`);
+    }
+  }
+
   requireBoolean(cfg, "t3AutoDetect");
   requireString(cfg, "t3Bin", { nullable: true });
   requireNumber(cfg, "t3CliTimeoutMs", { integer: true, min: 1 });
@@ -298,7 +605,13 @@ export function loadHarnessConfig(repoRoot) {
       throw new Error(`Invalid JSON in ${cfgPath}: ${err && err.message ? err.message : String(err)}`);
     }
   }
-  const merged = { ...DEFAULT_HARNESS_CONFIG, ...userCfg };
+  const hasUserT3 = Object.prototype.hasOwnProperty.call(userCfg, "t3");
+  const mergedT3 = hasUserT3
+    ? (userCfg.t3 && typeof userCfg.t3 === "object" && !Array.isArray(userCfg.t3)
+      ? { ...DEFAULT_HARNESS_CONFIG.t3, ...userCfg.t3 }
+      : userCfg.t3)
+    : { ...DEFAULT_HARNESS_CONFIG.t3 };
+  const merged = { ...DEFAULT_HARNESS_CONFIG, ...userCfg, t3: mergedT3 };
   if (merged.autoIncludeRequirementDocsAsStanding) {
     const set = new Set(merged.standingPureDocs);
     for (const sub of ["docs/reference/requirements", "docs/reference/requirements/operator-words-archive"]) {

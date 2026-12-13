@@ -1,4 +1,11 @@
 {
+  "cockpit": "t3",
+  "t3": {
+    "mode": "mcp"
+  },
+  "verifyHooks": [],
+  "privacyAllow": [],
+  "forbiddenHarnessTerms": [],
   "maxOperatorWordsBytes": 15360,
   "archiveHysteresisBytes": 15360,
   "archiveWatermarkBytes": 10752,

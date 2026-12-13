@@ -5,6 +5,23 @@ All notable changes to **Agent Overwatch** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+## [1.3.1] - 2026-12-13
+Full release notes: [`docs/releases/v1.3.1.md`](docs/releases/v1.3.1.md)
+### Added
+- **Managed vs. Project-Owned `AGENTS.md` Blocks (`harness/templates/AGENTS.md`, `harness/templates/AGENTS.t3.md`, `harness/tools/harness-config.mjs`):** Delimits overwatch-managed governance blocks with explicit versioned markers (`<!-- overwatch:managed:start version="1.3.1" -->` ... `<!-- overwatch:managed:end -->`). `inspectManagedBlock()`, `extractManagedBlock()`, and `reconcileManagedBlock()` atomically replace only the managed block while leaving 100% of project-owned sections untouched and failing closed (`MALFORMED_MANAGED_BLOCK`) on malformed markers.
+- **Declarative `.agent-harness.json` Hooks, Allow-List, Forbidden Terms & Core Manifest (`harness/tools/harness-config.mjs`, `.agent-harness.manifest.json`):** Adds fail-closed validation and defaults for `cockpit` (default `"t3"`), `t3` (`t3.mode`, default `"mcp"`), `verifyHooks` (argv-only repo-specific verification hooks), `privacyAllow` (declarative fixture allow-list), and `forbiddenHarnessTerms` (enforced by `audit-guard.mjs` and `overwatch.mjs doctor`). Generates a deterministic LF-normalized SHA-256 `.agent-harness.manifest.json` for installed core tools.
+- **Composite `overwatch.mjs verify` Command (`harness/tools/overwatch.mjs`, `harness/templates/agentScripts.test.mjs`):** Single deterministic verification entry point running `audit-guard`, `privacy-scan`, `doctor`, `agentScripts.test.mjs` (when present), and all configured `verifyHooks` with structured `--json` and human-readable summaries and a single exit code (`0` pass, `1` fail).
+- **Ergonomic Adoption & Upgrade CLI with Git Safety Guard (`installer/install.mjs`, `installer/cli.mjs`, `harness/tools/overwatch.mjs`):** Adds `overwatch.mjs init`, `adopt`, and `upgrade` (plus `agent-overwatch adopt` and `upgrade`) with `--cockpit`, `--dry-run`, `--apply`, `--force`, `--include-legacy`, `--skip-verify`, and `--source`. `adopt` and `upgrade` default to non-mutating `--dry-run` previews; `adopt --apply` preserves existing `AGENTS.md` rules, docs, config keys, and custom `scripts/agent/*` scripts; `upgrade --apply` checks SHA-256 manifest hashes, updates unmodified core tools + managed `AGENTS.md` block, protects locally modified core tools (exit `2` unless `--force`), and runs `overwatch verify`. Pre-write Git safety checks refuse `.git/index.lock` (including worktree locks) and overlapping uncommitted changes unless `--force` is passed.
+- **First-Class T3 MCP Mode (`harness/tools/overwatch.mjs`, `harness/tools/t3-ctl.mjs`):** Adds `T3_STATUS.MCP` and `T3_STATUS.DISABLED`. `overwatch wakeup` and `overwatch doctor` report healthy MCP-orchestrated status when `t3.mode: "mcp"` instead of `UNSUPPORTED_SHIM` warnings, while keeping legacy OpenCode, Antigravity, and inbox-watchdog probes disabled by default under `cockpit: "t3"`.
+### Changed
+- **Cockpit-Strict Default (`cockpit: "t3"`):** T3 Code is the default cockpit across templates, `init`, `adopt`, and `upgrade`. Under `cockpit: "t3"`, only the 10 T3-relevant core tools (`T3_CORE_TOOL_FILES`) are installed into `scripts/agent/`, omitting `opencode-ctl.mjs`, `inbox-watchdog.mjs`, and non-T3 adapters unless explicitly opted in. `overwatch.mjs` lazily imports optional legacy helpers so T3-only installs never fail with missing-module errors.
+- **Hardened `privacy-scan.mjs`:** Honors declarative `privacyAllow` rules from `.agent-harness.json`, recognizes clearly synthetic Windows verbatim (`\\?\`) and placeholder UNC (`\\server\share`) unit-test path fixtures without false positives, adds explicit `t3-connect-url` detection for `*.t3.codes` URLs, and enforces hard zero-tolerance (`HARD_ZERO_TOLERANCE_KINDS`) so `privacyAllow` can never waive real identities, workstation hostnames, `*.t3.codes` URLs, secrets, or private router/model slugs.
+- **Release Bump `v1.3.1`:** `package.json`, `README.md`, `harness/README.md`, `docs/README.md`, `.agent-harness.json`, `docs/reference/configuration.md`, `docs/reference/cli-tools.md`, `docs/tutorials/quickstart.md`, `CHANGELOG.md`, and curated release notes move to `1.3.1`.
+### Tests
+- **`v1.3.1` Integration & Regression Suite (`tests/v131.test.mjs`, `installer/install.test.mjs`, `tests/release.test.mjs`):** Adds temp-git-repo integration coverage for greenfield `init` (including running installed T3-only `scripts/agent/overwatch.mjs verify`), brownfield `adopt` (`--dry-run` non-mutation + `--apply` preservation of `AGENTS.md`, docs, config, and custom scripts), `upgrade` (unmodified tool update, managed-block replacement with pre/post project-rule preservation, locally modified tool conflict protection, `--force` backup/overwrite, and post-apply `verify`), `.git/index.lock` and overlapping dirty-file refusal, composite `verify` + `verifyHooks` (`PASS`/`WARN`/`SKIP`/`FAIL`), `privacyAllow` + synthetic Windows verbatim fixtures + hard zero-tolerance enforcement, `forbiddenHarnessTerms`, `t3.mode: "mcp"` wakeup/doctor, and `v1.3.1` release/documentation coverage parity.
+### Security
+- Hard zero-tolerance privacy categories (`HARD_ZERO_TOLERANCE_KINDS`) cannot be suppressed by declarative `privacyAllow` entries; `verifyHooks` execute argv-only without a shell and confine `cwd` inside the repository; pre-write symlink and Git safety guards abort before touching disk.
+
 ## [1.3.0] - 2026-12-13
 Full release notes: [`docs/releases/v1.3.0.md`](docs/releases/v1.3.0.md)
 ### Added
@@ -231,7 +248,8 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.1...HEAD
+[1.3.1]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.1
 [1.3.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.0
 [1.2.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.2.0
 [1.1.8]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.8

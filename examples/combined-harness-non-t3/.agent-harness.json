@@ -1,4 +1,8 @@
 {
+  "cockpit": "all",
+  "t3": {
+    "mode": "disabled"
+  },
   "t3AutoDetect": false,
   "openCodeTransport": "auto",
   "swarmEnabled": true,

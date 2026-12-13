@@ -81,3 +81,31 @@ test("runCli supports --version, -v, version --json, and rejects unknown flags b
   assert.throws(() => runCli(["doctor", "--min-free-gib", "not-a-number"], { log }), /Invalid --min-free-gib/);
   assert.throws(() => runCli(["init", "--target"], { log }), /Missing value for --target/);
 });
+
+test("runCli supports default t3 cockpit init --dry-run, adopt --dry-run/--apply, and upgrade --dry-run", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-cli-v131-"));
+  try {
+    fs.writeFileSync(path.join(tmp, "AGENTS.md"), "# Brownfield Rules\n", "utf8");
+    const out = [];
+    const log = (msg) => out.push(msg);
+
+    assert.equal(runCli(["adopt", "--repo", tmp, "--json"], { log }), 0);
+    const preview = JSON.parse(out.at(-1));
+    assert.equal(preview.dryRun, true);
+    assert.equal(preview.cockpit, "t3");
+    assert.equal(fs.existsSync(path.join(tmp, ".agent-harness.manifest.json")), false);
+
+    assert.equal(runCli(["adopt", "--repo", tmp, "--apply", "--json"], { log }), 0);
+    const applied = JSON.parse(out.at(-1));
+    assert.equal(applied.applied, true);
+    assert.equal(fs.existsSync(path.join(tmp, ".agent-harness.manifest.json")), true);
+    assert.equal(fs.existsSync(path.join(tmp, "scripts", "agent", "opencode-ctl.mjs")), false);
+    assert.match(fs.readFileSync(path.join(tmp, "AGENTS.md"), "utf8"), /# Brownfield Rules/);
+
+    assert.equal(runCli(["upgrade", "--repo", tmp, "--json"], { log }), 0);
+    const upg = JSON.parse(out.at(-1));
+    assert.equal(upg.dryRun, true);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
