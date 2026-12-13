@@ -389,6 +389,14 @@ export function assertCleanWorktree({ repoRoot, allowDirty = false, git = defaul
   return { clean: true };
 }
 
+export function inspectWorktree({ repoRoot, git = defaultGitRunner } = {}) {
+  const lines = gitStatusLines(repoRoot, { git });
+  if (lines === null) {
+    t3Error("T3_GIT_UNAVAILABLE", `Could not inspect git status at ${repoRoot}.`, T3_EXIT.GUARD);
+  }
+  return { clean: lines.length === 0, changed: lines.length };
+}
+
 export async function assertT3Project({ repoRoot, bin, timeoutMs = DEFAULT_T3_TIMEOUT_MS, runner = defaultT3Runner, git = defaultGitRunner } = {}) {
   const top = gitTopLevel(repoRoot, { git });
   if (!top) {
@@ -568,12 +576,41 @@ export async function cmdLaunch(opts, deps = {}) {
     );
   }
   const baseRef = opts.baseRef || opts.worktree || "HEAD";
+  const wantsPlan = opts.plan === true;
+  let worktree = { clean: null, changed: 0, skipped: strategy === "worktree" ? null : "not-applicable" };
   if (strategy === "worktree") {
     const targetWorktree = top;
-    assertCleanWorktree({ repoRoot: targetWorktree, allowDirty: opts.allowDirty, git });
+    if (wantsPlan) {
+      // A plan reports the dirty-tree verdict instead of mutating or launching; it still
+      // fails the same UNCLEAN_WORKTREE guard so it never predicts a launch that would be
+      // rejected.
+      worktree = { ...inspectWorktree({ repoRoot: targetWorktree, git }), skipped: opts.allowDirty ? "allow-dirty" : null };
+      if (!worktree.clean && !opts.allowDirty) {
+        t3Error(
+          "UNCLEAN_WORKTREE",
+          `Refusing --worktree launch: ${worktree.changed} uncommitted path(s). Commit, stash, or pass --allow-dirty explicitly.`,
+          T3_EXIT.GUARD,
+        );
+      }
+    } else {
+      worktree = { ...assertCleanWorktree({ repoRoot: targetWorktree, allowDirty: opts.allowDirty, git }), changed: 0 };
+    }
   }
 
   const lockKey = createHash("sha256").update(`t3-launch:${normalizePath(top)}`).digest("hex").slice(0, 16);
+  if (wantsPlan) {
+    return {
+      status: "planned",
+      bin,
+      repo: top,
+      version,
+      requested: { provider, model },
+      workspace: { strategy, baseRef: strategy === "worktree" ? baseRef : null },
+      leaseKey: lockKey,
+      worktree,
+      threadCount: threads.length,
+    };
+  }
   const lock = acquireSyncLock({
     lockPath: path.join(os.tmpdir(), `agent-overwatch-t3-launch-${lockKey}.lock`),
     waitSec: Number.isFinite(opts.waitSec) ? opts.waitSec : 0,
@@ -820,6 +857,7 @@ export function parseT3Args(argv = []) {
     workspace: null,
     baseRef: null,
     allowDirty: false,
+    plan: false,
     wait: false,
     messages: 20,
     waitSec: 0,
@@ -855,6 +893,7 @@ export function parseT3Args(argv = []) {
     else if (token === "--workspace") opts.workspace = requireValue("--workspace");
     else if (token === "--base-ref") opts.baseRef = requireValue("--base-ref");
     else if (token === "--allow-dirty") opts.allowDirty = true;
+    else if (token === "--plan") opts.plan = true;
     else if (token === "--wait") opts.wait = true;
     else if (token === "--messages") opts.messages = Number.parseInt(requireValue("--messages"), 10);
     else if (token === "--wait-sec") opts.waitSec = Number(requireValue("--wait-sec"));
@@ -864,6 +903,9 @@ export function parseT3Args(argv = []) {
     else t3Error("T3_INVALID_ARGS", `Unknown argument "${token}". Run with --help for usage.`, T3_EXIT.ARGS);
   }
   if (!opts.command && !opts.help) t3Error("T3_INVALID_ARGS", "Missing command. Expected status, threads, launch, send, wait, read, interrupt, worktrees, or env.", T3_EXIT.ARGS);
+  if (opts.plan && opts.command !== "launch") {
+    t3Error("T3_INVALID_ARGS", "--plan is only valid with launch.", T3_EXIT.ARGS);
+  }
   return opts;
 }
 
@@ -884,6 +926,8 @@ export const T3_HELP = [
   "",
   "Global flags: --repo <path> --t3-bin <path> --timeout-ms <n> --json",
   "Launch flags: --workspace worktree|root --base-ref <ref> --title <t> --allow-dirty --wait-sec <n>",
+  "Dry run: --plan validates project, model, lease, and clean-tree guards, then prints the",
+  "         resolved launch plan without starting a thread.",
 ].join("\n");
 
 function printStatus(report, { json, out }) {
@@ -899,6 +943,23 @@ function printStatus(report, { json, out }) {
   } else {
     out(`T3: ${report.status}${report.reason ? ` (${report.reason})` : ""}`);
   }
+}
+
+export function formatT3Plan(plan) {
+  const tree = plan.worktree;
+  const verdict = tree.clean === null
+    ? tree.skipped || "not-applicable"
+    : tree.clean
+      ? "clean"
+      : `dirty (${tree.changed} changed, allowed by --allow-dirty)`;
+  return [
+    `Launch plan: ${plan.status} (repo=${plan.repo})`,
+    `  model: ${plan.requested.provider}/${plan.requested.model}`,
+    `  workspace: ${plan.workspace.strategy}${plan.workspace.baseRef ? ` @ ${plan.workspace.baseRef}` : ""}`,
+    `  lease: ${plan.leaseKey}`,
+    `  worktree: ${verdict}`,
+    "  no thread started",
+  ].join("\n");
 }
 
 export async function runT3Cli(argv = [], deps = {}) {
@@ -925,6 +986,7 @@ export async function runT3Cli(argv = [], deps = {}) {
       case "launch": {
         const report = await cmdLaunch(opts, deps);
         if (opts.json) out(JSON.stringify(report, null, 2));
+        else if (report.status === "planned") out(formatT3Plan(report));
         else out(`Launched ${report.threadId} in ${report.workspace.strategy} mode (${report.requested.provider}/${report.requested.model})`);
         return T3_EXIT.OK;
       }

@@ -4,6 +4,7 @@ Documentation follows the four-quadrant layout: **tutorials** walk through setup
 
 ## Releases
 
+- [Agent Overwatch v1.3.0 Release Notes](releases/v1.3.0.md)
 - [Agent Overwatch v1.2.0 Release Notes](releases/v1.2.0.md)
 - [Agent Overwatch v1.1.8 Release Notes](releases/v1.1.8.md)
 - [Agent Overwatch v1.1.7 Release Notes](releases/v1.1.7.md)
@@ -22,10 +23,15 @@ Documentation follows the four-quadrant layout: **tutorials** walk through setup
 
 - [Quickstart — Onboard a New or Existing Repository](tutorials/quickstart.md)
 
+## Example Sets
+
+- [Choose Your Cockpit (T3 recommended, single non-T3, combined non-T3)](../examples/README.md)
+
 ## How-To Guides
 
 - [Supervise Local Coding Harnesses from a Web AI](how-to/supervise-from-web-ai.md)
 - [Rotate Sessions Safely Without Losing Context or Violating ToS](how-to/rotate-sessions-safely.md)
+- [Run an Opt-In Swarm](how-to/run-an-opt-in-swarm.md)
 
 ## Reference
 
@@ -37,3 +43,4 @@ Documentation follows the four-quadrant layout: **tutorials** walk through setup
 - [Context Engineering, Thin Coordinators & Why Pre-Compaction Rotation Beats `/compact`](explanation/context-engineering.md)
 - [The 7-Scenario Failure & Drift Recovery Taxonomy](explanation/recovery-taxonomy.md)
 - [Multi-Project Compute Policy & Anti-Substitution Fidelity Gate](explanation/multi-project-compute-policy.md)
+- [Opt-In Swarm Overlay: Demand, Pressure & ToS Separation](explanation/swarm-overlay.md)
