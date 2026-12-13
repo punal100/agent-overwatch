@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_HARNESS_CONFIG, isMainModule } from "../harness/tools/harness-config.mjs";
+import { scanTrackedFilesForPrivacy } from "../harness/tools/privacy-scan.mjs";
 import { VALID_HARNESSES } from "../installer/install.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -117,6 +118,26 @@ export function verifyReleaseIntegrity({ repoRoot = REPO_ROOT, expectedTag = nul
       "record-prompt.mjs",
       "audit-guard.mjs",
       "harness-config.mjs",
+      "privacy-scan.mjs",
+      "opencode-ctl.mjs",
+      "drive-code-sync.mjs",
+      "overwatch.mjs",
+      "--repo",
+      "--dir",
+      "--model",
+      "--url",
+      "--apply",
+      "--decision",
+      "--keep",
+      "--remote",
+      "--max-mib",
+      "--wait-sec",
+      "--pacer-min-sleep",
+      "--ag-home",
+      "--index",
+      "--yellow",
+      "--red",
+      "--strict",
     ]) {
       if (!cliDoc.includes(token)) {
         errors.push(`Undocumented CLI surface "${token}" in docs/reference/cli-tools.md.`);
@@ -166,7 +187,33 @@ export function verifyReleaseIntegrity({ repoRoot = REPO_ROOT, expectedTag = nul
   }
   walkHygiene(repoRoot);
 
-  return { ok: errors.length === 0, version, releaseNoteRel, errors };
+  // Scaffold config parity: every default key must be present in the example file.
+  const examplePath = path.join(repoRoot, "harness", "templates", ".agent-harness.example.json");
+  if (!fs.existsSync(examplePath)) {
+    errors.push("Missing harness/templates/.agent-harness.example.json.");
+  } else {
+    try {
+      const example = JSON.parse(fs.readFileSync(examplePath, "utf8").replace(/^\uFEFF/, ""));
+      for (const key of Object.keys(DEFAULT_HARNESS_CONFIG)) {
+        if (!Object.prototype.hasOwnProperty.call(example, key)) {
+          errors.push(`Scaffold config is missing "${key}".`);
+        }
+      }
+    } catch (err) {
+      errors.push(`harness/templates/.agent-harness.example.json is invalid: ${err.message}`);
+    }
+  }
+
+  // Public-release privacy scan over every git-tracked file.
+  const privacy = scanTrackedFilesForPrivacy(repoRoot, { trackedOnly: true });
+  for (const finding of privacy.findings.slice(0, 25)) {
+    errors.push(`${finding.file}:${finding.line} leaks ${finding.kind} (${finding.detail}).`);
+  }
+  if (privacy.findings.length > 25) {
+    errors.push(`...and ${privacy.findings.length - 25} more privacy findings.`);
+  }
+
+  return { ok: errors.length === 0, version, releaseNoteRel, privacy, errors };
 }
 
 if (isMainModule(import.meta.url)) {
@@ -190,5 +237,5 @@ if (isMainModule(import.meta.url)) {
     for (const e of res.errors) console.error(`  - ${e}`);
     process.exit(1);
   }
-  console.log(`Release verification OK: v${res.version} (${res.releaseNoteRel}, coverage=100%, deps=0, ascii-mjs=true, editorconfig=true)`);
+  console.log(`Release verification OK: v${res.version} (${res.releaseNoteRel}, coverage=100%, deps=0, ascii-mjs=true, editorconfig=true, privacy=${res.privacy ? res.privacy.filesScanned : 0}-files)`);
 }

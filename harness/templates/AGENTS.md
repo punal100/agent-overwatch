@@ -10,21 +10,25 @@ Standing instructions for local coding agents across any harness (OpenCode, Anti
 4. **Script-first context discipline:** Never dump whole large files into context:
    - `node scripts/agent/query-reqs.mjs <topic>` — ranked requirement & operator-quote search
    - `node scripts/agent/code-outline.mjs <file | --tokens-check>` — exact `start..end` symbol line ranges before bounded reads
-   - `node scripts/agent/record-prompt.mjs --kind <operator|goal>` — record verbatim prompts (`< 15 KB` active cap with auto-archiving)
+   - `node scripts/agent/record-prompt.mjs --kind <operator|goal>` — record verbatim prompts (`15 KiB` active cap with auto-archiving)
    - `node scripts/agent/inbox-watchdog.mjs <--check|--wait|--draft|--send|--recall|--stage|--write-handoff>` — reactive inbox (with `_staging/` workspace & `30s` settle queue) & rotation handoff helper
-   - `node scripts/agent/audit-guard.mjs [--staged] [--strict-diff]` — doc links, `< 15 KB` cap, leak/encoding check, and diff hygiene
+   - `node scripts/agent/audit-guard.mjs [--staged] [--strict-diff]` — doc links, `15 KiB` cap, tracked-tree privacy/leak/encoding check, AI-packet pollution, and diff hygiene
+- `node scripts/agent/overwatch.mjs <wakeup|doctor|sync|oc|ag>` — one deterministic status sweep, environment checks, and delegated Drive/OpenCode tools
+- `node scripts/agent/opencode-ctl.mjs <active|spawn|steer|interrupt|approve-safe|dedup|context> --repo <path>` — repo-scoped OpenCode control with single-writer leases and drift checks
+- `node scripts/agent/drive-code-sync.mjs --repo <path> --remote <name:subdir>` — git-whitelist one-way Drive sync (secrets filtered, anti-wipe guards, machine-wide lock)
+- `node scripts/agent/privacy-scan.mjs [--json]` — tracked-tree privacy scan for paths, identities, hostnames, cloud IDs, and secrets
 5. Protect the OS drive: keep system-drive free space `>= 25 GiB`, redirect heavy `TEMP`/`TMP`/build caches to gitignored scratch directories on the project data drive, and never delete OS-drive files without operator permission.
 
 ## Operator Words & Atomic Requirements Commit Gate (Priority #0)
 
 - Every genuine human operator prompt introducing requirements, constraints, preferences, corrections, scope changes, or refinements MUST be recorded verbatim into `docs/reference/requirements/operator-words.md` via `node scripts/agent/record-prompt.mjs`, and committed atomically as `docs(requirements): record P<NN> verbatim operator directive` BEFORE any code edit (or as the turn/milestone's first commit) - never skipped, paraphrased, or left uncommitted.
-- **Capture initial AND in-between words:** Record the first operator prompt AND every substantive in-between follow-up, correction, `/btw` note, and refinement - not just the opening message. When the active file nears its `< 15 KB` cap, move older completed/superseded entries **verbatim** into the `operator-words-archive/` shards (or `operator-words-archive.md` shards); never trim, summarize, or delete operator wording to make room.
-- Keep `operator-words.md` strictly human-only (`< 15 KB`): never AI `/goal` walls or supervisor packets. Verify commit freshness on scheduled wakeups and pre-rotation audits. If the file is missing in a target repository, stop and scaffold it before any work - never proceed without Rank-1 capture.
+- **Capture initial AND in-between words:** Record the first operator prompt AND every substantive in-between follow-up, correction, `/btw` note, and refinement - not just the opening message. When the active file nears its `15 KiB` cap, move older completed/superseded entries **verbatim** into the `operator-words-archive/` shards (or `operator-words-archive.md` shards); never trim, summarize, or delete operator wording to make room.
+- Keep `operator-words.md` strictly human-only (`15 KiB`): never AI `/goal` walls or supervisor packets. Verify commit freshness on scheduled wakeups and pre-rotation audits. If the file is missing in a target repository, stop and scaffold it before any work - never proceed without Rank-1 capture.
 - **Zero magic numbers:** No magic number enters code or tests unless justified by documented physical/geometric invariants, calibration, or a named specification setting.
 
 ## Minimal Remote MCP & Harness-First Offload
 
-- **Remote MCP (`LocalPC` / `gemini-pc-agent`) only minimal essentials:** orientation, read-only telemetry, dispatching/steering/rotating sessions, quick `1-2` image spot-checks, and human-blocker triage.
+- **Remote MCP (your self-hosted bridge) only minimal essentials:** orientation, read-only telemetry, dispatching/steering/rotating sessions, quick `1-2` image spot-checks, and human-blocker triage.
 - **Offload ALL heavy lifting to the local coding harness:** deep codebase reading, multi-file edits, builds, test loops, planning, external research verification, auditing, cross-checking, and Drive live `code/` sync execution never run over the Web AI bridge.
 
 ## Main Coordinator Session & Per-Session Subagent Swarms
@@ -54,6 +58,10 @@ Standing instructions for local coding agents across any harness (OpenCode, Anti
 - **4 pitfalls & no-search rule:** Guard against **Configuration Scope Blindness** (inspect global/project/local/workspace layers), **Deprecated Features** (check changelogs/dates), **Negative Claims Without Evidence** (verify impossibility via official docs), and **Single Source Reliance** (corroborate critical claims). If the active runtime lacks web/Context7 search, **never fabricate URLs, signatures, or findings** — emit a compact `RESEARCH_NEEDED` block with exact questions and target versions for the supervising orchestrator.
 - **Context protection:** Run multi-source research inside read-only `explorer` subagents returning a compact brief (`Verified Answer`, `Target Version`, `Confidence: HIGH/MEDIUM/LOW`, `Sources`, `Pitfalls / Don't Hand-Roll`).
 
+## Multi-Project Compute Policy & Fidelity Gate
+- **Compute fence:** When two repositories share one workstation's GPU/CPU/disk, declare the exclusive resource and owning project for the current wave in `_handoff/HANDOFF.md`; pause the other project's heavy work and never let two harnesses saturate the same accelerator. See `docs/explanation/multi-project-compute-policy.md`.
+- **Anti-Substitution Fidelity Gate:** Never mark `DONE` when a lower-fidelity proxy (procedural render, placeholder asset, mocked service, trimmed dataset, or synthetic fixture) replaced the requested artifact. Mark `PARTIAL`, name the exact substitution, and keep completion blocked until the operator signs off.
 ## Atomic Commits
 
 - One concern per commit (`<REQ-ID> <imperative>`, `<= 72` chars, present tense, code + test together, `audit-guard.mjs` green). Never report an unrun check as passing.
+

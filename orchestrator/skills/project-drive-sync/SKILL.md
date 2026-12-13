@@ -19,7 +19,7 @@ Under your root Drive `Projects` folder (`<DRIVE_PROJECTS_FOLDER_ID>`):
 2. **`research/` (Web AI write -> PC agent read):** Dated briefs and specs (`YYYY-MM-DD-<topic>.md`).
 3. **`results/` (PC agent write -> Web AI read):** Dated run bundles (`YYYY-MM-DD-<label>/`) containing `summary.md`, JSON benchmarks, and full-resolution visual-audit PNGs.
 4. **`data/`:** Heavy datasets, models, media, and distributable builds offloaded from local disks.
-5. **`code/` (One-Way PC -> Drive Live Sync):** One continuously updated, one-way synced copy of the `.gitignore`-clean repository source. Exclude `.git/`, build outputs, `.cache/`, `node_modules/`, and heavy binaries/datasets; never edit it on Drive. Local git remains the single source of truth, and the local coding harness refreshes this copy after milestones and session rotations with `rclone sync` as the primary default (`gws` sync is fallback only when `rclone` or the remote is unavailable/unconfigured).
+5. **`code/` (One-Way PC -> Drive Live Sync):** One continuously updated, one-way copy of the **git-tracked** repository source (`git ls-files` is the whitelist). Never edit it on Drive. Local git remains the single source of truth, and the local coding harness refreshes this copy after milestones and session rotations with `scripts/agent/drive-code-sync.mjs` (`rclone copy --files-from-raw` by default; `gws` sync is fallback only when `rclone` or the remote is unavailable/unconfigured).
 6. **`snapshots/` (Immutable):** Immutable read-only dated milestone backups (`YYYY-MM-DD-<milestone>`) respecting `.gitignore` and skipping regenerable build/cache directories; never edited in place.
 
 ## 3. Drive Freshness Gate
@@ -28,7 +28,8 @@ Run this gate on every scheduled wakeup and before every session rotation so `IN
 
 - Compare Drive `code/` and `INDEX` against local `git rev-parse --short HEAD`; if they disagree, dispatch the local harness to refresh one-way PC -> Drive before dispatching new work or rotating.
 - Confirm the newest `results/` bundle matches the latest verified run and that `research/` links still resolve; refresh stale artifacts instead of steering on them.
-- The local harness syncs `code/` with `rclone sync` as the primary default (one-way PC -> Drive only; Drive edits are never pulled back into local git); use the `gws` sync workflow only as fallback when `rclone` or the remote is unavailable/unconfigured.
+- The local harness refreshes `code/` with `scripts/agent/drive-code-sync.mjs` (a strict `git ls-files` whitelist, one-way PC -> Drive only; Drive edits are never pulled back into local git); use the `gws` sync workflow only as fallback when `rclone` or the remote is unavailable/unconfigured.
+- **INDEX freshness:** `wakeup` warns when `INDEX` is older than `24h` by mtime or by its declared `Last updated` timestamp. Prefer an explicit `HEAD <sha>` line and refresh it in the same commit wave as `code/`, so a supervisor never reads a stale index.
 - Fail closed: if a refresh cannot complete, report the stale state, pause dispatch/rotation, and escalate to the operator.
 
 ## 4. PC-to-Drive Transport: `rclone` Primary, `gws` Fallback
@@ -37,7 +38,7 @@ Never base64-encode or stream images/binaries through Remote MCP shell stdout, a
 
 - **Quick local spot-checks (`1-2` images during active debugging):** Use self-hosted Remote MCP's native `read_image` / `take_screenshot` tools to inspect local PNG/JPEG/WebP files directly with zero Drive round-trip.
 - **Remote discovery (read-only):** Run `rclone listremotes` to confirm the configured Drive remote; never print, cat, or commit `rclone.conf` or OAuth tokens. If no remote is configured, report the blocker instead of silently switching transports.
-- **Live `code/` sync (`rclone sync` primary):** From the local repo root, sync one-way PC -> Drive with `rclone sync ./ <remote>:<project>/code` plus excludes for `.git/**`, build outputs, `.cache/**`, `node_modules/**`, and heavy binaries/datasets. Never run it Drive -> PC; local git stays authoritative.
+- **Live `code/` sync (`drive-code-sync.mjs` primary):** From the local repo root run `node scripts/agent/drive-code-sync.mjs --repo . --remote <remote>:<project>/code --apply`. The tool uses `git ls-files` as a strict whitelist, filters secrets/binaries/build outputs in JS, writes a validated UTF-8 no-BOM list, and invokes `rclone copy --files-from-raw` by default. A destructive `rclone sync`/`--delete-excluded` mirror is opt-in as `--prune-remote` and preflight-guarded. Never run it Drive -> PC; local git stays authoritative.
 - **`results/`, `data/`, `snapshots/` (`rclone copy` primary):** Use `rclone copy <artifact-or-dir> <remote>:<project>/<results|data|snapshots>/...` for dated uploads and offloads. `snapshots/` are copied once (`rclone copy`, never `sync`/delete) and stay immutable.
 - **Full-resolution audits:** The local harness runs the multi-image audit and writes `summary.md`; the Web AI may fetch `1-2` images for a spot-check with `rclone copy <remote>:<project>/results/... .` (or `gws` fallback where configured) and links the bundle in `INDEX`.
 - **`gws` CLI — fallback only:** Use `gws` solely when `rclone` or the configured remote is unavailable/unconfigured, or for Drive/Docs API metadata operations (`gws drive files list`, sharing/permission metadata). Fallback upload example from the local artifact directory (`cwd` must contain the file for `gws` path-containment checks):
@@ -50,10 +51,11 @@ Never base64-encode or stream images/binaries through Remote MCP shell stdout, a
 
 ### Single-Flight `rclone` Sync (Mandatory)
 
-Google Drive throttles sustained writes to roughly `2-3` files/sec, so two concurrent `rclone sync` runs into the same Drive folder produce `HTTP 403 userRateLimitExceeded` stalls, retry storms, and duplicate uploads that look exactly like corruption.
+Google Drive throttles sustained writes to roughly `2-3` files/sec, so two concurrent `rclone` runs into the same Drive folder produce `HTTP 403 userRateLimitExceeded` stalls, retry storms, and duplicate uploads that look exactly like corruption.
 
-- **Verify zero active `rclone` processes before starting** (`Get-Process rclone` on Windows, `pgrep -x rclone` on Linux/macOS) and abort the sync if one is already running - never start a second transfer "alongside" the first.
+- **Take the machine-wide lock:** `drive-code-sync.mjs` holds an OS-temp lock with stale-PID takeover and `--wait-sec` queueing, so repositories on the same workstation cannot sync into Drive at the same time. As a belt-and-braces pre-flight check, assert **zero active `rclone` processes** before starting and never run a second transfer "alongside" a live one.
 - **Sync repositories sequentially, one at a time**, confirming `rclone size` for one project before starting the next; never fan out parallel per-repo syncs.
-- **Tune for the Drive write cap:** `--transfers 4 --checkers 8 --fast-list`, keeping concurrency under the throttle instead of retrying into it.
-- **Point `--config` at the standard per-user `rclone.conf`** when the remote is not on the default search path, and never print, cat, or commit that file or its OAuth tokens.
+- **Tune for the Drive write cap:** `--transfers 3 --checkers 6 --fast-list --drive-pacer-min-sleep 100ms --tpslimit=8`. Do not add `--no-traverse` for repo-scale lists (one API call per file) and do not combine `--files-from-raw` with `--exclude` (filters are ignored).
+- **Guard the whitelist:** the tool aborts on an empty list (`EMPTY_LIST_ABORT`, never forceable), fewer than `--min-files 10`, a >50% shrink versus the previous run, or payloads above `--max-mib 250`. `--prune-remote` is opt-in and only proceeds after a dry-run `Deleted:` preflight within `--max-delete-pct 5`.
+- **Resolve the config explicitly:** `--config <path>` wins, otherwise the tool passes the first discovered `rclone.conf` (`%APPDATA%` on Windows, then `%XDG_CONFIG_HOME%`, then `~/.config`, then `~/.rclone.conf`) and aborts on ambiguity. Never print, cat, or commit that file or its OAuth tokens. Recommend a dedicated Google Drive client ID because rclone's shared client ID is rate-limited and being retired.
 - **Treat `403 userRateLimitExceeded` as back-pressure, not corruption:** stop the run, keep single-flight, and retry after a cool-down rather than adding workers or deleting the partial destination.

@@ -16,7 +16,7 @@ Supported `--harness` values: `opencode`, `antigravity`, `claude-code`, `kilo`, 
 node bin/agent-overwatch.mjs doctor --target /path/to/your-repo
 ```
 
-`doctor` verifies all six `scripts/agent/*.mjs` tools, `_handoff/{inbox,archive}/`, system-drive free space (`>= 25 GiB`), and documentation integrity (`audit-guard.mjs`).
+`doctor` verifies all ten `scripts/agent/*.mjs` tools, `_handoff/{inbox,archive}/`, system-drive free space (`>= 25 GiB`), and documentation integrity (`audit-guard.mjs`).
 
 ## 3. Draft, Promote & Test Reactive Watchdog Wakeup
 
@@ -34,3 +34,4 @@ node scripts/agent/inbox-watchdog.mjs --recall 2026-12-12-01-smoke
 ```
 
 Drafting inside `_handoff/inbox/_staging/` lets users or Web AI sessions edit `PROMPT.md` and attach `refs/` files freely without triggering the watchdog early. Once promoted with `--send` (or manually copy-pasted into `_handoff/inbox/`), packets remain in a `30`-second quiescence queue (`minPacketAgeSec`) so partial copies or follow-up edits never fire a half-finished handoff.
+

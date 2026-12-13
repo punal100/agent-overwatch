@@ -1,6 +1,6 @@
 ---
 name: antigravity-agent
-description: Web Orchestrator skill for read-only supervision of Antigravity Desktop sessions over self-hosted Remote MCP, Thin-Coordinator invoke_subagent enforcement, reactive inbox-watchdog.mjs wakeups, 5-scenario recovery packets, and strictly ToS-compliant in-session self-rotation via Antigravity's built-in conversations skill.
+description: Web Orchestrator skill for read-only supervision of Antigravity Desktop sessions over self-hosted Remote MCP, Thin-Coordinator invoke_subagent enforcement, reactive inbox-watchdog.mjs wakeups, 7-scenario recovery packets, and strictly ToS-compliant in-session self-rotation via Antigravity's built-in conversations skill.
 ---
 # Antigravity Agent (Web Orchestrator Skill)
 
@@ -26,11 +26,15 @@ Tool-specific instructions for **Antigravity Desktop** (plus read-only `agy` dis
 ## Thin Coordinator (`invoke_subagent`) & Reactive Watchdog
 
 - **Subagent delegation:** Main Antigravity sessions delegate all multi-file scouting (`> 2` files), builds/tests, implementation slices, and audits to `invoke_subagent` (steering via `send_message`; `2–4` parallel read-only scouts/verifiers, `1` writer at a time, returning `<= 15`-bullet verified summaries). Always use `invoke_subagent` rather than `ConversationService` or user-only `/swarm`.
-- **Reactive inbox wakeup:** Arm one background `run_command` running `node scripts/agent/inbox-watchdog.mjs --wait --timeout-sec 1800` (`0` tokens while idle; ~1–2s `<SYSTEM_MESSAGE>` wakeup on packet arrival) plus at most one hourly `0 * * * *` dead-man's `schedule` fallback.
-- **5-scenario steering via `_handoff/inbox/`:** Prefer drafting packets in `_handoff/inbox/_staging/<YYYY-MM-DD-NN-unblock|course-correction|close-gap>/` (`node scripts/agent/inbox-watchdog.mjs --draft <slug>`) and promoting atomically with `node scripts/agent/inbox-watchdog.mjs --send <slug>` (which enforces the `30s` settle queue + `--recall` safety window, or `--immediate` for zero wait) so `inbox-watchdog.mjs` wakes the coordinator cleanly without ingesting half-written packets.
+- **Reactive inbox wakeup:** Arm one background `run_command` running `node scripts/agent/inbox-watchdog.mjs --wait --timeout-sec 3600` (`0` tokens while idle; ~1–2s `<SYSTEM_MESSAGE>` wakeup on packet arrival) plus at most one hourly `0 * * * *` dead-man's `schedule` fallback.
+- **7-scenario steering via `_handoff/inbox/`:** Prefer drafting packets in `_handoff/inbox/_staging/<YYYY-MM-DD-NN-unblock|course-correction|close-gap>/` (`node scripts/agent/inbox-watchdog.mjs --draft <slug>`) and promoting atomically with `node scripts/agent/inbox-watchdog.mjs --send <slug>` (which enforces the `30s` settle queue + `--recall` safety window, or `--immediate` for zero wait) so `inbox-watchdog.mjs` wakes the coordinator cleanly without ingesting half-written packets.
 
 ## Read-Only Supervision & Telemetry
 
 - **SQLite (`?mode=ro` only) & presence lock:** Open `conversation_summaries.db` read-only (`file:<path>?mode=ro`, `uri=True`) to inspect `conversation_id`, `title`, `step_count`, `last_modified_time`, `status`, `parent_conversation_id` (`WHERE parent_conversation_id = ?` verifies subagent usage `> 0`), `nesting_depth`, and `not_fully_idle`. Test `presence/<conversation_id>.lock` for active Desktop lock contention.
 - **Bounded context-rot telemetry:** Stream bounded tails of `.system_generated/logs/transcript.jsonl` (checking `PLANNER_RESPONSE` `model`, `input_tokens + cache_read_tokens`, `SYSTEM:CHECKPOINT` compaction count, and `ERROR` count) and top-5 recent `.system_generated/tasks/` logs without ever recursively listing `brain/<id>/`.
 - **Read-only `agy` discovery only:** `agy models`, `agy agents`, `agy conversations list`, `agy -p "/usage" --output-format json --print-timeout 30s`, `agy -p "/effort" --output-format json --print-timeout 30s`.
+- **Composite liveness, never a single signal:** `node scripts/agent/overwatch.mjs ag` (or the `Antigravity:` line in `wakeup`) combines `parent_active || not_fully_idle == 1 || any_child_active || recent transcript write` with process liveness and a quiet floor longer than a typical long tool call (`30m`, configurable). Status is tri-state: `ACTIVE`, `IDLE` (process alive, all signals idle), `STOPPED` (process not running), or `UNKNOWN` (missing/unreadable/WAL-blind/`SQLITE_BUSY`). `UNKNOWN` must be treated as `ACTIVE` for duplicate-spawn decisions. Never infer idle from `not_fully_idle` being absent, from an empty transcript, or from mtime alone.
+- **Token pressure uses window occupancy:** prefer the harness's own usage percentage and treat absolute token counts as a configured fallback. `YELLOW >= 180K` / `RED >= 220K` are defaults for a large-window model, not universal facts; a smaller window should be rotated proportionally. Missing usage data is `UNKNOWN`, never green.
+
+

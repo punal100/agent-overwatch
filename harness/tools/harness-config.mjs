@@ -22,10 +22,21 @@ export function isMainModule(importMetaUrl) {
 }
 
 export const DEFAULT_HARNESS_CONFIG = {
-  maxOperatorWordsBytes: 14800,
+  maxOperatorWordsBytes: 15360,
+  archiveHysteresisBytes: 15360,
+  archiveWatermarkBytes: 10752,
   minSystemFreeGiB: 25.0,
   minPacketAgeSec: 30,
   stalePacketWarnSec: 300,
+  stagingDraftWarnSec: 900,
+  inboxUnreadWarnSec: 300,
+  permissionDwellSec: 20,
+  tokenPressureYellow: 180000,
+  tokenPressureRed: 220000,
+  agentAgeWarnMin: 150,
+  driveSyncMaxMiB: 250,
+  driveSyncWaitSec: 0,
+  driveIndexMaxAgeHours: 24,
   docScanDirs: ["docs"],
   extraSpecDocs: [],
   standingPureDocs: [

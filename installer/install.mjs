@@ -13,11 +13,15 @@ const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 const HARNESS_ROOT = path.join(PKG_ROOT, "harness");
 const TOOL_FILES = [
   "harness-config.mjs",
+  "privacy-scan.mjs",
   "inbox-watchdog.mjs",
   "query-reqs.mjs",
   "code-outline.mjs",
   "record-prompt.mjs",
   "audit-guard.mjs",
+  "opencode-ctl.mjs",
+  "drive-code-sync.mjs",
+  "overwatch.mjs",
 ];
 
 function stamp() {
@@ -181,6 +185,7 @@ export function doctorOverwatch({ targetDir = process.cwd(), minSystemFreeGiB } 
   const hasInbox = fs.existsSync(path.join(targetRoot, "_handoff", "inbox"));
   const hasStaging = fs.existsSync(path.join(targetRoot, "_handoff", "inbox", "_staging"));
   const hasAgentsMd = fs.existsSync(path.join(targetRoot, "AGENTS.md"));
+  const hasSelfRotate = fs.existsSync(path.join(targetRoot, ".agents", "antigravity-self-rotate.ps1"));
   const health = collectHealth(targetRoot, { minSystemFreeGiB });
   const docs = auditDocs(targetRoot);
   const healthy =
@@ -191,6 +196,18 @@ export function doctorOverwatch({ targetDir = process.cwd(), minSystemFreeGiB } 
     docs.owUnder15KB &&
     docs.brokenLinks.length === 0 &&
     docs.leaks.length === 0 &&
-    docs.encodingIssues.length === 0;
-  return { version: PACKAGE_VERSION, healthy, targetRoot, missingTools, hasInbox, hasStaging, hasAgentsMd, health, docs };
+    docs.encodingIssues.length === 0 &&
+    (docs.aiPackets ? docs.aiPackets.length === 0 : true);
+  return {
+    version: PACKAGE_VERSION,
+    healthy,
+    targetRoot,
+    missingTools,
+    hasInbox,
+    hasStaging,
+    hasAgentsMd,
+    hasSelfRotate,
+    health,
+    docs,
+  };
 }

@@ -22,6 +22,8 @@ jobs:
         run: |
           npm test
           npm run audit:docs
+          npm run release:check
+          npm run pack:check
           node scripts/verify-release.mjs --tag "${GITHUB_REF_NAME}"
       - name: Build release tarball and SHA-256 checksums
         run: |

@@ -1,5 +1,7 @@
 {
-  "maxOperatorWordsBytes": 14800,
+  "maxOperatorWordsBytes": 15360,
+  "archiveHysteresisBytes": 15360,
+  "archiveWatermarkBytes": 10752,
   "minSystemFreeGiB": 25,
   "docScanDirs": [
     "docs",
@@ -13,6 +15,9 @@
     "CHANGELOG.md",
     "SECURITY.md",
     "docs/README.md",
+    "docs/releases/v1.2.0.md",
+    "docs/releases/v1.1.8.md",
+    "docs/releases/v1.1.7.md",
     "docs/releases/v1.1.6.md",
     "docs/releases/v1.1.5.md",
     "docs/releases/v1.1.4.md",
@@ -29,6 +34,7 @@
     "docs/reference/configuration.md",
     "docs/explanation/context-engineering.md",
     "docs/explanation/recovery-taxonomy.md",
+    "docs/explanation/multi-project-compute-policy.md",
     "orchestrator/README.md",
     "harness/README.md"
   ],

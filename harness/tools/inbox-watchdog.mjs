@@ -10,6 +10,9 @@ const DEFAULT_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.ur
 export const STAGING_DIR_NAME = "_staging";
 export const DEFAULT_MIN_PACKET_AGE_SEC = 30;
 export const DEFAULT_STALE_READY_SEC = 300;
+export const DEFAULT_TIMEOUT_SEC = 3600;
+export const DEFAULT_STAGING_DRAFT_WARN_SEC = 900;
+export const DEFAULT_INBOX_UNREAD_WARN_SEC = 300;
 const TEMP_FILE_PATTERNS = [/\.tmp$/i, /\.part$/i, /\.swp$/i, /^~/, /^\.writing$/i];
 
 function isPidAlive(pid) {
@@ -536,7 +539,7 @@ export function releaseWatchLock(lockPath) {
 
 export async function waitForInboxOrHealth({
   repoRoot = DEFAULT_REPO_ROOT,
-  timeoutSec = 1800,
+  timeoutSec = DEFAULT_TIMEOUT_SEC,
   pollMs = 2500,
   minAgeSec,
   minSystemFreeGiB,
@@ -555,15 +558,17 @@ export async function waitForInboxOrHealth({
   const onExitCleanup = () => releaseWatchLock(lock.lockPath);
   process.once("exit", onExitCleanup);
 
-  const buildResult = (reason, scan, health) => ({
-    status: reason === "aborted" ? "aborted" : "wakeup",
+  const buildResult = (reason, scan, health, extra = {}) => ({
+    status: reason === "aborted" ? "aborted" : (reason === "heartbeat" ? "clean_expiry" : "wakeup"),
     reason,
+    cleanExpiry: reason === "heartbeat",
     timestamp: new Date().toISOString(),
     minAgeSec: scan.minAgeSec,
     packets: scan.ready,
     settling: scan.settling,
     staged: scan.staged,
     health,
+    ...extra,
     rotationReminder:
       "Rotate session cleanly via _handoff/HANDOFF.md when focused goal finishes, age >= 1.5-3h, or context >= 200K tokens.",
   });
@@ -669,7 +674,7 @@ function requireNonNegativeNum(argv, idx, flag) {
 }
 
 export function parseWatchdogArgs(argv) {
-  const opts = { mode: "wait", timeoutSec: 1800, pollMs: 2500, replace: false, immediate: false, maxLines: 60 };
+  const opts = { mode: "wait", timeoutSec: DEFAULT_TIMEOUT_SEC, pollMs: 2500, replace: false, immediate: false, maxLines: 60 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--check") opts.mode = "check";
@@ -757,6 +762,37 @@ if (isMainModule(import.meta.url)) {
         packetIds: stalePackets.map((p) => p.id),
         watcherMissing: stalePackets.length > 0 && !health.watcher.alive,
       };
+      const stagingWarnSec = typeof cfg.stagingDraftWarnSec === "number" &&
+        Number.isFinite(cfg.stagingDraftWarnSec) &&
+        cfg.stagingDraftWarnSec >= 0
+        ? cfg.stagingDraftWarnSec
+        : DEFAULT_STAGING_DRAFT_WARN_SEC;
+      const unreadWarnSec = typeof cfg.inboxUnreadWarnSec === "number" &&
+        Number.isFinite(cfg.inboxUnreadWarnSec) &&
+        cfg.inboxUnreadWarnSec >= 0
+        ? cfg.inboxUnreadWarnSec
+        : DEFAULT_INBOX_UNREAD_WARN_SEC;
+      const nowMs = Date.now();
+      const staleDrafts = scan.staged.filter((p) => (nowMs - p.mtimeMs) / 1000 >= stagingWarnSec);
+      const unreadPackets = scan.ready.filter((p) => p.ageSec >= unreadWarnSec);
+      const warnings = [];
+      if (staleDrafts.length > 0) {
+        warnings.push({
+          code: "STAGING_DRAFT_STALE",
+          message: `${staleDrafts.length} _staging/ draft(s) older than ${stagingWarnSec}s are still unsent`,
+          ids: staleDrafts.map((p) => p.id),
+        });
+      }
+      if (unreadPackets.length > 0) {
+        warnings.push({
+          code: "INBOX_UNREAD_STALE",
+          message: `${unreadPackets.length} ready packet(s) unread for >= ${unreadWarnSec}s`,
+          ids: unreadPackets.map((p) => p.id),
+        });
+      }
+      if (!health.watcher.alive && scan.ready.length > 0) {
+        warnings.push({ code: "WATCHER_MISSING", message: "No live inbox watcher while ready packets are queued", ids: [] });
+      }
       const reason = scan.ready.length > 0
         ? "inbox_ready"
         : health.diskLow
@@ -771,6 +807,8 @@ if (isMainModule(import.meta.url)) {
         packets: scan.ready,
         settling: scan.settling,
         staged: scan.staged,
+        staleDrafts: staleDrafts.map((p) => p.id),
+        warnings,
         watcher: health.watcher,
         staleReady,
         health,

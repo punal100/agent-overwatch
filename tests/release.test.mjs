@@ -5,79 +5,98 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyReleaseIntegrity } from "../scripts/verify-release.mjs";
 import { PACKAGE_VERSION } from "../installer/version.mjs";
+import { listTrackedFiles, scanTrackedFilesForPrivacy, scanTextForPrivacy } from "../harness/tools/privacy-scan.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-test("release integrity, SemVer tag parity, 100% CLI/config documentation coverage, and zero private/GSD/Blender references pass", () => {
-  assert.equal(PACKAGE_VERSION, "1.1.8");
+test("release integrity, SemVer tag parity, 100% CLI/config documentation coverage, and tracked-tree privacy pass", () => {
+  assert.equal(PACKAGE_VERSION, "1.2.0");
   const okRes = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: `v${PACKAGE_VERSION}` });
   assert.equal(okRes.ok, true, `release errors: ${okRes.errors.join("; ")}`);
+  assert.equal(okRes.privacy.findings.length, 0);
+  assert.equal(okRes.privacy.truncated, false);
 
-  const releaseNotes = fs.readFileSync(path.join(REPO_ROOT, "docs", "releases", "v1.1.8.md"), "utf8");
+  const releaseNotes = fs.readFileSync(path.join(REPO_ROOT, "docs", "releases", "v1.2.0.md"), "utf8");
   for (const token of [
-    "OpenCode v2.5+ Native `opencode api` Control Surface",
-    "/api/session/active",
-    "/api/session/<id>/interrupt",
-    "/api/session/<id>/prompt",
-    "/api/experimental/session/<id>/context/usage",
-    "/api/session/<id>/inbox",
-    "/api/session/<id>/permission",
-    "/api/session/<id>/form",
-    "/api/session/<id>/background",
-    "HTTP 405",
-    "Single-Flight `rclone` Drive Sync Rule",
-    "--transfers 4 --checkers 8 --fast-list",
-    "403 userRateLimitExceeded",
-    "Ultra-Minimal 3-Tool Remote MCP Profile",
-    "`run_command`",
-    "`read_image`",
-    "`write_file`",
-    "job quartet",
-    "`95%`",
-    "2-tool",
-    "`job_id`",
-    "`git_*`",
-    "0-1 Call-Per-Turn Budget",
-    "Zero-Probe / No-Polling Discipline",
-    "No standalone `get_system_info` probe",
-    "`.cache/`",
-    "Initial + In-Between Verbatim Operator-Words Capture",
-    "`operator-words-archive/`",
-    "`< 15 KB`",
+    "Schema-Aware OpenCode Control",
+    "`active`",
+    "`spawn --dir <abs-path>`",
+    "`steer`",
+    "`interrupt`",
+    "`approve-safe`",
+    "`dedup`",
+    "`context`",
+    "`DIR_DRIFT`",
+    "`MODEL_DRIFT`",
+    "`MODEL_UNPINNED`",
+    "Git-Whitelist Drive Sync",
+    "--files-from-raw",
+    "`--prune-remote`",
+    "`EMPTY_LIST_ABORT`",
+    "`--min-files 10`",
+    "`--max-mib 250`",
+    "--transfers 3 --checkers 6 --fast-list",
+    "--drive-pacer-min-sleep 100ms",
+    "--tpslimit=8",
+    "Unified Wakeup / Doctor",
+    "Antigravity Composite Liveness",
+    "Anti-Substitution Fidelity Gate",
+    "Multi-Project Compute Policy",
+    "OpenCode Workspace Isolation",
+    "Safe Permission Unblock",
+    "Drive INDEX Freshness",
+    "clean_expiry",
+    "`archiveHysteresisBytes`",
+    "`archiveWatermarkBytes`",
+    "`--redact-paths`",
+    "`15360`",
+    "`10752`",
+    "`15 KiB`",
+    "`10.5 KiB`",
   ]) {
-    assert.equal(releaseNotes.includes(token), true, `v1.1.8 release notes missing required token: ${token}`);
+    assert.equal(releaseNotes.includes(token), true, `v1.2.0 release notes missing required token: ${token}`);
   }
 
   const mismatchRes = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: "v9.9.9" });
   assert.equal(mismatchRes.ok, false);
   assert.match(mismatchRes.errors.join(" "), /does not match package\.json version/);
 
-  // Full-tree zero hardcoded private config / local-PC / tool-leak invariant
+  // Positive detection: real-looking leaks must fail, documentation placeholders must pass.
+  assert.equal(scanTrackedFilesForPrivacy(REPO_ROOT, { trackedOnly: true }).findings.length, 0);
+  const fakeLeak = scanTextForPrivacy("Inspect D:/Projects/secret-app and /home/realname/app", { // privacy-allow: synthetic leak fixture
+    allowTokens: [],
+    identities: [],
+  });
+  assert.ok(fakeLeak.length >= 1, "the scanner must catch a real-looking workstation path");
+  assert.equal(scanTextForPrivacy("Inspect C:/path/to/repo and /home/user/project", { allowTokens: [], identities: [] }).length, 0);
+  assert.ok(scanTextForPrivacy("token " + "ghp_" + "a".repeat(36), { allowTokens: [], identities: [] }).length >= 1);
+  assert.ok(scanTextForPrivacy("host 192.168.1.50", { allowTokens: [], identities: [] }).some((f) => f.kind === "rfc1918-address")); // privacy-allow: synthetic RFC1918 fixture
+  assert.ok(scanTextForPrivacy("--model acme/rocket#max", { allowTokens: [], identities: [] }).some((f) => f.kind === "private-model-flag"));
+  assert.equal(scanTextForPrivacy("--model provider/model#variant", { allowTokens: [], identities: [] }).length, 0);
+
+  // Tracked-set scanning: gitignored scratch files cannot turn the public gate red.
+  const tracked = listTrackedFiles(REPO_ROOT);
+  assert.ok(Array.isArray(tracked) && tracked.length > 50);
+  assert.equal(tracked.some((file) => file.startsWith(".cache/")), false);
+
   const forbiddenPatterns = [
     { label: "gsd reference", re: /\bgsd\b|open-gsd|gsd-core/i },
     { label: "blender reference", re: /\bblender\b/i },
-    { label: "local Windows path", re: /[A-Z]:\\(?:Projects|Users|Program Files|Windows)\\/i },
     { label: "workstation hostname", re: /\bDESKTOP-[A-Z0-9]{4,}\b/ },
-    { label: "hardcoded provider/model flag", re: /-m\s+['"]?(?!<)[a-z0-9._-]+\/[a-z0-9._-]+(?:#[a-z0-9._-]+)?['"]?/i },
     { label: "hardcoded cloud folder ID", re: /(?:parentId\s*=\s*['"]|--parent\s+)(?!<)[A-Za-z0-9_-]{25,}/ },
-    { label: "hardcoded secret or OAuth client ID", re: /(?:ghp_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,}|[0-9]{6,}-[a-z0-9]{16,}\.apps\.googleusercontent\.com)/i },
   ];
-
-  function scanTree(dir) {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name === ".git" || entry.name === "node_modules" || entry.name === ".temp") continue;
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        scanTree(full);
-      } else if (entry.isFile()) {
-        const rel = path.relative(REPO_ROOT, full).replace(/\\/g, "/");
-        if (rel === "tests/release.test.mjs") continue;
-        const content = fs.readFileSync(full, "utf8");
-        for (const { label, re } of forbiddenPatterns) {
-          assert.equal(re.test(content), false, `${rel} contains forbidden ${label}`);
-        }
-      }
+  for (const rel of tracked) {
+    if (rel === "tests/release.test.mjs") continue;
+    let buffer;
+    try {
+      buffer = fs.readFileSync(path.join(REPO_ROOT, rel));
+    } catch {
+      continue;
+    }
+    if (buffer.includes(0) || buffer.length > 2 * 1024 * 1024) continue;
+    const content = buffer.toString("utf8");
+    for (const { label, re } of forbiddenPatterns) {
+      assert.equal(re.test(content), false, `${rel} contains forbidden ${label}`);
     }
   }
-  scanTree(REPO_ROOT);
 });

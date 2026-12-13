@@ -83,6 +83,49 @@ function extractFencedBlocks(markdown) {
   return blocks;
 }
 
+const AI_PACKET_SIGNALS = [
+  { id: "envelope-from", re: /^\s*(?:from|role|actor|sender)\s*:\s*(?:ai|agent|assistant|supervisor|coordinator|orchestrator)\b/im },
+  { id: "envelope-to", re: /^\s*(?:to|recipient|worker)\s*:\s*\S+/im },
+  { id: "correlation", re: /^\s*(?:ack|acknowledge|ack_required|packet[_-]?id|correlation[_-]?id|trace[_-]?id)\s*:/im },
+  { id: "status-line", re: /^\s*STATUS\s*:\s*(?:DONE|BLOCKED|PARTIAL|IN_PROGRESS|OK)\s*$/im },
+  { id: "next-action", re: /^\s*(?:next[_-]?action|recommendation|verdict|confidence)\s*:/im },
+  { id: "json-block", re: /^\s*```(?:json|yaml|yml)\s*$/m },
+  { id: "packet-object", re: /^\s*\{\s*"(?:packet|type|role|status)"\s*:/m },
+  { id: "supervisor-boilerplate", re: /\b(?:steering packet|handoff packet|supervisor directive|wakeup report)\b/i },
+  { id: "schema-fields", re: /\b(?:context_data|packet_type|schema_version)\b\s*[:=]/i },
+  { id: "background-result", re: /<\/?background-result\b/i },
+  { id: "system-tag", re: /^\s*\[SYSTEM\]/im },
+  { id: "role-directive", re: /^\s*You are (?:the|a) (?:single main )?(?:coordinator|supervisor|subagent)\b/im },
+];
+
+const SECTION_LABEL_RE = /^\s*(?:mission|rules|constraints|deliverables|acceptance criteria|verification|scope|budget rules)\s*:/gim;
+const PACKET_SHAPE_RE = /^\s*(?:[A-Za-z_][A-Za-z0-9_.-]{0,40}\s*:|[{}[\]`#=~-]{1,}|<[^>]+>)/;
+
+export function analyzePromptText(text) {
+  const value = String(text || "");
+  const lines = value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const signals = [];
+  for (const rule of AI_PACKET_SIGNALS) {
+    if (rule.re.test(value)) signals.push(rule.id);
+  }
+  const sectionLabels = (value.match(SECTION_LABEL_RE) || []).length;
+  const shapedLines = lines.filter((line) => PACKET_SHAPE_RE.test(line)).length;
+  const shapeRatio = lines.length === 0 ? 0 : shapedLines / lines.length;
+  const shaped = shapeRatio >= 0.6 || sectionLabels >= 3;
+  const strong = signals.includes("background-result") || signals.includes("system-tag");
+  const score = signals.length;
+  const aiPacket = (score >= 3 && shaped) || (score >= 2 && shaped && strong) || score >= 5;
+  return {
+    aiPacket,
+    score,
+    shaped,
+    shapeRatio: Number(shapeRatio.toFixed(2)),
+    sectionLabels,
+    signals,
+    totalLines: lines.length,
+  };
+}
+
 export function nextPromptId(kind, repoRoot = REPO_ROOT) {
   const reqDir = path.join(repoRoot, "docs", "reference", "requirements");
   const archDir = path.join(reqDir, "operator-words-archive");
@@ -169,7 +212,7 @@ function popOldestOperatorEntry(owContent) {
       else if (lines[i].trim() === fence) fence = null;
       continue;
     }
-    if (!fence && /^###\s+/.test(lines[i])) {
+    if (!fence && /^###\s+(?:GP-\d+|P\d+)\b/.test(lines[i])) {
       startLine = i;
       break;
     }
@@ -203,15 +246,32 @@ function cleanEmptyH2Sections(owContent) {
   return owContent.replace(/^##\s+[^\n]+\n+(?=(?:---\n+)?##\s+)/gm, "");
 }
 
-export function recordPrompt({ kind, text, title, date, repoRoot = REPO_ROOT, maxBytes, dryRun = false }) {
+export function recordPrompt({ kind, text, title, date, repoRoot = REPO_ROOT, maxBytes, dryRun = false, allowAiPacket = false }) {
   if (kind !== "goal" && kind !== "operator") throw new Error(`Invalid --kind "${kind}". Expected "goal" or "operator".`);
+  if (title && /[\r\n]/.test(String(title))) throw new Error("--title must not contain newlines.");
+  if (date && !/^\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?( UTC)?$/.test(String(date))) {
+    throw new Error('--date must look like "YYYY-MM-DD" or "YYYY-MM-DD HH:MM UTC".');
+  }
   const cfg = loadHarnessConfig(repoRoot);
-  const effectiveMaxBytes = maxBytes ?? cfg.maxOperatorWordsBytes ?? 14800;
+  const effectiveMaxBytes = maxBytes ?? cfg.maxOperatorWordsBytes ?? 15360;
   if (!Number.isInteger(effectiveMaxBytes) || effectiveMaxBytes <= 0) {
     throw new Error(`Invalid maxBytes "${effectiveMaxBytes}".`);
   }
   const cleanText = sanitizePromptText(text, repoRoot);
   if (!cleanText) throw new Error("Prompt text is empty.");
+  const packet = analyzePromptText(cleanText);
+  if (kind !== "goal" && !allowAiPacket && packet.aiPacket) {
+    return {
+      status: "rejected_ai_packet",
+      id: null,
+      file: null,
+      archived: 0,
+      score: packet.score,
+      signals: packet.signals,
+      analysis: packet,
+      message: "Refusing to record AI/supervisor packet boilerplate in operator-words.md. Record only verbatim human speech, or pass --allow-ai-packet after confirming it is human-authored.",
+    };
+  }
 
   const stamp = date || formatUtcTimestamp();
   const monthTag = stamp.slice(0, 7);
@@ -258,14 +318,32 @@ export function recordPrompt({ kind, text, title, date, repoRoot = REPO_ROOT, ma
   const shardFileName = `archived-operator-prompts-${monthTag}.md`;
   const shardPath = path.join(archDir, shardFileName);
   const archivedBlocks = [];
+  const hysteresisBytes = Number.isFinite(Number(cfg.archiveHysteresisBytes)) && Number(cfg.archiveHysteresisBytes) > 0
+    ? Math.min(Number(cfg.archiveHysteresisBytes), effectiveMaxBytes)
+    : Math.floor(effectiveMaxBytes * 0.98);
+  const watermarkBytes = Number.isFinite(Number(cfg.archiveWatermarkBytes)) && Number(cfg.archiveWatermarkBytes) > 0
+    ? Math.min(Number(cfg.archiveWatermarkBytes), hysteresisBytes)
+    : Math.floor(effectiveMaxBytes * 0.71);
   let candidate = `${owContent.trimEnd()}\n\n${entry}`;
-  while (Buffer.byteLength(candidate, "utf8") > effectiveMaxBytes) {
+  while (Buffer.byteLength(candidate, "utf8") > hysteresisBytes) {
     const popped = popOldestOperatorEntry(owContent);
     if (!popped) break;
     owContent = cleanEmptyH2Sections(popped.updated);
     owContent = ensureArchiveShardRow(owContent, shardFileName, `Auto-archived verbatim operator prompts (${monthTag})`, "Historical verbatim");
     archivedBlocks.push(popped);
     candidate = `${owContent.trimEnd()}\n\n${entry}`;
+    if (Buffer.byteLength(candidate, "utf8") <= watermarkBytes) break;
+  }
+
+  if (Buffer.byteLength(candidate, "utf8") > effectiveMaxBytes) {
+    return {
+      status: "over_ceiling",
+      id: null,
+      file: "docs/reference/requirements/operator-words.md",
+      bytes: Buffer.byteLength(candidate, "utf8"),
+      archived: archivedBlocks.length,
+      message: `Entry is still ${Buffer.byteLength(candidate, "utf8")} bytes after draining to the watermark; split the directive and retry. Nothing was written.`,
+    };
   }
 
   if (!dryRun) {
@@ -295,7 +373,7 @@ function requireVal(argv, idx, flag) {
 }
 
 function parseCliArgs(argv) {
-  const opts = { kind: null, title: null, date: null, text: null, file: null, repo: REPO_ROOT, dryRun: false };
+  const opts = { kind: null, title: null, date: null, text: null, file: null, repo: REPO_ROOT, dryRun: false, allowAiPacket: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--kind") opts.kind = requireVal(argv, i++, "--kind");
@@ -310,6 +388,7 @@ function parseCliArgs(argv) {
       if (!Number.isInteger(n) || n <= 0) throw new Error(`Invalid --max-bytes "${raw}".`);
       opts.maxBytes = n;
     } else if (a === "--dry-run") opts.dryRun = true;
+    else if (a === "--allow-ai-packet") opts.allowAiPacket = true;
     else if (a === "-h" || a === "--help") {
       opts.help = true;
     } else {
@@ -329,7 +408,10 @@ if (isMainModule(import.meta.url)) {
     let text = opts.text;
     if (!text && opts.file) text = fs.readFileSync(path.resolve(opts.file), "utf8");
     if (!text && !process.stdin.isTTY) text = fs.readFileSync(0, "utf8");
-    console.log(JSON.stringify(recordPrompt({ kind: opts.kind, text, title: opts.title, date: opts.date, repoRoot: opts.repo, maxBytes: opts.maxBytes, dryRun: opts.dryRun })));
+    const result = recordPrompt({ kind: opts.kind, text, title: opts.title, date: opts.date, repoRoot: opts.repo, maxBytes: opts.maxBytes, dryRun: opts.dryRun, allowAiPacket: opts.allowAiPacket });
+    console.log(JSON.stringify(result));
+    if (result && result.status === "rejected_ai_packet") process.exitCode = 2;
+    else if (result && result.status === "over_ceiling") process.exitCode = 3;
   } catch (err) {
     console.error(`Error: ${err && err.message ? err.message : String(err)}`);
     process.exit(1);

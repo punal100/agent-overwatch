@@ -6,6 +6,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-13
+
+Full release notes: [`docs/releases/v1.2.0.md`](docs/releases/v1.2.0.md)
+
+### Added
+
+- **Schema-Aware OpenCode Control (`harness/tools/opencode-ctl.mjs`, `installer/install.mjs`):** Adds `active`, `spawn`, `steer`, `interrupt`, `approve-safe`, `dedup`, and `context` over the live `/openapi.json`. Every command requires `--repo <path>` and intersects `/api/session/active` with `directory`-scoped session listings, refusing cross-repo interrupts. `spawn` requires an explicit absolute `--dir` inside the repo (refusing the home directory, filesystem roots, and home ancestors), takes a per-worktree single-writer lock, pins `model: {providerID, id, variant}` at create time, and verifies the returned `location.directory` plus model tuple (`DIR_DRIFT` / `MODEL_DRIFT`). `approve-safe` is deny-by-default: it inspects both `resources` and `metadata.command`, rejects chained/piped commands, credential reads, destructive deletes, force pushes, traversal, out-of-repo access, and dangerous flags, approves only a narrow read/test/git allowlist as `"once"` (never `"always"`), negotiates the live `decision`/`reply` reply field, retries once on a 400 schema mismatch, and writes an audit log. `context` uses `percent` of the model window from `/api/experimental/session/<id>/context/usage` and reports `UNKNOWN` when that experimental endpoint is unavailable.
+- **Git-Whitelist Drive Sync (`harness/tools/drive-code-sync.mjs`):** Builds the upload list strictly from `git ls-files -z`, filters secrets, binaries, model weights, media, heavy build directories, and oversized files in JavaScript before writing a validated UTF-8 no-BOM list (no CR/NUL, forward slashes), then defaults to `rclone copy --files-from-raw`. `--prune-remote` opts into `sync --delete-excluded` only after a dry-run preflight and a `--max-delete-pct 5` guard. Mandatory guards abort on an empty list (never forceable), `--min-files 10`, a >50% shrink versus the previous run, or payloads above `--max-mib 250`. A machine-wide OS-temp lock with stale-PID takeover, tombstone-rename TOCTOU protection, and `--wait-sec` queueing prevents cross-repo contention; the tool resolves `rclone.conf` explicitly (never reads or prints credentials), reconstructs stripped `APPDATA`/`HOME`, and paces with `--transfers 3 --checkers 6 --fast-list --drive-pacer-min-sleep 100ms --tpslimit=8`.
+- **Unified Wakeup / Doctor (`harness/tools/overwatch.mjs`):** One deterministic command replaces fragile inline shell one-liners: disk headroom, git branch/HEAD/dirty/untracked, worktree merged/superseded evidence plus removal preconditions, `audit-guard` counts, inbox readiness/warnings, repo-scoped OpenCode context pressure, Antigravity composite liveness, rclone lock state, and Drive `INDEX` staleness. `doctor` reports PASS/WARN/FAIL for Node, git, rclone, config resolution, installed or sibling tools, disk, lock, Antigravity data, privacy, links, and AI-packet pollution. `--redact-paths` makes diagnostics safe to paste into public issues.
+- **High-Precision Privacy Scanner (`harness/tools/privacy-scan.mjs`, `harness/tools/audit-guard.mjs`, `scripts/verify-release.mjs`, `tests/release.test.mjs`):** Scans **every git-tracked text file** (not just Markdown) for personal Windows/POSIX/WSL paths, UNC shares, OS volumes, operator identities, workstation hostnames, private `.local`/`.lan` names, RFC1918/link-local addresses, real Google Drive folder IDs, and credential-shaped tokens. The scanner derives the only public allow-token from `package.json`, supports an inline `privacy-allow` exemption, reports truncation, and now gates both `audit-guard` and `verify-release`.
+- **Antigravity Composite Liveness & Rotation Scaffold (`harness/tools/overwatch.mjs`, `harness/adapters/antigravity/`):** Liveness is tri-state (`ACTIVE` / `IDLE` / `STOPPED` / `UNKNOWN`) and fails toward `ACTIVE`: it combines process liveness, `not_fully_idle` (read-only SQLite via optional `node:sqlite` or the `sqlite3` CLI, with a `30m` quiet floor), child-subagent activity, and transcript recency. A missing or unreadable signal is `UNKNOWN`, never a false `IDLE`. The generic PS1/SH rotation companions gain output-marker and inline-prompt parity.
+
+### Changed
+
+- **Watchdog Cadence (`harness/tools/inbox-watchdog.mjs`):** Defaults `--timeout-sec` to `3600` to match the documented one-hour wakeup cadence, records `clean_expiry` and removes the lock on a normal timeout, and adds `warnings[]` for `_staging/` drafts older than `15m`, unread `inbox/` packets older than `5m`, and a missing watcher.
+- **Hysteresis Prompt Archiving (`harness/tools/record-prompt.mjs`, `harness/tools/harness-config.mjs`):** The active ceiling is `15 KiB` (`15360`). Crossing `archiveHysteresisBytes` drains oldest completed entries to `archiveWatermarkBytes` (`10.5 KiB`), ending per-prompt churn. The AI-packet guard is now score-and-shape based (>=3 corroborating signals plus packet-shaped lines), ignores ordinary human prose, offers `--allow-ai-packet`, and returns distinct exit codes (`2` rejected, `3` over-ceiling with nothing written).
+- **CLI Surface (`docs/reference/cli-tools.md`, `docs/reference/configuration.md`):** Documents the new verbs, flags, eight installed tools, ten new configuration keys, and explicit `--help`. `codex` is documented as the generic adapter instead of an implied dedicated projection.
+- **Installed Template Genericization (`harness/templates/AGENTS.md`, `README.md`, `orchestrator/README.md`, `docs/how-to/supervise-from-web-ai.md`):** Replaces private bridge product names in shipped templates with "your self-hosted Remote MCP bridge", and corrects adapter claims to the five shipped adapters plus the generic CLI fallback.
+- **Release Bump to `v1.2.0`:** `package.json`, `README.md`, `docs/README.md`, `CHANGELOG.md`, and the curated release notes move to `1.2.0`; `v1.1.8` remains documented historically.
+
+### Fixed
+
+- **Release Gate False Positive:** The release test now scans the `git ls-files` tracked set instead of walking `.cache/`, so a realistic audit brief or other gitignored scratch file can no longer turn `npm test` red.
+- **Worktree Safety Reporting:** `overwatch.mjs` counts untracked files separately from tracked modifications, reads the `locked` state, excludes the main worktree, and prints a `removable` list only when merged, clean, unlocked, and non-main.
+- **CI Parity (`.github/workflows/`):** Adds a macOS job and runs `npm run release:check` plus `npm run pack:check` in the release workflow.
+
+### Tests
+
+- **`v1.2.0` Regression Assertions (`tests/tools.test.mjs`, `tests/release.test.mjs`, `installer/install.test.mjs`):** Adds positive privacy-detection tests (real leaks must fail, placeholders must pass), repo-scope and spawn-directory guards, model-reference parsing and drift semantics, permission deny/allow classification (including `.env`, traversal, `-delete`, `sudo`, force-push, out-of-repo writes), schema reply-field negotiation, drive-sync whitelist filtering and guard ladder, lock takeover/contention, hysteresis archiving, AI-packet false-positive fixtures, Antigravity composite liveness, and installed-tool coverage for all eight helpers.
+
+### Security
+
+- No runtime dependencies, no shell-string subprocesses, no credentials read or printed, and no personal paths, hostnames, router identifiers, or real Drive IDs in tracked files. `verify-release.mjs` now fails on any privacy finding across the tracked set.
+
 ## [1.1.8] - 2026-12-12
 
 Full release notes: [`docs/releases/v1.1.8.md`](docs/releases/v1.1.8.md)
@@ -173,7 +207,8 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.1.8...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.2.0
 [1.1.8]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.8
 [1.1.7]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.7
 [1.1.6]: https://github.com/punal100/agent-overwatch/releases/tag/v1.1.6
