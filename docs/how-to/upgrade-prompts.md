@@ -1,0 +1,97 @@
+# Drop-In Auto-Upgrade Prompts
+
+Use these copy-paste prompts to upgrade adopted project repositories and Web AI orchestrator skills to the newest `agent-overwatch` release without manually reconciling managed files, `AGENTS.md` blocks, or local settings.
+
+## Prerequisites
+
+- **Project repositories:** Local `git` repository with Node.js `>= 20` and either `agent-overwatch` installed (`PATH` / `npx`) or a local checkout at `<path-to-agent-overwatch>`.
+- **Web AI orchestrators:** Access to the latest `agent-overwatch` repository (via GitHub, local checkout, or connected MCP bridge) alongside your saved Web AI Skills, Claude Projects, Custom GPT Instructions, or Gems.
+
+## Procedure
+
+1. Upgrade each local project repository by pasting **Prompt 1** into your coding agent inside the target repository.
+2. Upgrade your Web AI orchestrator instructions (and optionally dispatch Prompt 1 across multiple repositories) by pasting **Prompt 2** into your Web AI chat.
+3. Review the reported `git diff --stat`, gate results, and any flagged local conflicts before committing or pushing.
+
+---
+
+## Prompt 1: Project & Harness Auto-Upgrade Prompt
+
+Copy and paste this prompt directly into **T3 Code**, **OpenCode**, **Claude Code**, **Codex CLI**, **Antigravity**, **Kilo**, or any local coding agent opened in a target repository:
+
+```text
+Upgrade this repository's Agent Overwatch harness cleanly to the latest installed version and verify every gate. Do not commit or git push automatically.
+
+1. Resolve the Agent Overwatch CLI and run pre-flight checks:
+   - Check `git status --short` and `git branch --show-current`.
+   - Locate the CLI: use `agent-overwatch` if available on PATH (or `npx --no-install agent-overwatch`), otherwise use `node <path-to-agent-overwatch>/bin/agent-overwatch.mjs` from the local `agent-overwatch` checkout (if the path is not obvious, ask before proceeding).
+   - Print the resolved CLI version via `--version`.
+   - Stop and report if the working tree has unrelated dirty changes overlapping managed files (`scripts/agent/*`, `AGENTS.md`, `.agent-harness.json`, or `.agent-harness.manifest.json`).
+
+2. Preview first, then apply safely:
+   - Run a dry-run upgrade: `agent-overwatch upgrade --repo .` (or `node <path-to-agent-overwatch>/bin/agent-overwatch.mjs upgrade --repo .`).
+   - Inspect every planned create/update/skip and any SHA-256 manifest conflicts.
+   - Apply the upgrade: `agent-overwatch upgrade --repo . --apply` (same CLI path).
+   - Conflict rule: only use `--force` if managed core tool files drifted without intentional repo-specific edits. If any managed tool file contains intentional local patches, do NOT overwrite blindly -- stop and report the exact diff so I can approve or port the patch first.
+
+3. Audit AGENTS.md, local agent docs, and repository config:
+   - Verify the `<!-- overwatch:managed:start ... -->` ... `<!-- overwatch:managed:end -->` block in `AGENTS.md` updated to the new version and confirm zero project-owned rules outside the markers were lost or duplicated.
+   - Inspect any repo-local `SKILL.md` or agent workflow docs for stale pre-upgrade command references (for example, add `node scripts/agent/overwatch.mjs audit --repo . --stage all` alongside `verify` where appropriate).
+   - Verify all existing `.agent-harness.json` settings (`cockpit`, `t3`, `privacyAllow`, `verifyHooks`, `forbiddenHarnessTerms`, `drive`, `hardcodeAudit`, `diataxisEnforce`, etc.) were preserved without destructive overwrites.
+
+4. Run post-upgrade verification gates:
+   - `node scripts/agent/overwatch.mjs doctor --repo .`
+   - `node scripts/agent/overwatch.mjs audit --repo . --stage all`
+   - `node scripts/agent/overwatch.mjs verify --repo .`
+   - `node scripts/agent/overwatch.mjs wakeup --repo . --strict`
+
+5. Report back concisely:
+   - Upgraded `agent-overwatch` version and target branch.
+   - `git diff --stat`.
+   - Exact PASS/WARN/FAIL status for `doctor`, `audit`, `verify`, and `wakeup --strict`.
+   - Any newly surfaced findings (privacy, hardcodes, Diataxis, doc links, or local conflicts) with recommended fixes.
+   - Leave changes uncommitted and unpushed until I approve.
+```
+
+---
+
+## Prompt 2: Web AI Orchestrator Auto-Upgrade Prompt
+
+Copy and paste this prompt into **Gemini Web**, **Claude Web**, **ChatGPT Web**, or another Web AI platform (works both with and without MCP / T3 Code / local bridge connected):
+
+```text
+Upgrade my Web AI orchestrator skills to match the latest `agent-overwatch` release, and optionally upgrade my target project repositories. Never write my private local settings into any public repository, and never git push automatically.
+
+1. Read the latest upstream orchestrator templates from `agent-overwatch` (via connected repo/MCP or the repository URL/files I provide):
+   - `orchestrator/README.md`
+   - `orchestrator/skills/pc-dev-workspace/SKILL.md`
+   - `orchestrator/skills/t3-code-agent/SKILL.md`
+   - `orchestrator/skills/project-drive-sync/SKILL.md`
+   - (Include `orchestrator/skills/opencode-agent/SKILL.md` and `orchestrator/skills/antigravity-agent/SKILL.md` only if I use those non-T3 harnesses.)
+
+2. Diff and update my saved Web AI skills / instructions (Web AI Skills, Claude Projects, Custom GPT Instructions, or Gems):
+   - Compare the upstream templates against my currently saved skill instructions and highlight what changed (new commands such as `overwatch.mjs audit --stage all`, updated safety/invariants/performance/UI-UX/Diataxis rules, or deprecations).
+   - Produce (or directly apply, if this platform allows editing saved skills) the updated skill files while STRICTLY preserving my private local settings:
+     * Local workstation paths and checkout directories
+     * Personal model/provider routing preferences
+     * Real cloud / Google Drive folder IDs and sync targets
+     * Local MCP connector / bridge names and endpoints
+   - Never copy any of those private settings into any tracked file or public repository.
+
+3. Handle target project repositories based on available tools:
+   - If T3 Code MCP (or another coding orchestrator bridge) IS connected:
+     * If I have not named the target repositories/branches yet, ask which repositories and branches to upgrade before dispatching.
+     * Once named, dispatch the Project & Harness Auto-Upgrade workflow (pre-flight git status/branch/version -> dry-run `upgrade` -> safe `--apply` without blindly overwriting intentional local patches -> `AGENTS.md` managed-block + `.agent-harness.json` preservation check -> `doctor`, `audit --stage all`, `verify`, `wakeup --strict` -> report `git diff --stat` without pushing) across those repositories (in parallel for distinct repositories, strictly one writer per repo/worktree).
+     * Return a single consolidated table summarizing each repository's branch, upgraded version, gate statuses, conflicts, and newly surfaced findings.
+   - If NO MCP / orchestrator is connected:
+     * Output the ready-to-paste updated skill blocks/diffs for each Web AI skill I maintain.
+     * Output the exact copy-paste CLI commands and local coding-agent upgrade prompt I can run in each target repository.
+```
+
+---
+
+## Related Guides
+
+- [Quickstart: Onboard a New or Existing Repository](../tutorials/quickstart.md)
+- [Supervise Local Coding Harnesses from a Web AI](supervise-from-web-ai.md)
+- [CLI Tools & Exit Codes Reference](../reference/cli-tools.md)
