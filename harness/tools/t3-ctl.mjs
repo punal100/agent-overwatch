@@ -145,10 +145,9 @@ export function defaultT3Runner({ bin, argv, timeoutMs = DEFAULT_T3_TIMEOUT_MS, 
 export function gitResultFromSpawn(res) {
   const result = res && typeof res === "object" ? res : {};
   const signal = result.signal || null;
-  const killedBySignal = result.status === null && Boolean(signal);
   let status;
-  if (typeof result.status === "number") status = result.status;
-  else if (killedBySignal) status = 128;
+  if (signal) status = 128;
+  else if (typeof result.status === "number") status = result.status;
   else status = 1;
   return {
     stdout: result.stdout || "",
@@ -270,6 +269,8 @@ export function evaluateThreadHealth(threads, {
   let cronHijackRisk = false;
   for (const thread of rows) {
     if (!thread || typeof thread !== "object") continue;
+    const status = String(thread.status || "").toLowerCase();
+    if (!RUNNING_STATES.has(status)) continue;
     const threadId = String(thread.threadId || thread.id || "");
     const role = String(thread.cronRole || thread.cronThreadRole || thread.role || "").toLowerCase();
     const title = String(thread.title || thread.name || "").toLowerCase();
@@ -284,8 +285,6 @@ export function evaluateThreadHealth(threads, {
       || title.includes("main-orchestrator");
     if (isCronSupervisor) cronThreadRole = "dedicated-supervisor";
     if (isCronSupervisor && isMainOrchestrator) cronHijackRisk = true;
-    const status = String(thread.status || "").toLowerCase();
-    if (!RUNNING_STATES.has(status)) continue;
     const heartbeat = Date.parse(String(thread.lastActivityAt || thread.updatedAt || thread.startedAt || ""));
     if (!Number.isFinite(heartbeat)) continue;
     const idleMin = Math.max(0, Math.floor((nowMs - heartbeat) / 60000));
@@ -409,9 +408,11 @@ export async function probeT3({
     if (!threads) return { ...report, reason: "t3 thread list returned malformed JSON" };
 
     const counts = countThreads(threads, { nowMs, staleMin: cfg.t3StaleThreadMin });
+    const stallRaw = cfg.workerStallWarnMin;
+    const stallMin = stallRaw === undefined || stallRaw === null || stallRaw === "" ? THREAD_STALL_WARN_MIN : Number(stallRaw);
     const threadHealth = evaluateThreadHealth(threads, {
       nowMs,
-      stallMin: Number.isFinite(Number(cfg.workerStallWarnMin)) ? Number(cfg.workerStallWarnMin) : THREAD_STALL_WARN_MIN,
+      stallMin: Number.isFinite(stallMin) ? stallMin : THREAD_STALL_WARN_MIN,
     });
     const worktrees = attachThreadsToWorktrees(listGitWorktrees(top, { git }), threads);
     const first = threads[0] || null;
