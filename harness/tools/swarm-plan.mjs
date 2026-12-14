@@ -15,8 +15,55 @@ import {
   validateHarnessConfig,
 } from "./harness-config.mjs";
 
+// Prefer the shared fs/git safety module; fall back gracefully when an older installed
+// scripts/agent copy does not yet ship it alongside this tool.
+let fsSafety = null;
+try {
+  fsSafety = await import("./fs-git-safety.mjs");
+} catch {
+  fsSafety = null;
+}
+
+function fallbackValidateSafeRelativePath(relPath) {
+  if (typeof relPath !== "string" || !relPath) return { ok: false, reason: "INVALID_PATH", value: null };
+  if (relPath.includes("\0") || /[\x00-\x1f\x7f]/.test(relPath)) return { ok: false, reason: "CONTROL_CHAR", value: null };
+  if (relPath.includes(":") || path.posix.isAbsolute(relPath) || path.win32.isAbsolute(relPath) || /^[\\/]/.test(relPath)) {
+    return { ok: false, reason: "ABSOLUTE_PATH", value: null };
+  }
+  const normalized = relPath.replace(/\\/g, "/");
+  for (const segment of normalized.split("/")) {
+    if (!segment || segment === "." || segment === ".." || /[. ]$/.test(segment)) {
+      return { ok: false, reason: "UNSAFE_SEGMENT", value: null };
+    }
+  }
+  return { ok: true, reason: null, value: normalized };
+}
+
+const safeValidateSafeRelativePath = typeof fsSafety?.validateSafeRelativePath === "function"
+  ? fsSafety.validateSafeRelativePath
+  : fallbackValidateSafeRelativePath;
+
 export const SWARM_PHASES = new Set(["active", "feature-complete", "turn-end"]);
 export const SWARM_PRESSURES = new Set(["none", "elevated", "severe"]);
+export const SHARED_LOCKFILES = new Set([
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "yarn.lock",
+  "Cargo.lock",
+  "bun.lock",
+  "bun.lockb",
+  "poetry.lock",
+  "go.sum",
+  "Gemfile.lock",
+  "composer.lock",
+]);
+export const SHARED_MANIFESTS = new Set([
+  "package.json",
+  "Cargo.toml",
+  "pyproject.toml",
+  "go.mod",
+  ".agent-harness.json",
+]);
 
 export class SwarmPlanError extends Error {
   constructor(code, message, { exitCode = 2 } = {}) {
@@ -29,6 +76,138 @@ export class SwarmPlanError extends Error {
 
 function fail(code, message, exitCode = 2) {
   throw new SwarmPlanError(code, message, { exitCode });
+}
+
+function normalizeLanePath(rawPath) {
+  let value = String(rawPath ?? "").trim().replace(/\\/g, "/");
+  while (value.startsWith("./")) value = value.slice(2);
+  if (!value) return null;
+  const verdict = safeValidateSafeRelativePath(value);
+  if (!verdict.ok) {
+    fail("SWARM_INVALID_ARGS", `Invalid relative file path "${rawPath}" (${verdict.reason}).`, 1);
+  }
+  return verdict.value || value;
+}
+
+function splitLanePaths(raw) {
+  const values = Array.isArray(raw) ? raw : String(raw ?? "").split(",");
+  const paths = [];
+  for (const item of values) {
+    for (const part of String(item ?? "").split(",")) {
+      const normalized = normalizeLanePath(part);
+      if (normalized && !paths.includes(normalized)) paths.push(normalized);
+    }
+  }
+  return paths;
+}
+
+function normalizeLaneFiles(laneFiles) {
+  const merged = new Map();
+  const addLane = (nameRaw, filesRaw) => {
+    const name = String(nameRaw ?? "").trim();
+    if (!name) fail("SWARM_INVALID_ARGS", "--lane-files requires a non-empty lane name before '='.", 1);
+    const paths = splitLanePaths(filesRaw);
+    if (!merged.has(name)) merged.set(name, []);
+    const existing = merged.get(name);
+    for (const filePath of paths) {
+      if (!existing.includes(filePath)) existing.push(filePath);
+    }
+  };
+  if (laneFiles === null || laneFiles === undefined) return [];
+  if (typeof laneFiles === "string") {
+    for (const entry of laneFiles.split(";")) {
+      if (!entry.trim()) continue;
+      const eq = entry.indexOf("=");
+      if (eq <= 0) fail("SWARM_INVALID_ARGS", "--lane-files entries must look like <name=path1,path2>.", 1);
+      addLane(entry.slice(0, eq), entry.slice(eq + 1));
+    }
+  } else if (Array.isArray(laneFiles)) {
+    for (const entry of laneFiles) {
+      if (typeof entry === "string") {
+        const eq = entry.indexOf("=");
+        if (eq <= 0) fail("SWARM_INVALID_ARGS", "--lane-files entries must look like <name=path1,path2>.", 1);
+        addLane(entry.slice(0, eq), entry.slice(eq + 1));
+      } else if (entry && typeof entry === "object") {
+        const name = entry.lane ?? entry.name ?? entry.id;
+        addLane(name, entry.files ?? entry.paths ?? []);
+      }
+    }
+  } else if (typeof laneFiles === "object") {
+    for (const [name, filesRaw] of Object.entries(laneFiles)) addLane(name, filesRaw);
+  }
+  return [...merged.entries()].map(([lane, files]) => ({ lane, files }));
+}
+
+function normalizeTouchedFiles(touchedFiles) {
+  if (touchedFiles === null || touchedFiles === undefined) return [];
+  const rawValues = Array.isArray(touchedFiles) ? touchedFiles : [touchedFiles];
+  const files = [];
+  for (const item of rawValues) {
+    for (const part of String(item ?? "").split(",")) {
+      const normalized = normalizeLanePath(part);
+      if (normalized && !files.includes(normalized)) files.push(normalized);
+    }
+  }
+  return files;
+}
+
+function analyzeLockfileContention({ laneEntries, touchedFiles, parallelMode }) {
+  const warnings = [];
+  const lockUsage = new Map();
+  const manifestUsage = new Map();
+  for (const entry of laneEntries) {
+    for (const file of entry.files) {
+      const base = file.split("/").pop();
+      const target = SHARED_LOCKFILES.has(base) ? lockUsage : SHARED_MANIFESTS.has(base) ? manifestUsage : null;
+      if (!target) continue;
+      if (!target.has(file)) target.set(file, []);
+      const lanes = target.get(file);
+      if (!lanes.includes(entry.lane)) lanes.push(entry.lane);
+    }
+  }
+  const seenKeys = new Set();
+  const pushWarning = (warning) => {
+    const key = `${warning.code}|${warning.file}|${warning.lanes.join(",")}`;
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    warnings.push(warning);
+  };
+  for (const [file, lanes] of lockUsage.entries()) {
+    if (lanes.length < 2) continue;
+    pushWarning({
+      code: "LOCKFILE_CONTENTION",
+      kind: "lockfile",
+      file,
+      lanes: [...lanes].sort(),
+      message: `Shared lockfile "${file}" is touched by multiple parallel lanes (${[...lanes].sort().join(", ")}); serialize or partition dependency updates.`,
+    });
+  }
+  for (const [file, lanes] of manifestUsage.entries()) {
+    if (lanes.length < 2) continue;
+    pushWarning({
+      code: "MANIFEST_CONTENTION",
+      kind: "manifest",
+      file,
+      lanes: [...lanes].sort(),
+      message: `Shared manifest "${file}" is touched by multiple parallel lanes (${[...lanes].sort().join(", ")}); coordinate edits to avoid merge conflicts.`,
+    });
+  }
+  if (parallelMode) {
+    for (const file of touchedFiles) {
+      const base = file.split("/").pop();
+      if (!SHARED_LOCKFILES.has(base)) continue;
+      if (warnings.some((warning) => warning.file === file && warning.kind === "lockfile")) continue;
+      pushWarning({
+        code: "LOCKFILE_HOTSPOT",
+        kind: "lockfile",
+        file,
+        lanes: [],
+        message: `Shared lockfile "${file}" is a contention hotspot in parallel swarm mode; assign a single writer or serialize lockfile updates.`,
+      });
+    }
+  }
+  warnings.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.code < b.code ? -1 : a.code > b.code ? 1 : 0));
+  return warnings;
 }
 
 function roleOfKind(roles, kind) {
@@ -61,6 +240,8 @@ export function planSwarm({
   model = null,
   baseRef = "HEAD",
   maxSessions = null,
+  laneFiles = null,
+  touchedFiles = null,
 } = {}) {
   if (!cfg || typeof cfg !== "object") fail("SWARM_CONFIG_MISSING", "Harness configuration is required.");
   const resolvedCfg = { ...DEFAULT_HARNESS_CONFIG, ...cfg };
@@ -194,6 +375,15 @@ export function planSwarm({
   const warnings = [];
   if (pressure === "elevated") warnings.push("SWARM_PRESSURE_ELEVATED");
   if (pressure === "severe") warnings.push("SWARM_PRESSURE_SEVERE");
+  const laneEntries = normalizeLaneFiles(laneFiles);
+  const normalizedTouchedFiles = normalizeTouchedFiles(touchedFiles);
+  const activeLaneCount = lanes.filter((lane) => !lane.deferred).length;
+  const parallelMode = activeLaneCount > 1 || laneEntries.filter((entry) => entry.files.length > 0).length > 1;
+  const lockfileContentionWarnings = analyzeLockfileContention({
+    laneEntries,
+    touchedFiles: normalizedTouchedFiles,
+    parallelMode,
+  });
 
   return {
     status: pressure === "severe" ? "paused" : pressure === "elevated" ? "held" : "planned",
@@ -231,6 +421,7 @@ export function planSwarm({
     },
     lanes,
     warnings,
+    lockfileContentionWarnings,
   };
 }
 
@@ -253,6 +444,8 @@ export function parseSwarmArgs(argv = []) {
     model: null,
     baseRef: "HEAD",
     maxSessions: null,
+    laneFiles: [],
+    touchedFiles: [],
     json: false,
     help: false,
   };
@@ -274,6 +467,14 @@ export function parseSwarmArgs(argv = []) {
     else if (token === "--model") opts.model = requireValue("--model");
     else if (token === "--base-ref") opts.baseRef = requireValue("--base-ref");
     else if (token === "--max-sessions") opts.maxSessions = parseSwarmCount("--max-sessions", requireValue("--max-sessions"));
+    else if (token === "--lane-files") opts.laneFiles.push(requireValue("--lane-files"));
+    else if (token === "--touched-files") {
+      const touched = requireValue("--touched-files");
+      for (const item of touched.split(",")) {
+        const trimmed = item.trim();
+        if (trimmed) opts.touchedFiles.push(trimmed);
+      }
+    }
     else if (token === "--json") opts.json = true;
     else if (token === "-h" || token === "--help") opts.help = true;
     else fail("SWARM_INVALID_ARGS", `Unknown argument "${token}". Run with --help for usage.`, 1);
@@ -302,6 +503,8 @@ export const SWARM_HELP = [
   "  --model <slug>            Model assignment for every lane",
   "  --base-ref <ref>          Worktree base ref for implementer lanes (default HEAD)",
   "  --max-sessions <n>        Explicit operator cap layered over config caps",
+  "  --lane-files <name=csv>   Declare relative files per lane for lockfile/manifest contention (repeatable)",
+  "  --touched-files <csv>     Declare shared hotspot files touched by the swarm plan",
   "  --json                    Print machine-readable JSON",
 ].join("\n");
 
@@ -318,6 +521,9 @@ export function formatSwarmPlan(plan) {
   }
   if (plan.cronSupervisor) lines.push(`Cron supervisor: ${plan.cronSupervisor.recommendation} (never bound to the Main Orchestrator)`);
   if (plan.warnings.length > 0) lines.push(`Warnings: ${plan.warnings.join(", ")}`);
+  for (const warning of plan.lockfileContentionWarnings || []) {
+    lines.push(`Contention warning [${warning.code}]: ${warning.message}`);
+  }
   return lines.join("\n");
 }
 
@@ -348,6 +554,8 @@ export function runSwarmCli(argv = [], deps = {}) {
       model: opts.model,
       baseRef: opts.baseRef,
       maxSessions: opts.maxSessions,
+      laneFiles: opts.laneFiles,
+      touchedFiles: opts.touchedFiles,
     });
     if (opts.json) out(JSON.stringify(plan, null, 2));
     else out(formatSwarmPlan(plan));
