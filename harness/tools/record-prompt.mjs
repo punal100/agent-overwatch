@@ -5,7 +5,73 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule, loadHarnessConfig, detectOperatorIdentities } from "./harness-config.mjs";
 
+// Prefer the shared fs/git safety module; fall back gracefully when an older installed
+// scripts/agent copy does not yet ship it alongside this tool.
+let fsSafety = null;
+try {
+  fsSafety = await import("./fs-git-safety.mjs");
+} catch {
+  fsSafety = null;
+}
+
+function fallbackValidateSafeRelativePath(relPath) {
+  if (typeof relPath !== "string" || !relPath) return { ok: false, reason: "INVALID_PATH", value: null };
+  if (relPath.includes("\0") || /[\x00-\x1f\x7f]/.test(relPath)) return { ok: false, reason: "CONTROL_CHAR", value: null };
+  if (relPath.includes(":") || path.posix.isAbsolute(relPath) || path.win32.isAbsolute(relPath) || /^[\\/]/.test(relPath)) {
+    return { ok: false, reason: "ABSOLUTE_PATH", value: null };
+  }
+  const normalized = relPath.replace(/\\/g, "/");
+  for (const segment of normalized.split("/")) {
+    if (!segment || segment === "." || segment === ".." || /[. ]$/.test(segment)) {
+      return { ok: false, reason: "UNSAFE_SEGMENT", value: null };
+    }
+  }
+  return { ok: true, reason: null, value: normalized };
+}
+
+function fallbackWriteFileAtomicSync(targetPath, content, opts = {}) {
+  const target = path.resolve(targetPath);
+  const dir = path.dirname(target);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = path.join(dir, `.${path.basename(target)}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`);
+  const writeOpts = { encoding: opts.encoding === undefined ? "utf8" : opts.encoding };
+  if (opts.mode !== undefined) writeOpts.mode = opts.mode;
+  try {
+    fs.writeFileSync(tmp, content, writeOpts);
+    fs.renameSync(tmp, target);
+    return target;
+  } finally {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {}
+  }
+}
+
+const validateSafeRelativePath = typeof fsSafety?.validateSafeRelativePath === "function"
+  ? fsSafety.validateSafeRelativePath
+  : fallbackValidateSafeRelativePath;
+const writeFileAtomicSync = typeof fsSafety?.writeFileAtomicSync === "function"
+  ? fsSafety.writeFileAtomicSync
+  : fallbackWriteFileAtomicSync;
+
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const ARCHIVE_DIR_REL = "docs/reference/requirements/operator-words-archive";
+const OPERATOR_WORDS_REL = "docs/reference/requirements/operator-words.md";
+const GOAL_PROMPTS_REL = "docs/reference/requirements/operator-words-archive/goal-prompts.md";
+
+function resolveSafeRepoRelative(repoRoot, relPath) {
+  const verdict = validateSafeRelativePath(relPath);
+  if (!verdict.ok) {
+    throw new Error(`Unsafe relative path "${relPath}" (${verdict.reason}).`);
+  }
+  const root = path.resolve(repoRoot);
+  const resolved = path.resolve(root, ...verdict.value.split("/"));
+  const rel = path.relative(root, resolved);
+  if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || rel.startsWith("../") || path.isAbsolute(rel)) {
+    throw new Error(`Path "${relPath}" resolves outside repository root.`);
+  }
+  return resolved;
+}
 
 export function gfmSlug(heading) {
   return heading
@@ -192,7 +258,9 @@ function rewriteAnchorLinks(repoRoot, oldSlug, shardFileName) {
   for (const f of mdFiles) {
     const raw = fs.readFileSync(f, "utf8");
     if (!raw.includes(target)) continue;
-    fs.writeFileSync(f, raw.split(target).join(replacement), "utf8");
+    const rel = path.relative(repoRoot, f).replace(/\\/g, "/");
+    if (!validateSafeRelativePath(rel).ok) continue;
+    writeFileAtomicSync(f, raw.split(target).join(replacement), { encoding: "utf8" });
     updatedFiles++;
   }
   return updatedFiles;
@@ -275,10 +343,9 @@ export function recordPrompt({ kind, text, title, date, repoRoot = REPO_ROOT, ma
 
   const stamp = date || formatUtcTimestamp();
   const monthTag = stamp.slice(0, 7);
-  const reqDir = path.join(repoRoot, "docs", "reference", "requirements");
-  const archDir = path.join(reqDir, "operator-words-archive");
-  const owPath = path.join(reqDir, "operator-words.md");
-  const gpPath = path.join(archDir, "goal-prompts.md");
+  const archDir = resolveSafeRepoRelative(repoRoot, ARCHIVE_DIR_REL);
+  const owPath = resolveSafeRepoRelative(repoRoot, OPERATOR_WORDS_REL);
+  const gpPath = resolveSafeRepoRelative(repoRoot, GOAL_PROMPTS_REL);
   if (!dryRun) fs.mkdirSync(archDir, { recursive: true });
 
   const entryTitle = (title && title.trim()) || defaultTitle(cleanText);
@@ -299,11 +366,11 @@ export function recordPrompt({ kind, text, title, date, repoRoot = REPO_ROOT, ma
     }
     const nextGp = `${existing.trimEnd()}\n\n${entry}`;
     if (!dryRun) {
-      fs.writeFileSync(gpPath, nextGp, "utf8");
+      writeFileAtomicSync(gpPath, nextGp, { encoding: "utf8" });
       if (fs.existsSync(owPath)) {
         const owRaw = fs.readFileSync(owPath, "utf8");
         const owLinked = ensureArchiveShardRow(owRaw, "goal-prompts.md", "Numbered `/goal` prompts (`GP-NN`)", "Goal provenance");
-        if (owLinked !== owRaw) fs.writeFileSync(owPath, owLinked, "utf8");
+        if (owLinked !== owRaw) writeFileAtomicSync(owPath, owLinked, { encoding: "utf8" });
       }
     }
     return { status: "recorded", id, file: path.relative(repoRoot, gpPath).replace(/\\/g, "/"), bytes: Buffer.byteLength(nextGp, "utf8"), archived: 0 };
@@ -316,7 +383,8 @@ export function recordPrompt({ kind, text, title, date, repoRoot = REPO_ROOT, ma
   }
 
   const shardFileName = `archived-operator-prompts-${monthTag}.md`;
-  const shardPath = path.join(archDir, shardFileName);
+  const shardRel = `${ARCHIVE_DIR_REL}/${shardFileName}`;
+  const shardPath = resolveSafeRepoRelative(repoRoot, shardRel);
   const archivedBlocks = [];
   const hysteresisBytes = Number.isFinite(Number(cfg.archiveHysteresisBytes)) && Number(cfg.archiveHysteresisBytes) > 0
     ? Math.min(Number(cfg.archiveHysteresisBytes), effectiveMaxBytes)
@@ -350,10 +418,10 @@ export function recordPrompt({ kind, text, title, date, repoRoot = REPO_ROOT, ma
     if (archivedBlocks.length > 0) {
       const shardHeader = `# Archived verbatim operator prompts \u2014 ${monthTag}\n\n> Auto-archived from [\`../operator-words.md\`](../operator-words.md) to keep the active file compact (\`< 15 KB\`).\n`;
       const existingShard = fs.existsSync(shardPath) ? fs.readFileSync(shardPath, "utf8").replace(/\r\n/g, "\n") : shardHeader;
-      fs.writeFileSync(shardPath, `${existingShard.trimEnd()}\n\n${archivedBlocks.map((b) => b.block).join("\n\n")}\n`, "utf8");
+      writeFileAtomicSync(shardPath, `${existingShard.trimEnd()}\n\n${archivedBlocks.map((b) => b.block).join("\n\n")}\n`, { encoding: "utf8" });
       for (const b of archivedBlocks) rewriteAnchorLinks(repoRoot, b.slug, shardFileName);
     }
-    fs.writeFileSync(owPath, candidate, "utf8");
+    writeFileAtomicSync(owPath, candidate, { encoding: "utf8" });
   }
 
   return {
@@ -362,7 +430,7 @@ export function recordPrompt({ kind, text, title, date, repoRoot = REPO_ROOT, ma
     file: "docs/reference/requirements/operator-words.md",
     bytes: Buffer.byteLength(candidate, "utf8"),
     archived: archivedBlocks.length,
-    shard: archivedBlocks.length > 0 ? `docs/reference/requirements/operator-words-archive/${shardFileName}` : null,
+    shard: archivedBlocks.length > 0 ? shardRel : null,
   };
 }
 
