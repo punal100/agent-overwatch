@@ -63,9 +63,11 @@ function assertModeNeutral(rel, text) {
 }
 
 function assertPrivacyClean(rel, text) {
+  const lower = text.toLowerCase();
   for (const token of PRIVACY_TOKENS) {
-    assert.equal(text.includes(token), false, `${rel} must not leak the token "${token}"`);
+    assert.equal(lower.includes(token.toLowerCase()), false, `${rel} must not leak the token "${token}"`);
   }
+  assert.equal(/[A-Za-z]:\\/.test(text), false, `${rel} must not embed a Windows drive path`);
   assert.equal(SHA_RE.test(text), false, `${rel} must not hardcode a commit SHA`);
 }
 
@@ -109,6 +111,21 @@ test("v1.3.4 web-session-handoff SKILL.md carries frontmatter, the Line-1 zero-p
   assert.match(lines[2], /^description: \S/, "description must be a single non-empty frontmatter line");
   assert.equal(lines[3], "---", "frontmatter must close on line 4");
   assert.equal(lines[4].startsWith("> **MANDATORY PRE-RESPONSE GATE (ZERO-PARROT):**"), true, "line 5 must be the compact zero-parrot gate");
+  assertContainsAll(`${SKILL_REL} line 5`, lines[4], [
+    "Verified against:",
+    "TODO.md",
+    "active roadmaps",
+    "t3_thread_list(includeSubagents=true)",
+    "docs/reference/requirements/operator-words.md",
+    "VIOLATION",
+  ]);
+  for (const peer of [
+    "orchestrator/skills/pc-dev-workspace/SKILL.md",
+    "orchestrator/skills/project-drive-sync/SKILL.md",
+    "orchestrator/skills/t3-code-agent/SKILL.md",
+  ]) {
+    assert.equal(lines[4], read(peer).split("\n")[4], `line 5 gate must match ${peer} byte-for-byte`);
+  }
   assert.equal(lines[5], "# Web Session Handoff (Web Orchestrator Skill)", "the gate must sit directly above the H1");
   assert.equal(lines[6], "", "the H1 must be followed by one blank line");
 
@@ -181,9 +198,13 @@ test("v1.3.4 web-session-handoff.md holds exactly one text block matching genera
   assert.equal(/\bharness\/tools\//.test(text), false, `${WORKFLOW_REL} must not hardcode an internal tool path`);
   assert.equal(text.includes("node scripts/agent/overwatch.mjs prompt --kind web-handoff"), true, "the template must reference the generator command");
 
+  assert.equal(text.includes("Paste the block below into the closing session"), true, "the intro must direct pasting the block into the closing session");
+
+  const allFences = text.match(/^```/gm) || [];
+  assert.equal(allFences.length, 2, "the template must contain exactly one fenced code block of any language");
   const blocks = [...text.matchAll(/```text\n([\s\S]*?)```/g)];
-  assert.equal(blocks.length, 1, "the template must carry exactly one fenced text block");
-  assert.equal(blocks[0][1].trim(), generated.trim(), "the fenced block must match generatePrompt(\"web-handoff\") byte-for-byte");
+  assert.equal(blocks.length, 1, "the single fenced block must use the text language fence");
+  assert.equal(blocks[0][1], generated, "the fenced block must match generatePrompt(\"web-handoff\") byte-for-byte");
   assert.equal(blocks[0][1].trim().length > 400, true, "the block must carry a real protocol, not a stub");
   assert.equal(generated.length > 400, true, "generatePrompt(\"web-handoff\") must exceed 400 chars");
   assert.equal(generated.endsWith("\n"), true, "generatePrompt must end with a single newline");
@@ -266,13 +287,15 @@ test("v1.3.4 exposes seven prompt kinds with a compact, mode-neutral web-handoff
     "Stranger Test",
     "t3_thread_list(includeSubagents=true)",
     "TODO.md",
-    "Verified against:",
+    "opens with Verified against:",
     "STOP",
   ]);
 
-  // Realistic long brief paths must still fit inside the compact cap.
-  const longPointer = buildPromptPointer("web-handoff", ".cache/briefs/a-fairly-long-handoff-lane-name.md");
-  assert.equal(longPointer.length < 500, true, `long brief paths must stay under 500 chars (got ${longPointer.length})`);
+  // Realistic long brief paths (>= 75 chars) must still fit inside the compact 500-char cap.
+  const longRef = ".cache/briefs/2026-12-14/very-long-manual-web-session-handoff-lane-brief.md";
+  assert.equal(longRef.length >= 75, true);
+  const longPointer = buildPromptPointer("web-handoff", longRef);
+  assert.equal(longPointer.length < 500, true, `75-char brief path must stay under 500 chars (got ${longPointer.length})`);
 
   for (const text of [pointer, longPointer]) {
     assert.equal(/\bharness\/tools\//.test(text), false, "pointers must never reference internal tool paths");
@@ -367,6 +390,13 @@ test("v1.3.4 release metadata, docs index, and tests wiring stay in sync", () =>
   ]) {
     assert.equal(read(rel).split("\n")[0], '<!-- overwatch:managed:start version="1.3.4" -->', `${rel} line 1 must carry the v1.3.4 managed-block version`);
   }
+  for (const rel of ["harness/templates/AGENTS.md", "harness/templates/AGENTS.t3.md"]) {
+    assert.match(
+      read(rel),
+      /overwatch\.mjs prompt --kind <web-schedule\|web-instructions\|web-handoff\|cron-supervisor\|orchestrator-goal\|worker-slice\|adversarial-verifier>/,
+      `${rel} must list web-handoff in its prompt --kind synopsis`,
+    );
+  }
 
   const harnessCfg = JSON.parse(read(".agent-harness.json"));
   assert.equal(harnessCfg.standingPureDocs.includes(RELEASE_REL), true, ".agent-harness.json must list the v1.3.4 release notes");
@@ -424,7 +454,11 @@ test("v1.3.4 release metadata, docs index, and tests wiring stay in sync", () =>
   ]);
   assert.equal(cliDoc.includes("--tag v1.3.4"), true, "the CLI reference must document the v1.3.4 release gate");
   assert.match(cliDoc, /### Payload, Compaction & Brief Caps \(v1\.3\.3\)/, "the payload caps heading is a frozen contract");
-  assert.equal(cliDoc.includes("web-handoff` in the `< 500`") || cliDoc.includes("`web-instructions`, `web-handoff`"), true, "the compact pointer list must include web-handoff");
+  assert.match(
+    cliDoc,
+    /`< 500` chars for `web-instructions`, `web-handoff`, `orchestrator-goal`, `worker-slice`, and `adversarial-verifier`/,
+    "the compact < 500-char pointer list must explicitly include web-handoff",
+  );
 });
 
 test("v1.3.4 preserves the verbatim operator words P01-P03 and the release verifier coverage token", () => {

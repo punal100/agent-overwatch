@@ -541,7 +541,7 @@ test("v1.3.3 wakeup forwards --age-warn-min into session health evaluation", asy
   }
 });
 
-test("v1.3.3 prompt generator covers all six kinds with privacy-clean generic content", () => {
+test("v1.3.3 prompt generator covers all seven kinds with privacy-clean generic content", () => {
   assert.deepEqual([...VALID_PROMPT_KINDS], [
     "web-schedule",
     "web-instructions",
