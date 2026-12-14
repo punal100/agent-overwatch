@@ -763,3 +763,315 @@ test("v1.3.6 docs + help parity: every new drive-sync flag and receipt docs are 
   assert.equal(taxonomy.includes("drive-code-sync.mjs"), true);
   assert.match(taxonomy, /^#\s+\S/m);
 });
+
+function readRepoFile(rel) {
+  return fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+}
+
+function assertAsciiLfHygiene(rel, text, { requireAscii = true } = {}) {
+  if (requireAscii) {
+    assert.equal([...text].every((ch) => ch.charCodeAt(0) < 128), true, `${rel} must stay pure 7-bit ASCII`);
+  }
+  assert.equal(text.includes("\r"), false, `${rel} must use LF line endings only`);
+  assert.equal(text.startsWith("\uFEFF"), false, `${rel} must not carry a UTF-8 BOM`);
+  assert.equal(text.endsWith("\n"), true, `${rel} must end with a single trailing newline`);
+  assert.equal(text.endsWith("\n\n"), false, `${rel} must not end with a blank line`);
+  assert.equal(/[ \t]+\n/.test(text), false, `${rel} must not carry trailing whitespace`);
+}
+
+function assertContainsAll(rel, text, tokens) {
+  for (const token of tokens) {
+    assert.equal(text.includes(token), true, `${rel} must cover "${token}"`);
+  }
+}
+
+test("v1.3.6 P10: sanitized multi-project Web Skills carry every generic delta and stay ASCII/LF/privacy clean", () => {
+  const skills = [
+    "orchestrator/skills/project-drive-sync/SKILL.md",
+    "orchestrator/skills/t3-code-agent/SKILL.md",
+    "orchestrator/skills/pc-dev-workspace/SKILL.md",
+    "orchestrator/skills/web-session-handoff/SKILL.md",
+  ];
+  const forbidden = ["C:\\", "/Users/", "/home/", "punal", "feat/", "DESKTOP-", "OneDrive", "t3.codes/"];
+  for (const rel of skills) {
+    const text = readRepoFile(rel);
+    assertAsciiLfHygiene(rel, text, { requireAscii: rel === "orchestrator/skills/web-session-handoff/SKILL.md" });
+    const lower = text.toLowerCase();
+    for (const token of forbidden) {
+      assert.equal(lower.includes(token.toLowerCase()), false, `${rel} must not leak the token "${token}"`);
+    }
+    assert.equal(/(^|[^A-Za-z])[A-Za-z]:[\\/]/.test(text), false, `${rel} must not embed an OS drive path or drive letter`);
+    assert.equal(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(text), false, `${rel} must not embed an email address`);
+  }
+
+  const drive = readRepoFile("orchestrator/skills/project-drive-sync/SKILL.md");
+  assertContainsAll("project-drive-sync/SKILL.md", drive, [
+    "Expanded Zero-Parrot Gate",
+    "stale `INDEX` or stale `code/`",
+    "`snapshots/` left empty after major milestones",
+    "dirty or unreceipted Drive sync",
+    "VIOLATION",
+    "Projects/_<Shared_Dataset>/",
+    "schema_version",
+    "legacy_folder_map",
+    "post-edit checksum finalizer LAST",
+    "rclone md5sum",
+    "`0` mismatches",
+    "Google Doc vs. Raw Markdown Convention",
+    "native Google Docs",
+    "raw `.md`",
+    "duplicate same-name Google Doc + `.md` siblings",
+    "_DRIVE_SYNC_RECEIPT.json",
+    "`.cache/drive-sync-receipt.json`",
+    "`head`",
+    "`branch`",
+    "`dirty`",
+    "`mode`",
+    "`remote`",
+    "`files`",
+    "`bytes`",
+    "`skipped`",
+    "`skippedByReason`",
+    "`manifestSha256`",
+    "`syncedAt`",
+    "`--allow-dirty`",
+    "`--no-receipt`",
+    "`DIRTY_TREE_ABORT`",
+    "uncommitted edits labeled as committed `HEAD`",
+    "`_COMPLETE.json`",
+    "headSha",
+    "--write-complete",
+    "results/YYYY-MM-DD-<label>/",
+    "snapshots/YYYY-MM-DD-<milestone>/",
+    "strictly LAST",
+    "`docs/research/`",
+    "`.cache/`",
+    "`24h`",
+    "`HEAD <sha>`",
+    "settled or pre-rotation Main Orchestrator thread",
+    "ONE designated sync host",
+    "multiple workstations or nodes",
+    "`--drive-stop-on-upload-limit`",
+    "`--no-stop-on-upload-limit`",
+    "transparently",
+    "`5%`",
+    "rateLimitExceeded",
+    "userRateLimitExceeded",
+    "750 GB/day",
+    "invalid_grant",
+    "dedicated personal OAuth `client_id`",
+    "7-day Testing-mode",
+    "`rclone config reconnect`",
+    "`rclone dedupe --dedupe-mode list <remote:path>`",
+    "NEVER run bare `rclone dedupe`",
+    "`--dry-run` review and explicit operator confirmation",
+    "`--check-dedupe`",
+    "`DRIVE_DUPLICATES_DETECTED`",
+    "`--skip-rclone-check`",
+  ]);
+
+  const t3 = readRepoFile("orchestrator/skills/t3-code-agent/SKILL.md");
+  assertContainsAll("t3-code-agent/SKILL.md", t3, [
+    "Hard Governance `VIOLATION` List",
+    "> 20m",
+    "`1h`",
+    "everyMs: 1200000",
+    "doc-alignment/Diataxis audits",
+    "bulk tier",
+    "high-reasoning tier",
+    "explicit `modelSelection` on bulk workers",
+    ">= 25m",
+    "unreceipted Drive syncs",
+    "_DRIVE_SYNC_RECEIPT.json",
+    "_COMPLETE.json",
+    "--drive-stop-on-upload-limit",
+    "rclone dedupe --dedupe-mode list",
+    "rateLimitExceeded",
+    "userRateLimitExceeded",
+    "invalid_grant",
+    "3-way Drive error classification",
+    "t3_thread_list(includeSubagents=true)",
+    "chore/overwatch-v<ver>",
+    "overwatch.mjs verify --repo . --skip-hooks",
+    "git worktree remove",
+    "git worktree prune",
+  ]);
+
+  const pc = readRepoFile("orchestrator/skills/pc-dev-workspace/SKILL.md");
+  assertContainsAll("pc-dev-workspace/SKILL.md", pc, [
+    "Expanded hard `VIOLATION` list",
+    "> 20m",
+    "`1h`",
+    "everyMs: 1200000",
+    "visual/UI audits",
+    "doc-alignment/Diataxis audits",
+    "bulk tier",
+    "high-reasoning tier",
+    "missing explicit `modelSelection` on bulk workers",
+    ">= 25m",
+    "skipped mandatory external research",
+    "stale Drive `INDEX` or stale `code/`",
+    "empty `snapshots/` after major milestones",
+    "dirty or unreceipted Drive syncs",
+    "Drive integrity wakeup gate",
+    "clean-tree `_DRIVE_SYNC_RECEIPT.json`",
+    "atomic `_COMPLETE.json` markers",
+    "immutable milestone `snapshots/`",
+    "ONE designated sync host",
+    "--drive-stop-on-upload-limit",
+    "rclone dedupe --dedupe-mode list",
+    "rateLimitExceeded",
+    "userRateLimitExceeded",
+    "invalid_grant",
+    "docs/how-to/upgrade-prompts.md",
+    "chore/overwatch-v<ver>",
+    "overwatch.mjs verify --repo . --skip-hooks",
+  ]);
+
+  const handoff = readRepoFile("orchestrator/skills/web-session-handoff/SKILL.md");
+  assertContainsAll("web-session-handoff/SKILL.md", handoff, [
+    "Context-Rotted Outgoing-Session Escape Hatch",
+    "context-rotted",
+    "blank template",
+    "<Project Name>",
+    "fresh session",
+    "## Never",
+    "recurring supervision loop",
+    "periodic Web supervision prompt kind",
+    "manual `web-handoff` prompt",
+  ]);
+  assert.equal(/\b(chat|tasks?)\b/i.test(handoff), false, "web-session-handoff must stay mode-neutral");
+  assert.equal(/\b(wakeup|wake-up|wake up|schedule[ds]?|cron)\b/i.test(handoff), false, "web-session-handoff must stay free of recurring-schedule wording");
+});
+
+test("v1.3.6 release metadata, release notes, upgrade guide, docs index, README, and template versions stay in sync", () => {
+  const pkg = JSON.parse(readRepoFile("package.json"));
+  assert.equal(pkg.version, "1.3.6");
+  assert.equal(pkg.scripts.test.includes("tests/v136-drive-sync-hardening.test.mjs"), true, "npm test must run the v1.3.6 suite");
+
+  for (const rel of [
+    "harness/templates/AGENTS.md",
+    "harness/templates/AGENTS.t3.md",
+    "examples/theo-t3-recommended/AGENTS.md",
+  ]) {
+    assert.equal(readRepoFile(rel).split("\n")[0], '<!-- overwatch:managed:start version="1.3.6" -->', `${rel} line 1 must carry the v1.3.6 managed-block version`);
+  }
+
+  const harnessCfg = JSON.parse(readRepoFile(".agent-harness.json"));
+  const releaseRel = "docs/releases/v1.3.6.md";
+  assert.equal(harnessCfg.standingPureDocs.includes(releaseRel), true, ".agent-harness.json must list the v1.3.6 release notes");
+  const v136Index = harnessCfg.standingPureDocs.indexOf(releaseRel);
+  const v135Index = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.3.5.md");
+  assert.equal(v135Index >= 0, true, ".agent-harness.json must keep the v1.3.5 release notes");
+  assert.equal(v136Index, v135Index - 1, "the v1.3.6 release notes must sit directly above v1.3.5");
+
+  const release = readRepoFile(releaseRel);
+  assertAsciiLfHygiene(releaseRel, release);
+  assert.equal(release.startsWith("# Agent Overwatch v1.3.6 Release Notes"), true);
+  assertContainsAll(releaseRel, release, [
+    "**Release Date:** 2026-12-14",
+    "**Tag:** `v1.3.6`",
+    "## Release Highlights",
+    "## Install & Quickstart",
+    "## Architecture & Subsystem Notes",
+    "## Safety, Governance & Invariants",
+    "## Compatibility & Verification Matrix",
+    "trimSnippet()",
+    "Node 24/25",
+    "isKillableChildProcess",
+    "cleanupTrackedProbes",
+    "repoRoot",
+    "kill(0, SIGTERM)",
+    "drive-code-sync.mjs",
+    "wakeup",
+    "_DRIVE_SYNC_RECEIPT.json",
+    "_COMPLETE.json",
+    "rclone dedupe --dedupe-mode list",
+    "properties `17`",
+    "property `18`",
+    "property `19`",
+    "tests/v136-drive-sync-hardening.test.mjs",
+    "orchestrator/skills/project-drive-sync/SKILL.md",
+    "orchestrator/skills/t3-code-agent/SKILL.md",
+    "orchestrator/skills/pc-dev-workspace/SKILL.md",
+    "orchestrator/skills/web-session-handoff/SKILL.md",
+    "SCCACHE_DIR",
+    "Option B",
+    "operator-words.md",
+  ]);
+  for (const localPath of ["C:\\", "/Users/", "/home/"]) {
+    assert.equal(release.includes(localPath), false, `${releaseRel} must not leak a machine-local path`);
+  }
+
+  const docsIndex = readRepoFile("docs/README.md");
+  assert.equal(docsIndex.includes("- [Agent Overwatch v1.3.6 Release Notes](releases/v1.3.6.md)"), true, "docs/README.md must index v1.3.6");
+  assert.equal(docsIndex.indexOf("releases/v1.3.6.md") < docsIndex.indexOf("releases/v1.3.5.md"), true, "v1.3.6 must be indexed above v1.3.5");
+
+  const upgrade = readRepoFile("docs/how-to/upgrade-prompts.md");
+  assertContainsAll("docs/how-to/upgrade-prompts.md", upgrade, [
+    "## v1.3.6 Upgrade Notes",
+    "## v1.3.5 Upgrade Notes",
+    "orchestrator/skills/project-drive-sync/SKILL.md",
+    "orchestrator/skills/t3-code-agent/SKILL.md",
+    "orchestrator/skills/pc-dev-workspace/SKILL.md",
+    "orchestrator/skills/web-session-handoff/SKILL.md",
+    "--allow-dirty",
+    "--write-complete",
+    "--check-dedupe",
+    "--drive-stop-on-upload-limit",
+    "_DRIVE_SYNC_RECEIPT.json",
+    "_COMPLETE.json",
+    "operator-words.md",
+  ]);
+
+  const changelog = readRepoFile("CHANGELOG.md");
+  assert.match(changelog, /^## \[1\.3\.6\] - 2026-12-14$/m);
+  assert.equal(changelog.includes("Full release notes: [`docs/releases/v1.3.6.md`](docs/releases/v1.3.6.md)"), true);
+  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.6...HEAD"), true);
+  assert.equal(changelog.includes("[1.3.6]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.6"), true);
+  const v135Section = changelog.slice(changelog.indexOf("## [1.3.5]"), changelog.indexOf("## [1.3.4]"));
+  for (const rel of ["harness/templates/AGENTS.md", "orchestrator/workflows/scheduled-wakeup.md"]) {
+    assert.equal(v135Section.includes(`\`${rel}\``), true, `CHANGELOG v1.3.5 Option B file list must include ${rel}`);
+    assert.equal(readRepoFile("docs/releases/v1.3.5.md").includes(`\`${rel}\``), true, `docs/releases/v1.3.5.md Option B file list must include ${rel}`);
+  }
+
+  const readme = readRepoFile("README.md");
+  assertContainsAll("README.md", readme, [
+    "https://github.com/punal100/agent-overwatch/releases/tag/v1.3.6",
+    "Release v1.3.6",
+    "git clone --branch v1.3.6 ",
+    "verify-release.mjs --tag v1.3.6",
+    "docs/releases/v1.3.6.md",
+    "Split-by-Audit-Type verifier routing",
+    "bulk tier",
+    "Round-2+",
+    "visual/UI audits",
+    "doc-alignment/Diataxis audits",
+    "milestone/release code audits",
+    "Read-Only high-reasoning tier auditor",
+  ]);
+
+  const cliDoc = readRepoFile("docs/reference/cli-tools.md");
+  assertContainsAll("docs/reference/cli-tools.md", cliDoc, [
+    "--tag v1.3.6",
+    "--allow-dirty",
+    "--check-dedupe",
+    "--write-complete",
+    "--no-receipt",
+    "--no-stop-on-upload-limit",
+    "--skip-rclone-check",
+  ]);
+
+  const verifyRelease = readRepoFile("scripts/verify-release.mjs");
+  for (const flag of ["--allow-dirty", "--check-dedupe", "--write-complete", "--no-receipt", "--no-stop-on-upload-limit", "--skip-rclone-check"]) {
+    assert.equal(verifyRelease.includes(`"${flag}"`), true, `scripts/verify-release.mjs CLI doc coverage must include ${flag}`);
+  }
+
+  const words = readRepoFile("docs/reference/requirements/operator-words.md");
+  assert.equal(words.includes("_No genuine operator directives recorded yet"), false, "operator-words.md must not retain the stale placeholder above P01");
+  for (const marker of ["P01", "P02", "P03", "P04", "P05", "P06", "P07", "P08", "P09", "P10"]) {
+    assert.equal(words.includes(marker), true, `operator-words.md must preserve ${marker}`);
+  }
+  const scaffold = readRepoFile("harness/templates/docs-scaffold/operator-words.md");
+  assert.match(scaffold, /No genuine operator directives recorded yet/, "the docs scaffold must keep the placeholder for fresh repositories");
+});

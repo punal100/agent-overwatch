@@ -13,6 +13,13 @@ Use these copy-paste prompts to upgrade adopted project repositories and Web AI 
 2. Upgrade your Web AI orchestrator instructions (and optionally dispatch Prompt 1 across multiple repositories) by pasting **Prompt 2** into your Web AI chat.
 3. Review the reported `git diff --stat`, gate results, and any flagged local conflicts before committing or pushing.
 
+## v1.3.6 Upgrade Notes
+
+v1.3.6 is a reliability, Drive sync, and sanitized Web Skills patch. Apply these checks after upgrading:
+1. **Re-sync the four sanitized Web Skills:** replace saved copies of `orchestrator/skills/project-drive-sync/SKILL.md`, `orchestrator/skills/t3-code-agent/SKILL.md`, `orchestrator/skills/pc-dev-workspace/SKILL.md`, and `orchestrator/skills/web-session-handoff/SKILL.md` so they carry the generic multi-project rules (shared `Projects/_<Shared_Dataset>/` datasets, clean-tree `_DRIVE_SYNC_RECEIPT.json` receipts, atomic `_COMPLETE.json` markers, read-only `rclone dedupe --dedupe-mode list`, 3-way Drive error classification, expanded `VIOLATION` lists, and the context-rotted handoff escape hatch) while keeping all private paths, Drive IDs, remotes, and model choices in local settings only.
+2. **Adopt the hardened Drive sync flags:** preview with `node scripts/agent/drive-code-sync.mjs --repo . --remote <remote>:<project>/code --json`; apply clean-tree syncs with `--apply` (`--allow-dirty` only when intentional, `--no-receipt` only when a receipt is deliberately skipped), write bundle markers with `--write-complete <dir>` before uploading `_COMPLETE.json` last, keep `--drive-stop-on-upload-limit` on (avoid `--no-stop-on-upload-limit`), and use `--check-dedupe` for a fail-closed read-only `rclone dedupe --dedupe-mode list --dry-run` preflight. Check `node scripts/agent/overwatch.mjs wakeup --repo . --json` for `report.drive.receipt` freshness warnings (`DRIVE_CODE_STALE_HEAD`, `DRIVE_CODE_RECEIPT_STALE`, `DRIVE_CODE_DIRTY_SYNC`).
+3. **Verify runner and snippet fixes:** run `node scripts/agent/overwatch.mjs verify --repo . --skip-hooks` from an isolated `chore/overwatch-v<ver>` temporary worktree when active sessions are running, confirm Node 24/25 failures keep their ranked diagnostic headline in `trimSnippet()`, and confirm `SCCACHE_DIR` quoted-empty values are reported consistently. Remove the stale placeholder line in `docs/reference/requirements/operator-words.md` if your repository carries it above `P01` (keep all verbatim directives untouched).
+
 ## v1.3.5 Upgrade Notes
 
 v1.3.5 adds three deterministic `doctor` hardening detectors. Apply two checks after upgrading:
