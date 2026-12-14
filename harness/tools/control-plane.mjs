@@ -24,6 +24,39 @@ export const GIT_PROBE_MAX_BUFFER = 4 * 1024 * 1024;
 // Standard git hooks that enforce local gates before commit, message, or push.
 export const STANDARD_GIT_HOOKS = Object.freeze(["pre-commit", "pre-push", "commit-msg"]);
 
+// Canonical githooks(5) names so README.md, dotfiles, or helper scripts in a
+// hooks directory never register as active or non-executable git hooks.
+const KNOWN_GIT_HOOKS = new Set([
+  "applypatch-msg",
+  "pre-applypatch",
+  "post-applypatch",
+  "pre-commit",
+  "pre-merge-commit",
+  "prepare-commit-msg",
+  "commit-msg",
+  "post-commit",
+  "pre-rebase",
+  "post-checkout",
+  "post-merge",
+  "pre-push",
+  "pre-receive",
+  "update",
+  "proc-receive",
+  "post-receive",
+  "post-update",
+  "reference-transaction",
+  "push-to-checkout",
+  "pre-auto-gc",
+  "post-rewrite",
+  "sendemail-validate",
+  "fsmonitor-watchman",
+  "p4-changelist",
+  "p4-prepare-changelist",
+  "p4-post-changelist",
+  "p4-pre-submit",
+  "post-index-change",
+]);
+
 const MAX_SUGGESTION_DISTANCE = 3;
 const GIT_HOOKS_SAMPLE_SUFFIX = ".sample";
 const POSIX_EXEC_BITS = 0o111;
@@ -87,6 +120,17 @@ function nonNegativeInt(value) {
 
 function nonEmptyString(value) {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+}
+
+function sameHeadSha(left, right) {
+  if (left === right) return true;
+  if (typeof left !== "string" || typeof right !== "string") return false;
+  if (CHECKPOINT_SHA_RE.test(left) && CHECKPOINT_SHA_RE.test(right)) {
+    const a = left.toLowerCase();
+    const b = right.toLowerCase();
+    return a.startsWith(b) || b.startsWith(a);
+  }
+  return false;
 }
 
 function truncateText(text, maxChars = SIGNATURE_DISPLAY_MAX_CHARS) {
@@ -237,6 +281,8 @@ function resolveGitCommonDir(repoRoot) {
 
 function resolveHooksDirectory(repoRoot) {
   const resolvedRoot = path.resolve(repoRoot);
+  const commonDir = resolveGitCommonDir(resolvedRoot);
+  if (!commonDir) return null;
   const configuredRaw = runGitProbe(resolvedRoot, ["config", "--get", "core.hooksPath"]);
   const configured = configuredRaw ? configuredRaw.split(/\r?\n/)[0].trim() : "";
   if (configured) {
@@ -245,10 +291,8 @@ function resolveHooksDirectory(repoRoot) {
       const rest = candidate.slice(1).replace(/^[\\/]+/, "");
       candidate = rest ? path.join(os.homedir(), rest) : os.homedir();
     }
-    return path.isAbsolute(candidate) ? path.normalize(candidate) : path.resolve(resolvedRoot, candidate);
+    return path.isAbsolute(candidate) ? path.resolve(candidate) : path.resolve(resolvedRoot, candidate);
   }
-  const commonDir = resolveGitCommonDir(resolvedRoot);
-  if (!commonDir) return null;
   return path.join(commonDir, "hooks");
 }
 
@@ -261,12 +305,16 @@ function redactLocalPaths(text, entriesInput = {}) {
   const entries = [];
   const addEntry = (value, replacement) => {
     if (typeof value !== "string" || value.length === 0) return;
+    const normalized = path.normalize(value);
     const resolved = path.resolve(value);
-    if (resolved === path.parse(resolved).root) return;
-    const variants = new Set([resolved]);
-    if (process.platform === "win32") {
-      variants.add(resolved.replace(/\\/g, "/"));
-      variants.add(resolved.replace(/\//g, "\\"));
+    const variants = new Set();
+    for (const base of [resolved, normalized]) {
+      if (!base || base === path.parse(base).root || base === "/" || base === "\\") continue;
+      variants.add(base);
+      if (process.platform === "win32") {
+        variants.add(base.replace(/\\/g, "/"));
+        variants.add(base.replace(/\//g, "\\"));
+      }
     }
     for (const variant of variants) {
       if (variant) entries.push({ pattern: variant, replacement });
@@ -330,9 +378,10 @@ function finalizeHookReport({ status, hooksDir, activeHooks, nonExecutableHooks,
 // worktree .git indirection). POSIX checks the executable bit; Windows checks a
 // non-empty hook file.
 export function inspectGitHooksEnforcement(repoRoot, opts = {}) {
-  const resolvedRoot = path.resolve(repoRoot);
+  const options = isPlainObject(opts) ? opts : {};
+  const resolvedRoot = path.resolve(repoRoot || process.cwd());
   const hooksDir = resolveHooksDirectory(resolvedRoot);
-  const redactPaths = opts.redactPaths === true;
+  const redactPaths = options.redactPaths === true;
   if (!hooksDir) {
     return finalizeHookReport({
       status: "none",
@@ -356,6 +405,7 @@ export function inspectGitHooksEnforcement(repoRoot, opts = {}) {
   }
   for (const entry of entries) {
     if (!entry || !entry.name || entry.name.endsWith(GIT_HOOKS_SAMPLE_SUFFIX)) continue;
+    if (!KNOWN_GIT_HOOKS.has(entry.name)) continue;
     const fullPath = path.join(hooksDir, entry.name);
     let stat;
     try {
@@ -395,14 +445,46 @@ export function inspectGitHooksEnforcement(repoRoot, opts = {}) {
   });
 }
 
+function isPathInsideRoot(candidatePath, rootPath) {
+  const rel = path.relative(rootPath, candidatePath);
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
 function readRawConfigForRepo(repoRoot, opts) {
   if (Object.prototype.hasOwnProperty.call(opts, "rawConfig")) {
+    if (opts.rawConfig !== null && opts.rawConfig !== undefined && !isPlainObject(opts.rawConfig)) {
+      return { rawConfig: opts.rawConfig, configError: "rawConfig must be a plain object" };
+    }
     return { rawConfig: opts.rawConfig, configError: null };
   }
   const configPath = path.join(repoRoot, ".agent-harness.json");
+  let lstat;
+  try {
+    lstat = fs.lstatSync(configPath);
+  } catch (err) {
+    if (err && err.code === "ENOENT") return { rawConfig: {}, configError: null };
+    return { rawConfig: null, configError: err && err.message ? err.message : String(err) };
+  }
+  if (lstat.isSymbolicLink() || !lstat.isFile()) {
+    return {
+      rawConfig: null,
+      configError: "Config .agent-harness.json must be a regular file (symlinks are not allowed)",
+    };
+  }
+  try {
+    const realRoot = fs.realpathSync(repoRoot);
+    const realConfig = fs.realpathSync(configPath);
+    if (!isPathInsideRoot(realConfig, realRoot)) {
+      return {
+        rawConfig: null,
+        configError: "Config .agent-harness.json must resolve inside the repository root",
+      };
+    }
+  } catch (err) {
+    return { rawConfig: null, configError: err && err.message ? err.message : String(err) };
+  }
   let rawText;
   try {
-    if (!fs.existsSync(configPath)) return { rawConfig: {}, configError: null };
     rawText = fs.readFileSync(configPath, "utf8").replace(/^\uFEFF/, "");
   } catch (err) {
     return { rawConfig: null, configError: err && err.message ? err.message : String(err) };
@@ -431,7 +513,7 @@ function resolveVerifyHookInput(opts, cfg) {
   if (Array.isArray(raw)) {
     const looksLikeRunResults = raw.length > 0 && raw.every((item) => isPlainObject(item) && typeof item.status === "string");
     if (looksLikeRunResults) {
-      const executed = raw.filter((item) => normalizeCheckStatus(item.status) !== "SKIP").length;
+      const executed = raw.filter((item) => EXECUTED_CHECK_STATUSES.has(normalizeCheckStatus(item.status))).length;
       return { enabled: executed, runResults: raw };
     }
     return { enabled: countEnabledVerifyHooks(raw), runResults: null };
@@ -457,9 +539,11 @@ function detectAgentScriptsTest(repoRoot, opts) {
 // advisory Markdown prose, plus an evidence gate that flags missing verification
 // evidence instead of silently claiming a verified pass.
 export function buildControlCoverageSummary(opts = {}) {
-  const repoRoot = path.resolve(opts.repoRoot || opts.repo || process.cwd());
-  const { rawConfig, configError } = readRawConfigForRepo(repoRoot, opts);
-  let cfg = opts.cfg;
+  const options = isPlainObject(opts) ? opts : {};
+  const repoRoot = path.resolve(options.repoRoot || options.repo || process.cwd());
+  const redactPaths = options.redactPaths === true;
+  const { rawConfig, configError } = readRawConfigForRepo(repoRoot, options);
+  let cfg = options.cfg;
   let configLoadError = configError;
   if (!isPlainObject(cfg)) {
     try {
@@ -469,17 +553,24 @@ export function buildControlCoverageSummary(opts = {}) {
       if (!configLoadError) configLoadError = err && err.message ? err.message : String(err);
     }
   }
+  if (redactPaths && configLoadError) {
+    configLoadError = redactLocalPaths(configLoadError, {
+      repoRoot,
+      homeDir: os.homedir(),
+      tmpDir: os.tmpdir(),
+    });
+  }
 
   const unknownConfigKeys = configError
     ? { ok: false, unknownKeys: [] }
     : detectUnknownConfigKeys(rawConfig, DEFAULT_HARNESS_CONFIG);
-  const hookInput = resolveVerifyHookInput(opts, cfg);
-  const gitHooks = inspectGitHooksEnforcement(repoRoot, { redactPaths: opts.redactPaths === true });
-  const agentScriptsTestPresent = detectAgentScriptsTest(repoRoot, opts);
+  const hookInput = resolveVerifyHookInput(options, cfg);
+  const gitHooks = inspectGitHooksEnforcement(repoRoot, { redactPaths });
+  const agentScriptsTestPresent = detectAgentScriptsTest(repoRoot, options);
 
   let runResults = null;
-  if (Array.isArray(opts.verifyChecks)) runResults = opts.verifyChecks;
-  else if (Array.isArray(opts.verifySteps)) runResults = opts.verifySteps;
+  if (Array.isArray(options.verifyChecks)) runResults = options.verifyChecks;
+  else if (Array.isArray(options.verifySteps)) runResults = options.verifySteps;
   else if (Array.isArray(hookInput.runResults)) runResults = hookInput.runResults;
 
   let executableChecksRun = 0;
@@ -571,13 +662,17 @@ export function buildControlCoverageSummary(opts = {}) {
     });
   }
 
+  const configKeyDetail = unknownConfigKeys.ok
+    ? "0 unknown .agent-harness.json keys"
+    : unknownConfigKeys.unknownKeys.length > 0
+      ? `${unknownConfigKeys.unknownKeys.length} unknown .agent-harness.json key(s) detected`
+      : `invalid .agent-harness.json configuration${configLoadError ? ` (${configLoadError})` : ""}`;
+
   hardEnforcedGates.push(
     {
       id: "unknown-config-key-validator",
       status: unknownConfigKeys.ok ? "ENFORCED" : "FAIL",
-      detail: unknownConfigKeys.ok
-        ? "0 unknown .agent-harness.json keys"
-        : `${unknownConfigKeys.unknownKeys.length} unknown .agent-harness.json key(s) detected`,
+      detail: configKeyDetail,
     },
     {
       id: "atomic-locks",
@@ -592,7 +687,9 @@ export function buildControlCoverageSummary(opts = {}) {
   );
 
   const warnings = [];
-  if (configLoadError) warnings.push("INVALID_HARNESS_CONFIG");
+  if (configLoadError || (!unknownConfigKeys.ok && unknownConfigKeys.unknownKeys.length === 0)) {
+    warnings.push("INVALID_HARNESS_CONFIG");
+  }
   if (!unknownConfigKeys.ok && unknownConfigKeys.unknownKeys.length > 0) warnings.push("UNKNOWN_CONFIG_KEYS");
   if (!evidenceGate.ok) warnings.push("MISSING_VERIFICATION_EVIDENCE");
 
@@ -642,12 +739,17 @@ export function formatControlCoverageSummary(summary) {
     lines.push("  Unknown Config Keys: OK (0)");
   } else {
     const unknowns = Array.isArray(unknown.unknownKeys) ? unknown.unknownKeys : [];
-    lines.push(`  Unknown Config Keys: FAIL (${unknowns.length})`);
-    for (const entry of unknowns.slice(0, MAX_FORMATTED_UNKNOWN_KEYS)) {
-      lines.push(`    - ${entry.path}${entry.suggestion ? ` (did you mean "${entry.suggestion}"?)` : ""}`);
-    }
-    if (unknowns.length > MAX_FORMATTED_UNKNOWN_KEYS) {
-      lines.push(`    ...and ${unknowns.length - MAX_FORMATTED_UNKNOWN_KEYS} more`);
+    if (unknowns.length === 0) {
+      const reason = typeof data.configError === "string" && data.configError ? `: ${data.configError}` : "";
+      lines.push(`  Unknown Config Keys: FAIL (invalid configuration${reason})`);
+    } else {
+      lines.push(`  Unknown Config Keys: FAIL (${unknowns.length})`);
+      for (const entry of unknowns.slice(0, MAX_FORMATTED_UNKNOWN_KEYS)) {
+        lines.push(`    - ${entry.path}${entry.suggestion ? ` (did you mean "${entry.suggestion}"?)` : ""}`);
+      }
+      if (unknowns.length > MAX_FORMATTED_UNKNOWN_KEYS) {
+        lines.push(`    ...and ${unknowns.length - MAX_FORMATTED_UNKNOWN_KEYS} more`);
+      }
     }
   }
   return lines.join("\n");
@@ -674,6 +776,7 @@ function resolveCheckpointCommitFromGit(repoRoot, sha) {
 
 // Validates a checkpoint SHA format and resolves it to a real commit in repoRoot.
 export function verifyCheckpointSha(repoRoot, sha, opts = {}) {
+  const options = isPlainObject(opts) ? opts : {};
   const normalizedSha = typeof sha === "string" ? sha.trim() : "";
   if (!CHECKPOINT_SHA_RE.test(normalizedSha)) {
     return {
@@ -686,8 +789,8 @@ export function verifyCheckpointSha(repoRoot, sha, opts = {}) {
   const resolvedRoot = path.resolve(repoRoot || process.cwd());
   let resolved = null;
   try {
-    if (typeof opts._resolveSha === "function") {
-      const hookResult = opts._resolveSha(resolvedRoot, normalizedSha);
+    if (typeof options._resolveSha === "function") {
+      const hookResult = options._resolveSha(resolvedRoot, normalizedSha);
       resolved = typeof hookResult === "string" ? hookResult.trim() : null;
     } else {
       resolved = resolveCheckpointCommitFromGit(resolvedRoot, normalizedSha);
@@ -717,6 +820,7 @@ export function evaluateThrashAndOscillation(state, opts = {}) {
   if (!isPlainObject(state)) {
     return { ok: true, warnings: [], warningCodes: [] };
   }
+  const options = isPlainObject(opts) ? opts : {};
   const warnings = [];
   const consecutiveFailures = nonNegativeInt(state.consecutiveFailures);
   const repeatErrorSignature = nonEmptyString(state.repeatErrorSignature);
@@ -745,8 +849,8 @@ export function evaluateThrashAndOscillation(state, opts = {}) {
 
   const lastCheckpointSha = nonEmptyString(state.lastCheckpointSha);
   if (lastCheckpointSha !== null) {
-    const repoRoot = opts.repoRoot || opts.repo || process.cwd();
-    const verification = verifyCheckpointSha(repoRoot, lastCheckpointSha, opts);
+    const repoRoot = options.repoRoot || options.repo || process.cwd();
+    const verification = verifyCheckpointSha(repoRoot, lastCheckpointSha, options);
     if (!verification.ok) {
       warnings.push({
         code: "CHECKPOINT_SHA_UNRESOLVED",
@@ -765,8 +869,8 @@ export function evaluateThrashAndOscillation(state, opts = {}) {
   const lastStateSignature = nonEmptyString(state.lastStateSignature);
   const repeatStateCount = nonNegativeInt(state.repeatStateCount);
   const lastStateHeadSha = nonEmptyString(state.lastStateHeadSha);
-  const currentHeadSha = nonEmptyString(opts.currentHeadSha);
-  const headUnchangedOrUnknown = !currentHeadSha || !lastStateHeadSha || currentHeadSha === lastStateHeadSha;
+  const currentHeadSha = nonEmptyString(options.currentHeadSha);
+  const headUnchangedOrUnknown = !currentHeadSha || !lastStateHeadSha || sameHeadSha(currentHeadSha, lastStateHeadSha);
   if (lastStateSignature !== null && repeatStateCount >= STATE_OSCILLATION_LIMIT && headUnchangedOrUnknown) {
     warnings.push({
       code: "STATE_OSCILLATION_LOOP",
@@ -795,14 +899,15 @@ export function evaluateThrashAndOscillation(state, opts = {}) {
 export function computeNextThrashState(prevState = {}, update = {}) {
   const prev = isPlainObject(prevState) ? prevState : {};
   const next = isPlainObject(update) ? update : {};
-  const hasOwn = (objectValue, key) => Object.prototype.hasOwnProperty.call(objectValue, key);
+  const hasDefinedOwn = (objectValue, key) =>
+    Object.prototype.hasOwnProperty.call(objectValue, key) && objectValue[key] !== undefined;
 
   let consecutiveFailures = nonNegativeInt(prev.consecutiveFailures);
   const previousErrorSignature = nonEmptyString(prev.repeatErrorSignature);
   let repeatErrorSignature = previousErrorSignature;
   let repeatErrorCount = nonNegativeInt(prev.repeatErrorCount);
 
-  const explicitFailures = hasOwn(next, "consecutiveFailures")
+  const explicitFailures = hasDefinedOwn(next, "consecutiveFailures")
     && Number.isInteger(next.consecutiveFailures)
     && next.consecutiveFailures >= 0
     ? next.consecutiveFailures
@@ -818,7 +923,7 @@ export function computeNextThrashState(prevState = {}, update = {}) {
   let hasIncomingErrorSignature = false;
   let incomingErrorSignature = null;
   for (const key of ["errorSignature", "repeatErrorSignature", "failureSignature"]) {
-    if (!hasOwn(next, key)) continue;
+    if (!hasDefinedOwn(next, key)) continue;
     hasIncomingErrorSignature = true;
     incomingErrorSignature = nonEmptyString(next[key]);
     break;
@@ -841,7 +946,7 @@ export function computeNextThrashState(prevState = {}, update = {}) {
   }
 
   let lastCheckpointSha = nonEmptyString(prev.lastCheckpointSha);
-  if (hasOwn(next, "lastCheckpointSha")) {
+  if (hasDefinedOwn(next, "lastCheckpointSha")) {
     lastCheckpointSha = nonEmptyString(next.lastCheckpointSha);
   }
 
@@ -852,10 +957,10 @@ export function computeNextThrashState(prevState = {}, update = {}) {
   let repeatStateCount = previousStateCount;
   let lastStateHeadSha = previousHeadSha;
 
-  const hasIncomingStateSignature = hasOwn(next, "stateSignature") || hasOwn(next, "lastStateSignature");
-  const rawIncomingStateSignature = hasOwn(next, "stateSignature") ? next.stateSignature : next.lastStateSignature;
-  const hasIncomingHeadSha = hasOwn(next, "currentHeadSha") || hasOwn(next, "headSha");
-  const rawIncomingHeadSha = hasOwn(next, "currentHeadSha") ? next.currentHeadSha : next.headSha;
+  const hasIncomingStateSignature = hasDefinedOwn(next, "stateSignature") || hasDefinedOwn(next, "lastStateSignature");
+  const rawIncomingStateSignature = hasDefinedOwn(next, "stateSignature") ? next.stateSignature : next.lastStateSignature;
+  const hasIncomingHeadSha = hasDefinedOwn(next, "currentHeadSha") || hasDefinedOwn(next, "headSha");
+  const rawIncomingHeadSha = hasDefinedOwn(next, "currentHeadSha") ? next.currentHeadSha : next.headSha;
   const incomingHeadSha = hasIncomingHeadSha ? nonEmptyString(rawIncomingHeadSha) : previousHeadSha;
 
   if (hasIncomingStateSignature) {
@@ -866,7 +971,7 @@ export function computeNextThrashState(prevState = {}, update = {}) {
       lastStateHeadSha = incomingHeadSha;
     } else {
       const sameSignature = previousStateSignature !== null && incomingStateSignature === previousStateSignature;
-      const sameHead = previousHeadSha === incomingHeadSha;
+      const sameHead = sameHeadSha(previousHeadSha, incomingHeadSha);
       lastStateSignature = incomingStateSignature;
       lastStateHeadSha = incomingHeadSha;
       repeatStateCount = sameSignature && sameHead ? previousStateCount + 1 : 1;
@@ -874,7 +979,7 @@ export function computeNextThrashState(prevState = {}, update = {}) {
   } else if (hasIncomingHeadSha) {
     lastStateHeadSha = incomingHeadSha;
     if (previousStateSignature !== null) {
-      repeatStateCount = previousHeadSha === incomingHeadSha ? previousStateCount : 1;
+      repeatStateCount = sameHeadSha(previousHeadSha, incomingHeadSha) ? previousStateCount : 1;
     } else {
       repeatStateCount = 0;
     }

@@ -710,6 +710,137 @@ test("P12 Lane B seeded property sequences preserve computeNextThrashState invar
   assert.equal(switchedError.repeatErrorSignature, "ERR_NEW");
 });
 
+test("P12 Lane B adversarial audit regressions (Findings 1-9)", () => {
+  // Finding 1 & 2: non-hook files in core.hooksPath & non-git directories
+  const repo = createTempGitRepo("overwatch-p12-adv-hooks-");
+  const nonGitDir = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-p12-nongit-"));
+  const outsideFile = path.join(nonGitDir, "outside-config.json");
+  fs.writeFileSync(outsideFile, JSON.stringify({ bogusLeakKey: true }), "utf8");
+  try {
+    const nonGitHooks = inspectGitHooksEnforcement(nonGitDir);
+    assert.equal(nonGitHooks.ok, false);
+    assert.equal(nonGitHooks.status, "none");
+    assert.equal(nonGitHooks.hooksDir, null);
+
+    const customHooksDir = path.join(repo, ".githooks");
+    fs.mkdirSync(customHooksDir, { recursive: true });
+    fs.writeFileSync(path.join(customHooksDir, "README.md"), "# Hooks documentation\n", "utf8");
+    fs.writeFileSync(path.join(customHooksDir, "common.sh"), "#!/bin/sh\necho helper\n", "utf8");
+    runGit(repo, ["config", "core.hooksPath", ".githooks"]);
+    const docsOnlyHooks = inspectGitHooksEnforcement(repo);
+    assert.equal(docsOnlyHooks.ok, false);
+    assert.equal(docsOnlyHooks.status, "none");
+    assert.deepEqual(docsOnlyHooks.activeHooks, []);
+    assert.deepEqual(docsOnlyHooks.nonExecutableHooks, []);
+
+    // Finding 7: drive-relative or absolute core.hooksPath redaction
+    runGit(repo, ["config", "core.hooksPath", "/nonexistent-redaction-probe/hooks"]);
+    const redactedHooks = inspectGitHooksEnforcement(repo, { redactPaths: true });
+    assert.equal(redactedHooks.hooksDir, "<hooks>");
+    assert.equal(redactedHooks.detail.includes("nonexistent-redaction-probe"), false);
+
+    // Finding 4: SKIPPED verifyHooks must not count as enabled hard gate
+    const skippedOnly = buildControlCoverageSummary({
+      repoRoot: repo,
+      verifyHooks: [{ name: "h1", status: "SKIPPED" }],
+      agentScriptsTestPresent: false,
+    });
+    assert.equal(skippedOnly.ok, false);
+    assert.equal(skippedOnly.evidenceGate.ok, false);
+    assert.equal(skippedOnly.evidenceGate.verifyHooksEnabled, 0);
+    assert.equal(skippedOnly.warnings.includes("MISSING_VERIFICATION_EVIDENCE"), true);
+    assert.equal(skippedOnly.hardEnforcedGates.some((gate) => gate.id === "verify-hooks"), false);
+
+    // Finding 5: non-object rawConfig & malformed on-disk config fail consistently without "FAIL (0)"
+    const arrayConfig = buildControlCoverageSummary({
+      repoRoot: repo,
+      rawConfig: [],
+      agentScriptsTestPresent: true,
+    });
+    assert.equal(arrayConfig.ok, false);
+    assert.equal(arrayConfig.warnings.includes("INVALID_HARNESS_CONFIG"), true);
+    const arrayFormatted = formatControlCoverageSummary(arrayConfig);
+    assert.equal(arrayFormatted.includes("FAIL (0)"), false);
+    assert.match(arrayFormatted, /FAIL \(invalid configuration/);
+
+    fs.writeFileSync(path.join(repo, ".agent-harness.json"), "{ invalid json", "utf8");
+    const invalidJson = buildControlCoverageSummary({ repoRoot: repo, agentScriptsTestPresent: true, redactPaths: true });
+    assert.equal(invalidJson.ok, false);
+    assert.equal(invalidJson.warnings.includes("INVALID_HARNESS_CONFIG"), true);
+    assert.equal(formatControlCoverageSummary(invalidJson).includes("FAIL (0)"), false);
+    fs.unlinkSync(path.join(repo, ".agent-harness.json"));
+
+    // Finding 6: symlinked .agent-harness.json refused & configError redacted
+    let symlinkCreated = false;
+    try {
+      fs.symlinkSync(outsideFile, path.join(repo, ".agent-harness.json"));
+      symlinkCreated = true;
+    } catch {}
+    if (symlinkCreated) {
+      const symlinkSummary = buildControlCoverageSummary({ repoRoot: repo, agentScriptsTestPresent: true, redactPaths: true });
+      assert.equal(symlinkSummary.ok, false);
+      assert.equal(symlinkSummary.warnings.includes("INVALID_HARNESS_CONFIG"), true);
+      assert.deepEqual(symlinkSummary.unknownConfigKeys.unknownKeys, []);
+      assert.equal(symlinkSummary.configError.includes(repo), false);
+    }
+
+    // Finding 3: undefined properties in update bag must not wipe persisted fields or shadow aliases
+    const persisted = {
+      consecutiveFailures: 1,
+      repeatErrorSignature: "ERR_KEEP",
+      repeatErrorCount: 1,
+      lastCheckpointSha: "abcdef1",
+      lastStateSignature: "sig-keep",
+      repeatStateCount: 2,
+      lastStateHeadSha: "1234567",
+    };
+    const preserved = computeNextThrashState(persisted, {
+      errorSignature: undefined,
+      lastCheckpointSha: undefined,
+      stateSignature: undefined,
+      currentHeadSha: undefined,
+    });
+    assert.deepEqual(preserved, persisted);
+    const aliasFallback = computeNextThrashState(persisted, {
+      errorSignature: undefined,
+      failureSignature: "ERR_KEEP",
+    });
+    assert.equal(aliasFallback.repeatErrorSignature, "ERR_KEEP");
+    assert.equal(aliasFallback.repeatErrorCount, 2);
+
+    // Finding 8: short 7-char vs full 40-char SHA matching for same commit
+    const fullSha = runGit(repo, ["rev-parse", "HEAD"]).trim();
+    const shortSha = fullSha.slice(0, 7);
+    const sameCommitOsc = evaluateThrashAndOscillation(
+      { lastStateSignature: "sig-same", repeatStateCount: 2, lastStateHeadSha: shortSha },
+      { currentHeadSha: fullSha },
+    );
+    assert.equal(sameCommitOsc.ok, false);
+    assert.equal(sameCommitOsc.warningCodes.includes("STATE_OSCILLATION_LOOP"), true);
+    const steppedSameCommit = computeNextThrashState(
+      { lastStateSignature: "sig-same", repeatStateCount: 1, lastStateHeadSha: shortSha },
+      { stateSignature: "sig-same", currentHeadSha: fullSha },
+    );
+    assert.equal(steppedSameCommit.repeatStateCount, 2);
+
+    // Finding 9: prototype keys, git flag injection, tree SHA, and null opts safety
+    const protoCheck = detectUnknownConfigKeys(JSON.parse('{"__proto__":{"polluted":true},"toString":1,"constructor":2}'));
+    assert.equal(protoCheck.ok, false);
+    assert.equal(({}).polluted, undefined);
+    assert.equal(verifyCheckpointSha(repo, "--all").ok, false);
+    assert.equal(verifyCheckpointSha(repo, "--verify").ok, false);
+    const treeSha = runGit(repo, ["rev-parse", "HEAD^{tree}"]).trim();
+    assert.equal(verifyCheckpointSha(repo, treeSha).ok, false);
+    assert.equal(verifyCheckpointSha(repo, fullSha, null).ok, true);
+    assert.doesNotThrow(() => inspectGitHooksEnforcement(repo, null));
+    assert.doesNotThrow(() => buildControlCoverageSummary(null));
+    assert.doesNotThrow(() => evaluateThrashAndOscillation({ consecutiveFailures: 0 }, null));
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+    fs.rmSync(nonGitDir, RM_OPTS);
+  }
+});
+
 test("P12 Lane B source files stay pure 7-bit ASCII with LF endings and no trailing whitespace", () => {
   for (const rel of [
     "harness/tools/control-plane.mjs",
