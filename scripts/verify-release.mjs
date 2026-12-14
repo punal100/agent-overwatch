@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_HARNESS_CONFIG, isMainModule, loadHarnessConfig } from "../harness/tools/harness-config.mjs";
+import { DEFAULT_HARNESS_CONFIG, cleanGitEnv, isMainModule, loadHarnessConfig } from "../harness/tools/harness-config.mjs";
 import { scanTrackedFilesForPrivacy } from "../harness/tools/privacy-scan.mjs";
 import { auditDiataxis } from "../harness/tools/audit-guard.mjs";
 import { VALID_HARNESSES } from "../installer/install.mjs";
@@ -13,10 +13,10 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 function hasLocalGitTag(repoRoot, tagName) {
-  const env = { ...process.env };
-  delete env.GIT_DIR;
-  delete env.GIT_WORK_TREE;
-  delete env.GIT_INDEX_FILE;
+  // Strip every repo-redirecting variable in GIT_INHERITED_ENV_KEYS (GIT_DIR, GIT_WORK_TREE,
+  // GIT_INDEX_FILE, GIT_COMMON_DIR, GIT_OBJECT_DIRECTORY, GIT_ALTERNATE_OBJECT_DIRECTORIES) so an
+  // inherited hook environment can never point tag discovery at another repository.
+  const env = cleanGitEnv();
   try {
     const out = execFileSync("git", ["tag", "-l", tagName], {
       cwd: repoRoot,

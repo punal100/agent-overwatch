@@ -71,8 +71,43 @@ const RAW_START_MARKER_RE = /<!--\s*overwatch:managed:start\b/i;
 const RAW_END_MARKER_RE = /<!--\s*overwatch:managed:end\b/i;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
 
-function stripInlineCodeSpans(line) {
-  return String(line || "").replace(/`+[^`]*`+/g, "");
+// CommonMark 6.1 inline code span stripper. An opening run of exactly N backticks is closed
+// only by the next run of exactly N backticks, so a double-backtick span such as
+// `` ``a `<!-- overwatch:managed:start -->` b`` `` is removed wholesale instead of leaking
+// its inner single-backtick sequences and HTML comment markers into prose checks.
+export function stripInlineCodeSpans(text) {
+  const source = String(text || "");
+  const out = [];
+  let i = 0;
+  while (i < source.length) {
+    if (source[i] !== "`") {
+      out.push(source[i]);
+      i++;
+      continue;
+    }
+    let openLen = 0;
+    while (i + openLen < source.length && source[i + openLen] === "`") openLen++;
+    let search = i + openLen;
+    let closeAt = -1;
+    while (search < source.length) {
+      const tick = source.indexOf("`", search);
+      if (tick === -1) break;
+      let closeLen = 0;
+      while (tick + closeLen < source.length && source[tick + closeLen] === "`") closeLen++;
+      if (closeLen === openLen) {
+        closeAt = tick;
+        break;
+      }
+      search = tick + closeLen;
+    }
+    if (closeAt === -1) {
+      out.push(source.slice(i, i + openLen));
+      i += openLen;
+      continue;
+    }
+    i = closeAt + openLen;
+  }
+  return out.join("");
 }
 
 function stepMarkdownFence(line, currentFence) {
@@ -129,7 +164,9 @@ export function resolveToolFilesForCockpit(cockpit = "t3", { includeLegacy = fal
 }
 
 export function normalizeLf(text) {
-  return String(text || "").replace(/\r\n/g, "\n");
+  // `\r\r\n` and `\r\r\r\n` corruption must collapse to a single LF; leftover lone CRs are
+  // dropped so marker matching and reconcile offsets never carry stray carriage returns.
+  return String(text || "").replace(/\r\n/g, "\n").replace(/\r/g, "");
 }
 
 export function sha256Text(text) {
@@ -153,7 +190,7 @@ function inspectNormalizedManagedBlock(text) {
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const cleanLine = line.endsWith("\r") ? line.slice(0, -1) : line;
+    const cleanLine = line.replace(/\r+$/, "");
     const stepped = stepMarkdownFence(cleanLine, fence);
     fence = stepped.fence;
     if (!stepped.isDelimiter && !fence && !INDENTED_CODE_LINE_RE.test(cleanLine)) {
@@ -635,6 +672,17 @@ export const DEFAULT_HARNESS_CONFIG = {
   ],
   swarmInteractiveOnlyProviders: ["antigravity"],
   swarmRequireVerifier: true,
+  sessionRotationMaxItems: 800,
+  sessionRotationMaxRuns: 30,
+  workerStallWarnMin: 25,
+  researchStaleWarnMin: 90,
+  minParallelWorkers: 2,
+  requirementBlockAudit: {
+    enabled: true,
+    failOnFindings: false,
+    scanPaths: ["docs/reference/requirements", "docs/progress/TODO.md"],
+    markers: ["BLOCKED", "PARTIAL", "STUB", "DEFERRED", "SUBSTITUTED"],
+  },
 };
 
 export const OPENCODE_TRANSPORTS = new Set(["auto", "http", "cli"]);
@@ -1003,6 +1051,28 @@ export function validateHarnessConfig(config) {
   }
   requireBoolean(cfg, "swarmRequireVerifier");
 
+  // v1.3.3 locked rotation / stall / research / parallelism keys.
+  requireNumber(cfg, "sessionRotationMaxItems", { integer: true, min: 1 });
+  requireNumber(cfg, "sessionRotationMaxRuns", { integer: true, min: 1 });
+  requireNumber(cfg, "workerStallWarnMin", { integer: true, min: 1 });
+  requireNumber(cfg, "researchStaleWarnMin", { integer: true, min: 1 });
+  requireNumber(cfg, "minParallelWorkers", { integer: true, min: 0 });
+
+  // v1.3.3 anti-substitution & silent-block audit policy.
+  const rba = cfg.requirementBlockAudit;
+  if (!rba || typeof rba !== "object" || Array.isArray(rba)) {
+    configError("INVALID_HARNESS_CONFIG", "requirementBlockAudit must be a JSON object.");
+  }
+  requireBoolean(rba, "enabled");
+  requireBoolean(rba, "failOnFindings");
+  requireStringArray(rba, "scanPaths");
+  requireStringArray(rba, "markers", { allowEmpty: false });
+  for (const [index, marker] of rba.markers.entries()) {
+    if (String(marker).trim().length === 0) {
+      configError("INVALID_HARNESS_CONFIG", `requirementBlockAudit.markers[${index}] must be a non-empty status label.`);
+    }
+  }
+
   // Terms-of-service invariant: an interactive-only provider (for example an IDE
   // subscription) may drive at most one human-paced session. It must never be assigned
   // to an automated implementer/scout/verifier lane or to any lane that fans out in parallel.
@@ -1072,7 +1142,19 @@ export function loadHarnessConfig(repoRoot) {
       ? { ...defaults.hardcodeAudit, ...structuredClone(userCfg.hardcodeAudit) }
       : userCfg.hardcodeAudit)
     : structuredClone(defaults.hardcodeAudit);
-  const merged = { ...defaults, ...structuredClone(userCfg), t3: mergedT3, hardcodeAudit: mergedHardcode };
+  const hasUserRequirementBlock = Object.prototype.hasOwnProperty.call(userCfg, "requirementBlockAudit");
+  const mergedRequirementBlock = hasUserRequirementBlock
+    ? (userCfg.requirementBlockAudit && typeof userCfg.requirementBlockAudit === "object" && !Array.isArray(userCfg.requirementBlockAudit)
+      ? { ...defaults.requirementBlockAudit, ...structuredClone(userCfg.requirementBlockAudit) }
+      : userCfg.requirementBlockAudit)
+    : structuredClone(defaults.requirementBlockAudit);
+  const merged = {
+    ...defaults,
+    ...structuredClone(userCfg),
+    t3: mergedT3,
+    hardcodeAudit: mergedHardcode,
+    requirementBlockAudit: mergedRequirementBlock,
+  };
   if (merged.autoIncludeRequirementDocsAsStanding) {
     const set = new Set(merged.standingPureDocs);
     for (const sub of ["docs/reference/requirements", "docs/reference/requirements/operator-words-archive"]) {

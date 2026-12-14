@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { isMainModule, loadHarnessConfig, detectOperatorIdentities, cleanGitEnv } from "./harness-config.mjs";
+import { isMainModule, loadHarnessConfig, detectOperatorIdentities, cleanGitEnv, DEFAULT_HARNESS_CONFIG, stripInlineCodeSpans } from "./harness-config.mjs";
 import {
   scanTrackedFilesForPrivacy,
   listTrackedFiles,
@@ -20,7 +20,7 @@ const DIATAXIS_QUADRANTS = ["tutorials", "how-to", "reference", "explanation"];
 const MAX_HARDCODE_FILE_BYTES = 1 * 1024 * 1024;
 const HARDCODE_SOURCE_EXTS = new Set([".mjs", ".js", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".go", ".rs", ".sh", ".ps1"]);
 const JS_LIKE_EXTS = new Set([".mjs", ".js", ".cjs", ".ts", ".tsx", ".jsx"]);
-const HARDCODE_ALLOW_RE = /hardcode-allow\b/i;
+const HARDCODE_ALLOW_RE = /(?<![A-Za-z0-9_-])hardcode-allow(?![A-Za-z0-9_-])/i;
 const NAMED_CONST_DECL_RE = /^\s*(?:export\s+)?(?:const|let|var|readonly|final|static)\s+[A-Z][A-Z0-9_]{2,}\b/;
 const UPPER_CONST_ASSIGN_RE = /^\s*(?:export\s+)?(?:(?:const|let|var|readonly|final|static)\s+)?[A-Z][A-Z0-9_]{2,}\s*[:=]/;
 const CONFIG_DEFAULT_KEY_RE = /^\s*["']?[a-z][A-Za-z0-9_]*(?:TimeoutMs|MaxBytes|Bytes|Port|Sec|Min|Hours|GiB|MiB|Px|Yellow|Red|Ms|Interval|Delay|Limit)["']?\s*:/;
@@ -29,40 +29,75 @@ const RAW_SLEEP_TIMER_RE = /\b(?:setTimeout|setInterval)\s*\([^;\n]{1,200},\s*(\
 const RAW_MAX_BUFFER_RE = /\bmaxBuffer\s*:\s*(\d{5,})\b/g;
 const RAW_MAGIC_THRESHOLD_RE = /(?<!=)(?:>=|<=|>|<)\s*(\d{4,})\b/g;
 const RAW_LOCAL_PATH_RE = /["'`]((?:[A-Za-z]:(?:\\|\/(?!\/))[^"'`\r\n]+|\/(?:Users|home)\/[A-Za-z0-9._-]+(?: [A-Za-z0-9._-]+){0,2}(?:\/[^"'`\r\n]+)?))["'`]/g;
-const REGEX_PREV_KEYWORDS = new Set(["return", "case", "throw", "in", "of", "typeof", "void", "delete", "new", "yield", "await", "else", "do"]);
+const REGEX_PREV_KEYWORDS = new Set(["return", "case", "throw", "in", "of", "typeof", "void", "delete", "new", "yield", "await", "else", "do", "default"]);
 
 function canStartRegexLiteral(codeBeforeSlash) {
   const trimmed = codeBeforeSlash.trimEnd();
   if (!trimmed) return true;
+  // Postfix update operators end an expression: `a++ / b` and `a-- / 2` divide, they never
+  // open a regex literal, so `++`/`--` must veto the `+`/`-` operator heuristic below.
+  if (trimmed.endsWith("++") || trimmed.endsWith("--")) return false;
   const last = trimmed[trimmed.length - 1];
   if ("([{:;,=!&|?+-*%^~<>".includes(last)) return true;
   const kwMatch = trimmed.match(/([A-Za-z_$][A-Za-z0-9_$]*)$/);
-  return Boolean(kwMatch && REGEX_PREV_KEYWORDS.has(kwMatch[1]));
+  if (!kwMatch) return false;
+  // `obj.default / 2` is member access followed by division, not the `default` keyword.
+  if (trimmed.slice(0, kwMatch.index).endsWith(".")) return false;
+  return REGEX_PREV_KEYWORDS.has(kwMatch[1]);
 }
 
-function stripSourceCommentsFromLine(line, { ext, inBlockComment = false, inTemplate = false }) {
+function createSourceScanState() {
+  return { inBlockComment: false, templateFrames: [] };
+}
+
+// Strip JS-style (and hash-style) comments from a single physical line while preserving code,
+// string literals, regex literals, and template literal text. The returned `comments` accumulator
+// is the ONLY text that may waive hardcode findings, so markers inside string literals or
+// identifiers can never silence a real magic value.
+//
+// Template literals are tracked with a frame stack: each open template records whether the scanner
+// currently sits in literal text or inside its `${ ... }` expression plus the brace depth of that
+// expression. Nested templates, quotes, comments, and regexes inside `${ ... }` therefore never
+// desync outer template text or leak `/*` into block-comment state.
+function stripSourceCommentsFromLine(line, { ext, state = null }) {
   const hashComments = ext === ".py" || ext === ".sh" || ext === ".ps1";
   const jsLike = JS_LIKE_EXTS.has(ext);
+  const templateFrames = Array.isArray(state && state.templateFrames)
+    ? state.templateFrames.map((frame) => ({ inExpr: Boolean(frame.inExpr), braceDepth: Number(frame.braceDepth) || 0 }))
+    : [];
   let out = "";
-  let inBlock = inBlockComment;
-  let inTpl = inTemplate;
+  let comments = "";
+  let inBlock = Boolean(state && state.inBlockComment);
   let quote = null;
+  const topTemplate = () => (templateFrames.length > 0 ? templateFrames[templateFrames.length - 1] : null);
+  const inTemplateText = () => {
+    const frame = topTemplate();
+    return Boolean(frame && !frame.inExpr);
+  };
   for (let i = 0; i < line.length; i++) {
     const ch = line[i];
     const next = line[i + 1];
     if (inBlock) {
+      comments += ch;
       if (ch === "*" && next === "/") {
+        comments += next;
         inBlock = false;
         i++;
       }
       continue;
     }
-    if (inTpl) {
+    if (inTemplateText()) {
+      const frame = topTemplate();
       out += ch;
       if (ch === "\\" && i + 1 < line.length) {
         out += line[++i];
       } else if (ch === "`") {
-        inTpl = false;
+        templateFrames.pop();
+      } else if (ch === "$" && next === "{") {
+        out += next;
+        i++;
+        frame.inExpr = true;
+        frame.braceDepth = 0;
       }
       continue;
     }
@@ -76,7 +111,7 @@ function stripSourceCommentsFromLine(line, { ext, inBlockComment = false, inTemp
       continue;
     }
     if (ch === "`" && jsLike) {
-      inTpl = true;
+      templateFrames.push({ inExpr: false, braceDepth: 0 });
       out += ch;
       continue;
     }
@@ -87,10 +122,12 @@ function stripSourceCommentsFromLine(line, { ext, inBlockComment = false, inTemp
     }
     if (!hashComments && ch === "/" && next === "*") {
       inBlock = true;
+      comments += "/*";
       i++;
       continue;
     }
     if (!hashComments && ch === "/" && next === "/") {
+      comments += line.slice(i + 2);
       break;
     }
     if (jsLike && ch === "/" && next !== "/" && next !== "*" && canStartRegexLiteral(out)) {
@@ -121,11 +158,100 @@ function stripSourceCommentsFromLine(line, { ext, inBlockComment = false, inTemp
       }
     }
     if (hashComments && ch === "#") {
+      comments += line.slice(i + 1);
       break;
+    }
+    const exprFrame = topTemplate();
+    if (exprFrame && exprFrame.inExpr) {
+      if (ch === "{") {
+        exprFrame.braceDepth += 1;
+        out += ch;
+        continue;
+      }
+      if (ch === "}") {
+        if (exprFrame.braceDepth === 0) exprFrame.inExpr = false;
+        else exprFrame.braceDepth -= 1;
+        out += ch;
+        continue;
+      }
     }
     out += ch;
   }
-  return { code: out, inBlockComment: inBlock, inTemplate: inTpl };
+  return { code: out, comments, state: { inBlockComment: inBlock, templateFrames } };
+}
+
+// Characters that legitimately precede a JSX opening tag in expression position. A bare `<ident`
+// comparison (for example `if (a <b && c > 5000)`) is NOT JSX: it follows an identifier, not one of
+// these expression-start tokens.
+const JSX_PREV_CHARS = new Set(["(", "[", "{", ",", ";", ":", "?", "!", "&", "|", "=", ">", "+", "-", "*", "%", "^", "~"]);
+
+function isJsxOpeningContext(line, index) {
+  const before = line.slice(0, index).replace(/[ \t]+$/, "");
+  if (!before) return true;
+  if (before.endsWith("++") || before.endsWith("--")) return false;
+  if (before.endsWith("=>")) return true;
+  if (/\breturn$/.test(before)) return true;
+  return JSX_PREV_CHARS.has(before[before.length - 1]);
+}
+
+// Scan one JSX opening/self-closing tag starting at `start` (the `<`). Attribute expressions in
+// `{ ... }` are collected so their code (for example `<Comp limit={n > 12345} />`) survives tag
+// stripping and remains visible to the hardcode audit. Comparison/logical operators outside braces
+// mean the text is an expression, not a tag, so we bail out instead of erasing real code.
+function scanJsxTag(line, start) {
+  let j = start + 1;
+  if (!/[A-Za-z]/.test(line[j] || "")) return null;
+  let nameLen = 0;
+  while (j + nameLen < line.length && /[A-Za-z0-9._:-]/.test(line[j + nameLen])) nameLen++;
+  if (nameLen === 0) return null;
+  j += nameLen;
+  const afterName = line[j] || "";
+  if (afterName && !/[\s/>{]/.test(afterName)) return null;
+  const expressions = [];
+  let braceDepth = 0;
+  let exprStart = -1;
+  let q = null;
+  while (j < line.length) {
+    const c = line[j];
+    if (q) {
+      if (c === "\\" && j + 1 < line.length) {
+        j += 2;
+        continue;
+      }
+      if (c === q) q = null;
+      j++;
+      continue;
+    }
+    if (c === '"' || c === "'" || c === "`") {
+      q = c;
+      j++;
+      continue;
+    }
+    if (c === "{") {
+      if (braceDepth === 0) exprStart = j + 1;
+      braceDepth++;
+      j++;
+      continue;
+    }
+    if (c === "}") {
+      if (braceDepth === 0) return null;
+      braceDepth--;
+      if (braceDepth === 0 && exprStart !== -1) {
+        expressions.push(line.slice(exprStart, j));
+        exprStart = -1;
+      }
+      j++;
+      continue;
+    }
+    if (braceDepth === 0) {
+      if (c === ">") return { end: j, expressions };
+      if (c === "?") return null;
+      if ((c === "&" && line[j + 1] === "&") || (c === "|" && line[j + 1] === "|")) return null;
+      if (c === "," || c === ";" || c === "(" || c === ")") return null;
+    }
+    j++;
+  }
+  return null;
 }
 
 function stripJsxTags(line) {
@@ -144,55 +270,23 @@ function stripJsxTags(line) {
         i += 3;
         continue;
       }
-      if (line[i + 1] === "/" && /[A-Za-z]/.test(line[i + 2] || "")) {
-        const end = line.indexOf(">", i + 2);
-        if (end !== -1) {
+      if (line[i + 1] === "/") {
+        // Only a well-formed closing tag `</Name>` is JSX. `a </foo/.source.length && c > 5000` is
+        // regex/less-than code and must never be erased.
+        const closing = /^<\/[A-Za-z][A-Za-z0-9._:-]*\s*>/.exec(line.slice(i));
+        if (closing) {
           out += " ";
-          i = end + 1;
+          i += closing[0].length;
           continue;
         }
       }
-      const prevCh = i > 0 ? line[i - 1] : "";
-      if (/[A-Za-z]/.test(line[i + 1] || "") && !/[A-Za-z0-9_$)\]]/.test(prevCh)) {
-        // Walk JSX opening/self-closing tag respecting quotes and nested {...} expressions (such as arrow props).
-        let j = i + 1;
-        let braceDepth = 0;
-        let q = null;
-        let closedAt = -1;
-        while (j < line.length) {
-          const c = line[j];
-          if (q) {
-            if (c === "\\" && j + 1 < line.length) j += 2;
-            else {
-              if (c === q) q = null;
-              j++;
-            }
-            continue;
-          }
-          if (c === '"' || c === "'" || c === "`") {
-            q = c;
-            j++;
-            continue;
-          }
-          if (c === "{") {
-            braceDepth++;
-            j++;
-            continue;
-          }
-          if (c === "}" && braceDepth > 0) {
-            braceDepth--;
-            j++;
-            continue;
-          }
-          if (c === ">" && braceDepth === 0) {
-            closedAt = j;
-            break;
-          }
-          j++;
-        }
-        if (closedAt !== -1) {
-          out += " ";
-          i = closedAt + 1;
+      if (isJsxOpeningContext(line, i)) {
+        const tag = scanJsxTag(line, i);
+        if (tag) {
+          // Recurse into attribute expressions: nested JSX such as `<span>2026</span>` is stripped so
+          // its text cannot masquerade as a comparison, while nested limits like `{n > 12345}` survive.
+          out += ` ${tag.expressions.map(stripJsxTags).join(" ")} `;
+          i = tag.end + 1;
           continue;
         }
       }
@@ -277,17 +371,17 @@ export function auditHardcodedValues(repoRoot = REPO_ROOT, { cfg = null, files =
     }
     filesScanned++;
     const lines = text.split(/\r?\n/);
-    let inBlockComment = false;
-    let inTemplate = false;
+    let scanState = createSourceScanState();
     for (let i = 0; i < lines.length; i++) {
       const rawLine = lines[i];
-      const stripped = stripSourceCommentsFromLine(rawLine, { ext, inBlockComment, inTemplate });
-      inBlockComment = stripped.inBlockComment;
-      inTemplate = stripped.inTemplate;
+      const stripped = stripSourceCommentsFromLine(rawLine, { ext, state: scanState });
+      scanState = stripped.state;
       const codeLine = stripped.code;
       const trimmed = codeLine.trim();
       if (!trimmed) continue;
-      if (HARDCODE_ALLOW_RE.test(rawLine)) continue;
+      // Waive only on a marker written inside an actual comment on this line; a marker inside a
+      // string literal or identifier (`const s = "hardcode-allow"`) must never silence a finding.
+      if (HARDCODE_ALLOW_RE.test(stripped.comments)) continue;
       if (allowRes.some((re) => { re.lastIndex = 0; return re.test(rawLine); })) continue;
 
       const isNamedConst = NAMED_CONST_DECL_RE.test(codeLine) || UPPER_CONST_ASSIGN_RE.test(codeLine);
@@ -395,6 +489,135 @@ export function auditHardcodedValues(repoRoot = REPO_ROOT, { cfg = null, files =
   };
 }
 
+// Anti-substitution & silent-block audit. Scans requirement/status prose for explicit
+// requirement-status markers used as labels (table cells, brackets, status prefixes, emphasis)
+// while ignoring fenced code, inline code spans, negative assertions, and raw verbatim operator
+// prose. Advisory by default: `ok` only fails when `failOnFindings` is on or `strict: true` is
+// passed explicitly.
+const REQUIREMENT_STATUS_LABEL_RE = /\b(?:status|state|result|verdict|todo|phase|gate|requirement|req(?:\s+status)?)\s*[:=]\s*(?:\*\*|__|\[)?\s*$/i;
+const REQUIREMENT_NEGATION_RE = /(?:\b(?:no|zero|none|not|never|without|anti)\b|(?<![A-Za-z0-9])0)[\s\-_/]*$/i;
+// CommonMark emphasis-aware marker boundaries: `__BLOCKED__` is a bold status label while
+// `my_blocked_var` is an identifier join. `__` emphasis is allowed on either side; a single `_`
+// that joins an identifier stays rejected.
+const REQUIREMENT_MARKER_START = "(?<![A-Za-z0-9-]|(?<!_)_)";
+const REQUIREMENT_MARKER_END = "(?![A-Za-z0-9-]|_(?!_))";
+
+function requirementMarkerHit(text, index, markerLength) {
+  const before = text.slice(Math.max(0, index - 40), index);
+  const after = text.slice(index + markerLength, index + markerLength + 4);
+  if (REQUIREMENT_NEGATION_RE.test(before)) return false;
+  const beforeTrim = before.replace(/[ \t]+$/, "");
+  const afterTrim = after.replace(/^[ \t]+/, "");
+  const last = beforeTrim[beforeTrim.length - 1] || "";
+  const lastTwo = beforeTrim.slice(-2);
+  const firstAfter = afterTrim[0] || "";
+  const bracketed =
+    (last === "[" && firstAfter === "]") ||
+    (last === "|" && firstAfter === "|") ||
+    (lastTwo === "**" && afterTrim.startsWith("**")) ||
+    (lastTwo === "__" && afterTrim.startsWith("__"));
+  return bracketed || firstAfter === ":" || REQUIREMENT_STATUS_LABEL_RE.test(before);
+}
+
+function collectRequirementScanFiles(root, scanPaths) {
+  const files = [];
+  const isSkippedName = (name) => name === "operator-words.md" || name === "operator-words-archive" || name.startsWith("operator-words-archive.");
+  const walk = (dir) => {
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (isSkippedName(entry.name)) continue;
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        if (entry.name.startsWith(".")) continue;
+        walk(full);
+      } else if (entry.isFile() && entry.name.endsWith(".md")) {
+        files.push(full);
+      }
+    }
+  };
+  for (const relPath of scanPaths) {
+    if (typeof relPath !== "string" || relPath.trim().length === 0) continue;
+    const target = path.resolve(root, relPath);
+    if (target !== root && !target.startsWith(root + path.sep)) continue;
+    let stat;
+    try {
+      stat = fs.lstatSync(target);
+    } catch {
+      continue;
+    }
+    if (stat.isSymbolicLink()) continue;
+    // Skip verbatim operator prose even when a scan path names operator-words.md or
+    // operator-words-archive directly.
+    if (isSkippedName(path.basename(target))) continue;
+    if (stat.isDirectory()) walk(target);
+    else if (stat.isFile() && target.endsWith(".md")) files.push(target);
+  }
+  return [...new Set(files)].sort();
+}
+
+export function auditRequirementBlocks(repoRoot = REPO_ROOT, { cfg = null, strict = false } = {}) {
+  const started = Date.now();
+  const root = path.resolve(repoRoot);
+  const activeCfg = cfg || loadHarnessConfig(root);
+  const defaults = DEFAULT_HARNESS_CONFIG.requirementBlockAudit || {};
+  const rbCfg = { ...defaults, ...(activeCfg.requirementBlockAudit || {}) };
+  const enabled = rbCfg.enabled !== false;
+  const failOnFindings = Boolean(rbCfg.failOnFindings);
+  const markers = (Array.isArray(rbCfg.markers) ? rbCfg.markers : [])
+    .map((marker) => String(marker).trim())
+    .filter((marker) => marker.length > 0);
+  const findings = [];
+  const result = { enabled, failOnFindings, ok: true, filesScanned: 0, findings, durationMs: 0 };
+  if (!enabled) {
+    result.durationMs = Date.now() - started;
+    return result;
+  }
+  const files = collectRequirementScanFiles(root, Array.isArray(rbCfg.scanPaths) ? rbCfg.scanPaths : []);
+  const markerRes = markers.map((marker) => ({
+    marker,
+    re: new RegExp(`${REQUIREMENT_MARKER_START}${escapeRegex(marker)}${REQUIREMENT_MARKER_END}`, "gi"),
+  }));
+  for (const full of files) {
+    let text;
+    try {
+      const st = fs.lstatSync(full);
+      if (!st.isFile() || st.isSymbolicLink()) continue;
+      text = fs.readFileSync(full, "utf8");
+    } catch {
+      continue;
+    }
+    result.filesScanned++;
+    const rel = path.relative(root, full).replace(/\\/g, "/");
+    const lines = text.split(/\r?\n/);
+    let fence = null;
+    for (let i = 0; i < lines.length; i++) {
+      const rawLine = lines[i];
+      const stepped = stepFenceState(rawLine, fence);
+      fence = stepped.fence;
+      if (stepped.isDelimiter || fence) continue;
+      const prose = rawLine.includes("`") ? stripInlineCodeSpans(rawLine) : rawLine;
+      for (const { marker, re } of markerRes) {
+        re.lastIndex = 0;
+        let m;
+        while ((m = re.exec(prose)) !== null) {
+          if (!requirementMarkerHit(prose, m.index, m[0].length)) continue;
+          const snippet = prose.trim().slice(0, 160);
+          findings.push({ file: rel, line: i + 1, marker, snippet });
+        }
+      }
+    }
+  }
+  result.ok = !enabled || findings.length === 0 || (!failOnFindings && !strict);
+  result.durationMs = Date.now() - started;
+  return result;
+}
+
 export function auditDiataxis(repoRoot = REPO_ROOT, { cfg = null } = {}) {
   const started = Date.now();
   const root = path.resolve(repoRoot);
@@ -481,7 +704,7 @@ export function auditDiataxis(repoRoot = REPO_ROOT, { cfg = null } = {}) {
     const indexLines = stripFencedCode(fs.readFileSync(indexPath, "utf8"));
     const linkRe = /\[[^\]]*\]\(([^)]+)\)/g;
     for (const rawLine of indexLines) {
-      const cleanLine = rawLine.includes("`") ? rawLine.replace(INLINE_CODE_SPAN_RE, "") : rawLine;
+      const cleanLine = rawLine.includes("`") ? stripInlineCodeSpans(rawLine) : rawLine;
       linkRe.lastIndex = 0;
       let lm;
       while ((lm = linkRe.exec(cleanLine)) !== null) {
@@ -516,7 +739,7 @@ export function auditDiataxis(repoRoot = REPO_ROOT, { cfg = null } = {}) {
       const nonCodeLines = stripFencedCode(fs.readFileSync(full, "utf8"));
       const nonCodeText = nonCodeLines.join("\n");
       const proseOnlyText = nonCodeLines
-        .map((l) => (l.includes("`") ? l.replace(INLINE_CODE_SPAN_RE, "") : l))
+        .map((l) => (l.includes("`") ? stripInlineCodeSpans(l) : l))
         .join("\n");
       const hasHeading = /^#\s+\S/m.test(nonCodeText);
       if (!hasHeading) {
@@ -635,7 +858,6 @@ function collectMarkdownSlugsFromLines(lines) {
 
 const MD_LINK_RE = /\[([^\]]*)\]\(([^)]+)\)/g;
 const HTML_HREF_RE = /<a\b[^>]*\bhref="([^"]+)"/gi;
-const INLINE_CODE_SPAN_RE = /(`+)[^`]*?\1/g;
 
 export function detectLineEncodingCorruption(line, { inCode = false } = {}) {
   if (line.includes("\uFFFD")) return "U+FFFD replacement character";
@@ -643,7 +865,7 @@ export function detectLineEncodingCorruption(line, { inCode = false } = {}) {
   if (/\?{4,}/.test(line)) return "repeated '?' ASCII-pipe box/symbol corruption";
   if (!inCode) {
     if (/alt="[^"]*[<>][^"]*"/i.test(line)) return "raw '<' or '>' inside HTML alt attribute (breaks GitHub HTML rendering)";
-    const stripped = line.replace(/`[^`]*`/g, "").replace(/https?:\/\/\S+/g, "");
+    const stripped = stripInlineCodeSpans(line).replace(/https?:\/\/\S+/g, "");
     if (/\b\d+(?:\.\d+)?\?\d+/.test(stripped)) return "numeric range '?' corruption (mangled en-dash)";
     if (/[A-Za-z0-9)\]] \? [A-Za-z0-9(\[]/.test(stripped)) return "space-flanked ' ? ' corruption (mangled em-dash/arrow)";
   }
@@ -784,7 +1006,7 @@ export function auditDocs(repoRoot = REPO_ROOT, opts = {}) {
       const hasMdLink = line.includes("](");
       const hasHtmlHref = line.includes("<a") || line.includes("<A");
       if (!hasMdLink && !hasHtmlHref) continue;
-      const lineWithoutInlineCode = line.includes("`") ? line.replace(INLINE_CODE_SPAN_RE, "") : line;
+      const lineWithoutInlineCode = line.includes("`") ? stripInlineCodeSpans(line) : line;
       let m;
       if (hasMdLink) {
         MD_LINK_RE.lastIndex = 0;

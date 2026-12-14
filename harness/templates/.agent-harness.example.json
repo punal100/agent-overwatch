@@ -122,5 +122,25 @@
   "swarmInteractiveOnlyProviders": [
     "antigravity"
   ],
-  "swarmRequireVerifier": true
+  "swarmRequireVerifier": true,
+  "sessionRotationMaxItems": 800,
+  "sessionRotationMaxRuns": 30,
+  "workerStallWarnMin": 25,
+  "researchStaleWarnMin": 90,
+  "minParallelWorkers": 2,
+  "requirementBlockAudit": {
+    "enabled": true,
+    "failOnFindings": false,
+    "scanPaths": [
+      "docs/reference/requirements",
+      "docs/progress/TODO.md"
+    ],
+    "markers": [
+      "BLOCKED",
+      "PARTIAL",
+      "STUB",
+      "DEFERRED",
+      "SUBSTITUTED"
+    ]
+  }
 }
