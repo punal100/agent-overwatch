@@ -28,7 +28,7 @@ import {
   HARD_ZERO_TOLERANCE_KINDS,
 } from "../harness/tools/privacy-scan.mjs";
 import { auditHardcodedValues, auditDiataxis, auditDocs, auditDiff, auditRequirementBlocks, detectLineEncodingCorruption } from "../harness/tools/audit-guard.mjs";
-import { auditBuildCacheEnv, auditCronGovernance, classifyStaleWorktrees, DEFAULT_T3_CRON_INTERVAL_MS, runAudit } from "../harness/tools/overwatch.mjs";
+import { auditBuildCacheEnv, auditCronGovernance, classifyStaleWorktrees, DEFAULT_T3_CRON_INTERVAL_MS, runAudit, trimSnippet } from "../harness/tools/overwatch.mjs";
 import { initRepo, adoptRepo, upgradeRepo, checkGitSafety, runAuditSubprocess } from "../installer/install.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -1267,5 +1267,127 @@ test("property 16: classifyStaleWorktrees partitions randomized topologies disjo
     assert.equal(new Set(union).size, union.length, "classification categories must be disjoint");
     assert.equal(classified.removable.some((wt) => wt.main || wt.locked || wt.prunable || wt.missingPath || wt.dirtyTracked > 0 || wt.untracked > 0 || !wt.superseded), false);
     assert.deepEqual(classifyStaleWorktrees(worktrees), classified, "classification must be deterministic");
+  }
+});
+
+test("property 17: trimSnippet keeps bounded ordered tail context plus ranked diagnostic headlines across Node 22/24/25 output", () => {
+  const rng = createRng(PROP_SEED ^ 0x1717);
+  const rawLimits = [8, 8, 8, 8, 0, 1, 2, 3, 2.9, 12, -5, NaN];
+  for (let trial = 0; trial < 180; trial++) {
+    const mode = trial % 4;
+    const tag = rng.token(6);
+    const rawMax = mode === 2 || mode === 3 ? 8 : rng.pick(rawLimits);
+    const limit = Number.isFinite(rawMax) ? Math.max(1, Math.floor(rawMax)) : 8;
+    let lines;
+    let required = [];
+    if (mode === 1) {
+      const count = rng.int(limit + 1, limit + 12);
+      lines = Array.from({ length: count }, (_, i) => `plain info line ${trial}-${i}`);
+    } else if (mode === 2) {
+      const failureLine = `not ok 1 - core tool hash matches manifest ${tag}`;
+      lines = [
+        "TAP version 13",
+        `# Subtest: agentScripts-${tag}.test.mjs`,
+        failureLine,
+        "  ---",
+        "  duration_ms: 12.34",
+        "  type: 'test'",
+        `  location: 'scripts/agent/agentScripts.test.mjs:${rng.int(10, 99)}:3'`,
+        "  failureType: 'testCodeFailure'",
+        "  error: |-",
+        `    Hash mismatch for scripts/agent/code-outline.mjs (${tag})`,
+        "  code: 'ERR_ASSERTION'",
+        "  ...",
+        "# tests 1",
+        "# suites 0",
+        "# pass 0",
+        "# fail 1",
+        "# cancelled 0",
+        "# skipped 0",
+        "# todo 0",
+        "# duration_ms 123.45",
+      ];
+      required = [failureLine, "# fail 1"];
+    } else if (mode === 3) {
+      const nodeMajor = rng.bool() ? "24" : "25";
+      const testAtLine = `test at scripts/agent/agentScripts.test.mjs:${rng.int(10, 99)}:3`;
+      const errorHeadline = `${" ".repeat(rng.int(0, 4))}AssertionError [ERR_ASSERTION]: Hash mismatch for scripts/agent/code-outline.mjs ${tag}`;
+      const failingTestHeadline = `\u2716 hash mismatch check ${tag} (3.21ms)`;
+      const failingTestsHeader = "\u2716 failing tests:";
+      lines = [
+        `\u25B6 scripts/agent/agentScripts.test.mjs (node ${nodeMajor})`,
+        failingTestsHeader,
+        testAtLine,
+        errorHeadline,
+        `    expected: '${rng.token(8)}'`,
+        `    actual: '${rng.token(8)}'`,
+        "    operator: 'strictEqual'",
+        "    stack: |-",
+        `      at TestContext.<anonymous> (scripts/agent/agentScripts.test.mjs:42:3) [${tag}]`,
+        "      at Test.runInAsyncScope (node:internal/test_runner/test:1113:25)",
+        "      at Test.processPendingSubtests (node:internal/test_runner/test:788:12)",
+        "      at node:internal/test_runner/runner:123:4",
+        failingTestHeadline,
+        "\u2139 tests 1",
+        "\u2139 suites 0",
+        "\u2139 pass 0",
+        "\u2139 fail 1",
+        "\u2139 cancelled 0",
+        "\u2139 skipped 0",
+        "\u2139 todo 0",
+        "\u2139 duration_ms 123.45",
+      ];
+      required = [errorHeadline, "\u2139 fail 1", failingTestHeadline, failingTestsHeader];
+    } else {
+      const count = rng.int(limit + 1, limit + 18);
+      lines = [];
+      for (let i = 0; i < count; i++) {
+        const bucket = rng.int(0, 9);
+        if (bucket === 0) {
+          const errorIndent = " ".repeat(rng.int(0, 4));
+          const errorName = rng.bool() ? `TypeError [ERR_${tag}_${i}]` : "Error";
+          lines.push(`${errorIndent}${errorName}: synthetic failure ${i}`);
+        }
+        else if (bucket === 1) lines.push(`\u2139 fail ${i + 1}`);
+        else if (bucket === 2) lines.push(`not ok ${i + 1} - case ${tag}-${i}`);
+        else if (bucket === 3) lines.push(`\u2716 failing tests: case ${tag}-${i}`);
+        else if (bucket === 4) lines.push(`test at tests/case-${tag}-${i}.test.mjs:${i}:1`);
+        else if (bucket === 5) lines.push(`# fail ${i + 1}`);
+        else if (bucket === 6) lines.push(`# tests ${i + 1}`);
+        else if (bucket === 7) lines.push(`FAIL: case ${tag}-${i}`);
+        else lines.push(`plain line ${trial}-${i}`);
+      }
+    }
+    const crlf = rng.bool() ? "\r\n" : "\n";
+    const split = rng.int(0, lines.length);
+    const stdout = lines.slice(0, split).join(crlf);
+    const stderr = lines.slice(split).join(crlf);
+    const out = trimSnippet(stdout, stderr, rawMax);
+    const repeat = trimSnippet(stdout, stderr, rawMax);
+    assert.equal(out, repeat, `trial ${trial}: trimSnippet must be deterministic`);
+    const outLines = out === "" ? [] : out.split("\n");
+    assert.ok(outLines.length <= limit, `trial ${trial}: output ${outLines.length} lines exceeds limit ${limit}`);
+    if (lines.length <= limit) {
+      assert.deepEqual(outLines, lines, `trial ${trial}: short output must be preserved`);
+    } else {
+      assert.equal(outLines.length, limit, `trial ${trial}: clipped output must fill limit ${limit}`);
+      const indexByLine = new Map(lines.map((line, i) => [line, i]));
+      const indices = outLines.map((line) => {
+        assert.ok(indexByLine.has(line), `trial ${trial}: output line must come from input`);
+        return indexByLine.get(line);
+      });
+      for (let i = 1; i < indices.length; i++) {
+        assert.ok(indices[i] > indices[i - 1], `trial ${trial}: output order must match input order`);
+      }
+      assert.equal(new Set(indices).size, indices.length, `trial ${trial}: output must not duplicate lines`);
+      const tailCount = Math.max(1, Math.floor(limit / 2));
+      assert.deepEqual(outLines.slice(-tailCount), lines.slice(-tailCount), `trial ${trial}: tail must be preserved`);
+    }
+    if (mode === 1) {
+      assert.equal(out, lines.slice(-limit).join("\n"), `trial ${trial}: signal-free output must equal slice(-limit)`);
+    }
+    for (const line of required) {
+      assert.ok(outLines.includes(line), `trial ${trial}: expected diagnostic headline to be retained: ${line}`);
+    }
   }
 });

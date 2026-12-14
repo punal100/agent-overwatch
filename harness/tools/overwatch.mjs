@@ -90,7 +90,11 @@ function isRelativeEscape(rel) {
   return rel === ".." || rel.startsWith(`..${path.sep}`) || rel.startsWith("../") || path.isAbsolute(rel);
 }
 
-function runExecFileAsync(bin, args, { cwd = process.cwd(), timeout = RCLONE_PROBE_TIMEOUT_MS, env, maxBuffer = DEFAULT_SPAWN_MAX_BUFFER, tracker = null } = {}) {
+export function isKillableChildProcess(child) {
+  return Boolean(child && Number.isInteger(child.pid) && child.pid > 0 && child.exitCode === null && child.signalCode === null && !child.killed);
+}
+
+export function runExecFileAsync(bin, args, { cwd = process.cwd(), timeout = RCLONE_PROBE_TIMEOUT_MS, env, maxBuffer = DEFAULT_SPAWN_MAX_BUFFER, tracker = null } = {}) {
   return new Promise((resolve) => {
     let child = null;
     try {
@@ -106,7 +110,7 @@ function runExecFileAsync(bin, args, { cwd = process.cwd(), timeout = RCLONE_PRO
           error: error || null,
         });
       });
-      if (tracker && child) tracker.add(child);
+      if (tracker && isKillableChildProcess(child)) tracker.add(child);
     } catch (error) {
       if (tracker && child) tracker.delete(child);
       resolve({
@@ -120,9 +124,10 @@ function runExecFileAsync(bin, args, { cwd = process.cwd(), timeout = RCLONE_PRO
   });
 }
 
-async function cleanupTrackedProbes(tracker, probesPromise) {
+export async function cleanupTrackedProbes(tracker, probesPromise) {
   if (tracker) {
     for (const child of tracker) {
+      if (!isKillableChildProcess(child)) continue;
       try {
         child.kill();
       } catch {}
@@ -2267,6 +2272,12 @@ function summarizeFindingCodes(findings) {
 export async function runDoctor(opts = {}) {
   const startedAll = Date.now();
   const repoRoot = path.resolve(opts.repo || process.cwd());
+  const repoStat = fs.statSync(repoRoot);
+  if (!repoStat.isDirectory()) {
+    const err = new Error(`Repository root is not a directory: ${repoRoot}`);
+    err.code = "ENOTDIR";
+    throw err;
+  }
   const cfg = opts.cfg || loadHarnessConfig(repoRoot);
   const cockpit = cfg.cockpit || "t3";
   const t3Mode = (cfg.t3 && cfg.t3.mode) || "mcp";
@@ -2568,11 +2579,55 @@ function isRealpathInsideOrEqual(parentReal, childReal) {
   return rel === "" || !isRelativeEscape(rel);
 }
 
-function trimSnippet(stdout, stderr, maxLines = 8) {
-  const combined = [stdout, stderr].filter(Boolean).join("\n").trim();
-  if (!combined) return "";
-  const lines = combined.split(/\r?\n/);
-  return lines.slice(-maxLines).join("\n");
+export function trimSnippet(stdout, stderr, maxLines = 8) {
+  const limit = Number.isFinite(maxLines) ? Math.max(1, Math.floor(maxLines)) : 8;
+  const combined = [stdout, stderr].filter(Boolean).join("\n");
+  if (!combined.trim()) return "";
+  const rawLines = combined.split(/\r?\n/);
+  let start = 0;
+  let end = rawLines.length;
+  while (start < end && !rawLines[start].trim()) start++;
+  while (end > start && !rawLines[end - 1].trim()) end--;
+  const lines = rawLines.slice(start, end);
+  if (!lines.length) return "";
+  if (lines.length <= limit) return lines.join("\n");
+  const tailCount = Math.max(1, Math.floor(limit / 2));
+  const tailStart = lines.length - tailCount;
+  const headSlots = limit - tailCount;
+  const signalPatterns = [
+    /^(?:[A-Za-z_$][\w$]*)?Error(?:\s*\[[^\]]+\])?:/,
+    /^(?:#|[\u2139])\s+fail\s+[1-9]\d*\b/,
+    /^(?:not ok\s+\d+\b|[\u2716]\s+(?!failing tests:))/,
+    /^(?:#|[\u2716])\s+failing tests:/,
+    /^test at\s+\S+/,
+  ];
+  const summaryPattern = /^(?:#|[\u2139])\s+(?:tests|suites|pass|fail|cancelled|skipped|todo|duration_ms)\b/;
+  const failPrefixPattern = /^(?:FAIL|ERROR)\b[:\s]/i;
+  const rankLine = (line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return Infinity;
+    for (let rank = 0; rank < signalPatterns.length; rank++) {
+      if (signalPatterns[rank].test(trimmed)) return rank;
+    }
+    if (summaryPattern.test(trimmed) || failPrefixPattern.test(trimmed)) return 5;
+    return Infinity;
+  };
+  const candidates = [];
+  for (let i = 0; i < tailStart; i++) {
+    const rank = rankLine(lines[i]);
+    if (Number.isFinite(rank)) candidates.push({ rank, index: i });
+  }
+  candidates.sort((a, b) => (a.rank - b.rank) || (a.index - b.index));
+  const chosen = new Set();
+  for (const candidate of candidates) {
+    if (chosen.size >= headSlots) break;
+    chosen.add(candidate.index);
+  }
+  for (let i = tailStart - 1; i >= 0 && chosen.size < headSlots; i--) {
+    if (!chosen.has(i)) chosen.add(i);
+  }
+  for (let i = tailStart; i < lines.length; i++) chosen.add(i);
+  return [...chosen].sort((a, b) => a - b).map((i) => lines[i]).join("\n");
 }
 
 function inspectScriptsAgentSafety(repoRoot) {
@@ -2692,6 +2747,12 @@ function findAgentScriptsTest(repoRoot) {
 export async function runVerify(opts = {}) {
   const startedAll = Date.now();
   const repoRoot = path.resolve(opts.repo || process.cwd());
+  const repoStat = fs.statSync(repoRoot);
+  if (!repoStat.isDirectory()) {
+    const err = new Error(`Repository root is not a directory: ${repoRoot}`);
+    err.code = "ENOTDIR";
+    throw err;
+  }
   const cfg = loadHarnessConfig(repoRoot);
   const cockpit = cfg.cockpit || "t3";
   const t3Mode = (cfg.t3 && cfg.t3.mode) || "mcp";
