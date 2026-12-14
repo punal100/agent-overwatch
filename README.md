@@ -96,7 +96,7 @@ Long coding-agent sessions fail in three predictable ways:
 | [`installer/`](installer/install.mjs) | Idempotent T3-first greenfield/brownfield adoption engine with managed `AGENTS.md` blocks, SHA-256 tool manifests, Git safety guards, symlink refusal, and `--force` backup protection |
 | [`orchestrator/skills/`](orchestrator/README.md) | Web AI skills (`web-session-handoff`, `t3-code-agent`, `pc-dev-workspace`, `opencode-agent`, `antigravity-agent`, `project-drive-sync`) |
 | [`orchestrator/workflows/`](orchestrator/README.md) | Generic skill-anchored Web Supervision Schedule prompt + Dedicated T3 Cron Supervisor arming steps (Gemini Web 1-hour recurring default), the vendor-neutral `web-custom-instructions.md` and `web-session-handoff.md` copy-paste blocks, `web-supervisor-prompts.md` (6 lean copy-paste Web AI prompts), & 8-scenario recovery playbooks |
-| [`harness/tools/`](harness/README.md) | Twelve zero-dependency harness-agnostic `.mjs` CLI helpers (10 T3 core tools installed by default into `<repo>/scripts/agent/`) |
+| [`harness/tools/`](harness/README.md) | Fifteen zero-dependency harness-agnostic `.mjs` CLI helpers (13 T3 core tools installed by default into `<repo>/scripts/agent/`) |
 | [`harness/agents/`](harness/README.md) | Canonical `explorer`, `implementer`, and read-only `verifier` (`edit: deny`) subagent specs |
 | [`harness/adapters/`](harness/README.md) | Optional non-T3 runtime projections for `opencode`, `antigravity`, `claude-code`, `kilo`, and `generic` |
 | [`harness/templates/`](harness/README.md) | Managed-block `AGENTS.md` & `AGENTS.t3.md`, `.agent-harness.example.json`, `agentScripts.test.mjs`, `HANDOFF.template.md`, `PROMPT.template.md`, and `docs-scaffold/` |

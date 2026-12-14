@@ -392,7 +392,7 @@ export const SUBCOMMAND_HELP = {
     ],
   },
   doctor: {
-    purpose: "Check environment, git, tool manifest integrity, AGENTS.md managed block, disk headroom, docs, and hardening detectors (cron-governance, build-cache-env, stale-worktrees).",
+    purpose: "Check environment, git, tool manifest integrity, AGENTS.md managed block, disk headroom, docs, and hardening detectors (cron-governance, build-cache-env, stale-worktrees, git-locks, config-keys, git-hooks).",
     usage: "[--repo|--target <dir>] [--min-free-gib <N>] [--redact-paths] [--json]",
     options: [
       ...GLOBAL_OPTIONS,
@@ -475,6 +475,13 @@ export const SUBCOMMAND_HELP = {
       { flag: "--last-research-at <iso>", description: "Last external research timestamp." },
       { flag: "--last-rotation-at <iso>", description: "Last orchestrator rotation timestamp." },
       { flag: "--cron-role <role>", description: "dedicated-supervisor | main-orchestrator | none." },
+      { flag: "--consecutive-failures <n>", description: "Explicit consecutive failure counter." },
+      { flag: "--record-failure", description: "Increment consecutive failure counter by 1." },
+      { flag: "--reset-failures", description: "Reset consecutive failure counter and error signature." },
+      { flag: "--error-signature <text>", description: "Error signature for repeated-failure thrash detection." },
+      { flag: "--checkpoint-sha <sha>", description: "Verified git commit SHA for rollback checkpoint." },
+      { flag: "--state-signature <text>", description: "State transition signature for oscillation detection." },
+      { flag: "--head-sha <sha>", description: "Current git HEAD SHA paired with --state-signature." },
       { flag: "--reset", description: "Start a fresh state file before merging." },
     ],
     examples: [

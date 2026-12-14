@@ -6,7 +6,7 @@ The `harness/` directory contains the **zero-dependency, 100% harness-agnostic N
 
 | Subdirectory | Role |
 | --- | --- |
-| `tools/` | Twelve pure-ESM Node `>= 20` CLI tools (10 T3 core tools copied into `<target-repo>/scripts/agent/` by default under `cockpit: "t3"`, tracked via `.agent-harness.manifest.json`) |
+| `tools/` | Fifteen pure-ESM Node `>= 20` CLI tools (13 T3 core tools copied into `<target-repo>/scripts/agent/` by default under `cockpit: "t3"`, tracked via `.agent-harness.manifest.json`) |
 | `agents/` | Canonical subagent definitions: `explorer.md` (parallel scout), `implementer.md` (single-writer), and `verifier.md` (`edit: deny` adversarial verifier) |
 | `adapters/` | Optional non-T3 runtime projections (`opencode/`, `antigravity/`, `claude-code/`, `kilo/`, `generic/`) |
 | `templates/` | Managed-block `AGENTS.md` & `AGENTS.t3.md`, `.agent-harness.example.json`, `agentScripts.test.mjs`, `HANDOFF.template.md`, `PROMPT.template.md`, and `docs-scaffold/` |
