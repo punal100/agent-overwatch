@@ -7,6 +7,24 @@ import { isMainModule, loadHarnessConfig } from "./harness-config.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
+// Default maximum number of ranked requirement hits returned by the CLI and library.
+const DEFAULT_QUERY_LIMIT = 12;
+// Scoring weights for matched query tokens and exact word-boundary matches.
+const MATCH_SCORE_PER_TOKEN = 10;
+const EXACT_MATCH_BONUS = 2;
+// Snippet context window (lines before and after a matching line).
+const SNIPPET_CONTEXT_BEFORE_LINES = 1;
+const SNIPPET_CONTEXT_AFTER_LINES = 3;
+// Dedupe bucket width in lines so nearby hits in the same file collapse to one.
+const DEDUPE_BUCKET_LINE_WIDTH = 4;
+// File authority ranks (lower rank sorts first).
+const RANK_OPERATOR_WORDS = 1;
+const RANK_REQUIREMENT_SHARD = 2;
+const RANK_REFERENCE_DOC = 3;
+const RANK_PROGRESS_DOC = 4;
+const RANK_STANDING_DOC = 5;
+const RANK_REQUIREMENT_ARCHIVE = 6;
+
 function collectIndexedFiles(repoRoot, includeArchive = false) {
   const cfg = loadHarnessConfig(repoRoot);
   const ordered = [];
@@ -21,34 +39,34 @@ function collectIndexedFiles(repoRoot, includeArchive = false) {
     }
   };
 
-  pushIf("docs/reference/requirements/operator-words.md", 1);
+  pushIf("docs/reference/requirements/operator-words.md", RANK_OPERATOR_WORDS);
   const reqDir = path.join(repoRoot, "docs/reference/requirements");
   if (fs.existsSync(reqDir)) {
     for (const e of fs.readdirSync(reqDir, { withFileTypes: true })) {
       if (e.isFile() && e.name.endsWith(".md") && e.name !== "operator-words.md") {
-        pushIf(`docs/reference/requirements/${e.name}`, 2);
+        pushIf(`docs/reference/requirements/${e.name}`, RANK_REQUIREMENT_SHARD);
       }
     }
   }
-  for (const specRel of cfg.extraSpecDocs || []) pushIf(specRel, 3);
+  for (const specRel of cfg.extraSpecDocs || []) pushIf(specRel, RANK_REFERENCE_DOC);
   const refDir = path.join(repoRoot, "docs/reference");
   if (fs.existsSync(refDir)) {
     for (const e of fs.readdirSync(refDir, { withFileTypes: true })) {
-      if (e.isFile() && e.name.endsWith(".md")) pushIf(`docs/reference/${e.name}`, 3);
+      if (e.isFile() && e.name.endsWith(".md")) pushIf(`docs/reference/${e.name}`, RANK_REFERENCE_DOC);
     }
   }
-  pushIf("docs/progress/GOAL.md", 4);
-  pushIf("docs/progress/TODO.md", 4);
-  pushIf("_handoff/HANDOFF.md", 4);
-  pushIf("AGENTS.md", 5);
-  pushIf("CLAUDE.md", 5);
+  pushIf("docs/progress/GOAL.md", RANK_PROGRESS_DOC);
+  pushIf("docs/progress/TODO.md", RANK_PROGRESS_DOC);
+  pushIf("_handoff/HANDOFF.md", RANK_PROGRESS_DOC);
+  pushIf("AGENTS.md", RANK_STANDING_DOC);
+  pushIf("CLAUDE.md", RANK_STANDING_DOC);
 
   if (includeArchive) {
     const archDir = path.join(reqDir, "operator-words-archive");
     if (fs.existsSync(archDir)) {
       for (const e of fs.readdirSync(archDir, { withFileTypes: true })) {
         if (e.isFile() && e.name.endsWith(".md")) {
-          pushIf(`docs/reference/requirements/operator-words-archive/${e.name}`, 6);
+          pushIf(`docs/reference/requirements/operator-words-archive/${e.name}`, RANK_REQUIREMENT_ARCHIVE);
         }
       }
     }
@@ -56,7 +74,7 @@ function collectIndexedFiles(repoRoot, includeArchive = false) {
   return ordered;
 }
 
-export function queryRequirements(terms, { repoRoot = REPO_ROOT, limit = 12, includeArchive = false } = {}) {
+export function queryRequirements(terms, { repoRoot = REPO_ROOT, limit = DEFAULT_QUERY_LIMIT, includeArchive = false } = {}) {
   const tokens = (Array.isArray(terms) ? terms : String(terms || "").split(/\s+/))
     .map((t) => t.trim().toLowerCase())
     .filter(Boolean);
@@ -82,10 +100,10 @@ export function queryRequirements(terms, { repoRoot = REPO_ROOT, limit = 12, inc
       if (matched === 0) continue;
       const exactIdBonus = tokens.some((tok) =>
         new RegExp(`\\b${tok.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(line),
-      ) ? 2 : 0;
-      const score = matched * 10 + exactIdBonus - file.rank;
-      const start = Math.max(0, i - 1);
-      const end = Math.min(lines.length, i + 3);
+      ) ? EXACT_MATCH_BONUS : 0;
+      const score = matched * MATCH_SCORE_PER_TOKEN + exactIdBonus - file.rank;
+      const start = Math.max(0, i - SNIPPET_CONTEXT_BEFORE_LINES);
+      const end = Math.min(lines.length, i + SNIPPET_CONTEXT_AFTER_LINES);
       hits.push({
         file: file.rel,
         rank: file.rank,
@@ -102,7 +120,7 @@ export function queryRequirements(terms, { repoRoot = REPO_ROOT, limit = 12, inc
   const deduped = [];
   const seen = new Set();
   for (const h of hits) {
-    const bucket = `${h.file}:${Math.floor(h.line / 4)}`;
+    const bucket = `${h.file}:${Math.floor(h.line / DEDUPE_BUCKET_LINE_WIDTH)}`;
     if (seen.has(bucket)) continue;
     seen.add(bucket);
     deduped.push(h);
@@ -114,7 +132,7 @@ export function queryRequirements(terms, { repoRoot = REPO_ROOT, limit = 12, inc
 if (isMainModule(import.meta.url)) {
   try {
     const args = process.argv.slice(2);
-    let limit = 12;
+    let limit = DEFAULT_QUERY_LIMIT;
     let includeArchive = false;
     let asJson = false;
     let repoRoot = REPO_ROOT;
