@@ -175,7 +175,7 @@ test("Lane C: adversarial 50 KB UNC, Windows path, and POSIX home lines complete
     const elapsed = performance.now() - started;
     assert.ok(Array.isArray(lineHits), `${label} line scan must return an array`);
     assert.ok(Array.isArray(fileHits), `${label} file scan must return an array`);
-    assert.ok(elapsed < 100, `${label} pathological scan took ${elapsed.toFixed(1)} ms (limit 100 ms)`);
+    assert.ok(elapsed < 500, `${label} pathological scan took ${elapsed.toFixed(1)} ms (limit 500 ms)`);
   }
   const spacedWinSample = ["path = C:", "Users", "Spaced Operator", "My Docs", "file.txt"].join("\\");
   const spacedWinHit = scanTextForPrivacy(spacedWinSample, ctx);

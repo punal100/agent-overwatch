@@ -50,6 +50,7 @@ function tempGitRepo(prefix, { files = 12, dirty = false } = {}) {
   const template = parent === os.tmpdir() ? prefix : "repo-";
   const dir = fs.mkdtempSync(path.join(parent, template));
   runGit(dir, ["init", "-q"]);
+  runGit(dir, ["config", "core.autocrlf", "false"]);
   runGit(dir, ["config", "user.email", "tests@example.com"]);
   runGit(dir, ["config", "user.name", "Drive Sync Test"]);
   for (let i = 0; i < files; i++) {

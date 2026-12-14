@@ -362,16 +362,28 @@ function samePath(left, right) {
 }
 
 function resolveGitMetadata(repoRoot) {
-  const root = path.resolve(repoRoot);
-  const dotGit = path.join(root, ".git");
+  const startRoot = path.resolve(repoRoot);
+  let current = startRoot;
+  let dotGit = null;
   let stat = null;
-  try {
-    stat = fs.lstatSync(dotGit);
-  } catch {
-    stat = null;
+  let gitRoot = null;
+  while (true) {
+    const candidate = path.join(current, ".git");
+    try {
+      const candidateStat = fs.lstatSync(candidate);
+      dotGit = candidate;
+      stat = candidateStat;
+      gitRoot = current;
+      break;
+    } catch {}
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
   }
-  if (!stat) return { ok: false, reason: "NOT_A_GIT_REPOSITORY", root, gitDir: null, commonDir: null, worktreeGitDirs: [] };
-  if (stat.isSymbolicLink()) return { ok: false, reason: "INVALID_GIT_ENTRY", root, gitDir: null, commonDir: null, worktreeGitDirs: [] };
+  if (!stat || !dotGit || !gitRoot) {
+    return { ok: false, reason: "NOT_A_GIT_REPOSITORY", root: startRoot, gitDir: null, commonDir: null, worktreeGitDirs: [] };
+  }
+  if (stat.isSymbolicLink()) return { ok: false, reason: "INVALID_GIT_ENTRY", root: startRoot, gitDir: null, commonDir: null, worktreeGitDirs: [] };
 
   let gitDir = null;
   let commonDir = null;
@@ -386,12 +398,12 @@ function resolveGitMetadata(repoRoot) {
       content = "";
     }
     const match = /^gitdir:\s*(.+?)\s*$/mi.exec(content);
-    if (!match) return { ok: false, reason: "INVALID_GITDIR_FILE", root, gitDir: null, commonDir: null, worktreeGitDirs: [] };
+    if (!match) return { ok: false, reason: "INVALID_GITDIR_FILE", root: startRoot, gitDir: null, commonDir: null, worktreeGitDirs: [] };
     let target = match[1].trim();
     if ((target.startsWith("\"") && target.endsWith("\"")) || (target.startsWith("'") && target.endsWith("'"))) {
       target = target.slice(1, -1);
     }
-    gitDir = path.resolve(root, target);
+    gitDir = path.resolve(gitRoot, target);
     let commonContent = "";
     try {
       commonContent = fs.readFileSync(path.join(gitDir, "commondir"), "utf8");
@@ -400,7 +412,7 @@ function resolveGitMetadata(repoRoot) {
     }
     commonDir = commonContent.trim() ? path.resolve(gitDir, commonContent.trim()) : gitDir;
   } else {
-    return { ok: false, reason: "INVALID_GIT_ENTRY", root, gitDir: null, commonDir: null, worktreeGitDirs: [] };
+    return { ok: false, reason: "INVALID_GIT_ENTRY", root: startRoot, gitDir: null, commonDir: null, worktreeGitDirs: [] };
   }
 
   const resolvedGitDir = path.resolve(gitDir);
@@ -419,7 +431,7 @@ function resolveGitMetadata(repoRoot) {
   return {
     ok: true,
     reason: null,
-    root,
+    root: gitRoot,
     gitDir: resolvedGitDir,
     commonDir: resolvedCommonDir,
     worktreeGitDirs,

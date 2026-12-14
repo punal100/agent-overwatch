@@ -24,7 +24,7 @@ export function installEpipeHandler(streams = [process.stdout, process.stderr]) 
     if (installedEpipeStreams.has(stream)) continue;
     installedEpipeStreams.add(stream);
     stream.on("error", (err) => {
-      if (err && err.code === "EPIPE") {
+      if (err && (err.code === "EPIPE" || (process.platform === "win32" && err.code === "EOF"))) {
         process.exit(0);
       }
       throw err;
@@ -101,7 +101,7 @@ function sharesAnyChar(left, right) {
 export function suggestClosest(input, candidates, { maxDistance = 2 } = {}) {
   if (input === undefined || input === null) return null;
   const needle = String(input);
-  if (!needle) return null;
+  if (!needle || needle === "-" || needle === "--") return null;
   const limit = Number.isFinite(Number(maxDistance)) ? Math.max(0, Number(maxDistance)) : 2;
   const pool = Array.isArray(candidates) ? candidates : (candidates && typeof candidates[Symbol.iterator] === "function" ? [...candidates] : []);
   const lowerNeedle = needle.toLowerCase();
@@ -334,22 +334,6 @@ export const SUBCOMMAND_HELP = {
     ],
     exitCodes: LIFECYCLE_EXIT_CODES,
   },
-  uninstall: {
-    purpose: "Preview or remove Agent Overwatch-managed files and the managed AGENTS.md block while preserving project-owned content.",
-    usage: "[--repo|--target <dir>] [--dry-run | --apply] [--force] [--json]",
-    options: [
-      ...GLOBAL_OPTIONS,
-      { flag: "--dry-run", description: "Preview managed files that would be removed." },
-      { flag: "--apply", description: "Remove managed files and the managed AGENTS.md block." },
-      { flag: "--force", description: "Proceed even when tracked files show local modifications." },
-      { flag: "--yes", description: "Non-interactive confirmation flag accepted for scripted use." },
-    ],
-    examples: [
-      "agent-overwatch uninstall --repo . --dry-run",
-      "agent-overwatch uninstall --repo . --apply",
-    ],
-    exitCodes: LIFECYCLE_EXIT_CODES,
-  },
   verify: {
     purpose: "Run composite verification: audit-guard, privacy-scan, doctor, agentScripts.test.mjs, and configured verifyHooks.",
     usage: "[--repo|--target <dir>] [--skip-hooks] [--staged] [--strict-diff] [--min-free-gib <N>] [--redact-paths] [--json]",
@@ -392,8 +376,9 @@ export const SUBCOMMAND_HELP = {
     ],
   },
   doctor: {
-    purpose: "Check environment, git, tool manifest integrity, AGENTS.md managed block, disk headroom, docs, and hardening detectors (cron-governance, build-cache-env, stale-worktrees, git-locks, config-keys, git-hooks).",
+    purpose: "Check environment, git, tool manifest integrity, AGENTS.md managed block, disk headroom, docs, and (via scripts/agent/overwatch.mjs doctor) 6 hardening detectors (cron-governance, build-cache-env, stale-worktrees, git-locks, config-keys, git-hooks).",
     usage: "[--repo|--target <dir>] [--min-free-gib <N>] [--redact-paths] [--json]",
+    overwatchUsage: "[--repo|--target <dir>] [--min-free-gib <N>] [--redact-paths] [--strict] [--json]",
     options: [
       ...GLOBAL_OPTIONS,
       { flag: "--min-free-gib <N>", description: "Free-disk headroom floor in GiB (default: 25)." },
@@ -411,6 +396,7 @@ export const SUBCOMMAND_HELP = {
     ],
   },
   wakeup: {
+    commandPrefix: "node scripts/agent/overwatch.mjs",
     purpose: "One-shot supervision status sweep (T3 MCP-first sessions, git, worktrees, disk, docs, Drive, and sessionHealth) for the Dedicated T3 Cron Supervisor.",
     usage: "[--repo|--target <dir>] [--json] [--strict] [--redact-paths] [--min-free-gib <N>]",
     options: [
@@ -494,6 +480,7 @@ export const SUBCOMMAND_HELP = {
     ],
   },
   sync: {
+    commandPrefix: "node scripts/agent/overwatch.mjs",
     purpose: "Safely sync git-tracked files to a Google Drive remote with rclone (dry-run plan by default; anti-wipe guards).",
     usage: "--repo <path> --remote <name:subdir> [--dry-run] [--apply] [--json]",
     options: [
@@ -520,6 +507,7 @@ export const SUBCOMMAND_HELP = {
     ],
   },
   t3: {
+    commandPrefix: "node scripts/agent/overwatch.mjs",
     purpose: "Host-local T3 Code cockpit control: probe status, list threads, launch/send/wait/read/interrupt threads, inspect worktrees, and resolve environment.",
     usage: "<status|threads|launch|send|wait|read|interrupt|worktrees|env> [flags]",
     options: [
@@ -545,6 +533,7 @@ export const SUBCOMMAND_HELP = {
     ],
   },
   oc: {
+    commandPrefix: "node scripts/agent/overwatch.mjs",
     purpose: "Repo-scoped OpenCode control (active, spawn, steer, interrupt, approve-safe, dedup, context); omitted by default in cockpit=t3.",
     usage: "<active|spawn|steer|interrupt|approve-safe|dedup|context> --repo <path> [flags]",
     options: [
@@ -568,6 +557,7 @@ export const SUBCOMMAND_HELP = {
     ],
   },
   ag: {
+    commandPrefix: "node scripts/agent/overwatch.mjs",
     purpose: "Read-only Antigravity composite liveness and token-pressure check.",
     usage: "[--repo|--target <dir>] [--ag-home <dir>] [--yellow <n>] [--red <n>] [--age-warn-min <n>] [--active-window-min <n>] [--redact-paths] [--json]",
     options: [
@@ -589,6 +579,8 @@ export const SUBCOMMAND_HELP = {
     ],
   },
   plan: {
+    commandPrefix: "node scripts/agent/swarm-plan.mjs",
+    standalone: true,
     purpose: "Dry-run the opt-in swarm roster (coordinator, implementers, read-only scouts, and verifier gate).",
     usage: "--provider <id> --model <slug> [--repo <dir>] [--tasks <n>] [--scouts <n>] [--phase <name>] [--pressure <level>] [--json]",
     options: [
@@ -614,6 +606,8 @@ export const SUBCOMMAND_HELP = {
     ],
   },
   query: {
+    commandPrefix: "node scripts/agent/query-reqs.mjs",
+    standalone: true,
     purpose: "Ranked spec lookup: operator-words, requirement rows, specs, GOAL/TODO/HANDOFF, then AGENTS.md.",
     usage: "[--repo <dir>] [--limit <n>] [--archive] [--json] <query terms...>",
     options: [
@@ -632,6 +626,8 @@ export const SUBCOMMAND_HELP = {
     ],
   },
   outline: {
+    commandPrefix: "node scripts/agent/code-outline.mjs",
+    standalone: true,
     purpose: "Bounded symbol and start..end line-range outliner for source files, plus a token-budget check.",
     usage: "[--repo <dir>] (<file> | --tokens-check [--strict])",
     options: [
@@ -649,6 +645,8 @@ export const SUBCOMMAND_HELP = {
     ],
   },
   record: {
+    commandPrefix: "node scripts/agent/record-prompt.mjs",
+    standalone: true,
     purpose: "Record a verbatim operator directive or /goal provenance entry with redaction and a 15 KiB hysteresis cap.",
     usage: "--kind <goal|operator> [--repo <dir>] [--title <t>] [--date <UTC>] [--max-bytes <N>] (--text <str> | --file <path> | stdin) [--dry-run]",
     options: [
@@ -675,15 +673,21 @@ export const SUBCOMMAND_HELP = {
 
 export function getSubcommandHelp(cmd, options = {}) {
   const settings = typeof options === "string" ? { binName: options } : (options || {});
-  const binName = settings.binName || "agent-overwatch";
+  const requestedBin = settings.binName || "agent-overwatch";
   const key = String(cmd || "").trim();
   if (!Object.prototype.hasOwnProperty.call(SUBCOMMAND_HELP, key)) return null;
   const entry = SUBCOMMAND_HELP[key];
   if (!entry) return null;
+  const effectiveBin = entry.commandPrefix || requestedBin;
+  const isOverwatchBin = effectiveBin.includes("overwatch.mjs");
+  const usageFlags = isOverwatchBin && entry.overwatchUsage ? entry.overwatchUsage : entry.usage;
+  const usageLine = entry.standalone
+    ? `Usage: ${effectiveBin} ${usageFlags}`
+    : `Usage: ${effectiveBin} ${key} ${usageFlags}`;
   const lines = [];
   lines.push(`Agent Overwatch ${key}`);
   lines.push(`Purpose: ${entry.purpose}`);
-  lines.push(`Usage: ${binName} ${key} ${entry.usage}`);
+  lines.push(usageLine);
   lines.push("Options:");
   const optionsList = Array.isArray(entry.options) ? entry.options : [];
   const width = optionsList.reduce((max, option) => Math.max(max, String(option.flag || "").length), 0);
@@ -697,7 +701,10 @@ export function getSubcommandHelp(cmd, options = {}) {
   }
   lines.push("Examples:");
   for (const example of entry.examples || []) {
-    lines.push(`  ${String(example).replace(/^agent-overwatch\b/, binName)}`);
+    const formatted = entry.standalone
+      ? String(example).replace(new RegExp(`^agent-overwatch\\s+${key}\\b`), effectiveBin)
+      : String(example).replace(/^agent-overwatch\b/, effectiveBin);
+    lines.push(`  ${formatted}`);
   }
   lines.push("Exit codes:");
   for (const exit of entry.exitCodes || []) {
