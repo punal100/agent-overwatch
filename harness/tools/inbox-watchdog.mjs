@@ -321,12 +321,12 @@ export function inspectWatchLock(repoRoot = DEFAULT_REPO_ROOT, { maxStaleMs = 12
   }
 }
 
-export function collectHealth(repoRoot = DEFAULT_REPO_ROOT, { minSystemFreeGiB, nowMs } = {}) {
+export function collectHealth(repoRoot = DEFAULT_REPO_ROOT, { minSystemFreeGiB, nowMs, freeSpace = driveFreeGiB } = {}) {
   const cfg = loadHarnessConfig(repoRoot);
   const floorGiB = minSystemFreeGiB ?? cfg.minSystemFreeGiB ?? 25.0;
   const sysRoot = process.platform === "win32" ? `${process.env.SystemDrive || "C:"}\\` : "/";
-  const systemFreeGiB = driveFreeGiB(sysRoot);
-  const repoFreeGiB = driveFreeGiB(repoRoot);
+  const systemFreeGiB = freeSpace(sysRoot);
+  const repoFreeGiB = freeSpace(repoRoot);
   let headSha = null;
   let trackedDirty = 0;
   try {
@@ -348,7 +348,8 @@ export function collectHealth(repoRoot = DEFAULT_REPO_ROOT, { minSystemFreeGiB, 
     trackedDirty = statusOut.split(/\r?\n/).filter(Boolean).length;
   } catch {}
   const handoffExists = fs.existsSync(path.join(repoRoot, "_handoff", "HANDOFF.md"));
-  const diskLow = systemFreeGiB !== null && systemFreeGiB < floorGiB;
+  const diskLow = (systemFreeGiB !== null && systemFreeGiB < floorGiB)
+    || (repoFreeGiB !== null && repoFreeGiB < floorGiB);
   const watcher = inspectWatchLock(repoRoot, { nowMs });
   return { systemFreeGiB, repoFreeGiB, diskLow, headSha, trackedDirty, handoffExists, watcher };
 }

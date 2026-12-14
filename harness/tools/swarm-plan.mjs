@@ -224,9 +224,22 @@ export function planSwarm({
     provider,
     model,
     swarmRequireVerifier: resolvedCfg.swarmRequireVerifier === true,
+    cronSupervisor: {
+      recommendation: "dedicated-thread-only",
+      boundToMainOrchestrator: false,
+      note: "Run the T3 cron supervisor on its own dedicated thread with freshSession: true; never bind it to the Main Orchestrator.",
+    },
     lanes,
     warnings,
   };
+}
+
+export function parseSwarmCount(flag, raw) {
+  const text = String(raw ?? "").trim();
+  if (!/^\d+$/.test(text)) fail("SWARM_INVALID_ARGS", `${flag} must be a non-negative integer.`, 1);
+  const value = Number.parseInt(text, 10);
+  if (!Number.isSafeInteger(value) || value < 0) fail("SWARM_INVALID_ARGS", `${flag} must be a non-negative integer.`, 1);
+  return value;
 }
 
 export function parseSwarmArgs(argv = []) {
@@ -253,14 +266,14 @@ export function parseSwarmArgs(argv = []) {
   for (; index < argv.length; index++) {
     const token = argv[index];
     if (token === "--repo") opts.repo = path.resolve(requireValue("--repo"));
-    else if (token === "--tasks") opts.tasks = Number.parseInt(requireValue("--tasks"), 10);
-    else if (token === "--scouts") opts.scouts = Number.parseInt(requireValue("--scouts"), 10);
+    else if (token === "--tasks") opts.tasks = parseSwarmCount("--tasks", requireValue("--tasks"));
+    else if (token === "--scouts") opts.scouts = parseSwarmCount("--scouts", requireValue("--scouts"));
     else if (token === "--phase") opts.phase = requireValue("--phase");
     else if (token === "--pressure") opts.pressure = requireValue("--pressure");
     else if (token === "--provider") opts.provider = requireValue("--provider");
     else if (token === "--model") opts.model = requireValue("--model");
     else if (token === "--base-ref") opts.baseRef = requireValue("--base-ref");
-    else if (token === "--max-sessions") opts.maxSessions = Number.parseInt(requireValue("--max-sessions"), 10);
+    else if (token === "--max-sessions") opts.maxSessions = parseSwarmCount("--max-sessions", requireValue("--max-sessions"));
     else if (token === "--json") opts.json = true;
     else if (token === "-h" || token === "--help") opts.help = true;
     else fail("SWARM_INVALID_ARGS", `Unknown argument "${token}". Run with --help for usage.`, 1);
@@ -303,6 +316,7 @@ export function formatSwarmPlan(plan) {
       : "root";
     lines.push(`  ${lane.id} [${lane.kind}] readOnly=${lane.readOnly} ${workspace} ${lane.launch ? "launch" : "deferred"}`);
   }
+  if (plan.cronSupervisor) lines.push(`Cron supervisor: ${plan.cronSupervisor.recommendation} (never bound to the Main Orchestrator)`);
   if (plan.warnings.length > 0) lines.push(`Warnings: ${plan.warnings.join(", ")}`);
   return lines.join("\n");
 }
@@ -310,6 +324,12 @@ export function formatSwarmPlan(plan) {
 export function runSwarmCli(argv = [], deps = {}) {
   const out = deps.out || ((line) => console.log(line));
   const err = deps.err || ((line) => console.error(line));
+  const wantsJson = argv.includes("--json");
+  const emitFailure = (code, message, exitCode) => {
+    if (wantsJson) err(JSON.stringify({ status: "error", ok: false, code, message }, null, 2));
+    else err(`ERROR ${code}: ${message}`);
+    return exitCode;
+  };
   try {
     const opts = parseSwarmArgs(argv);
     if (opts.help) {
@@ -334,17 +354,14 @@ export function runSwarmCli(argv = [], deps = {}) {
     return 0;
   } catch (nextErr) {
     if (nextErr instanceof SwarmPlanError) {
-      err(`ERROR ${nextErr.code}: ${nextErr.message}`);
-      return nextErr.exitCode;
+      return emitFailure(nextErr.code, nextErr.message, nextErr.exitCode);
     }
     if (nextErr instanceof HarnessConfigError) {
       // Config ToS and bounds violations are release-gating guards, not usage errors.
       const exitCode = nextErr.code === "SWARM_TOS_VIOLATION" || nextErr.code === "SWARM_BOUNDS" ? 2 : 1;
-      err(`ERROR ${nextErr.code}: ${nextErr.message}`);
-      return exitCode;
+      return emitFailure(nextErr.code, nextErr.message, exitCode);
     }
-    err(`ERROR SWARM_ERROR: ${nextErr && nextErr.message ? nextErr.message : String(nextErr)}`);
-    return 1;
+    return emitFailure("SWARM_ERROR", nextErr && nextErr.message ? nextErr.message : String(nextErr), 1);
   }
 }
 
