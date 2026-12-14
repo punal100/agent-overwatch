@@ -72,3 +72,12 @@ github tests fails
 @project-drive-sync Lets discuss Edge cases that have not yet been covered or ignored
 all
 ```
+
+### P10 (2026-12-14) — v1.3.6 sanitized multi-project Web Skills sync directive
+
+```text
+some updates were done to the Web Skills not sue if it s necessary check it, if good we can sync it to our agent-overwatch
+
+yes,
+Strip the Project specific things, because i got 2 Projects right now later i will have more
+```
