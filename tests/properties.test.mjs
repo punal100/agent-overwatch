@@ -1104,20 +1104,23 @@ test("property 14: auditCronGovernance never false-positives on prohibited, hist
         "Compute 3600000 / 1000 as a divisor.",
         "Updated from everyMs: 3600000 to everyMs: 1200000.",
         "Legacy note: everyMs: 7200000 is deprecated.",
+        "Never call schedule_task with\nbindToCurrentThread: true + freshSession: true on the Main Orchestrator.",
+        "| Main Orchestrator | thread-1 | active |\n| Dedicated T3 Cron Supervisor | thread-2 | freshSession: true |",
       ]) {
         fs.writeFileSync(docPath, clean + "\n", "utf8");
-        assert.deepEqual(auditCronGovernance(repo).findings, [], `non-cron or historical text must never be flagged: ${clean}`);
+        assert.deepEqual(auditCronGovernance(repo).findings, [], `non-cron, table, wrapped-prohibition, or historical text must never be flagged: ${clean}`);
       }
     }
 
     fs.writeFileSync(docPath, "Run everyMs: 1200000.\n", "utf8");
-    const role = rng.pick(["dedicated-supervisor", "none", "main-orchestrator"]);
-    fs.writeFileSync(sessionPath, JSON.stringify({ cronThreadRole: role }, null, 2) + "\n", "utf8");
-    assert.equal(
-      auditCronGovernance(repo).findings.some((finding) => finding.code === "CRON_MAIN_FRESH_SESSION"),
-      role === "main-orchestrator",
-      `session role ${role} classification must stay exact`,
-    );
+    for (const role of ["dedicated-supervisor", "none", "main-orchestrator"]) {
+      fs.writeFileSync(sessionPath, JSON.stringify({ cronThreadRole: role }, null, 2) + "\n", "utf8");
+      assert.equal(
+        auditCronGovernance(repo).findings.some((finding) => finding.code === "CRON_MAIN_FRESH_SESSION"),
+        role === "main-orchestrator",
+        `session role ${role} classification must stay exact`,
+      );
+    }
   } finally {
     fs.rmSync(repo, RM_OPTS);
   }
@@ -1161,7 +1164,18 @@ test("property 15: auditBuildCacheEnv maps randomized Windows and POSIX cache st
       }
     }
 
-    const launcherState = rng.pick(["absent", "resolved-ccache", "resolved-sccache", "missing-bare", "unquoted-spaces", "quoted-existing", "quoted-missing"]);
+    const launcherState = rng.pick([
+      "absent",
+      "resolved-ccache",
+      "resolved-sccache",
+      "unquoted-spaces-sccache",
+      "quoted-empty",
+      "multi-quoted",
+      "missing-bare",
+      "unquoted-spaces",
+      "quoted-existing",
+      "quoted-missing",
+    ]);
     if (launcherState !== "absent") {
       present.push("RUSTC_WRAPPER");
       if (launcherState === "resolved-ccache") {
@@ -1170,6 +1184,17 @@ test("property 15: auditBuildCacheEnv maps randomized Windows and POSIX cache st
       } else if (launcherState === "resolved-sccache") {
         env.RUSTC_WRAPPER = "sccache";
         expected.push("SCCACHE_WRAPPER_MISSING_DIR:RUSTC_WRAPPER");
+      } else if (launcherState === "unquoted-spaces-sccache") {
+        const sccachePath = abs("Program Files", "sccache-" + token, platform === "win32" ? "sccache.exe" : "sccache");
+        env.RUSTC_WRAPPER = sccachePath;
+        existing.add(sccachePath);
+        expected.push("LAUNCHER_UNQUOTED_SPACES:RUSTC_WRAPPER", "SCCACHE_WRAPPER_MISSING_DIR:RUSTC_WRAPPER");
+      } else if (launcherState === "quoted-empty") {
+        env.RUSTC_WRAPPER = '""';
+        expected.push("CACHE_ENV_EMPTY:RUSTC_WRAPPER");
+      } else if (launcherState === "multi-quoted") {
+        env.RUSTC_WRAPPER = '"' + abs("tools", "ccache-" + token) + '" "--flag"';
+        expected.push("LAUNCHER_UNQUOTED_SPACES:RUSTC_WRAPPER", "LAUNCHER_BINARY_MISSING:RUSTC_WRAPPER");
       } else if (launcherState === "missing-bare") {
         env.RUSTC_WRAPPER = "missing-" + token;
         expected.push("LAUNCHER_BINARY_MISSING:RUSTC_WRAPPER");
@@ -1226,7 +1251,7 @@ test("property 16: classifyStaleWorktrees partitions randomized topologies disjo
       });
     }
     const classified = classifyStaleWorktrees(worktrees);
-    const expectedPrunable = worktrees.filter((wt) => !wt.main && (wt.prunable || wt.missingPath));
+    const expectedPrunable = worktrees.filter((wt) => !wt.main && (wt.prunable || (!wt.locked && wt.missingPath)));
     const expectedRemovable = worktrees.filter(
       (wt) => !wt.main && !wt.locked && !wt.prunable && !wt.missingPath && wt.superseded && wt.dirtyTracked === 0 && wt.untracked === 0,
     );
