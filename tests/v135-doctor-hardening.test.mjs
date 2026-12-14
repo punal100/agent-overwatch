@@ -325,6 +325,18 @@ test("v1.3.5 auditBuildCacheEnv reports exact finding codes for Windows and POSI
 
   // An empty environment is a clean PASS with no checked variables.
   assert.deepEqual(auditBuildCacheEnv({}, { platform: "linux" }), { status: "PASS", checkedVars: [], findings: [] });
+
+  // Quoted-empty SCCACHE_DIR (either quote style) must still fire SCCACHE_WRAPPER_MISSING_DIR.
+  for (const quotedEmpty of ['""', "''"]) {
+    const quoted = auditBuildCacheEnv(
+      { SCCACHE_DIR: quotedEmpty, RUSTC_WRAPPER: "sccache" },
+      { platform: "win32", pathExists: () => false, resolveCommand: () => true },
+    );
+    assert.deepEqual(findingPairs(quoted), [
+      "CACHE_ENV_EMPTY:SCCACHE_DIR",
+      "SCCACHE_WRAPPER_MISSING_DIR:RUSTC_WRAPPER",
+    ], `quoted-empty SCCACHE_DIR=${quotedEmpty} must report both empty dir and missing wrapper dir`);
+  }
 });
 
 test("v1.3.5 classifyStaleWorktrees partitions non-main worktrees disjointly and never marks active, locked, dirty, or main worktrees removable", () => {

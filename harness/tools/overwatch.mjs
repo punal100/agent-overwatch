@@ -37,7 +37,7 @@ import {
   collectIdentityPatterns,
   HARD_ZERO_TOLERANCE_KINDS,
 } from "./privacy-scan.mjs";
-import { inspectSyncLock, resolveRcloneConfig } from "./drive-code-sync.mjs";
+import { inspectSyncLock, resolveRcloneConfig, readLocalSyncReceipt, LOCAL_SYNC_RECEIPT_REL } from "./drive-code-sync.mjs";
 import { probeT3, compareT3Versions, T3_STATUS } from "./t3-ctl.mjs";
 
 const DEFAULT_ACTIVE_WINDOW_MIN = 5;
@@ -657,6 +657,55 @@ export function driveIndexReport({ indexPath = null, maxAgeHours = 24, nowMs = D
   } catch {
     return { present: false, path: indexPath, stale: null };
   }
+}
+
+function buildDriveReceiptReport(repoRoot, { git = null, maxAgeHours = 24, nowMs = Date.now() } = {}) {
+  const empty = {
+    present: false,
+    stale: null,
+    reason: null,
+    head: null,
+    syncedAt: null,
+    ageHours: null,
+    dirty: null,
+    mode: null,
+    files: null,
+    manifestSha256: null,
+  };
+  const raw = readLocalSyncReceipt(repoRoot);
+  if (!raw) {
+    const exists = fs.existsSync(path.join(path.resolve(repoRoot), LOCAL_SYNC_RECEIPT_REL));
+    return { report: { ...empty, reason: exists ? "unreadable" : "missing" }, warnings: [] };
+  }
+  const syncedAt = typeof raw.syncedAt === "string" ? raw.syncedAt : null;
+  const parsedMs = syncedAt ? Date.parse(syncedAt) : NaN;
+  const ageHours = Number.isFinite(parsedMs) ? Number(((nowMs - parsedMs) / 3600000).toFixed(2)) : null;
+  const reasons = [];
+  const warnings = [];
+  if (git && git.head && raw.head && raw.head !== git.head) {
+    reasons.push("head-mismatch");
+    warnings.push("DRIVE_CODE_STALE_HEAD");
+  }
+  if (ageHours !== null && Number.isFinite(maxAgeHours) && ageHours > maxAgeHours) {
+    reasons.push("receipt-age");
+    warnings.push("DRIVE_CODE_RECEIPT_STALE");
+  }
+  if (raw.dirty === true) {
+    warnings.push("DRIVE_CODE_DIRTY_SYNC");
+  }
+  const report = {
+    present: true,
+    stale: reasons.length > 0,
+    reason: reasons.length > 0 ? reasons.join("+") : null,
+    head: raw.head ? String(raw.head) : null,
+    syncedAt,
+    ageHours,
+    dirty: raw.dirty === true,
+    mode: raw.mode ? String(raw.mode) : null,
+    files: Number.isFinite(Number(raw.files)) ? Number(raw.files) : null,
+    manifestSha256: raw.manifestSha256 ? String(raw.manifestSha256) : null,
+  };
+  return { report, warnings };
 }
 
 function findDriveIndex(repoRoot, explicit) {
@@ -1583,6 +1632,15 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
     }
   }
 
+  const receiptMaxAgeHours = opts.receiptMaxAgeHours
+    ?? opts.indexMaxAgeHours
+    ?? cfg.driveIndexMaxAgeHours
+    ?? 24;
+  const driveReceipt = buildDriveReceiptReport(repoRoot, {
+    git,
+    maxAgeHours: receiptMaxAgeHours,
+    nowMs,
+  });
   const report = {
     generatedAt: new Date(nowMs).toISOString(),
     repo: repoRoot,
@@ -1620,6 +1678,7 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
     drive: {
       lock: inspectSyncLock(),
       index: driveIndexReport({ indexPath: findDriveIndex(repoRoot, opts.index), maxAgeHours: opts.indexMaxAgeHours ?? cfg.driveIndexMaxAgeHours ?? 24, nowMs }),
+      receipt: driveReceipt.report,
     },
   };
 
@@ -1763,6 +1822,9 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   }
   const t3CronHijack = Boolean(report.t3 && report.t3.cronHijackRisk === true);
   const warningSet = [...t3Warnings, ...(Array.isArray(sessionHealth.warnings) ? sessionHealth.warnings : [])];
+  for (const warning of driveReceipt.warnings) {
+    if (!warningSet.includes(warning)) warningSet.push(warning);
+  }
   if (t3CronHijack && !warningSet.includes("CRON_HIJACK_RISK")) warningSet.push("CRON_HIJACK_RISK");
   let requirementWarning = null;
   if (requirementBlockAudit.enabled && requirementBlockAudit.findings.length > 0) {
@@ -1889,7 +1951,16 @@ export function formatWakeup(report) {
   }
   if (Array.isArray(report.warnings) && report.warnings.length > 0) lines.push(`Warnings: ${report.warnings.join(", ")}`);
   const d = report.drive;
-  lines.push(`Drive: lock=${d.lock.present ? `${d.lock.alive ? "held" : "stale"} pid=${d.lock.pid}` : "free"}${d.index.present ? ` | INDEX age=${d.index.ageHours}h${d.index.stale ? " STALE" : ""}` : " | INDEX not found"}`);
+  const driveIndexTail = d.index.present
+    ? ` | INDEX age=${d.index.ageHours}h${d.index.stale ? " STALE" : ""}`
+    : (d.receipt && d.receipt.present
+      ? ` | receipt=${d.receipt.head || "?"} (${d.receipt.stale ? "STALE" : "fresh"})`
+      : " | INDEX not found");
+  lines.push(`Drive: lock=${d.lock.present ? `${d.lock.alive ? "held" : "stale"} pid=${d.lock.pid}` : "free"}${driveIndexTail}`);
+  if (d.receipt && d.receipt.present) {
+    const r = d.receipt;
+    lines.push(`Drive Receipt: head=${r.head || "?"} age=${r.ageHours === null ? "?" : `${r.ageHours}h`}${r.stale ? " STALE" : ""}${r.dirty ? " DIRTY" : ""} files=${r.files === null ? "?" : r.files} mode=${r.mode || "?"}`);
+  }
   lines.push(report.ok ? "Status: OK" : `Status: ATTENTION (${report.critical.join(", ")})`);
   return lines.join("\n");
 }
@@ -2203,7 +2274,8 @@ export function auditBuildCacheEnv(env = process.env, options = {}) {
     const base = probe.replace(/\\/g, "/").split("/").filter(Boolean).pop() || "";
     if (/^sccache(?:\.exe)?$/i.test(base)) {
       const sccacheDir = environment.SCCACHE_DIR;
-      if (!Object.prototype.hasOwnProperty.call(environment, "SCCACHE_DIR") || String(sccacheDir ?? "").trim() === "") {
+      const sccacheDirUnquoted = stripOuterQuotes(sccacheDir ?? "");
+      if (!Object.prototype.hasOwnProperty.call(environment, "SCCACHE_DIR") || sccacheDirUnquoted === "") {
         findings.push({
           code: "SCCACHE_WRAPPER_MISSING_DIR",
           envVar: key,
