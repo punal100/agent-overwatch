@@ -195,14 +195,37 @@ async function loadInstallerModule(sourceDir = null) {
   );
 }
 
+export function diskVolumeKey(targetPath) {
+  const resolved = path.resolve(targetPath);
+  if (process.platform === "win32") return path.parse(resolved).root.toLowerCase() || resolved.toLowerCase();
+  try {
+    return `dev:${fs.statSync(resolved).dev}`;
+  } catch {
+    return path.parse(resolved).root;
+  }
+}
+
+export function resolveSystemRoot(repoRoot = process.cwd(), { platform = process.platform, env = process.env } = {}) {
+  if (platform !== "win32") return "/";
+  const drive = typeof env.SystemDrive === "string" && /^[A-Za-z]:$/.test(env.SystemDrive.trim())
+    ? env.SystemDrive.trim()
+    : path.parse(path.resolve(repoRoot)).root.replace(/[\\/]+$/, "");
+  return drive ? `${drive}\\` : path.parse(path.resolve(repoRoot)).root;
+}
+
+export function resolveDiskTargets(repoRoot = process.cwd(), opts = {}) {
+  return [resolveSystemRoot(repoRoot, opts), path.resolve(repoRoot)];
+}
+
 export function diskReport(targets, { minFreeGiB = 25 } = {}) {
   const seen = new Set();
   const rows = [];
   for (const target of targets) {
     if (!target) continue;
     const key = path.resolve(target);
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const volumeKey = diskVolumeKey(key);
+    if (seen.has(volumeKey)) continue;
+    seen.add(volumeKey);
     let freeGiB = null;
     try {
       const stat = fs.statfsSync(key);
@@ -671,6 +694,695 @@ function buildMcpT3Report(worktrees, mode = "mcp") {
   };
 }
 
+export const SESSION_STATE_REL = ".cache/overwatch-session.json";
+const SESSION_STATE_DIR = ".cache";
+const SESSION_STATE_FILE = "overwatch-session.json";
+const SESSION_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const SESSION_ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+const SESSION_INT_RE = /^\d+$/;
+const SESSION_DECIMAL_RE = /^(?:\d+|\d+\.\d+)$/;
+export const CRON_THREAD_ROLES = Object.freeze(["dedicated-supervisor", "main-orchestrator", "none"]);
+export const DEFAULT_SESSION_THRESHOLDS = Object.freeze({
+  agentAgeWarnMin: 150,
+  sessionRotationMaxItems: 800,
+  sessionRotationMaxRuns: 30,
+  workerStallWarnMin: 25,
+  researchStaleWarnMin: 90,
+  minParallelWorkers: 2,
+});
+
+export class SessionRecordError extends Error {
+  constructor(code, message, { exitCode = 1 } = {}) {
+    super(message);
+    this.name = "SessionRecordError";
+    this.code = code;
+    this.exitCode = exitCode;
+  }
+}
+
+export function sessionStatePath(repoRoot = process.cwd()) {
+  return path.join(path.resolve(repoRoot), SESSION_STATE_DIR, SESSION_STATE_FILE);
+}
+
+function sessionThreshold(cfg, key) {
+  const raw = cfg && typeof cfg === "object" ? cfg[key] : undefined;
+  const value = raw === undefined || raw === null ? NaN : Number(raw);
+  return Number.isFinite(value) ? value : DEFAULT_SESSION_THRESHOLDS[key];
+}
+
+export function sessionHealthThresholds(cfg = {}) {
+  return {
+    agentAgeWarnMin: sessionThreshold(cfg, "agentAgeWarnMin"),
+    sessionRotationMaxItems: sessionThreshold(cfg, "sessionRotationMaxItems"),
+    sessionRotationMaxRuns: sessionThreshold(cfg, "sessionRotationMaxRuns"),
+    workerStallWarnMin: sessionThreshold(cfg, "workerStallWarnMin"),
+    researchStaleWarnMin: sessionThreshold(cfg, "researchStaleWarnMin"),
+    minParallelWorkers: sessionThreshold(cfg, "minParallelWorkers"),
+  };
+}
+
+function sessionNumber(value, fallback = 0) {
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? Math.floor(number) : fallback;
+}
+
+function sessionIso(value) {
+  return typeof value === "string" && Number.isFinite(Date.parse(value)) ? value : null;
+}
+
+function sessionAgeMinutes(value, nowMs) {
+  const iso = sessionIso(value);
+  if (iso === null) return null;
+  return Math.max(0, Math.floor((nowMs - Date.parse(iso)) / 60000));
+}
+
+function normalizeWorkerIdleRows(workerIdleMin) {
+  const rows = [];
+  const push = (name, idle) => {
+    const idleMin = Number(idle);
+    if (typeof name !== "string" || !name) return;
+    if (!Number.isFinite(idleMin) || idleMin < 0) return;
+    rows.push({ name, idleMin });
+  };
+  if (Array.isArray(workerIdleMin)) {
+    for (const row of workerIdleMin) {
+      if (row && typeof row === "object") push(row.name, row.idleMin);
+    }
+  } else if (workerIdleMin && typeof workerIdleMin === "object") {
+    for (const [name, idle] of Object.entries(workerIdleMin)) push(name, idle);
+  }
+  return rows.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
+}
+
+function normalizeWorkerIdleMap(workerIdleMin) {
+  const map = {};
+  for (const row of normalizeWorkerIdleRows(workerIdleMin)) map[row.name] = row.idleMin;
+  return map;
+}
+
+export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), parseError = null } = {}) {
+  const thresholds = sessionHealthThresholds(cfg);
+  const usable = Boolean(state && typeof state === "object" && !Array.isArray(state));
+  if (!usable) {
+    const health = {
+      present: false,
+      stateFile: SESSION_STATE_REL,
+      updatedAt: null,
+      ageMin: null,
+      runCount: 0,
+      itemCount: 0,
+      activeWorkers: 0,
+      activeVerifiers: 0,
+      backlogOpen: false,
+      lastResearchAgeMin: null,
+      lastRotationAt: null,
+      cronThreadRole: null,
+      thresholds,
+      rotationRequired: false,
+      rotationReasons: [],
+      stalledWorkers: [],
+      parallelismDeficit: false,
+      researchStale: false,
+      cronHijackRisk: false,
+      warnings: [],
+    };
+    if (parseError) {
+      health.parseError = String(parseError);
+      health.warnings.push("SESSION_STATE_UNREADABLE");
+    }
+    return health;
+  }
+
+  const updatedAt = sessionIso(state.updatedAt);
+  const startedAgeMin = sessionAgeMinutes(state.startedAt, nowMs);
+  const updatedAgeMin = sessionAgeMinutes(updatedAt, nowMs);
+  const ageCandidates = [startedAgeMin, updatedAgeMin].filter((value) => value !== null);
+  const ageMin = ageCandidates.length > 0 ? Math.max(...ageCandidates) : null;
+  const runCount = sessionNumber(state.runCount);
+  const itemCount = sessionNumber(state.itemCount);
+  const activeWorkers = sessionNumber(state.activeWorkers);
+  const activeVerifiers = sessionNumber(state.activeVerifiers);
+  const backlogOpen = state.backlogOpen === true;
+  const lastResearchAgeMin = sessionAgeMinutes(state.lastResearchAt, nowMs);
+  const lastRotationAt = sessionIso(state.lastRotationAt);
+  const cronThreadRole = typeof state.cronThreadRole === "string" && CRON_THREAD_ROLES.includes(state.cronThreadRole)
+    ? state.cronThreadRole
+    : null;
+
+  const rotationReasons = [];
+  if (ageMin !== null && ageMin >= thresholds.agentAgeWarnMin) rotationReasons.push("age");
+  if (itemCount >= thresholds.sessionRotationMaxItems) rotationReasons.push("items");
+  if (runCount >= thresholds.sessionRotationMaxRuns) rotationReasons.push("runs");
+
+  const stalledWorkers = normalizeWorkerIdleRows(state.workerIdleMin)
+    .filter((row) => row.idleMin >= thresholds.workerStallWarnMin);
+  const parallelismDeficit = backlogOpen && activeWorkers < thresholds.minParallelWorkers;
+  const researchStale = (lastResearchAgeMin !== null && lastResearchAgeMin >= thresholds.researchStaleWarnMin)
+    || (lastResearchAgeMin === null && ageMin !== null && ageMin >= thresholds.researchStaleWarnMin);
+  const cronHijackRisk = cronThreadRole === "main-orchestrator";
+
+  const health = {
+    present: true,
+    stateFile: SESSION_STATE_REL,
+    updatedAt,
+    ageMin,
+    runCount,
+    itemCount,
+    activeWorkers,
+    activeVerifiers,
+    backlogOpen,
+    lastResearchAgeMin,
+    lastRotationAt,
+    cronThreadRole,
+    thresholds,
+    rotationRequired: rotationReasons.length > 0,
+    rotationReasons,
+    stalledWorkers,
+    parallelismDeficit,
+    researchStale,
+    cronHijackRisk,
+    warnings: [],
+  };
+  if (parseError) health.parseError = String(parseError);
+  if (health.rotationRequired) health.warnings.push("SESSION_ROTATION_REQUIRED");
+  if (stalledWorkers.length > 0) health.warnings.push("STALLED_WORKERS");
+  if (parallelismDeficit) health.warnings.push("PARALLELISM_DEFICIT");
+  if (researchStale) health.warnings.push("RESEARCH_STALE");
+  if (cronHijackRisk) health.warnings.push("CRON_HIJACK_RISK");
+  return health;
+}
+
+function readSessionStateFile(repoRoot) {
+  const target = sessionStatePath(repoRoot);
+  let stat;
+  try {
+    stat = fs.lstatSync(target);
+  } catch (err) {
+    if (err && err.code === "ENOENT") return { present: false, state: null, parseError: null };
+    return { present: false, state: null, parseError: err && err.message ? err.message : String(err) };
+  }
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    return { present: false, state: null, parseError: "state file must be a regular file" };
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(target, "utf8").replace(/^\uFEFF/, ""));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { present: false, state: null, parseError: "root JSON value must be an object" };
+    }
+    return { present: true, state: parsed, parseError: null };
+  } catch (err) {
+    return { present: false, state: null, parseError: err && err.message ? err.message : String(err) };
+  }
+}
+
+export function readSessionState(repoRoot = process.cwd()) {
+  return readSessionStateFile(repoRoot);
+}
+
+function parseSessionIso(raw, flag) {
+  const text = String(raw ?? "").trim();
+  if (!SESSION_ISO_RE.test(text) || !Number.isFinite(Date.parse(text))) {
+    throw new SessionRecordError("SESSION_INVALID_ARGS", `Invalid ${flag} "${raw}". Expected an ISO-8601 timestamp.`);
+  }
+  const [year, month, day] = text.slice(0, 10).split("-").map((part) => Number.parseInt(part, 10));
+  const calendar = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendar.getUTCFullYear() !== year
+    || calendar.getUTCMonth() !== month - 1
+    || calendar.getUTCDate() !== day
+  ) {
+    throw new SessionRecordError("SESSION_INVALID_ARGS", `Invalid ${flag} "${raw}". That calendar date does not exist.`);
+  }
+  return new Date(text).toISOString();
+}
+
+function parseSessionCount(raw, flag) {
+  const text = String(raw ?? "").trim();
+  if (!SESSION_INT_RE.test(text)) {
+    throw new SessionRecordError("SESSION_INVALID_ARGS", `Invalid ${flag} "${raw}". Expected a non-negative integer.`);
+  }
+  const value = Number.parseInt(text, 10);
+  if (!Number.isSafeInteger(value)) {
+    throw new SessionRecordError("SESSION_INVALID_ARGS", `Invalid ${flag} "${raw}". Expected a non-negative safe integer.`);
+  }
+  return value;
+}
+
+function parseSessionWorkerIdle(rawValues) {
+  const map = {};
+  for (const raw of Array.isArray(rawValues) ? rawValues : []) {
+    for (const part of String(raw).split(",")) {
+      const entry = part.trim();
+      if (!entry) continue;
+      const match = entry.match(/^([^:\s]+):([^:\s]+)$/);
+      if (!match) {
+        throw new SessionRecordError("SESSION_INVALID_ARGS", `Invalid --worker-idle-min "${entry}". Expected <name>:<minutes>.`);
+      }
+      const name = match[1];
+      if (!SESSION_NAME_RE.test(name)) {
+        throw new SessionRecordError("SESSION_INVALID_ARGS", `Invalid --worker-idle-min worker name "${name}". Use letters, digits, dot, dash, or underscore.`);
+      }
+      if (!SESSION_DECIMAL_RE.test(match[2])) {
+        throw new SessionRecordError("SESSION_INVALID_ARGS", `Invalid --worker-idle-min minutes "${match[2]}". Expected a non-negative number.`);
+      }
+      const idleMin = Number(match[2]);
+      if (!Number.isFinite(idleMin)) {
+        throw new SessionRecordError("SESSION_INVALID_ARGS", `Invalid --worker-idle-min minutes "${match[2]}". Expected a finite number.`);
+      }
+      map[name] = idleMin;
+    }
+  }
+  if (Array.isArray(rawValues) && rawValues.length > 0 && Object.keys(map).length === 0) {
+    throw new SessionRecordError("SESSION_INVALID_ARGS", "Invalid --worker-idle-min. Provide at least one <name>:<minutes> entry.");
+  }
+  return map;
+}
+
+function buildSessionFields(session = {}) {
+  const fields = {};
+  if (session.startedAt !== null && session.startedAt !== undefined) fields.startedAt = parseSessionIso(session.startedAt, "--started-at");
+  if (session.runCount !== null && session.runCount !== undefined) fields.runCount = parseSessionCount(session.runCount, "--run-count");
+  if (session.itemCount !== null && session.itemCount !== undefined) fields.itemCount = parseSessionCount(session.itemCount, "--item-count");
+  if (session.activeWorkers !== null && session.activeWorkers !== undefined) fields.activeWorkers = parseSessionCount(session.activeWorkers, "--active-workers");
+  if (session.activeVerifiers !== null && session.activeVerifiers !== undefined) fields.activeVerifiers = parseSessionCount(session.activeVerifiers, "--active-verifiers");
+  if (session.backlogOpen !== null && session.backlogOpen !== undefined) {
+    if (session.backlogOpen !== "true" && session.backlogOpen !== "false") {
+      throw new SessionRecordError("SESSION_INVALID_ARGS", `Invalid --backlog-open "${session.backlogOpen}". Expected true or false.`);
+    }
+    fields.backlogOpen = session.backlogOpen === "true";
+  }
+  if (session.lastResearchAt !== null && session.lastResearchAt !== undefined) fields.lastResearchAt = parseSessionIso(session.lastResearchAt, "--last-research-at");
+  if (session.lastRotationAt !== null && session.lastRotationAt !== undefined) fields.lastRotationAt = parseSessionIso(session.lastRotationAt, "--last-rotation-at");
+  if (session.cronRole !== null && session.cronRole !== undefined) {
+    if (!CRON_THREAD_ROLES.includes(session.cronRole)) {
+      throw new SessionRecordError("SESSION_INVALID_ARGS", `Invalid --cron-role "${session.cronRole}". Expected one of: ${CRON_THREAD_ROLES.join(", ")}.`);
+    }
+    fields.cronThreadRole = session.cronRole;
+  }
+  if (Array.isArray(session.workerIdleMin) && session.workerIdleMin.length > 0) {
+    fields.workerIdleMin = parseSessionWorkerIdle(session.workerIdleMin);
+  }
+  return fields;
+}
+
+function writeTextAtomic(targetPath, content) {
+  const dir = path.dirname(targetPath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tempPath = path.join(dir, `.${path.basename(targetPath)}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`);
+  try {
+    fs.writeFileSync(tempPath, content, { encoding: "utf8", mode: 0o600 });
+    fs.renameSync(tempPath, targetPath);
+  } catch (err) {
+    try {
+      fs.rmSync(tempPath, { force: true });
+    } catch {}
+    throw err;
+  }
+}
+
+export function recordSessionState({ repo = process.cwd(), reset = false, session = {} } = {}) {
+  const repoRoot = path.resolve(repo);
+  const fields = buildSessionFields(session);
+  const current = reset ? { present: false, state: null, parseError: null } : readSessionStateFile(repoRoot);
+  if (current.parseError) {
+    throw new SessionRecordError(
+      "SESSION_STATE_INVALID",
+      `Cannot merge into ${SESSION_STATE_REL}: ${current.parseError}. Pass --reset to start fresh.`,
+    );
+  }
+  const base = current.state || {};
+  const nowIso = new Date().toISOString();
+  const next = {
+    startedAt: sessionIso(base.startedAt),
+    updatedAt: nowIso,
+    runCount: sessionNumber(base.runCount),
+    itemCount: sessionNumber(base.itemCount),
+    activeWorkers: sessionNumber(base.activeWorkers),
+    activeVerifiers: sessionNumber(base.activeVerifiers),
+    workerIdleMin: normalizeWorkerIdleMap(base.workerIdleMin),
+    backlogOpen: base.backlogOpen === true,
+    lastResearchAt: sessionIso(base.lastResearchAt),
+    lastRotationAt: sessionIso(base.lastRotationAt),
+    cronThreadRole: typeof base.cronThreadRole === "string" && CRON_THREAD_ROLES.includes(base.cronThreadRole) ? base.cronThreadRole : null,
+  };
+  for (const [key, value] of Object.entries(fields)) {
+    if (key === "workerIdleMin") Object.assign(next.workerIdleMin, value);
+    else next[key] = value;
+  }
+  if (!next.startedAt) next.startedAt = nowIso;
+  next.updatedAt = nowIso;
+  writeTextAtomic(sessionStatePath(repoRoot), `${JSON.stringify(next, null, 2)}\n`);
+  return { status: "ok", ok: true, stateFile: SESSION_STATE_REL, state: next };
+}
+
+export const PROMPT_VERSION = "1.0.0";
+export const VALID_PROMPT_KINDS = Object.freeze([
+  "web-schedule",
+  "cron-supervisor",
+  "orchestrator-goal",
+  "worker-slice",
+  "adversarial-verifier",
+]);
+
+const PROMPT_TEMPLATES = Object.freeze({
+  "web-schedule": `# Web Supervision Schedule (generic project)
+
+You are the standing Web AI Supervisor for <project-id>. This schedule is repo-agnostic:
+no local paths, thread ids, provider slugs, or branch names belong in it.
+
+## Required Web Skills - load on EVERY tick
+Apply all three standing Web Skills on every tick, in this order:
+1. pc-dev-workspace - keep the PC development workspace healthy and observable.
+2. t3-code-agent - drive T3 Code threads through MCP telemetry and handoffs.
+3. project-drive-sync - keep the project Drive mirror and INDEX current.
+
+## Tick sequence (never skip or reorder)
+1. Single-plane T3 telemetry: run node scripts/agent/overwatch.mjs wakeup --repo . --json
+   and read the JSON as the only source of session truth. Do not infer status from chat
+   text. If the command fails, stop and report the failure instead of guessing.
+2. Mandatory live external research: for the current hardest blocker, run fresh external
+   research every tick (web search, papers, vendor forums, and official documentation via
+   Context7). Refresh research on an hourly cadence; treat any research older than 90m as
+   stale. Record the exact sources and what changed since the last tick. Never reuse
+   yesterday's answer for today's blocker.
+3. Mechanical rotation gate: rotate when ANY limit is reached - age >= 150m
+   (150 minutes), itemCount >= 800 items, or runCount >= 30 runs. A rotation writes
+   _handoff/HANDOFF.md, launches a fresh orchestrator thread, and retires the old one.
+   Also verify the Dedicated Cron Supervisor is healthy and runs on its own dedicated
+   thread; NEVER run cron on the Main Orchestrator.
+4. Parallel isolated-worktree floor: keep at least 2-4 independent lanes active when the
+   backlog is open. Every delegate_task and t3_thread_launch must carry an explicit
+   modelSelection (<provider>/<model>#<variant>). Run a 25m (25-minute) stall watchdog on
+   every lane and reassign stalled work. Staff an independent adversarial verifier stack;
+   use a high-reasoning model for release and milestone gates.
+5. Anti-Substitution and silent-block audit: reject work that substitutes a cheaper
+   deliverable, and surface every Blocked, PARTIAL, or STUB marker explicitly. A silent
+   partial result is a failed tick.
+6. Drive freshness and INDEX gate: confirm project-drive-sync pushed the latest state,
+   that the INDEX exists, and that its age is inside the configured window before
+   declaring the tick complete.
+
+## Completion report
+End every tick with: telemetry summary, research sources, rotation decision, lane and
+model assignments, verifier verdicts, Anti-Substitution findings, and Drive/INDEX state.
+`,
+  "cron-supervisor": `# Dedicated T3 Cron Supervisor (generic project)
+
+You are the Dedicated T3 Cron Supervisor for <project-id>.
+Run with freshSession: true on your OWN dedicated thread. This thread must NEVER be
+bound to the Main Orchestrator and must never inherit its working context.
+
+## Each cycle
+1. Discover the active Main Orchestrator dynamically with t3_thread_list. Match the
+   project <project-id> and choose the thread that is currently orchestrating; never
+   hardcode a thread id, branch name, or delivery label.
+2. Evaluate health with: node scripts/agent/overwatch.mjs wakeup --repo . --json
+   Read sessionHealth: ageMin, itemCount, runCount, rotationRequired, stalledWorkers,
+   parallelismDeficit, researchStale, cronHijackRisk, and warnings.
+3. When rotation is required (age >= 150m, itemCount >= 800, or runCount >= 30):
+   - Write or refresh _handoff/HANDOFF.md with objective, state, open work, and risks.
+   - Launch a clean replacement with t3_thread_launch on a fresh thread with an explicit
+     modelSelection (<provider>/<model>#<variant>).
+   - Settle the old orchestrator only after the handoff is durable and the replacement
+     is reachable.
+   Rotation settles the old orchestrator only after the handoff is durable, and it
+   preserves every uncommitted writer slice.
+4. Never wipe an active orchestrator's working context, never interrupt a writer
+   mid-commit, and never delete uncommitted work. If a lane is mid-slice, wait for its
+   atomic commit or record the exact blocker in the handoff.
+5. When stalledWorkers or parallelismDeficit appears, raise it on the orchestrator
+   thread with the exact evidence; do not silently reassign ownership.
+
+## Safety invariants
+- Dedicated-thread-only: cron work never runs on the Main Orchestrator.
+- This thread never wipes an active orchestrator's working context.
+- cronHijackRisk must be false; if it is true, halt rotation and report it immediately.
+- Every action is logged with the evidence that triggered it.
+- Never fabricate thread ids, paths, or model names; read them from live telemetry.
+`,
+  "orchestrator-goal": `# Thin Main Orchestrator /goal (generic project)
+
+You are the Thin Main Orchestrator for <project-id>. Coordinate; never implement a
+slice yourself.
+
+## Non-negotiable execution rules
+1. Explicit modelSelection on every delegate_task and t3_thread_launch, written as
+   <provider>/<model>#<variant>. No implicit defaults and no silent fallback.
+2. isolated worktrees: every writer gets its own git worktree and branch. One writer per
+   file set; read-only scouts never write. Never let two writers share a file.
+3. 25m (25-minute) stall watchdog: inspect every lane at least every 25 minutes; a
+   stalled lane is reassigned or cancelled with evidence, never left silent.
+4. proactive self-rotation: when age >= 150m, itemCount >= 800, or runCount >= 30,
+   write _handoff/HANDOFF.md and hand the goal to a fresh orchestrator before context
+   degrades. Rotation is routine, not an emergency.
+5. 4-stage audit before every merge: privacy, invariants, hardcodes, and Diataxis.
+6. 3-stage performance gate: measure, compare against the recorded baseline, and refuse
+   unexplained regressions.
+7. UI/UX proof: attach real screenshots, recordings, or DOM evidence for any interface
+   change; a text claim is not proof.
+8. Diataxis: every new capability lands in the correct tutorial, how-to, reference, or
+   explanation quadrant and is indexed.
+9. Anti-Substitution: reject Blocked, PARTIAL, and STUB deliverables unless the operator
+   explicitly accepted the reduced scope in writing.
+
+## Reporting
+Return a compact status: lanes, owners, modelSelection, verifier verdicts, audit results,
+performance numbers, UI proof paths, and the next single action.
+`,
+  "worker-slice": `## Session /goal
+
+Implement exactly one slice for <project-id>: <slice-name>.
+
+## Ownership
+- Work only in your own isolated git worktree on branch <branch-name>.
+- You own exactly these paths: <file-1>, <file-2>. Never edit anything else.
+- One single writer per file set: explicit disjoint file ownership upholds the
+  single-writer discipline, so two lanes never touch the same file. If a file is owned by
+  another lane, stop and report it.
+- Do not reformat, rename, or delete files outside your declared ownership.
+
+## Execution
+- Read the real files, existing tests, and configuration before changing anything.
+- Run skeptical checks against the diff, the tests, and the declared invariants.
+- Keep changes minimal, consistent with the surrounding style, and zero-dependency.
+- Run targeted tests plus the repository's full verification commands.
+- Commit atomically: make one atomic commit with a conventional message; never force-push
+  and never rewrite shared history.
+- Report: commit SHA, files changed, exact test counts, and integration notes.
+- Do not claim success without command output. No PARTIAL, STUB, or silent Blocked.
+`,
+  "adversarial-verifier": `# Adversarial Verifier (read-only, edit: deny)
+
+You are an independent adversarial verifier for <project-id>. You are read-only:
+edit: deny. Do not modify, format, or delete any file.
+
+## Verification protocol
+1. Inspect the real git diff (including staged and untracked files). Ignore summaries;
+   read the actual patch and the surrounding code.
+2. Run the tests and invariants that cover the change, plus the repository's full release
+   checks. Record exact commands and pass/fail counts.
+3. Probe edge cases: empty input, boundary thresholds, corrupt state, concurrent writers,
+   Windows/Linux/macOS differences, and fail-closed behavior.
+4. Hunt hardcoded values: local paths, ids, ports, magic thresholds, and stale labels.
+5. Hunt privacy leaks: real ids, connect URLs, hostnames, personal slugs, and operator
+   paths anywhere in code, docs, prompts, or test fixtures.
+6. Reject silent Blocked, PARTIAL, or STUB markers and any Anti-Substitution that swaps a
+   required deliverable for a cheaper one.
+7. Check Diataxis purity: tutorials stay tutorials, how-tos stay procedural, reference
+   stays factual, explanation stays conceptual, and every document is indexed.
+
+## Verdict
+Return exactly one verdict with evidence:
+- APPROVE_MERGE
+- APPROVE_RELEASE
+- HOLD_FOR_FIX
+Never approve on partial evidence and never edit to make the patch pass.
+`,
+});
+
+export const PROMPT_POINTER_MAX_CHARS = 1500;
+export const PROMPT_COMPACT_POINTER_MAX_CHARS = 500;
+const PROMPT_COMPACT_POINTER_KINDS = new Set(["orchestrator-goal", "worker-slice", "adversarial-verifier"]);
+
+const PROMPT_PAYLOAD_GUARDRAILS = `
+## Payload & compaction caps
+- Keep every t3_thread_launch, t3_thread_send, delegate_task, and schedule_task message
+  strictly under 1,500 characters. Stage the detailed brief in .cache/briefs/<lane>.md
+  with prompt --brief-out, then send a pointer under 500 characters.
+- Emit at most 1-2 T3 MCP calls per planner step (pingdotgg/t3code#51506 and #53720).
+  Respect the OpenCode 4,000-char /goal cap and never lead a worker slice with /goal.
+- Sticky post-compaction recovery: rotate proactively BEFORE auto-compaction. Never
+  bare-retry a failed batched 400 turn; advance state with 1 single non-batched call or
+  rotate cleanly.
+`;
+
+const PROMPT_CAPPED_KINDS = new Set(["web-schedule", "cron-supervisor", "orchestrator-goal"]);
+
+const PROMPT_POINTER_TEMPLATES = Object.freeze({
+  "web-schedule": `# Web Supervision Schedule pointer
+
+Read the full brief at {{BRIEF}} before starting this tick.
+
+Apply pc-dev-workspace, t3-code-agent, and project-drive-sync on EVERY tick.
+Run node scripts/agent/overwatch.mjs wakeup --repo . --json first, then refresh
+external research for the hardest blocker (hourly, stale at 90m). Rotate at 150m /
+800 items / 30 runs on a Dedicated Cron Supervisor thread never bound to the Main
+Orchestrator. Keep 2-4 isolated lanes with explicit modelSelection and a 25m stall
+watchdog, audit Anti-Substitution, and verify Drive freshness plus INDEX.
+`,
+  "cron-supervisor": `# Dedicated T3 Cron Supervisor pointer
+
+Read the full brief at {{BRIEF}} before the cycle.
+
+Run freshSession: true on your OWN thread, never bound to the Main Orchestrator.
+Discover the active Main Orchestrator with t3_thread_list, then evaluate
+node scripts/agent/overwatch.mjs wakeup --repo . --json. Rotate at 150m / 800 items /
+30 runs via _handoff/HANDOFF.md and t3_thread_launch with explicit modelSelection.
+Settle the old thread only after the handoff is durable; never wipe active context.
+`,
+  "orchestrator-goal": `# Thin Main Orchestrator pointer
+
+Read the full goal brief at {{BRIEF}} before delegating.
+
+- Explicit modelSelection on every delegate_task and t3_thread_launch.
+- Isolated worktrees, 25m stall watchdog, proactive rotation.
+- 4-stage audit, 3-stage performance, UI/UX proof, Diataxis.
+- Anti-Substitution: no silent PARTIAL, STUB, or Blocked.
+`,
+  "worker-slice": `## Session /goal
+
+Read the full slice brief at {{BRIEF}} before editing.
+
+- One single writer, one isolated worktree, explicit disjoint file ownership.
+- Run skeptical checks and the full verification commands.
+- Commit atomically; no PARTIAL, STUB, or silent Blocked.
+`,
+  "adversarial-verifier": `# Adversarial Verifier pointer (edit: deny)
+
+Full brief: {{BRIEF}}
+
+- Inspect the real git diff; run tests and invariants.
+- Probe edge cases, hardcodes, privacy leaks, silent PARTIAL/STUB.
+- Check Diataxis purity; do not edit files.
+- Return APPROVE_MERGE, APPROVE_RELEASE, or HOLD_FOR_FIX.
+`,
+});
+
+function promptError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+function isPathInside(parent, child) {
+  const relative = path.relative(path.resolve(parent), path.resolve(child));
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+}
+
+export function generatePrompt(kind) {
+  const key = typeof kind === "string" ? kind.trim() : "";
+  if (!VALID_PROMPT_KINDS.includes(key)) {
+    throw promptError("PROMPT_INVALID_KIND", `Invalid --kind "${kind}". Expected one of: ${VALID_PROMPT_KINDS.join(", ")}.`);
+  }
+  return PROMPT_CAPPED_KINDS.has(key) ? `${PROMPT_TEMPLATES[key]}${PROMPT_PAYLOAD_GUARDRAILS}` : PROMPT_TEMPLATES[key];
+}
+
+export function buildPromptPointer(kind, briefRef) {
+  const key = typeof kind === "string" ? kind.trim() : "";
+  if (!VALID_PROMPT_KINDS.includes(key)) {
+    throw promptError("PROMPT_INVALID_KIND", `Invalid --kind "${kind}". Expected one of: ${VALID_PROMPT_KINDS.join(", ")}.`);
+  }
+  const ref = typeof briefRef === "string" ? briefRef.trim() : "";
+  if (!ref) throw promptError("PROMPT_INVALID_ARGS", "A non-empty brief path is required for pointer mode.");
+  const pointer = PROMPT_POINTER_TEMPLATES[key].replace("{{BRIEF}}", ref);
+  const limit = PROMPT_COMPACT_POINTER_KINDS.has(key) ? PROMPT_COMPACT_POINTER_MAX_CHARS : PROMPT_POINTER_MAX_CHARS;
+  if (pointer.length >= limit) {
+    throw promptError("PROMPT_POINTER_TOO_LONG", `Pointer for ${key} must be under ${limit} chars (got ${pointer.length}). Use a shorter --brief-out path.`);
+  }
+  if (key === "worker-slice" && !pointer.startsWith("## Session /goal\n")) {
+    throw promptError("PROMPT_POINTER_INVALID", "The worker-slice pointer must open with a plain ## Session /goal heading.");
+  }
+  return pointer;
+}
+
+export function writePromptBrief({ kind, repo = process.cwd(), briefOut = "" } = {}) {
+  const prompt = generatePrompt(kind);
+  const raw = typeof briefOut === "string" ? briefOut.trim() : "";
+  if (!raw) throw promptError("PROMPT_INVALID_ARGS", "--brief-out requires a non-empty file path.");
+  if (/[\\/]$/.test(raw)) throw promptError("PROMPT_INVALID_ARGS", `--brief-out must be a file path, not a directory: "${briefOut}".`);
+  const segments = raw.split(/[\\/]+/);
+  if (segments.includes("..")) {
+    throw promptError("PROMPT_INVALID_ARGS", `--brief-out must not contain path traversal: "${briefOut}".`);
+  }
+  const repoRoot = path.resolve(repo);
+  const resolved = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(repoRoot, raw);
+  if (!path.isAbsolute(raw) && !isPathInside(repoRoot, resolved)) {
+    throw promptError("PROMPT_INVALID_ARGS", `--brief-out must stay inside the repository: "${briefOut}".`);
+  }
+  let stat = null;
+  try {
+    stat = fs.lstatSync(resolved);
+  } catch (err) {
+    if (!err || err.code !== "ENOENT") {
+      throw promptError("PROMPT_INVALID_ARGS", `Cannot inspect --brief-out "${briefOut}": ${err && err.message ? err.message : String(err)}`);
+    }
+  }
+  if (stat && (stat.isSymbolicLink() || !stat.isFile())) {
+    throw promptError("PROMPT_INVALID_ARGS", `--brief-out must be a regular file path: "${briefOut}".`);
+  }
+  writeTextAtomic(resolved, prompt.endsWith("\n") ? prompt : `${prompt}\n`);
+  const inside = isPathInside(repoRoot, resolved);
+  const briefRef = (inside ? path.relative(repoRoot, resolved) : resolved).split(path.sep).join("/");
+  return {
+    kind,
+    briefPath: resolved,
+    briefRef,
+    fullPrompt: prompt,
+    fullPromptChars: prompt.length,
+  };
+}
+
+export const PROMPT_HELP = [
+  "Usage: node scripts/agent/overwatch.mjs prompt --kind <kind> [--repo <path>] [--brief-out <path>] [--json]",
+  "",
+  "Print a privacy-clean, ready-to-paste supervision prompt.",
+  "",
+  "Kinds:",
+  "  web-schedule          Standing Web Supervision Schedule tick checklist",
+  "  cron-supervisor       Dedicated T3 Cron Supervisor thread prompt",
+  "  orchestrator-goal     Thin Main Orchestrator goal prompt",
+  "  worker-slice          Single-writer isolated worktree slice prompt",
+  "  adversarial-verifier  Read-only skeptical verifier prompt",
+  "",
+  "Flags:",
+  "  --kind <kind>       Required prompt kind",
+  "  --brief-out <path>  Write the full brief to <path> and print a short pointer",
+  "                      (under 1,500 chars; under 500 for compact kinds)",
+  "  --pointer           Force pointer output (requires --brief-out)",
+  "  --json              Emit JSON (includes briefPath and pointer metadata)",
+].join("\n");
+
+export const SESSION_RECORD_HELP = [
+  "Usage: node scripts/agent/overwatch.mjs session-record [flags]",
+  "",
+  "Merge session health into .cache/overwatch-session.json (repo-local, gitignored).",
+  "",
+  "Flags:",
+  "  --repo <path>                 Repository root (default: current directory)",
+  "  --started-at <iso>            Session start timestamp",
+  "  --run-count <n>               Completed run count",
+  "  --item-count <n>              Consumed item count",
+  "  --active-workers <n>          Active worker count",
+  "  --active-verifiers <n>        Active verifier count",
+  "  --worker-idle-min <name:min>  Repeatable or comma-separated worker idle minutes",
+  "  --backlog-open <true|false>   Whether the backlog is open",
+  "  --last-research-at <iso>      Last external research timestamp",
+  "  --last-rotation-at <iso>      Last orchestrator rotation timestamp",
+  "  --cron-role <role>            dedicated-supervisor | main-orchestrator | none",
+  "  --reset                       Start a fresh state file before merging",
+  "  --json                        Emit machine-readable JSON",
+].join("\n");
+
 export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   const repoRoot = path.resolve(opts.repo || process.cwd());
   const cfg = loadHarnessConfig(repoRoot);
@@ -682,10 +1394,12 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   const ageWarnMin = opts.ageWarnMin ?? cfg.agentAgeWarnMin ?? 150;
 
   const git = gitReport(repoRoot);
-  const systemRoot = process.platform === "win32" ? `${process.env.SystemDrive || path.parse(repoRoot).root.replace(/\\$/, "")}\\` : "/";
-  const disk = diskReport([systemRoot, repoRoot, os.tmpdir()], { minFreeGiB: opts.minSystemFreeGiB ?? cfg.minSystemFreeGiB ?? 25 });
+  const disk = diskReport([...resolveDiskTargets(repoRoot), os.tmpdir()], { minFreeGiB: opts.minSystemFreeGiB ?? cfg.minSystemFreeGiB ?? 25 });
   const worktrees = worktreeReport(repoRoot);
   const audit = auditDocs(repoRoot);
+  const sessionState = readSessionStateFile(repoRoot);
+  const sessionCfg = { ...cfg, agentAgeWarnMin: ageWarnMin };
+  const sessionHealth = evaluateSessionHealth(sessionState.state, { cfg: sessionCfg, nowMs, parseError: sessionState.parseError });
 
   let inboxSummary = {
     skipped: true,
@@ -754,6 +1468,7 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
       removable: worktrees.worktrees.filter((wt) => wt.removable).map((wt) => wt.path),
     },
     inbox: inboxSummary,
+    sessionHealth,
     opencode: { skipped: true, reachable: null, reason: "disabled-in-t3-cockpit" },
     antigravity: { status: "SKIPPED", skipped: true, reason: "disabled-in-t3-cockpit" },
     t3: null,
@@ -902,7 +1617,10 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
     if (report.t3.threads.stale > 0) t3Warnings.push("T3_THREAD_STALE");
     if (report.t3.threads.duplicateWriters.length > 0) t3Warnings.push("T3_DUPLICATE_WRITERS");
   }
-  report.warnings = t3Warnings;
+  const t3CronHijack = Boolean(report.t3 && report.t3.cronHijackRisk === true);
+  const warningSet = [...t3Warnings, ...(Array.isArray(sessionHealth.warnings) ? sessionHealth.warnings : [])];
+  if (t3CronHijack && !warningSet.includes("CRON_HIJACK_RISK")) warningSet.push("CRON_HIJACK_RISK");
+  report.warnings = warningSet;
 
   const critical = [];
   if (disk.rows.some((row) => row.low)) critical.push("DISK_LOW");
@@ -916,6 +1634,7 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   if (report.opencode && !report.opencode.skipped && report.opencode.reachable && report.opencode.sessions.some((s) => s.pressure === "RED")) critical.push("CONTEXT_RED");
   if (report.antigravity && !report.antigravity.skipped && report.antigravity.pressure === "RED") critical.push("ANTIGRAVITY_RED");
   if (report.inbox && !report.inbox.skipped && report.inbox.staleReady.length > 0 && !report.inbox.watcherAlive) critical.push("STALE_INBOX_NO_WATCHER");
+  if ((sessionHealth.cronHijackRisk === true || t3CronHijack) && !critical.includes("CRON_HIJACK_RISK")) critical.push("CRON_HIJACK_RISK");
   if (cfg.t3WakeupCritical === true) {
     for (const warning of report.warnings) {
       if (!critical.includes(warning)) critical.push(warning);
@@ -924,6 +1643,32 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   report.critical = critical;
   report.ok = critical.length === 0;
   return report;
+}
+
+function formatSessionHealthLine(health) {
+  if (!health || typeof health !== "object") return null;
+  if (!health.present) {
+    return health.parseError
+      ? `Session: unreadable (${health.parseError})`
+      : `Session: no state (${health.stateFile || SESSION_STATE_REL})`;
+  }
+  const bits = [
+    `age=${health.ageMin === null ? "?" : `${health.ageMin}m`}`,
+    `runs=${health.runCount}`,
+    `items=${health.itemCount}`,
+    `workers=${health.activeWorkers}`,
+    `verifiers=${health.activeVerifiers}`,
+    `backlog=${health.backlogOpen ? "open" : "clear"}`,
+    `cron=${health.cronThreadRole || "unset"}`,
+  ];
+  if (health.rotationRequired) bits.push(`ROTATE(${health.rotationReasons.join(",")})`);
+  if (Array.isArray(health.stalledWorkers) && health.stalledWorkers.length > 0) {
+    bits.push(`STALLED=${health.stalledWorkers.map((row) => `${row.name}:${row.idleMin}`).join(",")}`);
+  }
+  if (health.parallelismDeficit) bits.push("PARALLELISM_DEFICIT");
+  if (health.researchStale) bits.push("RESEARCH_STALE");
+  if (health.cronHijackRisk) bits.push("CRON_HIJACK_RISK");
+  return `Session: ${bits.join(" ")}`;
 }
 
 export function formatWakeup(report) {
@@ -979,6 +1724,8 @@ export function formatWakeup(report) {
       lines.push(`T3: ${t3.status}${t3.reason ? ` (${t3.reason})` : ""}`);
     }
   }
+  const sessionLine = formatSessionHealthLine(report.sessionHealth);
+  if (sessionLine) lines.push(sessionLine);
   if (Array.isArray(report.warnings) && report.warnings.length > 0) lines.push(`Warnings: ${report.warnings.join(", ")}`);
   const d = report.drive;
   lines.push(`Drive: lock=${d.lock.present ? `${d.lock.alive ? "held" : "stale"} pid=${d.lock.pid}` : "free"}${d.index.present ? ` | INDEX age=${d.index.ageHours}h${d.index.stale ? " STALE" : ""}` : " | INDEX not found"}`);
@@ -1150,9 +1897,10 @@ export async function runDoctor(opts = {}) {
     add("handoff-inbox", handoff ? "PASS" : "WARN", handoff ? "_handoff/inbox present" : "run `agent-overwatch init`", 0);
   }
 
-  const disk = diskReport([repoRoot], { minFreeGiB: opts.minSystemFreeGiB ?? cfg.minSystemFreeGiB ?? 25 });
+  const disk = diskReport(resolveDiskTargets(repoRoot), { minFreeGiB: opts.minSystemFreeGiB ?? cfg.minSystemFreeGiB ?? 25 });
   const low = disk.rows.some((row) => row.low);
-  add("disk-headroom", low ? "FAIL" : "PASS", `${disk.rows[0] ? disk.rows[0].freeGiB : "?"} GiB free`, 0);
+  const diskDetail = `${disk.rows.map((row) => `${row.path} ${row.freeGiB === null ? "?" : row.freeGiB} GiB free`).join("; ")}${low ? " LOW" : ""}`;
+  add("disk-headroom", low ? "FAIL" : "PASS", diskDetail, 0);
 
   const lock = inspectSyncLock();
   add("drive-lock", !lock.present ? "PASS" : "WARN", lock.present ? `${lock.alive ? "held" : "stale"} by pid ${lock.pid}` : "free", 0);
@@ -2137,12 +2885,28 @@ function parseArgs(argv) {
     activeWindowMin: DEFAULT_ACTIVE_WINDOW_MIN,
     timeoutMs: null,
     minSystemFreeGiB: undefined,
+    promptKind: null,
+    briefOut: null,
+    pointer: false,
+    session: {
+      reset: false,
+      startedAt: null,
+      runCount: null,
+      itemCount: null,
+      activeWorkers: null,
+      activeVerifiers: null,
+      workerIdleMin: [],
+      backlogOpen: null,
+      lastResearchAt: null,
+      lastRotationAt: null,
+      cronRole: null,
+    },
     passthrough: [],
   };
   let i = 0;
   for (; i < argv.length; i++) {
     const a = argv[i];
-    if (!opts.commandExplicit && ["wakeup", "doctor", "verify", "audit", "init", "adopt", "upgrade", "sync", "oc", "t3", "ag"].includes(a)) {
+    if (!opts.commandExplicit && ["wakeup", "doctor", "verify", "audit", "init", "adopt", "upgrade", "sync", "oc", "t3", "ag", "session-record", "prompt"].includes(a)) {
       opts.command = a;
       opts.commandExplicit = true;
       if (a === "sync" || a === "oc" || a === "t3") {
@@ -2184,6 +2948,20 @@ function parseArgs(argv) {
     else if (a === "--active-window-min") opts.activeWindowMin = parseNumericFlag(requireVal(argv, i++, "--active-window-min", { allowNegativeNumber: true }), "--active-window-min", { min: 0, exclusiveMin: true, max: 10080 });
     else if (a === "--timeout-ms") opts.timeoutMs = parseNumericFlag(requireVal(argv, i++, "--timeout-ms", { allowNegativeNumber: true }), "--timeout-ms", { min: 1, integer: true, max: 3600000 });
     else if (a === "--min-free-gib") opts.minSystemFreeGiB = parseNumericFlag(requireVal(argv, i++, "--min-free-gib", { allowNegativeNumber: true }), "--min-free-gib", { min: 0, exclusiveMin: true, max: 1000000 });
+    else if (a === "--kind") opts.promptKind = requireVal(argv, i++, "--kind");
+    else if (a === "--brief-out") opts.briefOut = requireVal(argv, i++, "--brief-out");
+    else if (a === "--pointer") opts.pointer = true;
+    else if (a === "--started-at") opts.session.startedAt = requireVal(argv, i++, "--started-at");
+    else if (a === "--run-count") opts.session.runCount = requireVal(argv, i++, "--run-count");
+    else if (a === "--item-count") opts.session.itemCount = requireVal(argv, i++, "--item-count");
+    else if (a === "--active-workers") opts.session.activeWorkers = requireVal(argv, i++, "--active-workers");
+    else if (a === "--active-verifiers") opts.session.activeVerifiers = requireVal(argv, i++, "--active-verifiers");
+    else if (a === "--worker-idle-min") opts.session.workerIdleMin.push(requireVal(argv, i++, "--worker-idle-min"));
+    else if (a === "--backlog-open") opts.session.backlogOpen = requireVal(argv, i++, "--backlog-open");
+    else if (a === "--last-research-at") opts.session.lastResearchAt = requireVal(argv, i++, "--last-research-at");
+    else if (a === "--last-rotation-at") opts.session.lastRotationAt = requireVal(argv, i++, "--last-rotation-at");
+    else if (a === "--cron-role") opts.session.cronRole = requireVal(argv, i++, "--cron-role");
+    else if (a === "--reset") opts.session.reset = true;
     else if (a === "--redact-paths") opts.redactPaths = true;
     else if (a === "-h" || a === "--help") opts.help = true;
     else throw new Error(`Unknown option "${a}". Run with --help for usage.`);
@@ -2214,6 +2992,8 @@ export const HELP = [
   "Diagnostics & Orchestration:",
   "  doctor   Environment, manifest, managed-block, Diataxis, and governance checks",
   "  wakeup   Full status sweep (T3 MCP-first, disk, git, worktrees, audit, Drive; legacy probes opt-in)",
+  "  session-record  Merge session health into .cache/overwatch-session.json (rotation gates)",
+  "  prompt   Print a privacy-clean supervision prompt (--kind <kind>; --brief-out <path> for pointer mode)",
   "  t3       Delegate to t3-ctl.mjs (pass flags after `t3`)",
   "  sync     Delegate to drive-code-sync.mjs (pass flags after `sync`)",
   "  oc       Delegate to opencode-ctl.mjs when installed (pass flags after `oc`)",
@@ -2231,10 +3011,83 @@ export const HELP = [
 export async function runCli(argv = process.argv.slice(2), io = {}) {
   const out = io.out || console.log;
   const errOut = io.err || console.error;
-  const opts = parseArgs(argv);
+  let opts;
+  try {
+    opts = parseArgs(argv);
+  } catch (nextErr) {
+    const wantsJson = argv.includes("--json");
+    const explicitNewCommand = argv.includes("session-record") || argv.includes("prompt");
+    if (explicitNewCommand) {
+      const failure = nextErr instanceof SessionRecordError
+        ? nextErr
+        : { code: nextErr && nextErr.code ? nextErr.code : "OVERWATCH_INVALID_ARGS", message: nextErr && nextErr.message ? nextErr.message : String(nextErr) };
+      if (wantsJson) errOut(JSON.stringify({ status: "error", ok: false, code: failure.code, message: failure.message }, null, 2));
+      else errOut(`Error: ${failure.message}`);
+      return 1;
+    }
+    throw nextErr;
+  }
   if (opts.help) {
-    out(HELP);
+    if (opts.command === "prompt") out(PROMPT_HELP);
+    else if (opts.command === "session-record") out(SESSION_RECORD_HELP);
+    else out(HELP);
     return 0;
+  }
+  if (opts.command === "session-record") {
+    try {
+      const result = recordSessionState({ repo: opts.repo, reset: opts.session.reset, session: opts.session });
+      if (opts.json) {
+        out(JSON.stringify(result, null, 2));
+      } else {
+        const state = result.state;
+        out(`Session record: ${result.stateFile} updatedAt=${state.updatedAt} runs=${state.runCount} items=${state.itemCount} workers=${state.activeWorkers} verifiers=${state.activeVerifiers}`);
+      }
+      return 0;
+    } catch (nextErr) {
+      const code = nextErr && nextErr.code ? nextErr.code : "SESSION_STATE_ERROR";
+      const message = nextErr && nextErr.message ? nextErr.message : String(nextErr);
+      if (opts.json) errOut(JSON.stringify({ status: "error", ok: false, code, message }, null, 2));
+      else errOut(`Error: ${message}`);
+      return 1;
+    }
+  }
+  if (opts.command === "prompt") {
+    try {
+      if (opts.pointer && opts.briefOut === null) {
+        throw promptError("PROMPT_INVALID_ARGS", "--pointer requires --brief-out <path>.");
+      }
+      if (opts.briefOut !== null && opts.briefOut !== undefined) {
+        const brief = writePromptBrief({ kind: opts.promptKind, repo: opts.repo, briefOut: opts.briefOut });
+        const pointer = buildPromptPointer(opts.promptKind, brief.briefRef);
+        if (opts.json) {
+          out(JSON.stringify({
+            kind: opts.promptKind,
+            version: PROMPT_VERSION,
+            privacyClean: true,
+            briefPath: brief.briefPath,
+            pointerChars: pointer.length,
+            prompt: pointer,
+            fullPromptChars: brief.fullPromptChars,
+          }, null, 2));
+        } else {
+          out(pointer);
+        }
+        return 0;
+      }
+      const prompt = generatePrompt(opts.promptKind);
+      if (opts.json) {
+        out(JSON.stringify({ kind: opts.promptKind, version: PROMPT_VERSION, privacyClean: true, prompt }, null, 2));
+      } else {
+        out(prompt);
+      }
+      return 0;
+    } catch (nextErr) {
+      const code = nextErr && nextErr.code ? nextErr.code : "PROMPT_ERROR";
+      const message = nextErr && nextErr.message ? nextErr.message : String(nextErr);
+      if (opts.json) errOut(JSON.stringify({ status: "error", ok: false, code, message }, null, 2));
+      else errOut(`Error: ${message}`);
+      return 1;
+    }
   }
   if (opts.command === "sync") {
     const mod = await import("./drive-code-sync.mjs");
