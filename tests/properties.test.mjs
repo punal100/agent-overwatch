@@ -28,7 +28,7 @@ import {
   HARD_ZERO_TOLERANCE_KINDS,
 } from "../harness/tools/privacy-scan.mjs";
 import { auditHardcodedValues, auditDiataxis, auditDocs, auditDiff, auditRequirementBlocks, detectLineEncodingCorruption } from "../harness/tools/audit-guard.mjs";
-import { runAudit } from "../harness/tools/overwatch.mjs";
+import { auditBuildCacheEnv, auditCronGovernance, classifyStaleWorktrees, DEFAULT_T3_CRON_INTERVAL_MS, runAudit } from "../harness/tools/overwatch.mjs";
 import { initRepo, adoptRepo, upgradeRepo, checkGitSafety, runAuditSubprocess } from "../installer/install.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -1040,5 +1040,207 @@ test("property 13: double-backtick inline code spans are stripped before link, p
     assert.equal(requirementAudit.findings.length, 0, "clean docs must produce no requirement findings");
   } finally {
     fs.rmSync(repo, RM_OPTS);
+  }
+});
+
+test("property 14: auditCronGovernance never false-positives on prohibited, historical, Gemini Web floor, or timeout wording while always flagging positive orchestrator bindings and oversized everyMs intervals", () => {
+  const rng = createRng(PROP_SEED ^ 0x13514);
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-prop-cron-"));
+  const docRel = "docs/how-to/t3-self-rotation-and-cron.md";
+  const docPath = path.join(repo, docRel);
+  const sessionPath = path.join(repo, ".cache", "overwatch-session.json");
+  const negativePrefixes = [
+    "Never",
+    "Do not",
+    "Don't",
+    "Avoid",
+    "Forbid",
+    "You must not",
+    "VIOLATION:",
+    "This is an anti-pattern:",
+    "Prohibited:",
+    "Not bound:",
+    "Instead of",
+    "Replaced",
+    "Updated from",
+    "Legacy",
+    "Deprecated",
+  ];
+  const children = [
+    "call schedule_task with bindToCurrentThread: true + freshSession: true on the Main Orchestrator.",
+    "run bindToCurrentThread: true + freshSession: true against the Main Orchestrator.",
+    "bind freshSession: true to the Main Orchestrator.",
+  ];
+  const codes = (rel) => auditCronGovernance(repo).findings.map((finding) => `${finding.code}@${finding.file}`);
+  try {
+    fs.mkdirSync(path.dirname(docPath), { recursive: true });
+    fs.mkdirSync(path.dirname(sessionPath), { recursive: true });
+    for (let iter = 0; iter < 60; iter++) {
+      const positive = rng.pick([
+        "Create the schedule with bindToCurrentThread: true + freshSession: true on the Main Orchestrator.",
+        "Arm the supervisor with bindToCurrentThread: true + freshSession: true on the Main Orchestrator.",
+        "Create the schedule with freshSession: true on the Main Orchestrator.",
+        "Arm the supervisor with freshSession: true (bindToCurrentThread is irrelevant) on the Main Orchestrator.",
+      ]);
+      const positiveLines = rng.bool() ? positive.split(" + ") : [positive];
+      fs.writeFileSync(docPath, positiveLines.join("\n") + "\n", "utf8");
+      assert.equal(codes(docRel).some((code) => code.startsWith("CRON_MAIN_FRESH_SESSION@")), true, `positive cron binding must be flagged: ${positiveLines.join(" | ")}`);
+
+      const negative = `${rng.pick(negativePrefixes)} ${rng.pick(children)}`;
+      fs.writeFileSync(docPath, negative + "\n", "utf8");
+      assert.deepEqual(auditCronGovernance(repo).findings, [], `prohibition must never be flagged: ${negative}`);
+
+      const interval = rng.int(60000, 7200000);
+      fs.writeFileSync(docPath, `Run schedule_task with { type: "interval", everyMs: ${interval} }.\n`, "utf8");
+      assert.equal(
+        codes(docRel).some((code) => code.startsWith("CRON_T3_INTERVAL_TOO_LONG@")),
+        interval > DEFAULT_T3_CRON_INTERVAL_MS,
+        `interval ${interval} classification must match the ${DEFAULT_T3_CRON_INTERVAL_MS} ms floor`,
+      );
+
+      for (const clean of [
+        "Gemini Web supports only a 1-hour (3600000 ms) recurring floor.",
+        "Set timeoutMs: 3600000 for the slow probe.",
+        "Compute 3600000 / 1000 as a divisor.",
+        "Updated from everyMs: 3600000 to everyMs: 1200000.",
+        "Legacy note: everyMs: 7200000 is deprecated.",
+      ]) {
+        fs.writeFileSync(docPath, clean + "\n", "utf8");
+        assert.deepEqual(auditCronGovernance(repo).findings, [], `non-cron or historical text must never be flagged: ${clean}`);
+      }
+    }
+
+    fs.writeFileSync(docPath, "Run everyMs: 1200000.\n", "utf8");
+    const role = rng.pick(["dedicated-supervisor", "none", "main-orchestrator"]);
+    fs.writeFileSync(sessionPath, JSON.stringify({ cronThreadRole: role }, null, 2) + "\n", "utf8");
+    assert.equal(
+      auditCronGovernance(repo).findings.some((finding) => finding.code === "CRON_MAIN_FRESH_SESSION"),
+      role === "main-orchestrator",
+      `session role ${role} classification must stay exact`,
+    );
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
+});
+
+test("property 15: auditBuildCacheEnv maps randomized Windows and POSIX cache states to exact finding codes and leaks zero paths when redacted", () => {
+  const rng = createRng(PROP_SEED ^ 0x13515);
+  const winSep = path.win32.sep;
+  for (let iter = 0; iter < 80; iter++) {
+    const platform = rng.pick(["win32", "linux"]);
+    const sep = platform === "win32" ? winSep : "/";
+    const token = rng.token(8);
+    const abs = (...parts) => (platform === "win32" ? "D:" + sep + parts.join(sep) : "/" + parts.join(sep));
+    const env = {};
+    const present = [];
+    const expected = [];
+    const existing = new Set();
+
+    const cacheStates = platform === "win32"
+      ? ["absent", "empty", "os-drive", "relative", "existing", "missing"]
+      : ["absent", "empty", "relative", "existing", "missing"];
+    const cacheState = rng.pick(cacheStates);
+    if (cacheState !== "absent") {
+      present.push("GOCACHE");
+      if (cacheState === "empty") {
+        env.GOCACHE = rng.bool() ? "" : "   ";
+        expected.push("CACHE_ENV_EMPTY:GOCACHE");
+      } else if (cacheState === "os-drive") {
+        env.GOCACHE = "C:" + sep + "cache-" + token;
+        existing.add(env.GOCACHE);
+        expected.push("CACHE_DIR_ON_OS_DRIVE:GOCACHE");
+      } else if (cacheState === "relative") {
+        env.GOCACHE = "cache-" + token;
+        expected.push("CACHE_DIR_RELATIVE:GOCACHE");
+      } else if (cacheState === "existing") {
+        env.GOCACHE = abs("cache-" + token);
+        existing.add(env.GOCACHE);
+      } else {
+        env.GOCACHE = abs("missing-" + token);
+        expected.push("CACHE_DIR_MISSING:GOCACHE");
+      }
+    }
+
+    const launcherState = rng.pick(["absent", "resolved-ccache", "resolved-sccache", "missing-bare", "unquoted-spaces", "quoted-existing", "quoted-missing"]);
+    if (launcherState !== "absent") {
+      present.push("RUSTC_WRAPPER");
+      if (launcherState === "resolved-ccache") {
+        env.RUSTC_WRAPPER = rng.bool() ? "ccache" : "ccache-" + token;
+        expected.push(...(env.RUSTC_WRAPPER.startsWith("ccache-") ? ["LAUNCHER_BINARY_MISSING:RUSTC_WRAPPER"] : []));
+      } else if (launcherState === "resolved-sccache") {
+        env.RUSTC_WRAPPER = "sccache";
+        expected.push("SCCACHE_WRAPPER_MISSING_DIR:RUSTC_WRAPPER");
+      } else if (launcherState === "missing-bare") {
+        env.RUSTC_WRAPPER = "missing-" + token;
+        expected.push("LAUNCHER_BINARY_MISSING:RUSTC_WRAPPER");
+      } else if (launcherState === "unquoted-spaces") {
+        env.RUSTC_WRAPPER = "ccache --flag-" + token;
+        expected.push("LAUNCHER_UNQUOTED_SPACES:RUSTC_WRAPPER");
+      } else if (launcherState === "quoted-existing") {
+        env.RUSTC_WRAPPER = '"' + abs("tools", "ccache-" + token) + '"';
+        existing.add(abs("tools", "ccache-" + token));
+      } else {
+        env.RUSTC_WRAPPER = '"' + abs("tools", "missing-" + token) + '"';
+        expected.push("LAUNCHER_BINARY_MISSING:RUSTC_WRAPPER");
+      }
+    }
+
+    const options = {
+      platform,
+      pathExists: (target) => existing.has(target),
+      resolveCommand: (command) => command === "ccache" || command === "sccache",
+    };
+    const result = auditBuildCacheEnv(env, options);
+    assert.deepEqual([...result.checkedVars].sort(), [...present].sort(), "checkedVars must list exactly the configured candidates");
+    assert.deepEqual(
+      result.findings.map((finding) => `${finding.code}:${finding.envVar}`).sort(),
+      [...expected].sort(),
+      `iteration ${iter} (${platform}) findings must match the model`,
+    );
+    assert.deepEqual(auditBuildCacheEnv(env, options), result, "the detector must be deterministic");
+
+    const redacted = auditBuildCacheEnv(env, { ...options, redactPaths: true });
+    const redactedJson = JSON.stringify(redacted);
+    assert.equal(redactedJson.includes(token), false, "redacted output must not leak configured path values");
+    for (const finding of redacted.findings) assert.equal(typeof finding.message, "string");
+  }
+});
+
+test("property 16: classifyStaleWorktrees partitions randomized topologies disjointly and never marks main, locked, dirty, or active worktrees removable", () => {
+  const rng = createRng(PROP_SEED ^ 0x13516);
+  for (let iter = 0; iter < 200; iter++) {
+    const main = { path: "main-" + iter, main: true, locked: false, prunable: false, missingPath: false, superseded: true, dirtyTracked: rng.int(0, 2), untracked: 0 };
+    const worktrees = [main];
+    const count = rng.int(0, 8);
+    for (let i = 0; i < count; i++) {
+      const prunable = rng.bool(0.15);
+      worktrees.push({
+        path: `wt-${iter}-${i}`,
+        main: false,
+        locked: !prunable && rng.bool(0.15),
+        prunable,
+        missingPath: !prunable && rng.bool(0.1),
+        superseded: rng.bool(0.5),
+        dirtyTracked: rng.int(0, 3),
+        untracked: rng.int(0, 2),
+      });
+    }
+    const classified = classifyStaleWorktrees(worktrees);
+    const expectedPrunable = worktrees.filter((wt) => !wt.main && (wt.prunable || wt.missingPath));
+    const expectedRemovable = worktrees.filter(
+      (wt) => !wt.main && !wt.locked && !wt.prunable && !wt.missingPath && wt.superseded && wt.dirtyTracked === 0 && wt.untracked === 0,
+    );
+    const expectedDirty = worktrees.filter(
+      (wt) => !wt.main && !wt.prunable && !wt.missingPath && wt.superseded && (wt.dirtyTracked > 0 || wt.untracked > 0),
+    );
+    const paths = (list) => list.map((wt) => wt.path).sort();
+    assert.deepEqual(paths(classified.prunable), paths(expectedPrunable));
+    assert.deepEqual(paths(classified.removable), paths(expectedRemovable));
+    assert.deepEqual(paths(classified.dirtySuperseded), paths(expectedDirty));
+
+    const union = [...classified.prunable, ...classified.removable, ...classified.dirtySuperseded];
+    assert.equal(new Set(union).size, union.length, "classification categories must be disjoint");
+    assert.equal(classified.removable.some((wt) => wt.main || wt.locked || wt.prunable || wt.missingPath || wt.dirtyTracked > 0 || wt.untracked > 0 || !wt.superseded), false);
+    assert.deepEqual(classifyStaleWorktrees(worktrees), classified, "classification must be deterministic");
   }
 });

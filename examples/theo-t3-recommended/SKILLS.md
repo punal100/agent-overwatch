@@ -7,6 +7,7 @@
 | [`t3-code-agent`](../../orchestrator/skills/t3-code-agent/SKILL.md) | **Required** | OAuth MCP setup, thread/worktree launch, wait/read discipline, cross-session messaging, scheduling, access scopes, privacy rules |
 | [`pc-dev-workspace`](../../orchestrator/skills/pc-dev-workspace/SKILL.md) | **Required (host-level only)** | Cockpit precedence, one-plane budget, host diagnostics, Drive/process operations outside T3 |
 | [`project-drive-sync`](../../orchestrator/skills/project-drive-sync/SKILL.md) | Optional | Only when the repository uses the six-part Drive layout |
+| [`web-session-handoff`](../../orchestrator/skills/web-session-handoff/SKILL.md) | Optional | Pointer-only manual session handoff: flush durable state first, then `<= 20` continuation lines |
 
 Do **not** import `opencode-agent` or `antigravity-agent` as control planes for this set. T3 owns thread lifecycle; if you also run a direct local daemon, switch to the standalone set or read the OpenCode transport section without letting both planes act on one worktree.
 
