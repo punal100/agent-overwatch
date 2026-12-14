@@ -53,3 +53,9 @@ option 2 then 1
 `T3 Cron Supervisors` starts every 1 hour? it is supposed to check every 20 minutes, 1 hour is for web
 yes do so 1.3.4 and 1.3.5
 ```
+
+### P07 (2026-12-14) — v1.3.5 Split-by-Audit-Type verifier routing directive (Option B)
+
+```text
+option b sounds good
+```
