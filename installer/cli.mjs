@@ -7,12 +7,15 @@ import {
   formatDoctorOverwatch,
   runVerifySubprocess,
   runAuditSubprocess,
+  runPromptSubprocess,
+  runSessionRecordSubprocess,
   GitSafetyError,
 } from "./install.mjs";
 import { PACKAGE_VERSION, getVersionPayload } from "./version.mjs";
 import { buildRedactor, redactValue } from "../harness/tools/overwatch.mjs";
 
 const VALID_AUDIT_STAGES = new Set(["all", "privacy", "invariants", "hardcodes", "diataxis"]);
+const PASSTHROUGH_COMMANDS = new Set(["prompt", "session-record"]);
 
 export const HELP_TEXT = `Agent Overwatch v${PACKAGE_VERSION} - Safe onboarding, verification, and multi-stage audit for coding harnesses
 
@@ -28,6 +31,15 @@ Everyday Commands:
   agent-overwatch audit [--repo|--target <dir>] [--stage all|privacy|invariants|hardcodes|diataxis] [--staged] [--redact-paths] [--json]
       Example: agent-overwatch audit --repo . --stage all
 
+Session & Prompt Recording:
+  agent-overwatch prompt [--repo|--target <dir>] [flags...] [--json]
+      Record this session's operator prompt verbatim, then re-run verify/audit as needed.
+      Example: agent-overwatch prompt --repo . --json
+  agent-overwatch session-record [--repo|--target <dir>] [flags...] [--json]
+      Append a session rotation record (harness, model, task, outcome) for handoff audits.
+      Example: agent-overwatch session-record --repo . --json
+  Both commands forward every remaining flag to harness/tools/overwatch.mjs and propagate its exit code.
+
 Diagnostics & Utility Commands:
   agent-overwatch doctor [--repo|--target <dir>] [--min-free-gib <N>] [--redact-paths] [--json]
   agent-overwatch version [--json]
@@ -37,6 +49,9 @@ Diagnostics & Utility Commands:
 Lifecycle Flags:
   --harness <name>  --with-docs | --no-docs  --with-tests | --no-tests
   --include-legacy  --source <dir>  --dry-run | --apply  --force  --json
+
+Exit Codes:
+  0 success | 1 failed checks | 2 refused (unsafe git state, invalid .agent-harness.json config)
 `;
 
 function requireFlagValue(argv, idx, flag, { allowNegativeNumber = false } = {}) {
@@ -47,24 +62,42 @@ function requireFlagValue(argv, idx, flag, { allowNegativeNumber = false } = {})
   return val;
 }
 
+function formatRefusalLine(payload) {
+  const code = payload && typeof payload.code === "string" && payload.code ? payload.code : null;
+  const message = payload && typeof payload.message === "string" && payload.message ? payload.message : null;
+  if (!code && !message) return null;
+  return `  [REFUSED]${code ? ` ${code}:` : ""}${message ? ` ${message}` : ""}`;
+}
+
 function formatVerifyBrief(verify, heading = "Agent Overwatch verify") {
   if (!verify) return "";
   const lines = [`${heading} (${verify.status || (verify.ok ? "ok" : "failed")})${verify.repo ? ` - ${verify.repo}` : ""}:`];
+  const refusal = verify.status === "refused" || verify.code || verify.message ? formatRefusalLine(verify) : null;
+  if (refusal) lines.push(refusal);
   for (const check of verify.checks || []) {
     lines.push(`  [${check.status}] ${check.name}${typeof check.durationMs === "number" ? ` (${check.durationMs}ms)` : ""}: ${check.detail}`);
+    if (check.status === "FAIL" && check.output) {
+      const snippet = String(check.output).split(/\r?\n/).filter((line) => line.trim().length > 0).slice(0, 20);
+      for (const outLine of snippet) lines.push(`      ${outLine}`);
+      if (snippet.length === 0) lines.push("      (no output captured)");
+    }
   }
-  if (verify.error) lines.push(`  [FAIL] verify-runner: ${verify.error}`);
-  lines.push(
-    verify.ok
-      ? `Verify: OK${typeof verify.durationMs === "number" ? ` (${verify.durationMs}ms)` : ""}`
-      : `Verify: FAILED (${(verify.failed || []).join(", ") || "error"})\n  Next step: run "agent-overwatch audit --repo ." for stage-by-stage diagnostics.`,
-  );
+  if (verify.error && !refusal) lines.push(`  [FAIL] verify-runner: ${verify.error}`);
+  if (verify.ok) {
+    lines.push(`Verify: OK${typeof verify.durationMs === "number" ? ` (${verify.durationMs}ms)` : ""}`);
+  } else if (refusal) {
+    lines.push(`Verify: REFUSED (${verify.code || "error"})\n  Next step: fix the invalid .agent-harness.json or unsafe git state shown above, then re-run "agent-overwatch verify --repo .".`);
+  } else {
+    lines.push(`Verify: FAILED (${(verify.failed || []).join(", ") || "error"})\n  Next step: fix the failing check output above, then re-run "agent-overwatch verify --repo ."; use "agent-overwatch audit --repo ." for stage-by-stage diagnostics.`);
+  }
   return lines.join("\n");
 }
 
 function formatAuditBrief(audit) {
   if (!audit) return "";
   const lines = [`Agent Overwatch audit - ${audit.repo || "."} [stage=${audit.stage || "all"}]`];
+  const refusal = audit.status === "refused" || audit.code || audit.message ? formatRefusalLine(audit) : null;
+  if (refusal) lines.push(refusal);
   for (const st of audit.stages || []) {
     lines.push(`  [${st.status}] ${st.id} - ${st.name}${typeof st.durationMs === "number" ? ` (${st.durationMs}ms)` : ""}: ${st.detail}`);
     if ((st.status === "FAIL" || st.status === "WARN") && Array.isArray(st.findings) && st.findings.length > 0) {
@@ -72,11 +105,11 @@ function formatAuditBrief(audit) {
       if (st.findings.length > 10) lines.push(`      ...and ${st.findings.length - 10} more`);
     }
   }
-  if (audit.error) lines.push(`  [FAIL] audit-runner: ${audit.error}`);
+  if (audit.error && !refusal) lines.push(`  [FAIL] audit-runner: ${audit.error}`);
   lines.push(
     audit.ok
       ? `Audit: OK${typeof audit.durationMs === "number" ? ` (${audit.durationMs}ms)` : ""}`
-      : `Audit: FAILED (${(audit.failed || []).join(", ") || "error"})\n  Next step: fix the failing stage(s) above and re-run "agent-overwatch audit --repo . --stage ${(audit.failed && audit.failed[0]) || audit.stage || "all"}".`,
+      : `${refusal ? "Audit: REFUSED" : "Audit: FAILED"} (${(audit.failed || []).join(", ") || (audit.code || "error")})\n  Next step: fix .agent-harness.json or the failing stage(s) above, then re-run "agent-overwatch audit --repo . --stage ${(audit.failed && audit.failed[0]) || audit.stage || "all"}".`,
   );
   return lines.join("\n");
 }
@@ -107,9 +140,33 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
     return 0;
   }
 
+  if (PASSTHROUGH_COMMANDS.has(sub)) {
+    // Prompt and session-record are thin synchronous passthroughs to overwatch.mjs. Every flag
+    // (including --json) is forwarded verbatim; --repo/--target selects the working repo.
+    const forwarded = [];
+    let passthroughTarget = process.cwd();
+    for (let i = 1; i < argv.length; i++) {
+      const a = argv[i];
+      if (a === "--target" || a === "--repo") {
+        passthroughTarget = requireFlagValue(argv, i++, a);
+        continue;
+      }
+      forwarded.push(a);
+    }
+    const res = sub === "prompt"
+      ? runPromptSubprocess(forwarded, { targetDir: passthroughTarget })
+      : runSessionRecordSubprocess(forwarded, { targetDir: passthroughTarget });
+    const printedStdout = Boolean(res && typeof res.stdout === "string" && res.stdout);
+    if (printedStdout) log(res.stdout);
+    else if (res && forwarded.includes("--json")) log(JSON.stringify(res, null, 2));
+    if (!printedStdout && res && typeof res.stderr === "string" && res.stderr) err(res.stderr);
+    if (!res || typeof res.exitCode !== "number") return 1;
+    return res.exitCode === 0 ? 0 : (res.status === "refused" ? 2 : res.exitCode);
+  }
+
   if (!["init", "adopt", "upgrade", "verify", "audit", "doctor", "status"].includes(sub)) {
     throw new Error(
-      `Unknown command "${sub}". Expected "init", "adopt", "upgrade", "verify", "audit", "doctor", or "version". Run "agent-overwatch --help" for examples.`,
+      `Unknown command "${sub}". Expected "init", "adopt", "upgrade", "verify", "audit", "doctor", "prompt", "session-record", or "version". Run "agent-overwatch --help" for examples.`,
     );
   }
 
@@ -249,11 +306,13 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
     if (sub === "verify") {
       const res = runVerifySubprocess(targetDir, { skipHooks, staged, strictDiff, redactPaths, minSystemFreeGiB });
       log(asJson ? JSON.stringify(res, null, 2) : formatVerifyBrief(res));
+      if (res.status === "refused" || res.exitCode === 2) return 2;
       return res.ok ? 0 : 1;
     }
     if (sub === "audit") {
       const res = runAuditSubprocess(targetDir, { stage, staged, redactPaths });
       log(asJson ? JSON.stringify(res, null, 2) : formatAuditBrief(res));
+      if (res.status === "refused" || res.exitCode === 2) return 2;
       return res.ok ? 0 : 1;
     }
 
