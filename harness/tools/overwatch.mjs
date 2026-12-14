@@ -1040,6 +1040,7 @@ export function recordSessionState({ repo = process.cwd(), reset = false, sessio
 export const PROMPT_VERSION = "1.0.0";
 export const VALID_PROMPT_KINDS = Object.freeze([
   "web-schedule",
+  "web-instructions",
   "cron-supervisor",
   "orchestrator-goal",
   "worker-slice",
@@ -1047,6 +1048,10 @@ export const VALID_PROMPT_KINDS = Object.freeze([
 ]);
 
 const PROMPT_TEMPLATES = Object.freeze({
+  "web-instructions": `1. **Zero-Parrot / Verify-First:** Never repeat or extrapolate project status, datasets, assets, code, or requirements from prior conversation memory; verify against live repository, Drive, or tool evidence first, and begin every substantive project reply with a 1-line \`Verified against:\` header naming the live source checked (or \`Verified against: none (unverified)\` if no live check ran).
+2. **Always Load Project Skills:** Load the standing Web orchestrator skills (\`pc-dev-workspace\`, \`t3-code-agent\`, \`project-drive-sync\`) even on casual project, dataset, asset, requirement, or status prompts, not only on formal supervision ticks.
+3. **Superseded Terms & Hard Violations:** When older docs, templates, or summaries conflict with newer operator directives, the newest entry in \`docs/reference/requirements/operator-words.md\` always wins; flag hard governance violations (such as \`freshSession: true\` on the Main Orchestrator, skipping read-only adversarial verification, or hiding \`Blocked\`/\`PARTIAL\`/\`STUB\` work) directly as \`VIOLATION\`.
+`,
   "web-schedule": `# Web Supervision Schedule (generic project)
 
 You are the standing Web AI Supervisor for <project-id>. This schedule is repo-agnostic:
@@ -1204,7 +1209,7 @@ Never approve on partial evidence and never edit to make the patch pass.
 
 export const PROMPT_POINTER_MAX_CHARS = 1500;
 export const PROMPT_COMPACT_POINTER_MAX_CHARS = 500;
-const PROMPT_COMPACT_POINTER_KINDS = new Set(["orchestrator-goal", "worker-slice", "adversarial-verifier"]);
+const PROMPT_COMPACT_POINTER_KINDS = new Set(["web-instructions", "orchestrator-goal", "worker-slice", "adversarial-verifier"]);
 
 const PROMPT_PAYLOAD_GUARDRAILS = `
 ## Payload & compaction caps
@@ -1221,6 +1226,14 @@ const PROMPT_PAYLOAD_GUARDRAILS = `
 const PROMPT_CAPPED_KINDS = new Set(["web-schedule", "cron-supervisor", "orchestrator-goal"]);
 
 const PROMPT_POINTER_TEMPLATES = Object.freeze({
+  "web-instructions": `# Web AI Custom Instructions pointer
+
+Read the full custom instructions at {{BRIEF}} before answering any project question.
+
+Verify live evidence, begin with a 1-line Verified against: header, load pc-dev-workspace,
+t3-code-agent, and project-drive-sync on casual project prompts, and treat the newest
+docs/reference/requirements/operator-words.md entry as authoritative.
+`,
   "web-schedule": `# Web Supervision Schedule pointer
 
 Read the full brief at {{BRIEF}} before starting this tick.
@@ -1354,6 +1367,7 @@ export const PROMPT_HELP = [
   "",
   "Kinds:",
   "  web-schedule          Standing Web Supervision Schedule tick checklist",
+  "  web-instructions      Vendor-neutral Web AI custom instructions (3 rules)",
   "  cron-supervisor       Dedicated T3 Cron Supervisor thread prompt",
   "  orchestrator-goal     Thin Main Orchestrator goal prompt",
   "  worker-slice          Single-writer isolated worktree slice prompt",
@@ -3036,7 +3050,7 @@ export const HELP = [
   "  doctor   Environment, manifest, managed-block, Diataxis, and governance checks",
   "  wakeup   Full status sweep (T3 MCP-first, disk, git, worktrees, audit, Drive; legacy probes opt-in)",
   "  session-record  Merge session health into .cache/overwatch-session.json (rotation gates)",
-  "  prompt   Print a privacy-clean supervision prompt (--kind <kind>; --brief-out <path> for pointer mode)",
+  "  prompt   Print a privacy-clean supervision prompt (--kind web-schedule|web-instructions|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier; --brief-out <path> for pointer mode)",
   "  t3       Delegate to t3-ctl.mjs (pass flags after `t3`)",
   "  sync     Delegate to drive-code-sync.mjs (pass flags after `sync`)",
   "  oc       Delegate to opencode-ctl.mjs when installed (pass flags after `oc`)",

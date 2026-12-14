@@ -37,6 +37,7 @@ import { runAudit } from "../harness/tools/overwatch.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OVERWATCH_BIN = path.join(REPO_ROOT, "harness", "tools", "overwatch.mjs");
+const BIN_PATH = path.join(REPO_ROOT, "bin", "agent-overwatch.mjs");
 const RM_OPTS = { recursive: true, force: true, maxRetries: 5, retryDelay: 50 };
 
 function makeRepo(prefix) {
@@ -738,13 +739,33 @@ test("doctor disk alignment: diskLow reflects both system and repo free space an
 test("v1.3.3 CLI HELP_TEXT accurately documents prompt --kind, session-record flags, and audit --strict", () => {
   assert.match(HELP_TEXT, /agent-overwatch audit \[--repo\|--target <dir>\] .*\[--strict\] \[--json\]/);
   assert.match(HELP_TEXT, /agent-overwatch prompt --kind <role> \[--repo\|--target <dir>\] \[--brief-out <path>\] \[--pointer\] \[--json\]/);
-  assert.match(HELP_TEXT, /Generate canonical skill-anchored prompts \(web-schedule, cron-supervisor, orchestrator-goal, worker-slice, adversarial-verifier\)/);
+  assert.match(HELP_TEXT, /Generate canonical skill-anchored prompts \(web-schedule, web-instructions, cron-supervisor, orchestrator-goal, worker-slice, adversarial-verifier\)/);
   assert.match(HELP_TEXT, /agent-overwatch session-record \[--repo\|--target <dir>\] \[--started-at <iso>\] \[--run-count <n>\] \[--item-count <n>\] \[--cron-role <role>\] \[--reset\] \[--json\]/);
   assert.match(HELP_TEXT, /Merge session health telemetry into \.cache\/overwatch-session\.json for wakeup rotation cutoffs/);
   assert.match(HELP_TEXT, /Example: agent-overwatch prompt --kind web-schedule --repo \. --json/);
   assert.match(HELP_TEXT, /Example: agent-overwatch session-record --repo \. --run-count 1 --item-count 50 --json/);
   assert.equal(HELP_TEXT.includes("Record this session's operator prompt verbatim"), false);
   assert.equal(HELP_TEXT.includes("(harness, model, task, outcome)"), false);
+});
+
+test("v1.3.3 bin agent-overwatch prompt --kind web-instructions emits the 3-rule JSON block end-to-end", () => {
+  const repo = makeRepo("overwatch-v133-web-instructions-");
+  try {
+    const res = spawnSync(process.execPath, [BIN_PATH, "prompt", "--kind", "web-instructions", "--repo", repo, "--json"], {
+      encoding: "utf8",
+      windowsHide: true,
+    });
+    assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+    const payload = JSON.parse(res.stdout);
+    assert.equal(payload.kind, "web-instructions");
+    assert.equal(payload.version, "1.0.0");
+    assert.equal(payload.privacyClean, true);
+    assert.equal(payload.prompt.includes("Verified against:"), true);
+    assert.equal(payload.prompt.includes("docs/reference/requirements/operator-words.md"), true);
+    assert.equal(/\b(chat|tasks?)\b/i.test(payload.prompt), false);
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
 });
 
 test("v1.3.3 audit Stage 4 wires requirementBlockAudit advisory WARN, strict/failOnFindings FAIL, and CLI exit parity", async () => {
