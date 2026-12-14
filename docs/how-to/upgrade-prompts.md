@@ -13,6 +13,15 @@ Use these copy-paste prompts to upgrade adopted project repositories and Web AI 
 2. Upgrade your Web AI orchestrator instructions (and optionally dispatch Prompt 1 across multiple repositories) by pasting **Prompt 2** into your Web AI chat.
 3. Review the reported `git diff --stat`, gate results, and any flagged local conflicts before committing or pushing.
 
+## v1.3.3 Upgrade Notes
+
+v1.3.3 changes supervision defaults. Apply these three checks while upgrading, before you resume a schedule:
+
+1. **Replace the bound schedule:** delete or pause any `schedule_task` created with `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator, then re-create it on a **Dedicated T3 Cron Supervisor** thread that rediscovers the orchestrator through `t3_thread_list`. Never re-arm the old binding; see [`t3-self-rotation-and-cron.md`](t3-self-rotation-and-cron.md).
+2. **Adopt the generated prompts:** switch saved Web AI schedules to `node scripts/agent/overwatch.mjs prompt --kind web-schedule --repo .` and cron threads to `--kind cron-supervisor`, so all three standing skills and the mechanical invariants load on every wakeup instead of a stale hand-written wave prompt. See [`web-supervision-schedule.md`](web-supervision-schedule.md).
+3. **Upgrade from an isolated worktree, not a dirty checkout:** adopt and upgrade inside the active `git worktree` so the managed `AGENTS.md` block, `.agent-harness.json`, and `scripts/agent/*` tools match the branch that actually owns the changes. Commit (or stash) first, run `agent-overwatch upgrade --repo .` then `--apply`, and never let two worktrees run `--apply` against the same repository at once.
+
+
 ---
 
 ## Prompt 1: Project & Harness Auto-Upgrade Prompt
@@ -24,6 +33,7 @@ Upgrade this repository's Agent Overwatch harness cleanly to the latest installe
 
 1. Resolve the Agent Overwatch CLI and run pre-flight checks:
    - Check `git status --short` and `git branch --show-current`.
+   - If this repository is worked from an isolated `git worktree` (`git rev-parse --git-common-dir` differs from `git rev-parse --git-dir`), run the upgrade inside this worktree so the managed block and tool manifest match this branch; commit or stash first, and stop if another worktree is currently running an `--apply` upgrade against the same repository.
    - Locate the CLI: use `agent-overwatch` if available on PATH (or `npx --no-install agent-overwatch`), otherwise use `node <path-to-agent-overwatch>/bin/agent-overwatch.mjs` from the local `agent-overwatch` checkout (if the path is not obvious, ask before proceeding).
    - Print the resolved CLI version via `--version`.
    - Stop and report if the working tree has unrelated dirty changes overlapping managed files (`scripts/agent/*`, `AGENTS.md`, `.agent-harness.json`, or `.agent-harness.manifest.json`).
@@ -68,9 +78,12 @@ Upgrade my Web AI orchestrator skills to match the latest `agent-overwatch` rele
    - `orchestrator/skills/t3-code-agent/SKILL.md`
    - `orchestrator/skills/project-drive-sync/SKILL.md`
    - (Include `orchestrator/skills/opencode-agent/SKILL.md` and `orchestrator/skills/antigravity-agent/SKILL.md` only if I use those non-T3 harnesses.)
+   - `orchestrator/workflows/scheduled-wakeup.md` (Primary Web Supervision Schedule prompt + Dedicated T3 Cron Supervisor arming steps + legacy checklist)
+   - `orchestrator/workflows/recovery-playbooks.md` (including the missed-rotation / hijacked-thread / orphaned-schedule scenario)
+   - `docs/how-to/web-supervision-schedule.md` and `docs/how-to/t3-self-rotation-and-cron.md`
 
 2. Diff and update my saved Web AI skills / instructions (Web AI Skills, Claude Projects, Custom GPT Instructions, or Gems):
-   - Compare the upstream templates against my currently saved skill instructions and highlight what changed (new commands such as `overwatch.mjs audit --stage all`, updated safety/invariants/performance/UI-UX/Diataxis rules, or deprecations).
+   - Compare the upstream templates against my currently saved skill instructions and highlight what changed (new commands such as `overwatch.mjs audit --stage all`, updated safety/invariants/performance/UI-UX/Diataxis rules, or deprecations). For v1.3.3 specifically, call out the Dedicated T3 Cron Supervisor that replaces every `bindToCurrentThread: true` + `freshSession: true` schedule on the Main Orchestrator, the mechanical rotation cutoffs (`>= 150` minutes / `>= 800` items / `>= 30` runs / `~200K` tokens), the explicit `modelSelection` gate, the `25 min` stall watchdog, the `2-4` parallel worktree floor, the independent high-reasoning adversarial verifier stack, and the generic `overwatch.mjs prompt --kind <web-schedule|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier>` surface.
    - Produce (or directly apply, if this platform allows editing saved skills) the updated skill files while STRICTLY preserving my private local settings:
      * Local workstation paths and checkout directories
      * Personal model/provider routing preferences
@@ -86,6 +99,7 @@ Upgrade my Web AI orchestrator skills to match the latest `agent-overwatch` rele
    - If NO MCP / orchestrator is connected:
      * Output the ready-to-paste updated skill blocks/diffs for each Web AI skill I maintain.
      * Output the exact copy-paste CLI commands and local coding-agent upgrade prompt I can run in each target repository.
+   - When the repository's active work lives in an isolated `git worktree`, run the upgrade inside that worktree so the managed `AGENTS.md` block, `.agent-harness.json`, and installed `scripts/agent/*` tools match the branch that owns the changes. Commit or stash first, never run two `--apply` upgrades against one repository at the same time, and delete or pause the old `bindToCurrentThread: true` schedule before re-arming it on the Dedicated Cron Supervisor.
 ```
 
 ---
@@ -93,5 +107,7 @@ Upgrade my Web AI orchestrator skills to match the latest `agent-overwatch` rele
 ## Related Guides
 
 - [Quickstart: Onboard a New or Existing Repository](../tutorials/quickstart.md)
+- [Schedule Generic Web Supervision Wakeups](web-supervision-schedule.md)
+- [Set Up a Dedicated T3 Cron Supervisor and Mechanical Self-Rotation](t3-self-rotation-and-cron.md)
 - [Supervise Local Coding Harnesses from a Web AI](supervise-from-web-ai.md)
 - [CLI Tools & Exit Codes Reference](../reference/cli-tools.md)
