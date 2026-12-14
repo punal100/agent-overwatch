@@ -87,3 +87,15 @@ we now have 5 Prompts add it to example, template or what where ever necessary a
 commit them
 and one more prompt for unattended, when i cant `real human decision` so the gemini web has to take decision and hand off to peer review it to the t3 sessions
 ```
+
+### P12 (2026-12-14 18:21 UTC) — Pre-live edge-case hardening, profiling, and first-time-user UX directive
+
+```text
+From live state first (no guessing), let's research via web search (official docs, research papers, forums, issue trackers, real-world opinions/discussions), discuss, cross-check, and verify uncovered edge cases and failure-point prevention for agent harness — report your cited findings here first, then inform/steer the active T3 Code main session (don't spawn a colliding duplicate).
+
+Every edge case and failure point has to be handled before Live Testing: record this directive verbatim in `operator-words.md` first, run a full supervision check plus adversarial audit (bug hunt, empirical repro, property-based/regression tests, prove/break implicit invariants, hardcodes, no synthetic/mocked proxies), profile/optimize bottlenecks & hardware utilization, and prove first-time-user UI/UX discoverability against real user feedback/forums.
+
+Spin up parallel sessions and swarms under the main session (isolated worktrees, explicit models, independent read-only verifier) for all this work.
+
+Sync/reconcile `TODO.md`, `HANDOFF.md`, and docs locally and on Drive, zero drift from operator words, verify assumptions, features, prior audit findings, and catch any silently ignored/deferred requests.
+```
