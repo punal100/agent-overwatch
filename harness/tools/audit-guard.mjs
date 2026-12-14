@@ -20,7 +20,6 @@ import { analyzePromptText } from "./record-prompt.mjs";
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const DIATAXIS_QUADRANTS = ["tutorials", "how-to", "reference", "explanation"];
 const BINARY_PROBE_BYTES = 4096;
-const MAX_REPORTED_LINKS = 40;
 const SNIPPET_MAX_CHARS = 160;
 const MAX_TUTORIAL_TABLE_ROWS = 25;
 const DEFAULT_MAX_OPERATOR_WORDS_BYTES = 15360;
@@ -675,6 +674,11 @@ export function auditRequirementBlocks(repoRoot = REPO_ROOT, { cfg = null, stric
   return result;
 }
 
+function docCacheKey(targetPath) {
+  const resolved = path.resolve(targetPath);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
 export function auditDiataxis(repoRoot = REPO_ROOT, opts = {}) {
   const started = Date.now();
   const root = path.resolve(repoRoot);
@@ -683,15 +687,16 @@ export function auditDiataxis(repoRoot = REPO_ROOT, opts = {}) {
   const docFileCache = opts && opts.docFileCache instanceof Map ? opts.docFileCache : new Map();
   const missingDocFiles = new Set();
   const readDocText = (absPath) => {
-    const key = path.resolve(absPath);
+    const resolved = path.resolve(absPath);
+    const key = docCacheKey(resolved);
     if (docFileCache.has(key)) {
       const value = docFileCache.get(key);
       return typeof value === "string" ? value : null;
     }
     if (missingDocFiles.has(key)) return null;
     try {
-      if (fs.statSync(key).isFile()) {
-        const text = fs.readFileSync(key, "utf8");
+      if (fs.statSync(resolved).isFile()) {
+        const text = fs.readFileSync(resolved, "utf8");
         docFileCache.set(key, text);
         return text;
       }
@@ -789,7 +794,7 @@ export function auditDiataxis(repoRoot = REPO_ROOT, opts = {}) {
         const target = rawTarget.split("#")[0].split("?")[0].replace(/^\.\//, "");
         if (!target || /^(?:https?:|mailto:|data:|javascript:)/i.test(target)) continue;
         const resolved = path.resolve(docsDir, target);
-        if (docFileCache.has(path.resolve(resolved)) || fs.existsSync(resolved)) {
+        if (typeof docFileCache.get(docCacheKey(resolved)) === "string" || fs.existsSync(resolved)) {
           const relFromDocs = path.relative(docsDir, resolved).replace(/\\/g, "/");
           indexedLinks.add(relFromDocs);
         } else {
@@ -978,8 +983,10 @@ function collectOperatorWordPaths(repoRoot) {
   const paths = [path.resolve(path.join(repoRoot, "docs/reference/requirements/operator-words.md"))];
   const archiveDir = path.join(repoRoot, "docs/reference/requirements/operator-words-archive");
   try {
-    for (const entry of fs.readdirSync(archiveDir)) {
-      if (entry.endsWith(".md")) paths.push(path.resolve(path.join(archiveDir, entry)));
+    for (const entry of fs.readdirSync(archiveDir, { withFileTypes: true })) {
+      if (entry.isFile() && !entry.isSymbolicLink() && entry.name.endsWith(".md")) {
+        paths.push(path.resolve(path.join(archiveDir, entry.name)));
+      }
     }
   } catch {}
   return paths;
@@ -992,15 +999,16 @@ export function auditDocs(repoRoot = REPO_ROOT, opts = {}) {
   const docFileCache = opts.docFileCache instanceof Map ? opts.docFileCache : new Map();
   const missingDocFiles = new Set();
   const readDocTextCached = (resolvedPath) => {
-    const key = path.resolve(resolvedPath);
+    const resolved = path.resolve(resolvedPath);
+    const key = docCacheKey(resolved);
     if (docFileCache.has(key)) {
       const value = docFileCache.get(key);
       return typeof value === "string" ? value : null;
     }
     if (missingDocFiles.has(key)) return null;
     try {
-      if (fs.statSync(key).isFile()) {
-        const text = fs.readFileSync(key, "utf8");
+      if (fs.statSync(resolved).isFile()) {
+        const text = fs.readFileSync(resolved, "utf8");
         docFileCache.set(key, text);
         return text;
       }
@@ -1010,10 +1018,11 @@ export function auditDocs(repoRoot = REPO_ROOT, opts = {}) {
   };
   const linesCache = new Map();
   const readLinesCached = (resolvedPath) => {
-    const key = path.resolve(resolvedPath);
+    const resolved = path.resolve(resolvedPath);
+    const key = docCacheKey(resolved);
     let cached = linesCache.get(key);
     if (!cached) {
-      const text = readDocTextCached(key);
+      const text = readDocTextCached(resolved);
       cached = text === null ? [] : text.split(/\r?\n/);
       linesCache.set(key, cached);
     }
@@ -1021,16 +1030,19 @@ export function auditDocs(repoRoot = REPO_ROOT, opts = {}) {
   };
   const existsCache = new Map();
   const existsCached = (target) => {
-    const key = path.resolve(target);
-    if (!existsCache.has(key)) existsCache.set(key, fs.existsSync(key));
+    const resolved = path.resolve(target);
+    const key = docCacheKey(resolved);
+    if (!existsCache.has(key)) existsCache.set(key, fs.existsSync(resolved));
     return existsCache.get(key);
   };
   const anchors = new Map();
   const getSlugsForFile = (resolvedPath) => {
-    if (!anchors.has(resolvedPath) && existsCached(resolvedPath) && fs.statSync(resolvedPath).isFile() && resolvedPath.endsWith(".md")) {
-      anchors.set(resolvedPath, collectMarkdownSlugsFromLines(readLinesCached(resolvedPath)));
+    const resolved = path.resolve(resolvedPath);
+    const key = docCacheKey(resolved);
+    if (!anchors.has(key) && existsCached(resolved) && fs.statSync(resolved).isFile() && resolved.endsWith(".md")) {
+      anchors.set(key, collectMarkdownSlugsFromLines(readLinesCached(resolved)));
     }
-    return anchors.get(resolvedPath);
+    return anchors.get(key);
   };
   for (const md of mdFiles) getSlugsForFile(md);
 
@@ -1132,19 +1144,13 @@ export function auditDocs(repoRoot = REPO_ROOT, opts = {}) {
   const owPath = path.resolve(path.join(repoRoot, "docs/reference/requirements/operator-words.md"));
   let owExists = false;
   let owSize = 0;
-  const cachedOwText = readDocTextCached(owPath);
-  if (cachedOwText !== null) {
-    owExists = true;
-    owSize = Buffer.byteLength(cachedOwText, "utf8");
-  } else {
-    try {
-      const owStat = fs.statSync(owPath);
-      if (owStat.isFile()) {
-        owExists = true;
-        owSize = owStat.size;
-      }
-    } catch {}
-  }
+  try {
+    const owStat = fs.statSync(owPath);
+    if (owStat.isFile()) {
+      owExists = true;
+      owSize = owStat.size;
+    }
+  } catch {}
   const maxBytes = cfg.maxOperatorWordsBytes ?? DEFAULT_MAX_OPERATOR_WORDS_BYTES;
 
   const trackedFiles = Array.isArray(opts.trackedFiles)
@@ -1214,7 +1220,13 @@ export function auditDocs(repoRoot = REPO_ROOT, opts = {}) {
 }
 
 async function preloadDocTextsAsync(paths, docFileCache, concurrency) {
-  const unique = [...new Set(paths.map((p) => path.resolve(p)))];
+  const uniqueByKey = new Map();
+  for (const p of paths) {
+    const resolved = path.resolve(p);
+    const key = docCacheKey(resolved);
+    if (!uniqueByKey.has(key)) uniqueByKey.set(key, resolved);
+  }
+  const unique = [...uniqueByKey.entries()];
   if (unique.length === 0) return;
   const workerCount = Math.max(1, Math.min(concurrency, unique.length));
   let cursor = 0;
@@ -1222,11 +1234,13 @@ async function preloadDocTextsAsync(paths, docFileCache, concurrency) {
     while (true) {
       const idx = cursor++;
       if (idx >= unique.length) return;
-      const full = unique[idx];
-      if (docFileCache.has(full)) continue;
+      const [key, full] = unique[idx];
+      if (docFileCache.has(key)) continue;
       try {
+        const st = await fs.promises.lstat(full);
+        if (!st.isFile() || st.isSymbolicLink()) continue;
         const text = await fs.promises.readFile(full, "utf8");
-        docFileCache.set(full, text);
+        docFileCache.set(key, text);
       } catch {}
     }
   });
@@ -1234,6 +1248,7 @@ async function preloadDocTextsAsync(paths, docFileCache, concurrency) {
 }
 
 export async function auditDocsAsync(repoRoot = REPO_ROOT, opts = {}) {
+  const started = Date.now();
   const cfg = opts.cfg || loadHarnessConfig(repoRoot);
   const docFileCache = opts.docFileCache instanceof Map ? opts.docFileCache : new Map();
   const mdFiles = collectAuditMarkdownFiles(repoRoot, cfg);
@@ -1257,7 +1272,7 @@ export async function auditDocsAsync(repoRoot = REPO_ROOT, opts = {}) {
     );
   }
   await Promise.all(pending);
-  return auditDocs(repoRoot, {
+  const result = auditDocs(repoRoot, {
     ...opts,
     cfg,
     trackedFiles,
@@ -1266,6 +1281,10 @@ export async function auditDocsAsync(repoRoot = REPO_ROOT, opts = {}) {
     privacyResult: privacy,
     docFileCache,
   });
+  return {
+    ...result,
+    durationMs: Date.now() - started,
+  };
 }
 
 export function auditDiff({ repoRoot = REPO_ROOT, staged = false } = {}) {

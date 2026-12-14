@@ -225,7 +225,8 @@ function docContent(quadrant, index, rel, nextRel) {
 
 function createFixture({ files, docs }) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-bench-scale-"));
-  writeFile(root, ".agent-harness.json", `${JSON.stringify({
+  try {
+    writeFile(root, ".agent-harness.json", `${JSON.stringify({
     cockpit: "t3",
     t3: { mode: "disabled" },
     diataxisEnforce: true,
@@ -339,6 +340,10 @@ function createFixture({ files, docs }) {
   git(["-c", "commit.gpgsign=false", "commit", "-q", "-m", "chore: create scale fixture"]);
 
   return { root, docEntries };
+  } catch (err) {
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    throw err;
+  }
 }
 
 function runOverwatch(args, repoRoot) {
@@ -535,6 +540,7 @@ async function runBenchmarks(root, opts) {
 
 function printHumanOutput(opts, trackedCount, results) {
   console.log(`Scale benchmark: files=${opts.files}, docs=${opts.docs}, runs=${opts.runs}, tracked=${trackedCount}`);
+  console.log("Note: subprocess workloads (overwatch*) report parent-runner CPU/RSS alongside end-to-end wall(ms).");
   console.log("Workload          wall(ms)   cpuUser(ms)  cpuSys(ms)  peakRSS(MB)  status");
   for (const [key, entry] of Object.entries(results)) {
     if (entry.skipped) {
@@ -542,8 +548,11 @@ function printHumanOutput(opts, trackedCount, results) {
       continue;
     }
     const rssMb = (entry.rssPeakBytes / (1024 * 1024)).toFixed(2);
+    const statusLabel = entry.meta && typeof entry.meta.exitCode === "number"
+      ? `exit=${entry.meta.exitCode}`
+      : "ok";
     console.log(
-      `${key.padEnd(16)}  ${String(entry.wallMs).padStart(8)}  ${String(entry.cpuUserMs).padStart(11)}  ${String(entry.cpuSystemMs).padStart(10)}  ${rssMb.padStart(11)}  ok`,
+      `${key.padEnd(16)}  ${String(entry.wallMs).padStart(8)}  ${String(entry.cpuUserMs).padStart(11)}  ${String(entry.cpuSystemMs).padStart(10)}  ${rssMb.padStart(11)}  ${statusLabel}`,
     );
   }
 }
