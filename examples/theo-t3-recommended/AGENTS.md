@@ -1,4 +1,4 @@
-<!-- overwatch:managed:start version="1.3.2" -->
+<!-- overwatch:managed:start version="1.3.3" -->
 # AGENTS.md — T3 Code Cockpit
 
 Standing instructions for a repository whose coding work runs through Theo T3 Code. This is the lean T3 set: use native threads, worktrees, messaging, and schedules. Do **not** arm a blocking `inbox-watchdog.mjs --wait` loop or poll `_handoff/inbox/` in this set.

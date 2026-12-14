@@ -5,6 +5,20 @@ All notable changes to **Agent Overwatch** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+## [1.3.3] - 2026-12-14
+Full release notes: [`docs/releases/v1.3.3.md`](docs/releases/v1.3.3.md)
+### Added
+- **Session Lifecycle & Mechanical Self-Rotation (`harness/tools/overwatch.mjs`):** Adds `evaluateSessionHealth()`, `sessionHealthThresholds()`, `readSessionState()`, `recordSessionState()`, and `session-record` with fail-closed validation, atomic `.cache/overwatch-session.json` writes, and inclusive rotation cutoffs (`150` minutes, `800` items, `30` runs). `wakeup` exposes `sessionHealth` with `rotationRequired`, the `rotationDue` alias, `rotationReasons[]`, stalled-worker/parallelism-deficit warnings, research staleness, and T3 Cron Hijack Risk detection.
+- **Canonical Prompt Generator & File-Backed Briefs (`harness/tools/overwatch.mjs`, `installer/cli.mjs`, `installer/install.mjs`):** Adds `prompt --kind <web-schedule|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier>` with `--json`, `--brief-out <path>`, and `--pointer`, writing full briefs to gitignored `.cache/briefs/<lane>.md` and emitting capped pointers (`< 500` / `< 1,500` chars) for T3 MCP payload budgets.
+- **Requirement-Block Anti-Substitution Audit (`harness/tools/audit-guard.mjs`, `harness/tools/overwatch.mjs`):** Adds `auditRequirementBlocks()` with `requirementBlockAudit` config keys (`enabled`, `failOnFindings`, `scanPaths`, `markers`), wired into `wakeup` (`REQUIREMENT_BLOCKS` warning/critical) and `audit` Stage 4 (`invariants`) while preserving the 4-stage contract.
+- **Dedicated T3 Cron Supervisor & Recovery Documentation:** Adds `docs/how-to/t3-self-rotation-and-cron.md`, `docs/how-to/web-supervision-schedule.md`, and the 8th row of the `pc-dev-workspace` preemptive/reactive recovery matrix for context bloat, auto-compaction, missed rotation, and batched MCP `400` failures. Adds `tests/v133-lifecycle.test.mjs`, `tests/v133-privacy-outline.test.mjs`, `tests/v133-audit-config-cli.test.mjs`, and `tests/v133-docs-templates.test.mjs` to `npm test`.
+### Changed
+- **CLI & Doc Parity (`installer/cli.mjs`, `installer/install.mjs`, `docs/reference/cli-tools.md`):** `agent-overwatch audit` forwards `--strict` to `runAudit`; `HELP_TEXT` accurately describes `prompt --kind` and `session-record` telemetry merging; the CLI reference documents real `prompt --json` fields, session-record flags, `sessionHealth`, and `requirementBlockAudit` blocks and moves the payload/compaction brief caps section below all `overwatch.mjs` command bullets.
+- **Release Bump `v1.3.3`:** Updates `package.json`, `README.md`, `docs/README.md`, `docs/reference/cli-tools.md`, managed-block template versions (`1.3.3`), `.agent-harness.json`, `CHANGELOG.md`, and `docs/releases/v1.3.3.md`; `scripts/verify-release.mjs` covers the new prompt/session-record CLI tokens.
+### Fixed
+- **Atomic Prompt Pointer Validation (`harness/tools/overwatch.mjs`):** `prompt --brief-out` now validates `buildPromptPointer()` before writing the brief file, so an oversized path throws `PROMPT_POINTER_TOO_LONG` (exit `1`) without leaving an orphan file on disk.
+- **Accurate Prompt & Session Health Documentation:** Removes inaccurate `skills[]` prompt JSON claims and legacy `minutes/items/runs/tokens` sessionHealth wording; `sessionHealth.rotationDue` is now a live alias of `rotationRequired` in both present and absent states.
+
 ## [1.3.2] - 2026-12-13
 Full release notes: [`docs/releases/v1.3.2.md`](docs/releases/v1.3.2.md)
 ### Added
@@ -263,7 +277,8 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.2...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.3...HEAD
+[1.3.3]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.3
 [1.3.2]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.2
 [1.3.1]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.1
 [1.3.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.0

@@ -26,7 +26,7 @@ import {
   tokenPressure,
   HarnessConfigError,
 } from "./harness-config.mjs";
-import { auditDocs, auditDiff, auditHardcodedValues, auditDiataxis } from "./audit-guard.mjs";
+import { auditDocs, auditDiff, auditHardcodedValues, auditDiataxis, auditRequirementBlocks } from "./audit-guard.mjs";
 import {
   scanTrackedFilesForPrivacy,
   scanTextForPrivacy,
@@ -799,6 +799,7 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
       cronThreadRole: null,
       thresholds,
       rotationRequired: false,
+      rotationDue: false,
       rotationReasons: [],
       stalledWorkers: [],
       parallelismDeficit: false,
@@ -856,6 +857,7 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
     cronThreadRole,
     thresholds,
     rotationRequired: rotationReasons.length > 0,
+    rotationDue: rotationReasons.length > 0,
     rotationReasons,
     stalledWorkers,
     parallelismDeficit,
@@ -1330,9 +1332,12 @@ export function writePromptBrief({ kind, repo = process.cwd(), briefOut = "" } =
   if (stat && (stat.isSymbolicLink() || !stat.isFile())) {
     throw promptError("PROMPT_INVALID_ARGS", `--brief-out must be a regular file path: "${briefOut}".`);
   }
-  writeTextAtomic(resolved, prompt.endsWith("\n") ? prompt : `${prompt}\n`);
   const inside = isPathInside(repoRoot, resolved);
   const briefRef = (inside ? path.relative(repoRoot, resolved) : resolved).split(path.sep).join("/");
+  // Validate the pointer before writing so an oversized --brief-out path fails closed
+  // without leaving an orphan brief file on disk.
+  buildPromptPointer(kind, briefRef);
+  writeTextAtomic(resolved, prompt.endsWith("\n") ? prompt : `${prompt}\n`);
   return {
     kind,
     briefPath: resolved,
@@ -1400,6 +1405,7 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   const sessionState = readSessionStateFile(repoRoot);
   const sessionCfg = { ...cfg, agentAgeWarnMin: ageWarnMin };
   const sessionHealth = evaluateSessionHealth(sessionState.state, { cfg: sessionCfg, nowMs, parseError: sessionState.parseError });
+  const requirementBlockAudit = auditRequirementBlocks(repoRoot, { cfg, strict: Boolean(opts.strict) });
 
   let inboxSummary = {
     skipped: true,
@@ -1469,6 +1475,7 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
     },
     inbox: inboxSummary,
     sessionHealth,
+    requirementBlockAudit,
     opencode: { skipped: true, reachable: null, reason: "disabled-in-t3-cockpit" },
     antigravity: { status: "SKIPPED", skipped: true, reason: "disabled-in-t3-cockpit" },
     t3: null,
@@ -1620,6 +1627,13 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   const t3CronHijack = Boolean(report.t3 && report.t3.cronHijackRisk === true);
   const warningSet = [...t3Warnings, ...(Array.isArray(sessionHealth.warnings) ? sessionHealth.warnings : [])];
   if (t3CronHijack && !warningSet.includes("CRON_HIJACK_RISK")) warningSet.push("CRON_HIJACK_RISK");
+  let requirementWarning = null;
+  if (requirementBlockAudit.enabled && requirementBlockAudit.findings.length > 0) {
+    const samples = requirementBlockAudit.findings.slice(0, 3).map((f) => `${f.file}:${f.line} [${f.marker}]`);
+    const extra = requirementBlockAudit.findings.length - samples.length;
+    requirementWarning = `REQUIREMENT_BLOCKS: ${requirementBlockAudit.findings.length} unacknowledged marker(s) (${samples.join(", ")}${extra > 0 ? `, +${extra} more` : ""})`;
+    warningSet.push(requirementWarning);
+  }
   report.warnings = warningSet;
 
   const critical = [];
@@ -1635,6 +1649,7 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   if (report.antigravity && !report.antigravity.skipped && report.antigravity.pressure === "RED") critical.push("ANTIGRAVITY_RED");
   if (report.inbox && !report.inbox.skipped && report.inbox.staleReady.length > 0 && !report.inbox.watcherAlive) critical.push("STALE_INBOX_NO_WATCHER");
   if ((sessionHealth.cronHijackRisk === true || t3CronHijack) && !critical.includes("CRON_HIJACK_RISK")) critical.push("CRON_HIJACK_RISK");
+  if (requirementWarning && !requirementBlockAudit.ok && !critical.includes("REQUIREMENT_BLOCKS")) critical.push("REQUIREMENT_BLOCKS");
   if (cfg.t3WakeupCritical === true) {
     for (const warning of report.warnings) {
       if (!critical.includes(warning)) critical.push(warning);
@@ -1726,6 +1741,15 @@ export function formatWakeup(report) {
   }
   const sessionLine = formatSessionHealthLine(report.sessionHealth);
   if (sessionLine) lines.push(sessionLine);
+  if (report.requirementBlockAudit && typeof report.requirementBlockAudit === "object") {
+    const rb = report.requirementBlockAudit;
+    const rbText = !rb.enabled
+      ? "disabled"
+      : (rb.findings.length === 0
+        ? "clean (0 markers)"
+        : `${rb.findings.length} unacknowledged marker(s)${rb.ok ? " (advisory)" : " FAIL"}`);
+    lines.push(`Requirement Blocks: ${rbText}`);
+  }
   if (Array.isArray(report.warnings) && report.warnings.length > 0) lines.push(`Warnings: ${report.warnings.join(", ")}`);
   const d = report.drive;
   lines.push(`Drive: lock=${d.lock.present ? `${d.lock.alive ? "held" : "stale"} pid=${d.lock.pid}` : "free"}${d.index.present ? ` | INDEX age=${d.index.ageHours}h${d.index.stale ? " STALE" : ""}` : " | INDEX not found"}`);
@@ -2526,7 +2550,7 @@ export function formatVerify(result) {
   return lines.join("\n");
 }
 
-function runInvariantStage(repoRoot, cfg) {
+function runInvariantStage(repoRoot, cfg, { strict = false } = {}) {
   const started = Date.now();
   const checks = [];
   const failures = [];
@@ -2634,16 +2658,35 @@ function runInvariantStage(repoRoot, cfg) {
   checks.push({ name: "schema-fail-closed", ok: failClosedOk });
   if (!failClosedOk) failures.push("validateHarnessConfig failed to reject invalid hardcodeAudit configuration.");
 
+  // 6. Requirement-block anti-substitution audit (advisory unless strict / failOnFindings).
+  const reqAudit = auditRequirementBlocks(repoRoot, { cfg, strict });
+  const requirementFindings = reqAudit.enabled && reqAudit.findings.length > 0
+    ? reqAudit.findings.map((f) => `requirement-block-audit: ${f.file}:${f.line} [${f.marker}] ${f.snippet}`)
+    : [];
+  if (requirementFindings.length > 0 && !reqAudit.ok) {
+    for (const line of requirementFindings) failures.push(line);
+  }
+  const hardFailures = failures.length > 0;
+  const status = hardFailures ? "FAIL" : (requirementFindings.length > 0 ? "WARN" : "PASS");
+  const detailBase = hardFailures
+    ? `${failures.length} invariant failure(s): ${failures.slice(0, 3).join(" | ")}`
+    : `${checks.length}/${checks.length} invariants verified`;
+  const findings = [...failures, ...(requirementFindings.length > 0 && reqAudit.ok ? requirementFindings : [])];
+
   return {
     id: "invariants",
     name: "Formal Invariants & Safety Checks",
-    status: failures.length === 0 ? "PASS" : "FAIL",
+    status,
     durationMs: Date.now() - started,
-    detail: failures.length === 0
-      ? `${checks.length}/${checks.length} invariants verified`
-      : `${failures.length} invariant failure(s): ${failures.slice(0, 3).join(" | ")}`,
-    metrics: { total: checks.length, passed: checks.filter((c) => c.ok).length, failed: failures.length },
-    findings: failures,
+    detail: `${detailBase}; requirementBlocks=${reqAudit.findings.length}`,
+    metrics: {
+      total: checks.length,
+      passed: checks.filter((c) => c.ok).length,
+      failed: failures.length,
+      requirementBlocks: reqAudit.findings.length,
+    },
+    requirementBlocks: reqAudit,
+    findings,
   };
 }
 
@@ -2777,7 +2820,7 @@ export async function runAudit(opts = {}) {
 
   // Stage 4: Formal Invariants & Safety Checks
   if (shouldRun("invariants")) {
-    stages.push(runInvariantStage(repoRoot, cfg));
+    stages.push(runInvariantStage(repoRoot, cfg, { strict: Boolean(opts.strict) }));
   }
 
   const failed = stages.filter((s) => s.status === "FAIL").map((s) => s.id);

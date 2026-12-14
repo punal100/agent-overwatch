@@ -1276,13 +1276,14 @@ export function runVerifySubprocess(targetDir, { skipHooks = false, staged = fal
   return redactPaths ? redactValue(fallback, buildSubprocessRedactor(targetRoot)) : fallback;
 }
 
-export function runAuditSubprocess(targetDir, { stage = "all", staged = false, redactPaths = false } = {}) {
+export function runAuditSubprocess(targetDir, { stage = "all", staged = false, redactPaths = false, strict = false } = {}) {
   const targetRoot = path.resolve(targetDir);
   // Always run the package's canonical overwatch.mjs for read-only audit (safe on pre-v1.3.2 repos and untrusted trees).
   const overwatchBin = path.join(HARNESS_ROOT, "tools", "overwatch.mjs");
   const args = [overwatchBin, "audit", "--repo", targetRoot, "--stage", stage, "--json"];
   if (staged) args.push("--staged");
   if (redactPaths) args.push("--redact-paths");
+  if (strict) args.push("--strict");
   const cwd = fs.existsSync(targetRoot) && fs.statSync(targetRoot).isDirectory() ? targetRoot : process.cwd();
   const res = spawnSync(process.execPath, args, {
     cwd,
