@@ -52,6 +52,40 @@ function detectLang(ext, base) {
   return null;
 }
 
+function comparablePath(p) {
+  const abs = path.resolve(p);
+  return process.platform === "win32" ? abs.toLowerCase() : abs;
+}
+
+// Removes `/* ... */` block comments (including cross-line state) and, for JS/TS/SCSS
+// sources only, `//` line comments. CSS is left untouched for `//` so protocol URLs in
+// `url(https://...)` are never clobbered.
+function stripCodeComments(line, inBlockComment, allowSlashComments) {
+  const text = String(line || "");
+  let out = "";
+  let inBlock = Boolean(inBlockComment);
+  for (let i = 0; i < text.length; i++) {
+    if (inBlock) {
+      const close = text.indexOf("*/", i);
+      if (close === -1) return { text: out, inBlockComment: true };
+      i = close + 1;
+      inBlock = false;
+      continue;
+    }
+    if (text[i] === "/" && text[i + 1] === "*") {
+      inBlock = true;
+      i++;
+      continue;
+    }
+    if (allowSlashComments && text[i] === "/" && text[i + 1] === "/") {
+      const prev = i > 0 ? text[i - 1] : "";
+      if (prev !== ":" && prev !== "\\") break;
+    }
+    out += text[i];
+  }
+  return { text: out, inBlockComment: inBlock };
+}
+
 export function outlineFile(relOrAbsPath, repoRoot = REPO_ROOT) {
   const full = path.isAbsolute(relOrAbsPath) ? relOrAbsPath : path.join(repoRoot, relOrAbsPath);
   const lines = fs.readFileSync(full, "utf8").split(/\r?\n/);
@@ -76,13 +110,12 @@ export function outlineFile(relOrAbsPath, repoRoot = REPO_ROOT) {
 export function checkUiTokenHygiene(repoRoot = REPO_ROOT) {
   const cfg = loadHarnessConfig(repoRoot);
   const definedTokens = [];
-  if (cfg.uiTokensFile) {
-    const tokensPath = path.join(repoRoot, cfg.uiTokensFile);
-    if (fs.existsSync(tokensPath)) {
-      for (const line of fs.readFileSync(tokensPath, "utf8").split(/\r?\n/)) {
-        const m = line.match(/^\s*(--[A-Za-z0-9_-]+)\s*:/);
-        if (m) definedTokens.push(m[1]);
-      }
+  const tokensFile = cfg.uiTokensFile ? path.resolve(repoRoot, cfg.uiTokensFile) : null;
+  const tokensPath = tokensFile ? comparablePath(tokensFile) : null;
+  if (tokensFile && fs.existsSync(tokensFile)) {
+    for (const line of fs.readFileSync(tokensFile, "utf8").split(/\r?\n/)) {
+      const m = line.match(/^\s*(--[A-Za-z0-9_-]+)\s*:/);
+      if (m) definedTokens.push(m[1]);
     }
   }
   const minPx = cfg.minUiFontPx ?? 12;
@@ -92,17 +125,25 @@ export function checkUiTokenHygiene(repoRoot = REPO_ROOT) {
     if (!fs.existsSync(dir)) return;
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, e.name);
-      if (e.isDirectory()) walk(full);
-      else if (e.isFile() && /\.(css|ts|tsx|jsx)$/.test(e.name) && !/\.(test|spec)\./.test(e.name)) {
-        const rel = path.relative(repoRoot, full).replace(/\\/g, "/");
-        const lines = fs.readFileSync(full, "utf8").split(/\r?\n/);
-        for (let i = 0; i < lines.length; i++) {
-          const ln = lines[i].replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/, "");
-          const hexes = ln.match(/#[0-9a-fA-F]{3,8}\b/g);
-          if (hexes && e.name.endsWith(".css")) rawHex.push({ file: rel, line: i + 1, values: hexes, text: lines[i].trim() });
-          const fm = ln.match(/font-size\s*:\s*(\d+(?:\.\d+)?)px\b/i);
-          if (fm && Number.parseFloat(fm[1]) < minPx) smallFonts.push({ file: rel, line: i + 1, px: Number.parseFloat(fm[1]), text: lines[i].trim() });
-        }
+      if (e.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      if (!e.isFile() || !/\.(css|ts|tsx|jsx)$/.test(e.name) || /\.(test|spec)\./.test(e.name)) continue;
+      // Never flag the design-token source file when it lives inside a scan dir.
+      if (tokensPath && comparablePath(full) === tokensPath) continue;
+      const rel = path.relative(repoRoot, full).replace(/\\/g, "/");
+      const lines = fs.readFileSync(full, "utf8").split(/\r?\n/);
+      const allowSlashComments = !e.name.toLowerCase().endsWith(".css");
+      let inBlockComment = false;
+      for (let i = 0; i < lines.length; i++) {
+        const stripped = stripCodeComments(lines[i], inBlockComment, allowSlashComments);
+        inBlockComment = stripped.inBlockComment;
+        const ln = stripped.text;
+        const hexes = ln.match(/#[0-9a-fA-F]{3,8}\b/g);
+        if (hexes && e.name.endsWith(".css")) rawHex.push({ file: rel, line: i + 1, values: hexes, text: lines[i].trim() });
+        const fm = ln.match(/font-size\s*:\s*(\d+(?:\.\d+)?)px\b/i);
+        if (fm && Number.parseFloat(fm[1]) < minPx) smallFonts.push({ file: rel, line: i + 1, px: Number.parseFloat(fm[1]), text: lines[i].trim() });
       }
     }
   }
