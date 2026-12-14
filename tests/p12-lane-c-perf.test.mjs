@@ -156,13 +156,19 @@ test("Lane C: adversarial 50 KB UNC, Windows path, and POSIX home lines complete
   const uncLine = ["\\\\server", "share", ""].join("\\") + " a".repeat(25000);
   const winLine = ["C:", "Users", ""].join("\\") + " a".repeat(25000);
   const posixLine = ["", "Users", "john", ""].join("/") + " a".repeat(25000);
+  const uncInnerLine = ["\\\\?\\UNC", "srv", "shr"].join("\\") + " a\\".repeat(15000) + "!";
+  const winInnerLine = ["C:", "Users", "x"].join("\\") + " Aa".repeat(15000) + "!";
+  const posixInnerLine = ["", "Users", "x"].join("/") + " Aa".repeat(15000) + "!";
   const cases = [
     ["unc", uncLine],
     ["windows", winLine],
     ["posix", posixLine],
+    ["unc-inner", uncInnerLine],
+    ["windows-inner", winInnerLine],
+    ["posix-inner", posixInnerLine],
   ];
   for (const [label, line] of cases) {
-    assert.ok(line.length >= 50000, `${label} pathological input must be at least 50 KB`);
+    assert.ok(line.length >= 45000, `${label} pathological input must be at least 45 KB`);
     const started = performance.now();
     const lineHits = scanTextForPrivacy(line, ctx);
     const fileHits = scanFileTextForPrivacy(`${line}\n`, ctx);
@@ -171,6 +177,12 @@ test("Lane C: adversarial 50 KB UNC, Windows path, and POSIX home lines complete
     assert.ok(Array.isArray(fileHits), `${label} file scan must return an array`);
     assert.ok(elapsed < 100, `${label} pathological scan took ${elapsed.toFixed(1)} ms (limit 100 ms)`);
   }
+  const spacedWinSample = ["path = C:", "Users", "Spaced Operator", "My Docs", "file.txt"].join("\\");
+  const spacedWinHit = scanTextForPrivacy(spacedWinSample, ctx);
+  assert.equal(spacedWinHit.some((hit) => hit.kind === "personal-windows-path"), true, "spaced Windows path must still be detected");
+  const spacedPosixSample = ["path = ", "Users", "Spaced Operator", "My Docs", "file.txt"].join("/");
+  const spacedPosixHit = scanTextForPrivacy(spacedPosixSample, ctx);
+  assert.equal(spacedPosixHit.some((hit) => hit.kind === "personal-home-path"), true, "spaced POSIX path must still be detected");
 });
 
 test("Lane C: sync and async privacy scans have exact parity on a real temp git repo", async () => {
@@ -180,7 +192,7 @@ test("Lane C: sync and async privacy scans have exact parity on a real temp git 
     assert.ok(syncRes.findings.length >= 4, "fixture must plant multiple synthetic leaks");
     assert.ok(syncRes.filesScanned >= 5, "fixture must scan clean and planted files");
 
-    for (const concurrency of [undefined, 2, 8]) {
+    for (const concurrency of [undefined, 0, -1, Number.NaN, 2, 8]) {
       const opts = concurrency === undefined ? { trackedOnly: true } : { trackedOnly: true, concurrency };
       const asyncRes = await scanTrackedFilesForPrivacyAsync(repo, opts);
       assert.deepEqual(
@@ -249,9 +261,45 @@ test("Lane C: uncached, shared-cache, and async auditDocs/auditDiataxis match on
     const asyncCache = new Map();
     const asyncRes = await auditDocsAsync(repo, { docFileCache: asyncCache });
     assert.ok(asyncCache.size >= 5, "auditDocsAsync must populate the shared doc text cache");
+    assert.equal(asyncRes.durationMs >= asyncRes.privacy.durationMs, true, "auditDocsAsync durationMs must cover async privacy scan");
     assert.deepEqual(normalizeAuditResult(asyncRes), normalizeAuditResult(baseline), "auditDocsAsync must match sync auditDocs");
     const asyncFromCache = await auditDocsAsync(repo, { docFileCache: cache });
     assert.deepEqual(normalizeAuditResult(asyncFromCache), normalizeAuditResult(baseline), "auditDocsAsync with warm cache must match baseline");
+
+    // Finding 1 regression: null cache entry must NOT mask a broken link in docs/README.md,
+    // and Windows case-differing repo paths must reuse the same cache keys.
+    const docsReadmePath = path.join(repo, "docs", "README.md");
+    const origReadme = fs.readFileSync(docsReadmePath, "utf8");
+    const brokenTarget = path.resolve(repo, "docs", "tutorials", "does-not-exist.md");
+    const brokenCache = new Map([[process.platform === "win32" ? brokenTarget.toLowerCase() : brokenTarget, null]]);
+    fs.writeFileSync(docsReadmePath, `${origReadme}\n- [Broken](tutorials/does-not-exist.md)\n`, "utf8");
+    try {
+      const diataxisBroken = auditDiataxis(repo, { cfg, docFileCache: brokenCache });
+      assert.equal(diataxisBroken.ok, false, "null docFileCache entry must not hide broken link");
+      assert.equal(diataxisBroken.errors.some((e) => e.includes("does-not-exist.md")), true);
+    } finally {
+      fs.writeFileSync(docsReadmePath, origReadme, "utf8");
+    }
+    if (process.platform === "win32") {
+      const caseCache = new Map();
+      auditDocs(repo.toUpperCase(), { docFileCache: caseCache });
+      const sizeAfterUpper = caseCache.size;
+      auditDiataxis(repo.toLowerCase(), { docFileCache: caseCache });
+      assert.equal(caseCache.size, sizeAfterUpper, "Windows case variants must hit identical docFileCache keys");
+    }
+
+    // Finding 2 regression: owSize must match on-disk byte size even when operator-words.md contains invalid UTF-8 bytes
+    const owPath = path.join(repo, "docs", "reference", "requirements", "operator-words.md");
+    const origOw = fs.readFileSync(owPath);
+    const invalidBytes = Buffer.concat([Buffer.from("# Operator Words\n", "utf8"), Buffer.from([0xff, 0xfe, 0x0a])]);
+    fs.writeFileSync(owPath, invalidBytes);
+    try {
+      const owAudit = auditDocs(repo, { docFileCache: new Map() });
+      assert.equal(owAudit.owExists, true);
+      assert.equal(owAudit.owSize, invalidBytes.length, "owSize must equal exact on-disk byte size");
+    } finally {
+      fs.writeFileSync(owPath, origOw);
+    }
   } finally {
     fs.rmSync(repo, RM_OPTS);
   }
