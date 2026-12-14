@@ -37,9 +37,21 @@ export const WINDOWS_RESERVED_DEVICE_NAMES = new Set([
 ]);
 
 const PROCESS_PROBE_MAX_BUFFER = 1024 * 1024;
+const TASKKILL_TIMEOUT_MS = 5000;
+const MAX_VALID_PID = 0x7fffffff;
 const REPO_ROOT_PLACEHOLDER = "<repo>";
 const GIT_DIR_PLACEHOLDER = "<git>";
 const PATH_PLACEHOLDER = "<path>";
+const WORKTREE_PLACEHOLDER = "<worktree>";
+const GIT_GLOBAL_VALUE_FLAGS = new Set([
+  "-C",
+  "-c",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+  "--super-prefix",
+  "--config-env",
+]);
 
 let atomicTempCounter = 0;
 
@@ -67,7 +79,7 @@ function collectErrorText(input, depth = 0) {
   if (Buffer.isBuffer(input)) return input.toString("utf8");
   if (typeof input === "object") {
     const parts = [];
-    for (const key of ["code", "message", "stderr", "stdout"]) {
+    for (const key of ["code", "message", "stderr"]) {
       const value = input[key];
       if (typeof value === "string") parts.push(value);
       else if (Buffer.isBuffer(value)) parts.push(value.toString("utf8"));
@@ -93,40 +105,49 @@ export function isTransientGitError(resultOrError) {
 function hasQuotepathArg(args) {
   for (let index = 0; index < args.length; index++) {
     const arg = String(args[index]);
-    if (/^core\.quotepath=/i.test(arg)) return true;
-    if (arg === "-c" && index + 1 < args.length && /^core\.quotepath=/i.test(String(args[index + 1]))) return true;
+    if (arg === "--" || !arg.startsWith("-")) break;
+    if (/^-ccore\.quotepath=/i.test(arg)) return true;
+    if (arg === "-c" && index + 1 < args.length) {
+      if (/^core\.quotepath=/i.test(String(args[index + 1]))) return true;
+      index += 1;
+      continue;
+    }
+    if (GIT_GLOBAL_VALUE_FLAGS.has(arg)) {
+      index += 1;
+    }
   }
   return false;
 }
 
 export function runGitSync(args, opts = {}) {
   if (!Array.isArray(args)) throw new TypeError("runGitSync args must be an array of strings.");
+  const options = opts && typeof opts === "object" ? opts : {};
   const rawArgs = args.map((item) => String(item));
-  const includeQuotepath = opts.quotePath !== true && !hasQuotepathArg(rawArgs);
+  const includeQuotepath = options.quotePath !== true && !hasQuotepathArg(rawArgs);
   const gitArgs = includeQuotepath ? ["-c", "core.quotepath=false", ...rawArgs] : rawArgs;
-  const spawnFn = typeof opts._spawnSync === "function" ? opts._spawnSync : spawnSync;
-  const sleepFn = typeof opts._sleepSync === "function" ? opts._sleepSync : defaultSleepSync;
-  const randomFn = typeof opts._random === "function" ? opts._random : Math.random;
-  const retriesRaw = opts.maxRetries ?? opts.retries;
+  const spawnFn = typeof options._spawnSync === "function" ? options._spawnSync : spawnSync;
+  const sleepFn = typeof options._sleepSync === "function" ? options._sleepSync : defaultSleepSync;
+  const randomFn = typeof options._random === "function" ? options._random : Math.random;
+  const retriesRaw = options.maxRetries ?? options.retries;
   const maxRetries = Number.isInteger(retriesRaw) && retriesRaw >= 0 ? retriesRaw : DEFAULT_GIT_LOCK_RETRIES;
-  const baseDelayRaw = opts.baseDelayMs;
+  const baseDelayRaw = options.baseDelayMs;
   const baseDelayMs = Number.isFinite(baseDelayRaw) && baseDelayRaw >= 0 ? baseDelayRaw : DEFAULT_GIT_LOCK_BASE_DELAY_MS;
-  const maxDelayRaw = opts.maxDelayMs;
+  const maxDelayRaw = options.maxDelayMs;
   const maxDelayMs = Number.isFinite(maxDelayRaw) && maxDelayRaw >= 0 ? maxDelayRaw : Math.max(baseDelayMs * 8, baseDelayMs);
-  const maxBufferRaw = opts.maxBuffer;
+  const maxBufferRaw = options.maxBuffer;
   const maxBuffer = Number.isFinite(maxBufferRaw) && maxBufferRaw > 0 ? maxBufferRaw : DEFAULT_GIT_MAX_BUFFER;
-  const cwd = opts.cwd || process.cwd();
-  const baseEnv = opts.env && typeof opts.env === "object" ? { ...process.env, ...opts.env } : process.env;
+  const cwd = options.cwd || process.cwd();
+  const baseEnv = options.env && typeof options.env === "object" ? { ...process.env, ...options.env } : process.env;
   const spawnOpts = {
     cwd,
     env: cleanGitEnv(baseEnv),
-    encoding: opts.encoding || "utf8",
+    encoding: options.encoding || "utf8",
     maxBuffer,
     windowsHide: true,
     shell: false,
     stdio: ["ignore", "pipe", "pipe"],
   };
-  if (Number.isFinite(opts.timeout) && opts.timeout > 0) spawnOpts.timeout = opts.timeout;
+  if (Number.isFinite(options.timeout) && options.timeout > 0) spawnOpts.timeout = options.timeout;
 
   let lastResult = null;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -146,7 +167,7 @@ export function runGitSync(args, opts = {}) {
     const exponential = Math.min(maxDelayMs, baseDelayMs * (2 ** attempt));
     const randomValue = Number(randomFn());
     const boundedRandom = Number.isFinite(randomValue) ? Math.min(1, Math.max(0, randomValue)) : 0;
-    const jitterFactor = opts.jitter === false ? 1 : 0.5 + 0.5 * boundedRandom;
+    const jitterFactor = options.jitter === false ? 1 : 0.5 + 0.5 * boundedRandom;
     const delay = Math.max(0, Math.round(exponential * jitterFactor));
     if (delay > 0) sleepFn(delay);
   }
@@ -154,13 +175,14 @@ export function runGitSync(args, opts = {}) {
 }
 
 export function killProcessTree(pid, opts = {}) {
-  if (!Number.isInteger(pid) || pid <= 0) {
+  if (!Number.isInteger(pid) || pid <= 0 || pid > MAX_VALID_PID) {
     return { ok: false, reason: "INVALID_PID" };
   }
-  const platform = opts._platform || process.platform;
-  const signal = typeof opts.signal === "string" && opts.signal ? opts.signal : "SIGTERM";
-  const spawnFn = typeof opts._spawnSync === "function" ? opts._spawnSync : spawnSync;
-  const killFn = typeof opts._kill === "function" ? opts._kill : (target, sig) => process.kill(target, sig);
+  const options = opts && typeof opts === "object" ? opts : {};
+  const platform = options._platform || process.platform;
+  const signal = typeof options.signal === "string" && options.signal ? options.signal : "SIGTERM";
+  const spawnFn = typeof options._spawnSync === "function" ? options._spawnSync : spawnSync;
+  const killFn = typeof options._kill === "function" ? options._kill : (target, sig) => process.kill(target, sig);
 
   if (platform === "win32") {
     let taskkillResult = null;
@@ -168,6 +190,7 @@ export function killProcessTree(pid, opts = {}) {
       taskkillResult = spawnFn("taskkill", ["/T", "/F", "/PID", String(pid)], {
         shell: false,
         windowsHide: true,
+        timeout: TASKKILL_TIMEOUT_MS,
         stdio: "ignore",
       });
     } catch (error) {
@@ -216,31 +239,38 @@ export function writeFileAtomicSync(targetPath, content, opts = {}) {
   if (typeof targetPath !== "string" || !targetPath.trim()) {
     throw new TypeError("writeFileAtomicSync targetPath must be a non-empty string.");
   }
+  const options = typeof opts === "string"
+    ? { encoding: opts }
+    : (opts && typeof opts === "object" ? opts : {});
   const target = path.resolve(targetPath);
   const dir = path.dirname(target);
-  const encoding = opts.encoding === undefined ? "utf8" : opts.encoding;
-  const platform = opts._platform || process.platform;
-  const writeFn = typeof opts._writeFileSync === "function" ? opts._writeFileSync : fs.writeFileSync;
-  const renameFn = typeof opts._renameSync === "function" ? opts._renameSync : fs.renameSync;
-  const unlinkFn = typeof opts._unlinkSync === "function" ? opts._unlinkSync : fs.unlinkSync;
-  const sleepFn = typeof opts._sleepSync === "function" ? opts._sleepSync : defaultSleepSync;
-  const attemptsRaw = opts.retries ?? opts.maxAttempts;
-  const maxAttempts = Number.isInteger(attemptsRaw) && attemptsRaw > 0 ? attemptsRaw : DEFAULT_ATOMIC_WRITE_RETRIES;
-  const baseDelayRaw = opts.baseDelayMs;
+  const encoding = options.encoding === undefined ? "utf8" : options.encoding;
+  const platform = options._platform || process.platform;
+  const writeFn = typeof options._writeFileSync === "function" ? options._writeFileSync : fs.writeFileSync;
+  const renameFn = typeof options._renameSync === "function" ? options._renameSync : fs.renameSync;
+  const unlinkFn = typeof options._unlinkSync === "function" ? options._unlinkSync : fs.unlinkSync;
+  const sleepFn = typeof options._sleepSync === "function" ? options._sleepSync : defaultSleepSync;
+  const attemptsRaw = options.retries ?? options.maxAttempts;
+  const maxAttempts = Number.isInteger(attemptsRaw) && attemptsRaw >= 0
+    ? (attemptsRaw === 0 ? 1 : attemptsRaw)
+    : DEFAULT_ATOMIC_WRITE_RETRIES;
+  const baseDelayRaw = options.baseDelayMs;
   const baseDelayMs = Number.isFinite(baseDelayRaw) && baseDelayRaw >= 0 ? baseDelayRaw : DEFAULT_ATOMIC_WRITE_BASE_DELAY_MS;
-  const maxDelayRaw = opts.maxDelayMs;
+  const maxDelayRaw = options.maxDelayMs;
   const maxDelayMs = Number.isFinite(maxDelayRaw) && maxDelayRaw >= 0 ? maxDelayRaw : Math.max(baseDelayMs * 8, baseDelayMs);
 
   fs.mkdirSync(dir, { recursive: true });
   const tmpPath = createTempSiblingPath(target, dir);
   const writeOpts = { encoding };
-  if (opts.mode !== undefined) writeOpts.mode = opts.mode;
+  if (options.mode !== undefined) writeOpts.mode = options.mode;
 
+  let renamed = false;
   try {
     writeFn(tmpPath, content, writeOpts);
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         renameFn(tmpPath, target);
+        renamed = true;
         return target;
       } catch (error) {
         const retryable = platform === "win32"
@@ -252,9 +282,11 @@ export function writeFileAtomicSync(targetPath, content, opts = {}) {
       }
     }
   } finally {
-    try {
-      unlinkFn(tmpPath);
-    } catch {}
+    if (!renamed) {
+      try {
+        unlinkFn(tmpPath);
+      } catch {}
+    }
   }
   return target;
 }
@@ -323,6 +355,12 @@ export function validateSafeSlug(slug) {
   return { ok: true, reason: null, value: slug };
 }
 
+function samePath(left, right) {
+  const a = path.resolve(left);
+  const b = path.resolve(right);
+  return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
 function resolveGitMetadata(repoRoot) {
   const root = path.resolve(repoRoot);
   const dotGit = path.join(root, ".git");
@@ -374,7 +412,7 @@ function resolveGitMetadata(repoRoot) {
       if (entry.isDirectory()) worktreeGitDirs.push(path.resolve(worktreesDir, entry.name));
     }
   } catch {}
-  if (resolvedGitDir !== resolvedCommonDir && !worktreeGitDirs.includes(resolvedGitDir)) {
+  if (!samePath(resolvedGitDir, resolvedCommonDir) && !worktreeGitDirs.some((entry) => samePath(entry, resolvedGitDir))) {
     worktreeGitDirs.push(resolvedGitDir);
   }
   worktreeGitDirs.sort();
@@ -394,6 +432,7 @@ function defaultIsGitProcessRunning(platform = process.platform) {
       const res = spawnSync("tasklist", ["/FI", "IMAGENAME eq git.exe", "/FO", "CSV", "/NH"], {
         encoding: "utf8",
         timeout: 4000,
+        shell: false,
         windowsHide: true,
         maxBuffer: PROCESS_PROBE_MAX_BUFFER,
       });
@@ -403,6 +442,7 @@ function defaultIsGitProcessRunning(platform = process.platform) {
     const res = spawnSync("pgrep", ["-x", "git"], {
       encoding: "utf8",
       timeout: 4000,
+      shell: false,
       windowsHide: true,
       maxBuffer: PROCESS_PROBE_MAX_BUFFER,
     });
@@ -419,39 +459,34 @@ function isInsideRoot(target, root) {
   return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !rel.startsWith("../") && !path.isAbsolute(rel);
 }
 
-function redactLockPath(target, repoRoot, commonDir) {
+function redactLockPath(target, repoRoot, commonDir, { isDir = false } = {}) {
   const abs = path.resolve(target);
-  if (abs === path.resolve(repoRoot)) return REPO_ROOT_PLACEHOLDER;
-  if (abs === path.resolve(commonDir)) return GIT_DIR_PLACEHOLDER;
+  if (samePath(abs, repoRoot)) return REPO_ROOT_PLACEHOLDER;
+  if (samePath(abs, commonDir)) return GIT_DIR_PLACEHOLDER;
   if (isInsideRoot(abs, repoRoot)) {
     return `${REPO_ROOT_PLACEHOLDER}/${path.relative(repoRoot, abs).split(path.sep).join("/")}`;
   }
   if (isInsideRoot(abs, commonDir)) {
     return `${GIT_DIR_PLACEHOLDER}/${path.relative(commonDir, abs).split(path.sep).join("/")}`;
   }
-  return `${PATH_PLACEHOLDER}/${path.basename(abs)}`;
+  return isDir ? PATH_PLACEHOLDER : `${PATH_PLACEHOLDER}/${path.basename(abs)}`;
 }
 
 const COMMON_LOCK_FILES = ["index.lock", "config.lock", "HEAD.lock", "shallow.lock", "packed-refs.lock"];
 const WORKTREE_LOCK_FILES = ["index.lock", "HEAD.lock"];
 
 export function detectGitLockFiles(repoRoot, opts = {}) {
-  const redactPaths = opts.redactPaths === true;
-  const nowRaw = opts._nowMs ?? opts.nowMs;
+  const options = opts && typeof opts === "object" ? opts : {};
+  const redactPaths = options.redactPaths === true;
+  const nowRaw = options._nowMs ?? options.nowMs;
   const nowMs = Number.isFinite(nowRaw) ? Number(nowRaw) : Date.now();
-  const staleAgeRaw = opts.staleAgeMs ?? opts.maxStaleMs;
+  const staleAgeRaw = options.staleAgeMs ?? options.maxStaleMs;
   const staleAgeMs = Number.isFinite(staleAgeRaw) && Number(staleAgeRaw) >= 0 ? Number(staleAgeRaw) : DEFAULT_STALE_LOCK_AGE_MS;
-  const processCheck = typeof opts._isGitProcessRunning === "function"
-    ? opts._isGitProcessRunning
-    : typeof opts.isGitProcessRunning === "function"
-      ? opts.isGitProcessRunning
+  const processCheck = typeof options._isGitProcessRunning === "function"
+    ? options._isGitProcessRunning
+    : typeof options.isGitProcessRunning === "function"
+      ? options.isGitProcessRunning
       : () => defaultIsGitProcessRunning(process.platform);
-  let gitProcessRunning = false;
-  try {
-    gitProcessRunning = Boolean(processCheck());
-  } catch {
-    gitProcessRunning = false;
-  }
 
   const meta = resolveGitMetadata(repoRoot);
   if (!meta.ok) {
@@ -470,10 +505,17 @@ export function detectGitLockFiles(repoRoot, opts = {}) {
       hasStaleLocks: false,
       activeCount: 0,
       staleCount: 0,
-      gitProcessRunning,
+      gitProcessRunning: false,
       staleAgeMs,
       nowMs,
     };
+  }
+
+  let gitProcessRunning = false;
+  try {
+    gitProcessRunning = Boolean(processCheck());
+  } catch {
+    gitProcessRunning = false;
   }
 
   const candidates = [];
@@ -518,14 +560,21 @@ export function detectGitLockFiles(repoRoot, opts = {}) {
     const ageMs = Math.max(0, Math.round(nowMs - stat.mtimeMs));
     const stale = !gitProcessRunning && ageMs >= staleAgeMs;
     const displayPath = redactPaths ? redactLockPath(candidate.absPath, meta.root, meta.commonDir) : candidate.absPath;
+    const insideCommon = isInsideRoot(candidate.absPath, meta.commonDir);
+    const relativePath = redactPaths && !insideCommon
+      ? `${PATH_PLACEHOLDER}/${candidate.kind}`
+      : path.relative(meta.commonDir, candidate.absPath).split(path.sep).join("/");
+    const worktree = redactPaths && candidate.scope === "worktree" && !insideCommon
+      ? WORKTREE_PLACEHOLDER
+      : candidate.worktree;
     const entry = {
       path: displayPath,
       lockPath: displayPath,
-      relativePath: path.relative(meta.commonDir, candidate.absPath).split(path.sep).join("/"),
+      relativePath,
       kind: candidate.kind,
       file: candidate.kind,
       scope: candidate.scope,
-      worktree: candidate.worktree,
+      worktree,
       mtimeMs: stat.mtimeMs,
       ageMs,
       liveGitProcess: gitProcessRunning,
@@ -540,14 +589,14 @@ export function detectGitLockFiles(repoRoot, opts = {}) {
   locks.sort((a, b) => (a.relativePath < b.relativePath ? -1 : a.relativePath > b.relativePath ? 1 : 0));
   const staleLocks = locks.filter((entry) => entry.stale);
   const activeLocks = locks.filter((entry) => !entry.stale);
-  const display = (target) => (redactPaths ? redactLockPath(target, meta.root, meta.commonDir) : target);
+  const displayDir = (target) => (redactPaths ? redactLockPath(target, meta.root, meta.commonDir, { isDir: true }) : target);
   return {
     ok: true,
     reason: null,
     repoRoot: redactPaths ? REPO_ROOT_PLACEHOLDER : meta.root,
-    gitDir: display(meta.gitDir),
-    commonDir: display(meta.commonDir),
-    worktreeGitDirs: meta.worktreeGitDirs.map(display),
+    gitDir: displayDir(meta.gitDir),
+    commonDir: displayDir(meta.commonDir),
+    worktreeGitDirs: meta.worktreeGitDirs.map(displayDir),
     locks,
     activeLocks,
     staleLocks,
@@ -567,20 +616,25 @@ function positiveNumber(value) {
   return Number.isFinite(num) && num > 0 ? num : 0;
 }
 
+function countMetric(value) {
+  if (Array.isArray(value)) return value.length;
+  return positiveNumber(value);
+}
+
 function collectDirtyReasons(wt) {
   const reasons = [];
   if (
-    positiveNumber(wt.dirtyTracked) > 0
-    || positiveNumber(wt.modified) > 0
-    || positiveNumber(wt.staged) > 0
-    || positiveNumber(wt.dirty) > 0
+    countMetric(wt.dirtyTracked) > 0
+    || countMetric(wt.modified) > 0
+    || countMetric(wt.staged) > 0
+    || countMetric(wt.dirty) > 0
   ) {
     reasons.push("dirty-tracked");
   }
-  if (positiveNumber(wt.untracked) > 0 || positiveNumber(wt.untrackedFiles) > 0) reasons.push("untracked-files");
+  if (countMetric(wt.untracked) > 0 || countMetric(wt.untrackedFiles) > 0) reasons.push("untracked-files");
   if (Array.isArray(wt.dirtyFiles) && wt.dirtyFiles.length > 0) reasons.push("dirty-files");
   if (Array.isArray(wt.statusLines) && wt.statusLines.length > 0) reasons.push("status-changes");
-  if (positiveNumber(wt.changed) > 0) reasons.push("changed-files");
+  if (countMetric(wt.changed) > 0) reasons.push("changed-files");
   if (wt.isDirty === true || wt.clean === false) reasons.push("uncommitted-changes");
   return reasons;
 }
@@ -603,7 +657,7 @@ function collectAheadReasons(wt) {
     const value = wt[key];
     if (typeof value === "boolean") {
       if (value) reasons.push("unpushed-commits");
-    } else if (positiveNumber(value) > 0) {
+    } else if (countMetric(value) > 0) {
       reasons.push("unpushed-commits");
     }
   }
@@ -637,7 +691,7 @@ export function classifyWorktreeSafety(wt) {
       removable: false,
       prunable: false,
       safeToRemove: false,
-      dirty: true,
+      dirty,
       ahead,
       reasons,
       action: "keep",
@@ -645,10 +699,11 @@ export function classifyWorktreeSafety(wt) {
     };
   }
   const isMain = wt.main === true;
-  const locked = wt.locked === true;
+  const isBare = wt.bare === true;
+  const locked = wt.locked === true || (typeof wt.locked === "string" && wt.locked.trim().length > 0);
   const missing = wt.missingPath === true || wt.missing === true;
-  const prunable = wt.prunable === true || (missing && !locked && !isMain);
-  if (locked || isMain) {
+  const prunable = wt.prunable === true || (missing && !locked && !isMain && !isBare);
+  if (locked || isMain || isBare) {
     return {
       ...wt,
       category: "active-worktree",
@@ -657,12 +712,14 @@ export function classifyWorktreeSafety(wt) {
       safeToRemove: false,
       dirty: false,
       ahead: false,
-      reasons: [locked ? "locked-worktree" : "main-worktree"],
+      reasons: [locked ? "locked-worktree" : isBare ? "bare-worktree" : "main-worktree"],
       action: "keep",
       preserve: true,
     };
   }
-  const merged = wt.merged === true || wt.superseded === true || wt.uniqueCommits === 0;
+  const merged = wt.merged === true
+    || wt.superseded === true
+    || (wt.uniqueCommits === 0 && wt.merged !== false && wt.superseded !== false);
   if (prunable || merged) {
     return {
       ...wt,

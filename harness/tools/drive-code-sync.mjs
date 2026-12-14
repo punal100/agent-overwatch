@@ -28,28 +28,37 @@ const RCLONE_PROBE_MAX_BUFFER = 4 * 1024 * 1024;
 
 const safeCleanGitEnv = typeof fsSafety?.cleanGitEnv === "function" ? fsSafety.cleanGitEnv : harnessCleanGitEnv;
 
+const GIT_GLOBAL_VALUE_FLAGS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"]);
+
 function hasQuotepathArg(args) {
   for (let index = 0; index < args.length; index++) {
     const arg = String(args[index]);
-    if (/^core\.quotepath=/i.test(arg)) return true;
-    if (arg === "-c" && index + 1 < args.length && /^core\.quotepath=/i.test(String(args[index + 1]))) return true;
+    if (arg === "--" || !arg.startsWith("-")) break;
+    if (/^-ccore\.quotepath=/i.test(arg)) return true;
+    if (arg === "-c" && index + 1 < args.length) {
+      if (/^core\.quotepath=/i.test(String(args[index + 1]))) return true;
+      index += 1;
+      continue;
+    }
+    if (GIT_GLOBAL_VALUE_FLAGS.has(arg)) index += 1;
   }
   return false;
 }
 
 function fallbackRunGitSync(args, opts = {}) {
+  const options = opts && typeof opts === "object" ? opts : {};
   const rawArgs = Array.isArray(args) ? args.map(String) : [];
-  const finalArgs = hasQuotepathArg(rawArgs) || opts.quotePath === true
+  const finalArgs = hasQuotepathArg(rawArgs) || options.quotePath === true
     ? rawArgs
     : ["-c", "core.quotepath=false", ...rawArgs];
-  const baseEnv = opts.env && typeof opts.env === "object" ? { ...process.env, ...opts.env } : process.env;
+  const baseEnv = options.env && typeof options.env === "object" ? { ...process.env, ...options.env } : process.env;
   try {
     return spawnSync("git", finalArgs, {
-      cwd: opts.cwd || process.cwd(),
+      cwd: options.cwd || process.cwd(),
       env: safeCleanGitEnv(baseEnv),
-      encoding: opts.encoding || "utf8",
-      timeout: opts.timeout,
-      maxBuffer: Number.isFinite(opts.maxBuffer) && opts.maxBuffer > 0 ? opts.maxBuffer : DRIVE_SYNC_GIT_MAX_BUFFER,
+      encoding: options.encoding || "utf8",
+      timeout: options.timeout,
+      maxBuffer: Number.isFinite(options.maxBuffer) && options.maxBuffer > 0 ? options.maxBuffer : DRIVE_SYNC_GIT_MAX_BUFFER,
       windowsHide: true,
       shell: false,
     });
@@ -71,6 +80,10 @@ function fallbackValidateSafeRelativePath(relPath) {
     if (!segment || segment === "." || segment === ".." || /[. ]$/.test(segment)) {
       return { ok: false, reason: "UNSAFE_SEGMENT", value: null };
     }
+    const base = segment.split(".")[0].trimEnd().toUpperCase();
+    if (/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(base)) {
+      return { ok: false, reason: "RESERVED_DEVICE_NAME", value: null };
+    }
   }
   return { ok: true, reason: null, value: normalized };
 }
@@ -80,20 +93,27 @@ const safeValidateSafeRelativePath = typeof fsSafety?.validateSafeRelativePath =
   : fallbackValidateSafeRelativePath;
 
 function fallbackWriteFileAtomicSync(targetPath, content, opts = {}) {
+  const options = typeof opts === "string"
+    ? { encoding: opts }
+    : (opts && typeof opts === "object" ? opts : {});
   const target = path.resolve(targetPath);
   const dir = path.dirname(target);
   fs.mkdirSync(dir, { recursive: true });
   const tmp = path.join(dir, `.${path.basename(target)}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`);
-  const writeOpts = { encoding: opts.encoding === undefined ? "utf8" : opts.encoding };
-  if (opts.mode !== undefined) writeOpts.mode = opts.mode;
+  const writeOpts = { encoding: options.encoding === undefined ? "utf8" : options.encoding };
+  if (options.mode !== undefined) writeOpts.mode = options.mode;
+  let renamed = false;
   try {
     fs.writeFileSync(tmp, content, writeOpts);
     fs.renameSync(tmp, target);
+    renamed = true;
     return target;
   } finally {
-    try {
-      fs.unlinkSync(tmp);
-    } catch {}
+    if (!renamed) {
+      try {
+        fs.unlinkSync(tmp);
+      } catch {}
+    }
   }
 }
 
@@ -1317,10 +1337,10 @@ function runWriteComplete(opts) {
     }
     const childEnv = buildChildEnv();
     const version = spawnRcloneSync(opts.rclone, ["version"], {
-    encoding: "utf8",
-    env: childEnv,
-    maxBuffer: RCLONE_PROBE_MAX_BUFFER,
-  });
+      encoding: "utf8",
+      env: childEnv,
+      maxBuffer: RCLONE_PROBE_MAX_BUFFER,
+    });
     if (version.error || version.status !== 0) {
       const unsupportedShim = Boolean(version.error && version.error.code === "UNSUPPORTED_SHIM");
       const message = unsupportedShim ? version.error.message : `rclone is not runnable ("${opts.rclone}"). Install rclone or pass --rclone <path>.`;
@@ -1553,10 +1573,10 @@ export function runSync(opts) {
 
     const childEnv = buildChildEnv();
     const version = spawnRcloneSync(opts.rclone, ["version"], {
-    encoding: "utf8",
-    env: childEnv,
-    maxBuffer: RCLONE_PROBE_MAX_BUFFER,
-  });
+      encoding: "utf8",
+      env: childEnv,
+      maxBuffer: RCLONE_PROBE_MAX_BUFFER,
+    });
     if (version.error || version.status !== 0) {
       const unsupportedShim = Boolean(version.error && version.error.code === "UNSUPPORTED_SHIM");
       const message = unsupportedShim ? version.error.message : `rclone is not runnable ("${opts.rclone}"). Install rclone or pass --rclone <path>.`;

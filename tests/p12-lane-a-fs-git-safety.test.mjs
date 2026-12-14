@@ -971,3 +971,117 @@ test("P12 Lane A tool integration: repository tools load shared safety helpers a
   assert.match(help.stdout, /--lane-files/);
   assert.match(help.stdout, /--touched-files/);
 });
+
+test("P12 Lane A adversarial audit regressions (Findings 1-8)", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-p12-lane-a-reg-"));
+  try {
+    // Finding 1 & 8: null opts handling, retries=0 single attempt, and no redundant unlink after rename
+    const atomicTarget = path.join(root, "null-opts.txt");
+    assert.equal(writeFileAtomicSync(atomicTarget, "ok", null), atomicTarget);
+    assert.equal(fs.readFileSync(atomicTarget, "utf8"), "ok");
+    let unlinkAfterSuccess = 0;
+    writeFileAtomicSync(atomicTarget, "ok2", {
+      _unlinkSync: () => { unlinkAfterSuccess++; },
+    });
+    assert.equal(unlinkAfterSuccess, 0, "successful atomic rename must not invoke redundant unlink");
+    let zeroRetryAttempts = 0;
+    assert.throws(
+      () => writeFileAtomicSync(path.join(root, "zero-retry.txt"), "fail", {
+        _platform: "win32",
+        retries: 0,
+        _sleepSync: () => { throw new Error("must not sleep when retries=0"); },
+        _renameSync: () => {
+          zeroRetryAttempts++;
+          const err = new Error("EBUSY");
+          err.code = "EBUSY";
+          throw err;
+        },
+      }),
+      (err) => err && err.code === "EBUSY",
+    );
+    assert.equal(zeroRetryAttempts, 1, "retries=0 must perform exactly 1 attempt");
+    assert.doesNotThrow(() => runGitSync(["--version"], null));
+    assert.equal(killProcessTree(0, null).ok, false);
+    assert.equal(detectGitLockFiles(root, null).ok, false);
+
+    // Finding 2 & 8: external gitDir relativePath redaction and no process probe on non-git dir
+    let probedNonGit = false;
+    const nonGitLocks = detectGitLockFiles(root, {
+      redactPaths: true,
+      _isGitProcessRunning: () => {
+        probedNonGit = true;
+        return true;
+      },
+    });
+    assert.equal(nonGitLocks.ok, false);
+    assert.equal(probedNonGit, false, "non-git dir must not spawn git process probe");
+    assert.equal(nonGitLocks.gitProcessRunning, false);
+
+    const extRepo = path.join(root, "ext-repo");
+    const secretGitDir = path.join(root, "secret-user-dir", "real-git-dir");
+    const commonDir = path.join(root, "common-git-dir");
+    fs.mkdirSync(extRepo, { recursive: true });
+    fs.mkdirSync(secretGitDir, { recursive: true });
+    fs.mkdirSync(commonDir, { recursive: true });
+    fs.writeFileSync(path.join(extRepo, ".git"), `gitdir: ${secretGitDir}\n`, "utf8");
+    fs.writeFileSync(path.join(secretGitDir, "commondir"), `${commonDir}\n`, "utf8");
+    fs.writeFileSync(path.join(secretGitDir, "index.lock"), "lock\n", "utf8");
+    const redactedExt = detectGitLockFiles(extRepo, { redactPaths: true, _isGitProcessRunning: () => false });
+    assert.equal(redactedExt.ok, true);
+    assert.equal(redactedExt.locks.length, 1);
+    assert.equal(JSON.stringify(redactedExt).includes("secret-user-dir"), false);
+    assert.equal(JSON.stringify(redactedExt).includes("real-git-dir"), false);
+    assert.equal(redactedExt.locks[0].relativePath, "<path>/index.lock");
+
+    // Finding 3 & 8: classifyWorktreeSafety guards string-locked, bare, array-dirty, and explicit merged=false
+    for (const [label, wt] of [
+      ["string-locked", { locked: "manual pin", merged: true, dirtyTracked: 0, untracked: 0 }],
+      ["bare", { bare: true, merged: true, dirtyTracked: 0, untracked: 0 }],
+      ["array-modified", { modified: ["a.js"], merged: true }],
+      ["array-untracked", { untracked: ["x.txt"], merged: true }],
+      ["explicit-unmerged", { uniqueCommits: 0, merged: false, superseded: false, dirtyTracked: 0, untracked: 0 }],
+    ]) {
+      const verdict = classifyWorktreeSafety(wt);
+      assert.equal(verdict.removable, false, `${label} must never be removable`);
+      assert.notEqual(verdict.category, "stale-worktree", `${label} must not be classified stale-worktree`);
+    }
+    const aheadOnly = classifyWorktreeSafety({ dirtyTracked: 0, untracked: 0, uniqueCommits: 2 });
+    assert.equal(aheadOnly.category, "dirty-worktree");
+    assert.equal(aheadOnly.removable, false);
+    assert.equal(aheadOnly.dirty, false);
+    assert.equal(aheadOnly.ahead, true);
+
+    // Finding 5: isTransientGitError ignores stdout; hasQuotepathArg ignores positional args & detects -ccore.quotepath=...
+    assert.equal(isTransientGitError({ status: 1, stdout: "ENOBUFS index.lock", stderr: "" }), false);
+    assert.equal(isTransientGitError({ status: 1, stdout: "", stderr: "Unable to create '.git/index.lock': File exists." }), true);
+    const seenGitArgs = [];
+    runGitSync(["grep", "core.quotepath=false"], {
+      _spawnSync: (_bin, argv) => {
+        seenGitArgs.push(argv);
+        return { status: 0, stdout: "", stderr: "", error: null };
+      },
+    });
+    assert.deepEqual(seenGitArgs[0].slice(0, 2), ["-c", "core.quotepath=false"]);
+    runGitSync(["-ccore.quotepath=true", "status"], {
+      _spawnSync: (_bin, argv) => {
+        seenGitArgs.push(argv);
+        return { status: 0, stdout: "", stderr: "", error: null };
+      },
+    });
+    assert.deepEqual(seenGitArgs[1], ["-ccore.quotepath=true", "status"]);
+
+    // Finding 7: killProcessTree rejects pid > 0x7fffffff and sets taskkill timeout
+    assert.deepEqual(killProcessTree(4294967296, { _platform: "linux" }), { ok: false, reason: "INVALID_PID" });
+    let taskkillOpts = null;
+    killProcessTree(12345, {
+      _platform: "win32",
+      _spawnSync: (_bin, _argv, spawnOpts) => {
+        taskkillOpts = spawnOpts;
+        return { status: 0, error: null };
+      },
+    });
+    assert.ok(taskkillOpts && Number.isFinite(taskkillOpts.timeout) && taskkillOpts.timeout > 0);
+  } finally {
+    fs.rmSync(root, RM_OPTS);
+  }
+});
