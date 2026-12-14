@@ -13,8 +13,9 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 function hasLocalGitTag(repoRoot, tagName) {
-  // Strip every GIT_* variable (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_CEILING_DIRECTORIES,
-  // ...) so an inherited hook environment can never point tag discovery at another repository.
+  // Strip every repo-redirecting variable in GIT_INHERITED_ENV_KEYS (GIT_DIR, GIT_WORK_TREE,
+  // GIT_INDEX_FILE, GIT_COMMON_DIR, GIT_OBJECT_DIRECTORY, GIT_ALTERNATE_OBJECT_DIRECTORIES) so an
+  // inherited hook environment can never point tag discovery at another repository.
   const env = cleanGitEnv();
   try {
     const out = execFileSync("git", ["tag", "-l", tagName], {

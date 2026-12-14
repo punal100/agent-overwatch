@@ -140,6 +140,34 @@ test("P1-3 hardcodeAudit: postfix division, export default regex, nested templat
       [],
       "plain JSX tags and fragments must not invent hardcode findings",
     );
+
+    // V3 P1-B: nested JSX inside an attribute expression must be stripped recursively.
+    writeFile(repo, "src/nested.tsx", [
+      "export const Icon = () => <Comp icon={<span>2026</span>} />;",
+      "export const Limit = (n) => <Comp icon={<Inner limit={n > 12345} />} />;",
+      "",
+    ].join("\n"));
+    const nestedNumbers = thresholdNumbers(auditHardcodedValues(repo, { files: ["src/nested.tsx"] }));
+    assert.equal(nestedNumbers.includes(2026), false, "nested JSX tag text inside { ... } must not masquerade as a comparison");
+    assert.ok(nestedNumbers.includes(12345), "nested JSX expression inside { ... } must still expose its magic threshold");
+
+    // V3 P2-1: member-access `default`, postfix `<ident` ternaries, and `</regex/` closing tags.
+    writeFile(repo, "src/regex-edges.mjs", [
+      "const ratio = obj.default / 2; if (a > 12000) { x = a / b; }",
+      "",
+    ].join("\n"));
+    assert.ok(
+      thresholdNumbers(auditHardcodedValues(repo, { files: ["src/regex-edges.mjs"] })).includes(12000),
+      "obj.default / 2 is member-access division, not a regex literal",
+    );
+    writeFile(repo, "src/tsx-edges.tsx", [
+      "export function Postfix(a, b, c) { return a++ <b ? c > 5000 : 0; }",
+      "export function Closing(a, c) { return a </foo/.source.length && c > 54321; }",
+      "",
+    ].join("\n"));
+    const tsxEdgeNumbers = thresholdNumbers(auditHardcodedValues(repo, { files: ["src/tsx-edges.tsx"] }));
+    assert.ok(tsxEdgeNumbers.includes(5000), "a++ <b ? c > 5000 must keep the 5000 comparison auditable");
+    assert.ok(tsxEdgeNumbers.includes(54321), "a </foo/.source.length && c > 54321 must not be treated as a closing JSX tag");
   } finally {
     fs.rmSync(repo, RM_OPTS);
   }
@@ -184,6 +212,20 @@ test("P1-4 managed block: multi-backtick code spans and mixed LF + CR CR LF / CR
   const injected = reconcileManagedBlock(spanned, block, { injectIfMissing: true });
   assert.equal(injected.status, "injected", "double-backtick docs must inject a fresh managed block instead of failing malformed");
   assert.equal(injected.content.includes(block), true);
+
+  // V3 P2-4: all three EOL shapes mixed inside the SAME document must stay strictly idempotent.
+  const mixedEols = ["\n", "\r\r\n", "\r\r\r\n"];
+  const mixedLines = ["# Repo", "- keep alpha", "", ...block.split("\n"), "", "- keep beta", ""];
+  const mixedText = mixedLines.map((line, index) => `${line}${mixedEols[index % mixedEols.length]}`).join("");
+  assert.ok(mixedText.includes("\n") && mixedText.includes("\r\r\n") && mixedText.includes("\r\r\r\n"), "fixture must mix all three EOL shapes");
+  const mixedFirst = reconcileManagedBlock(mixedText, block);
+  const mixedSecond = reconcileManagedBlock(mixedFirst.content, block);
+  assert.equal(mixedSecond.status, "unchanged", "mixed-EOL document: second reconcile pass must be unchanged");
+  assert.equal(mixedSecond.content, mixedFirst.content, "mixed-EOL document: reconcile must be strictly idempotent");
+  assert.equal(mixedFirst.content.replace(/\r\n/g, "").includes("\r"), false, "mixed-EOL document: no lone CR may survive");
+  assert.equal(mixedFirst.content.includes("- keep alpha"), true);
+  assert.equal(mixedFirst.content.includes("- keep beta"), true);
+  assert.equal(mixedFirst.content.includes("updated body"), true);
 });
 
 test("P1-8 inline code spans: double and multi backtick spans never produce false link, prose, or encoding findings", () => {
@@ -333,6 +375,75 @@ test("auditRequirementBlocks detects status labels, skips code and negative asse
       cfg: { requirementBlockAudit: { ...cfg.requirementBlockAudit, scanPaths: ["docs/not-there"] } },
     });
     assert.equal(missingOnly.filesScanned, 0, "missing scan paths must be skipped gracefully");
+
+    // V3 P1-A: `__MARKER__` emphasis labels must match while single-underscore identifier joins stay clean.
+    writeFile(repo, "docs/progress/emphasis.md", [
+      "# Emphasis",
+      "__BLOCKED__ item",
+      "Status: __STUB__",
+      "__SUBSTITUTED__ backend",
+      "my_blocked_var stays clean",
+      "my_stub_value stays clean",
+      "prefix_substituted_suffix stays clean",
+      "__blocked_lower__ stays clean",
+      "",
+    ].join("\n"));
+    const emphasis = auditRequirementBlocks(repo, {
+      cfg: { requirementBlockAudit: { ...cfg.requirementBlockAudit, scanPaths: ["docs/progress/emphasis.md"] } },
+    });
+    const emphasisByLine = new Map(emphasis.findings.map((finding) => [finding.line, finding.marker]));
+    assert.equal(emphasisByLine.get(2), "BLOCKED", "__BLOCKED__ must be detected as a status label");
+    assert.equal(emphasisByLine.get(3), "STUB", "Status: __STUB__ must be detected as a status label");
+    assert.equal(emphasisByLine.get(4), "SUBSTITUTED", "__SUBSTITUTED__ must be detected as a status label");
+    for (const cleanLine of [5, 6, 7, 8]) {
+      assert.equal(emphasisByLine.has(cleanLine), false, `single-underscore identifier join on line ${cleanLine} must not match`);
+    }
+
+    // V3 P2-2: skipped verbatim operator directories stay skipped even when named directly in scanPaths.
+    writeFile(repo, "docs/reference/requirements/operator-words-archive/shared.md", "| x | BLOCKED |\n");
+    const directSkipped = auditRequirementBlocks(repo, {
+      cfg: {
+        requirementBlockAudit: {
+          ...cfg.requirementBlockAudit,
+          scanPaths: ["docs/reference/requirements/operator-words-archive", "docs/reference/requirements/operator-words.md"],
+        },
+      },
+    });
+    assert.equal(directSkipped.filesScanned, 0, "directly named operator-words.md / operator-words-archive must stay skipped");
+    assert.equal(directSkipped.findings.length, 0);
+
+    // V3 P2-2: a symlinked/junction scan path is skipped via lstat instead of being traversed.
+    const linkedRepo = makeRepo("overwatch-v133-requirements-link-");
+    try {
+      writeFile(linkedRepo, "docs/outside/real.md", "| x | BLOCKED |\n");
+      writeFile(linkedRepo, "docs/safe.md", "# Safe\n");
+      const linkPath = path.join(linkedRepo, "docs", "linked-parent");
+      let linkCreated = false;
+      try {
+        fs.symlinkSync(path.join(linkedRepo, "docs", "outside"), linkPath, process.platform === "win32" ? "junction" : "dir");
+        linkCreated = true;
+      } catch {}
+      try {
+        if (linkCreated) {
+          const linkedResult = auditRequirementBlocks(linkedRepo, {
+            cfg: {
+              requirementBlockAudit: {
+                ...cfg.requirementBlockAudit,
+                scanPaths: ["docs/linked-parent", "docs/safe.md"],
+              },
+            },
+          });
+          assert.equal(linkedResult.filesScanned, 1, "symlinked/junction scan paths must be skipped");
+          assert.equal(linkedResult.findings.length, 0);
+        }
+      } finally {
+        if (linkCreated) {
+          try { fs.unlinkSync(linkPath); } catch {}
+        }
+      }
+    } finally {
+      fs.rmSync(linkedRepo, RM_OPTS);
+    }
   } finally {
     fs.rmSync(repo, RM_OPTS);
   }
@@ -446,6 +557,34 @@ test("CLI verify/audit exit code 2 + refusal diagnostics and failing check outpu
     fs.rmSync(repo, RM_OPTS);
   }
 
+  // V3 P1-C: runtime errors (`status: "error"`, exit 1) must be formatted as FAILED, never REFUSED.
+  const missingRepo = path.join(os.tmpdir(), `overwatch-v133-missing-${process.pid}-${Date.now()}`);
+  const verifyMissingSub = runVerifySubprocess(missingRepo, { skipHooks: true });
+  assert.equal(verifyMissingSub.ok, false);
+  assert.equal(verifyMissingSub.exitCode, 1, "missing repo verify must exit 1");
+  assert.notEqual(verifyMissingSub.status, "refused", "missing repo verify is a runtime error, not a refusal");
+  assert.equal(verifyMissingSub.code, "ENOENT");
+  const verifyMissingJson = runCliCapture(["verify", "--repo", missingRepo, "--json"]);
+  assert.equal(verifyMissingJson.code, 1, "verify runtime error must exit 1, not 2");
+  const verifyMissing = runCliCapture(["verify", "--repo", missingRepo]);
+  assert.equal(verifyMissing.code, 1);
+  assert.match(verifyMissing.text, /\[FAIL\]/);
+  assert.match(verifyMissing.text, /Verify: FAILED/);
+  assert.match(verifyMissing.text, /ENOENT/);
+  assert.equal(verifyMissing.text.includes("REFUSED"), false, "runtime error must never print REFUSED");
+  assert.equal(verifyMissing.text.includes("invalid .agent-harness.json"), false, "runtime error must not blame .agent-harness.json");
+
+  const auditMissingSub = runAuditSubprocess(missingRepo, {});
+  assert.equal(auditMissingSub.ok, false);
+  assert.equal(auditMissingSub.exitCode, 1, "missing repo audit must exit 1");
+  assert.notEqual(auditMissingSub.status, "refused", "missing repo audit is a runtime error, not a refusal");
+  const auditMissing = runCliCapture(["audit", "--repo", missingRepo]);
+  assert.equal(auditMissing.code, 1, "audit runtime error must exit 1, not 2");
+  assert.match(auditMissing.text, /\[FAIL\]/);
+  assert.match(auditMissing.text, /Audit: FAILED/);
+  assert.match(auditMissing.text, /ENOENT/);
+  assert.equal(auditMissing.text.includes("REFUSED"), false, "audit runtime error must never print REFUSED");
+
   const auditFailingRepo = makeRepo("overwatch-v133-cli-audit-");
   try {
     writeFile(auditFailingRepo, "docs/reference/broken.md", "# Broken\n\n[x](missing.md)\n");
@@ -502,6 +641,16 @@ test("CLI exposes prompt and session-record passthrough subcommands without brea
     const sessionCli = runCliCapture(["session-record", "--repo", repo, "--json"]);
     assert.equal(typeof sessionCli.code, "number", "runCli must return an exit code for session-record");
     assert.equal(sessionCli.text.includes("Unknown command"), false, "session-record must be part of the allowlist");
+
+    // V3 P2-3: a repo path that is a regular file must not crash spawnSync cwd handling.
+    const fileTarget = writeFile(repo, "not-a-directory.txt", "plain file\n");
+    const filePrompt = runPromptSubprocess(["--json"], { targetDir: fileTarget });
+    assert.equal(filePrompt.command, "prompt");
+    assert.equal(typeof filePrompt.exitCode, "number");
+    assert.equal(path.resolve(filePrompt.repo), path.resolve(fileTarget));
+    const fileSession = runSessionRecordSubprocess(["--json"], { targetDir: fileTarget });
+    assert.equal(fileSession.command, "session-record");
+    assert.equal(typeof fileSession.exitCode, "number");
   } finally {
     fs.rmSync(repo, RM_OPTS);
   }
@@ -521,7 +670,8 @@ test("doctor disk alignment: diskLow reflects both system and repo free space an
     assert.match(text, /\[FAIL\] disk-headroom:/);
     assert.match(text, /GiB system \/ /);
     assert.match(text, /GiB repo free/);
-    assert.match(text, /below floor/);
+    assert.match(text, /system and repo drives below floor/, "both drives below floor must be reported together");
+    assert.equal(/\[PASS\] disk-headroom/.test(text), false);
   } finally {
     fs.rmSync(repo, RM_OPTS);
   }

@@ -40,7 +40,10 @@ function canStartRegexLiteral(codeBeforeSlash) {
   const last = trimmed[trimmed.length - 1];
   if ("([{:;,=!&|?+-*%^~<>".includes(last)) return true;
   const kwMatch = trimmed.match(/([A-Za-z_$][A-Za-z0-9_$]*)$/);
-  return Boolean(kwMatch && REGEX_PREV_KEYWORDS.has(kwMatch[1]));
+  if (!kwMatch) return false;
+  // `obj.default / 2` is member access followed by division, not the `default` keyword.
+  if (trimmed.slice(0, kwMatch.index).endsWith(".")) return false;
+  return REGEX_PREV_KEYWORDS.has(kwMatch[1]);
 }
 
 function createSourceScanState() {
@@ -185,6 +188,7 @@ const JSX_PREV_CHARS = new Set(["(", "[", "{", ",", ";", ":", "?", "!", "&", "|"
 function isJsxOpeningContext(line, index) {
   const before = line.slice(0, index).replace(/[ \t]+$/, "");
   if (!before) return true;
+  if (before.endsWith("++") || before.endsWith("--")) return false;
   if (before.endsWith("=>")) return true;
   if (/\breturn$/.test(before)) return true;
   return JSX_PREV_CHARS.has(before[before.length - 1]);
@@ -241,6 +245,7 @@ function scanJsxTag(line, start) {
     }
     if (braceDepth === 0) {
       if (c === ">") return { end: j, expressions };
+      if (c === "?") return null;
       if ((c === "&" && line[j + 1] === "&") || (c === "|" && line[j + 1] === "|")) return null;
       if (c === "," || c === ";" || c === "(" || c === ")") return null;
     }
@@ -265,18 +270,22 @@ function stripJsxTags(line) {
         i += 3;
         continue;
       }
-      if (line[i + 1] === "/" && /[A-Za-z]/.test(line[i + 2] || "")) {
-        const end = line.indexOf(">", i + 2);
-        if (end !== -1) {
+      if (line[i + 1] === "/") {
+        // Only a well-formed closing tag `</Name>` is JSX. `a </foo/.source.length && c > 5000` is
+        // regex/less-than code and must never be erased.
+        const closing = /^<\/[A-Za-z][A-Za-z0-9._:-]*\s*>/.exec(line.slice(i));
+        if (closing) {
           out += " ";
-          i = end + 1;
+          i += closing[0].length;
           continue;
         }
       }
       if (isJsxOpeningContext(line, i)) {
         const tag = scanJsxTag(line, i);
         if (tag) {
-          out += ` ${tag.expressions.join(" ")} `;
+          // Recurse into attribute expressions: nested JSX such as `<span>2026</span>` is stripped so
+          // its text cannot masquerade as a comparison, while nested limits like `{n > 12345}` survive.
+          out += ` ${tag.expressions.map(stripJsxTags).join(" ")} `;
           i = tag.end + 1;
           continue;
         }
@@ -487,6 +496,11 @@ export function auditHardcodedValues(repoRoot = REPO_ROOT, { cfg = null, files =
 // passed explicitly.
 const REQUIREMENT_STATUS_LABEL_RE = /\b(?:status|state|result|verdict|todo|phase|gate|requirement|req(?:\s+status)?)\s*[:=]\s*(?:\*\*|__|\[)?\s*$/i;
 const REQUIREMENT_NEGATION_RE = /(?:\b(?:no|zero|none|not|never|without|anti)\b|(?<![A-Za-z0-9])0)[\s\-_/]*$/i;
+// CommonMark emphasis-aware marker boundaries: `__BLOCKED__` is a bold status label while
+// `my_blocked_var` is an identifier join. `__` emphasis is allowed on either side; a single `_`
+// that joins an identifier stays rejected.
+const REQUIREMENT_MARKER_START = "(?<![A-Za-z0-9-]|(?<!_)_)";
+const REQUIREMENT_MARKER_END = "(?![A-Za-z0-9-]|_(?!_))";
 
 function requirementMarkerHit(text, index, markerLength) {
   const before = text.slice(Math.max(0, index - 40), index);
@@ -533,12 +547,16 @@ function collectRequirementScanFiles(root, scanPaths) {
     if (target !== root && !target.startsWith(root + path.sep)) continue;
     let stat;
     try {
-      stat = fs.statSync(target);
+      stat = fs.lstatSync(target);
     } catch {
       continue;
     }
+    if (stat.isSymbolicLink()) continue;
+    // Skip verbatim operator prose even when a scan path names operator-words.md or
+    // operator-words-archive directly.
+    if (isSkippedName(path.basename(target))) continue;
     if (stat.isDirectory()) walk(target);
-    else if (stat.isFile() && target.endsWith(".md") && !isSkippedName(path.basename(target))) files.push(target);
+    else if (stat.isFile() && target.endsWith(".md")) files.push(target);
   }
   return [...new Set(files)].sort();
 }
@@ -563,7 +581,7 @@ export function auditRequirementBlocks(repoRoot = REPO_ROOT, { cfg = null, stric
   const files = collectRequirementScanFiles(root, Array.isArray(rbCfg.scanPaths) ? rbCfg.scanPaths : []);
   const markerRes = markers.map((marker) => ({
     marker,
-    re: new RegExp(`(?<![A-Za-z0-9_-])${escapeRegex(marker)}(?![A-Za-z0-9_-])`, "gi"),
+    re: new RegExp(`${REQUIREMENT_MARKER_START}${escapeRegex(marker)}${REQUIREMENT_MARKER_END}`, "gi"),
   }));
   for (const full of files) {
     let text;

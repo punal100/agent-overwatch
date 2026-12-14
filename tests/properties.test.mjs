@@ -969,6 +969,24 @@ test("property 12: reconcileManagedBlock is idempotent on mixed LF + CR CR LF co
     assert.equal(info.hasStart, false, `seed=${PROP_SEED} trial=${trial}: double-backtick span must not open a managed block`);
     assert.equal(info.malformed, false, `seed=${PROP_SEED} trial=${trial}: double-backtick span must not look malformed`);
   }
+
+  // V3 P2-4: all three EOL shapes mixed inside the SAME document must stay strictly idempotent.
+  const mixedBlock = [
+    '<!-- overwatch:managed:start version="1.3.3" -->',
+    "# Managed",
+    "mixed body",
+    "<!-- overwatch:managed:end -->",
+  ].join("\n");
+  const mixedEols = ["\n", "\r\r\n", "\r\r\r\n"];
+  const mixed = ["# Repo", "alpha", "", ...mixedBlock.split("\n"), "", "beta", ""]
+    .map((line, index) => `${line}${mixedEols[index % 3]}`)
+    .join("");
+  assert.ok(mixed.includes("\n") && mixed.includes("\r\r\n"), "mixed fixture must combine EOL shapes");
+  const mixedFirst = reconcileManagedBlock(mixed, mixedBlock);
+  const mixedSecond = reconcileManagedBlock(mixedFirst.content, mixedBlock);
+  assert.equal(mixedSecond.status, "unchanged", "mixed-EOL same-document second pass must be unchanged");
+  assert.equal(mixedSecond.content, mixedFirst.content, "mixed-EOL same-document reconcile must be strictly idempotent");
+  assert.equal(mixedFirst.content.replace(/\r\n/g, "").includes("\r"), false, "mixed-EOL same-document output must contain no lone CR");
 });
 
 test("property 13: double-backtick inline code spans are stripped before link, prose, and encoding checks (P1-8)", () => {
