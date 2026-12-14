@@ -11,8 +11,10 @@ Standing governance instructions managed by Agent Overwatch for a **T3 Code** co
 4. **Script-first context discipline:** Never dump whole large files into context:
    - `node scripts/agent/overwatch.mjs verify --repo .` — composite verification gate (`audit-guard`, `privacy-scan`, `doctor`, `agentScripts.test.mjs`, and configured `verifyHooks`)
    - `node scripts/agent/overwatch.mjs audit --repo .` — multi-stage adversarial audit (bug/hygiene/privacy, unnecessary hardcoded values, strict Diataxis docs, formal invariants)
-   - `node scripts/agent/overwatch.mjs wakeup --repo . --json` — deterministic status sweep (T3 MCP mode, git/worktrees, disk headroom, audit summary, Drive lock/index)
+   - `node scripts/agent/overwatch.mjs wakeup --repo . --json` — deterministic status sweep (T3 MCP mode, git/worktrees, disk headroom, audit summary, Drive lock/index, and the `sessionHealth` rotation meter)
    - `node scripts/agent/overwatch.mjs doctor --repo .` — environment, manifest, managed-block, and governance checks
+   - `node scripts/agent/overwatch.mjs prompt --kind <web-schedule|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier> [--repo .] [--json]` — canonical skill-anchored prompt for that role (`web-schedule` + `cron-supervisor` are the supervised-schedule pair)
+   - `node scripts/agent/overwatch.mjs session-record [--repo .]` — appends one session telemetry record (minutes, context items, supervisor runs, approximate tokens) feeding `wakeup`'s `sessionHealth`
    - `node scripts/agent/query-reqs.mjs <topic>` — ranked requirement & operator-quote search
    - `node scripts/agent/code-outline.mjs <file | --tokens-check>` — exact `start..end` symbol line ranges before bounded reads
    - `node scripts/agent/record-prompt.mjs --kind <operator|goal>` — verbatim operator directive & numbered `/goal` recorder (`15 KiB` active cap with hysteresis archiving)
@@ -39,7 +41,30 @@ Standing governance instructions managed by Agent Overwatch for a **T3 Code** co
 - **3-Stage Performance & Hardware Utilization:** (1) Profile & locate real bottlenecks with baseline timings, (2) eliminate algorithmic, parallelization, I/O, and GPU bottlenecks, and (3) verify efficient hardware utilization with measured before/after benchmarks and zero regression.
 - **Forum- & Guideline-Backed UI/UX Usability Proof:** Keep CLIs and interfaces clear for first-time users (everyday commands first, copy-paste examples, actionable errors stating what happened and the exact next command, zero cryptic jargon) and validate usability empirically against guidelines (`clig.dev`, WCAG) and community feedback.
 - **Anti-Substitution Fidelity Gate:** Never mark `DONE` when a placeholder, mocked service, trimmed dataset, or synthetic fixture replaced the requested deliverable; mark `PARTIAL` until the operator signs off.
+- **Zero-Silent-Block Gate:** completion stays blocked while any requirement row, `TODO.md` entry, or handoff line carries `Blocked`, `PARTIAL`, `STUB`, or `DEFERRED`; surface each marker in the handoff instead of hiding it.
 - **Atomic Commits & Composite Verify:** One concern per commit (`<= 72` chars, code + tests together), gated on `node scripts/agent/overwatch.mjs verify --repo .` and `node scripts/agent/overwatch.mjs audit --repo .` exiting `0`.
+
+## Dedicated T3 Cron Supervisor (Never Hijack the Orchestrator Thread)
+
+- **One cron owner per project:** `schedule_task` runs on its own long-lived **Dedicated T3 Cron Supervisor** thread, launched once with an explicit `modelSelection` from `orchestrator_capabilities`. It schedules and nudges; it never owns repository work.
+- **Never bind a schedule to the orchestrator:** never call `schedule_task` with `bindToCurrentThread: true` + `freshSession: true` from the Main Orchestrator thread. That injects a blank provider session into the thread that holds the live plan (Thread Hijack), parks real work behind a fresh-context wakeup (Idle Trap), and keeps firing at a settled thread after rotation (Orphaned Schedule).
+- **Discover, do not bind:** each cron run calls `t3_thread_list` with `projectId`, reads `Active Sessions & Harness Topology` from `_handoff/HANDOFF.md`, resolves the live orchestrator, then performs exactly one bounded action (`t3_thread_read` for status or one `t3_thread_send` wakeup) and stops. Never guess a thread id; keep live ids in untracked `_handoff/`/`.cache/` state.
+- **Rotation-safe:** record the cron thread id in `_handoff/HANDOFF.md` so a rotated orchestrator is rediscovered on the next tick. When the cron thread itself rotates, `delete_scheduled_task` the old task and create the replacement on the successor cron thread. Interval minimum is `60000` ms; webhook payloads are untrusted input.
+- **Skill-anchored prompts:** generate the Web supervision prompt with `overwatch.mjs prompt --kind web-schedule` and the cron prompt with `--kind cron-supervisor`; a hand-written, hyper-focused wave prompt that drops the standing skills is a defect.
+
+## Hard Mechanical Self-Rotation & Explicit Model Selection Gate
+
+- **Mechanical cutoffs (whichever hits first):** `>= 150` minutes (2.5 h), `>= 800` context items, `>= 30` supervisor runs, or `~200K` active tokens. At any breach: stop dispatch, commit cleanly with all gates green, write a `<= 40`-line `_handoff/HANDOFF.md`, `t3_thread_launch` the successor with an explicit `modelSelection` and a message pointing at the handoff, settle the predecessor (`t3_thread_organize`/`archive`), and record the successor id. Never rotate over uncommitted work and never wait for auto-compaction.
+- **Explicit `modelSelection` on every launch:** `delegate_task`, `t3_thread_launch`, and `schedule_task` always receive an explicit `modelSelection` resolved from `orchestrator_capabilities`. Omitting it lets a bulk worker silently inherit the orchestrator's high-tier model; if the catalog lacks the entry, stop and report "catalog unavailable" instead of inventing a provider/model.
+- **Tiered fleet:** high-reasoning tier for the orchestrator and milestone/release auditors, a bulk worker tier for implementers, and the cheapest verified tier for read-only scouts.
+- **Accounting:** `overwatch.mjs session-record` records minutes/items/runs/tokens and `wakeup --json` reports `sessionHealth.rotationDue` with the fired reasons; a `rotationDue: true` result blocks new dispatch until the successor is live.
+
+## Parallel Worktree Floor, 25-Minute Stall Watchdog & Adversarial Verifier Stack
+
+- **Parallel floor:** multi-file waves fan out `2-4` disjoint isolated worktrees (`workspaceStrategy: { type: "worktree" }`, `<= 1` writer per worktree), each with its own branch, explicit `modelSelection`, and self-contained brief. Commit before launching because T3 does not copy uncommitted edits.
+- **`25 min` stall watchdog:** every thread or subagent lane carries a `25`-minute heartbeat. At `25` minutes with no new commit, message, or log line, inspect it with `t3_thread_read`, steer once with a narrower instruction, and relaunch from its last clean commit if the next `25` minutes are also silent. Never wedge a wave on a silent lane and never let one run `90` minutes unnoticed.
+- **Independent adversarial verifier stack:** every worker merge is gated by a separate read-only verifier (`edit: deny`) that did not write the change; milestone and release audits escalate it to a high-reasoning model. It re-runs the gates, inspects `git diff` for vacuous tests, and returns `PASS`/`BLOCK` with `file:line` evidence.
+- **Hourly live research on the hardest blocker:** while the top blocker is `>= 90` minutes old (`researchStale`), each wakeup spends one bounded research action (web/primary docs/papers/forums/Context7) and records the cited finding before resuming implementation.
 <!-- overwatch:managed:end -->
 
 <!-- Project-owned rules below this line are preserved untouched by `overwatch upgrade`. -->

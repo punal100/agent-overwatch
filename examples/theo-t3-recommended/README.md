@@ -22,7 +22,9 @@ Use T3 Code as the cockpit and `agent-overwatch` as the governance layer. Pure T
 
 - **Launch:** `t3_thread_launch` with a pinned `modelSelection` from `orchestrator_capabilities`, `workspaceStrategy: { type: "worktree", baseRef, branch, startFromOrigin: true }`, and `clientRequestId`.
 - **Communicate:** `t3_thread_send` (`auto|queue|steer|restart`), incremental `t3_thread_read`, completion callbacks with `notifyOnCompletion`/`outputSchema`, and `t3_thread_wait(untilDelegatedWorkSettled, untilOutput)`.
-- **Schedule:** `schedule_task` with `bindToCurrentThread: true` and `freshSession: true`; each run rereads `_handoff/HANDOFF.md` and `operator-words.md`, runs one-shot `overwatch.mjs wakeup --json`, and stops.
+- **Schedule:** run supervision from a **Dedicated T3 Cron Supervisor** thread - never call `schedule_task` with `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator. Each cron tick rediscovers the orchestrator via `t3_thread_list`, rereads `_handoff/HANDOFF.md` and `operator-words.md`, runs one-shot `overwatch.mjs wakeup --json`, and stops.
+- **Rotate mechanically:** at `>= 150` minutes, `>= 800` items, `>= 30` runs, or `~200K` tokens, commit, write a `<= 40`-line handoff, and `t3_thread_launch` a successor with an explicit `modelSelection`.
+- **Watch the lanes:** `2-4` disjoint worktrees (`<= 1` writer each), a `25 min` stall watchdog that inspects/steers/relaunches silent workers, and an independent read-only adversarial verifier (`edit: deny`) before every merge.
 - **Isolate:** one writer per worktree; read-only scouts; verifier last.
 - **Govern:** `record-prompt.mjs` for verbatim operator words, `privacy-scan.mjs` plus `audit-guard.mjs` for tracked-tree hygiene, `swarm-plan.mjs` for a demand-driven roster, `drive-code-sync.mjs` only when the project uses Drive.
 

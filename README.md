@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>Two-plane context engineering, autonomous supervision, and anti-context-rot tooling for Web AI orchestrators and PC coding harnesses.</strong><br>
-  Scheduled Web AI supervision (1-hour minimum recurring default on Gemini Web), Thin-Coordinator subagents, reactive inbox watchdogs, ranked spec lookups, and clean pre-compaction session rotation.
+  Scheduled Web AI supervision (1-hour minimum recurring default on Gemini Web) from a Dedicated T3 Cron Supervisor, mechanical self-rotation (`150 min` / `800` items / `30` runs / `~200K` tokens), Thin-Coordinator subagents with a `25 min` stall watchdog, reactive inbox watchdogs, ranked spec lookups, and clean pre-compaction session rotation.
 </p>
 
 <p align="center">
@@ -40,6 +40,8 @@ Long coding-agent sessions fail in three predictable ways:
 - **[`harness/`](harness/README.md) - Local PC Coding Harness Plane:** Twelve zero-dependency, **100% harness-agnostic Node `.mjs` CLI tools** (with a lean 10-tool T3-first default core installed when `cockpit: "t3"`), Thin-Coordinator subagent definitions, managed-block `_handoff/`/`AGENTS.md` governance templates, and optional runtime adapters for **OpenCode**, **Antigravity**, **Claude Code**, and **Kilo**, plus a generic CLI projection for **Codex CLI**, **Cursor**, **Windsurf**, **Kimi CLI**, and other harnesses. v1.3.2 adds a 4-stage adversarial audit engine (`overwatch.mjs audit` covering privacy/hygiene, `hardcodeAudit`, strict Diataxis docs, and formal invariants), zero-dependency property-based tests (`tests/properties.test.mjs`), profiled performance wins, and `clig.dev` CLI ergonomics on top of v1.3.1's T3 MCP-first managed `AGENTS.md` blocks, SHA-256 manifest-checked `init`/`adopt`/`upgrade`, Git safety guards, and composite `overwatch.mjs verify`.
 - **[`examples/`](examples/README.md) - Ready-to-Use Cockpit Sets:** `theo-t3-recommended/` for a pure Theo T3 Code cockpit, `single-harness-non-t3/` for one local harness, and `combined-harness-non-t3/` for OpenCode plus Antigravity. `inbox-watchdog.mjs` wait loops and `_handoff/inbox/` polling remain optional compatibility boilerplate for non-T3 harnesses.
 
+**v1.3.3 supervision invariants:** scheduled supervision now runs on a **Dedicated T3 Cron Supervisor** thread that rediscovers the live orchestrator through `t3_thread_list` (never `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator), rotates on hard mechanical cutoffs (`>= 150` minutes / `>= 800` items / `>= 30` runs / `~200K` tokens), passes an explicit `modelSelection` on every `delegate_task`/`t3_thread_launch`/`schedule_task`, enforces a `25 min` stall watchdog over the `2-4` parallel worktree floor (`<= 1` writer per worktree), and gates every merge behind an independent read-only adversarial verifier (`edit: deny`, high-reasoning for milestone/release audits) that refuses to hide `Blocked`, `PARTIAL`, `STUB`, or `DEFERRED` markers. Generate the prompts with `overwatch.mjs prompt --kind web-schedule|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier` and record rotation telemetry with `overwatch.mjs session-record`.
+
 ---
 
 ## Architecture
@@ -60,7 +62,7 @@ Long coding-agent sessions fail in three predictable ways:
 |  * Subagents: 2-4 parallel read-only scouts/verifiers, 1 single-writer       |
 |  * Singular PID-locked inbox-watchdog.mjs (0 idle tokens, ~1-2s wakeup)      |
 |  * Script-first .mjs suite: query-reqs, code-outline, record-prompt, audit   |
-|  * Proactive 1.5-3h / ~200K-token rotation via 35-line _handoff/HANDOFF.md   |
+|  * Mechanical rotation (150 min / 800 items / 30 runs / ~200K tokens) via <= 40-line _handoff/HANDOFF.md |
 +------------------------------------------------------------------------------+
 ```
 
@@ -135,7 +137,7 @@ Every script under [`harness/tools/`](harness/README.md) runs on Node.js `>= 20`
 | `t3-ctl.mjs` | Host-local Theo T3 Code cockpit: `status`, `threads`, `launch` (pinned model, shared lease, `--plan` dry run), `send`, `wait`, `read`, `interrupt`, `worktrees`, `env`; refuses Windows `.cmd` shims and cross-repo threads |
 | `swarm-plan.mjs` | Deterministic opt-in swarm dry run: demand-driven roster (`--tasks`, `--scouts`), `--phase`/`--pressure`, configured/CLI caps, verifier gate, and fail-closed `SWARM_TOS_VIOLATION` |
 | `drive-code-sync.mjs` | `git ls-files` whitelist Drive sync: JS secret/binary filtering, UTF-8 no-BOM list, anti-wipe guards, machine-wide lock, explicit `rclone.conf`, safe pacing, opt-in `--prune-remote` preflight |
-| `overwatch.mjs` | Unified `init` / `adopt` / `upgrade` / `verify` / `audit` / `doctor` / `wakeup` / `t3` / `sync` / `oc` / `ag` CLI: composite verification with `verifyHooks`, 4-stage adversarial audit (`privacy`, `hardcodes`, `diataxis`, `invariants`), T3 MCP-first wakeup, manifest & managed-block checks, and safe greenfield/brownfield adoption with Git safety guards |
+| `overwatch.mjs` | Unified `init` / `adopt` / `upgrade` / `verify` / `audit` / `doctor` / `wakeup` / `prompt` / `session-record` / `t3` / `sync` / `oc` / `ag` CLI: composite verification with `verifyHooks`, 4-stage adversarial audit (`privacy`, `hardcodes`, `diataxis`, `invariants`), T3 MCP-first wakeup with `sessionHealth` rotation meter and `requirementBlockAudit`, canonical `prompt --kind` generation, session telemetry records, manifest & managed-block checks, and safe greenfield/brownfield adoption with Git safety guards |
 | `harness-config.mjs` | Symlink/case-safe `isMainModule`, `.agent-harness.json` loader, fail-closed `validateHarnessConfig()` schema (`cockpit`, `t3.mode`, `verifyHooks`, `privacyAllow`, `forbiddenHarnessTerms`, swarm/T3), managed `AGENTS.md` block reconciler, LF-normalized SHA-256 manifest helpers, and runtime git/OS identity detector |
 
 ---
@@ -146,7 +148,7 @@ Use [`examples/theo-t3-recommended/`](examples/theo-t3-recommended/README.md) wh
 
 1. **Launch one scoped thread per task** with `projectId` (or `scratch: true`), a self-contained `message`, `clientRequestId`, and a pinned `modelSelection` from `orchestrator_capabilities`. Use `workspaceStrategy: { type: "worktree", baseRef, branch, startFromOrigin }` for implementation slices and commit first: T3 does not copy uncommitted edits.
 2. **Keep one writer per worktree.** Read-only scouts report findings; the verifier runs with `edit: deny`. `t3_thread_send` steers or queues follow-ups, `t3_thread_read` reads only new work, and a timed-out `t3_thread_wait` with `next` ends the turn instead of polling.
-3. **Schedule supervision natively** with `schedule_task` (`bindToCurrentThread: true`, `freshSession: true`). Each run reads `_handoff/HANDOFF.md` and the operator words, runs one-shot `overwatch.mjs wakeup --repo . --json`, then stops. Arm `watch_pull_request` for PR-gated work and end the turn.
+3. **Schedule supervision from a Dedicated T3 Cron Supervisor thread** - never call `schedule_task` with `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator. The cron thread carries an explicit `modelSelection`, discovers the live orchestrator through `t3_thread_list` plus `_handoff/HANDOFF.md`, runs one-shot `overwatch.mjs wakeup --repo . --json`, then stops. Generate both prompts with `overwatch.mjs prompt --kind web-schedule|cron-supervisor`. Arm `watch_pull_request` for PR-gated work and end the turn.
 4. **Do not arm the inbox loop.** `inbox-watchdog.mjs --wait` and `_handoff/inbox/` polling are optional compatibility for non-T3 sets; a pure T3 cockpit uses native messaging and schedules.
 5. **Fall back cleanly:** when T3 MCP is not declared, run host-local `t3-ctl.mjs launch --plan` first, then launch. The CLI is host-local, cannot bind an existing worktree, and cannot reach a linked machine; those cases stay on MCP.
 
@@ -157,6 +159,9 @@ Read the full manual in [`orchestrator/skills/t3-code-agent/SKILL.md`](orchestra
 ## Safety and ToS Model
 
 - **Zero credential scraping or unauthorized API proxying:** Supervisors never read `auth.json`, OAuth stores, or `ANTIGRAVITY_CSRF_TOKEN` (see [`SECURITY.md`](SECURITY.md)).
+- **Dedicated T3 Cron Supervisor:** supervision schedules live on their own cron thread that rediscovers the orchestrator via `t3_thread_list`; never `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator (Thread Hijack + Idle Trap + Orphaned Schedule after rotation).
+- **Mechanical rotation cutoffs:** `>= 150` minutes, `>= 800` items, `>= 30` runs, or `~200K` tokens - whichever hits first - with `wakeup --json` `sessionHealth.rotationDue` as the auditable trigger.
+- **Lane control and independent proof:** explicit `modelSelection` on every launch, the `2-4` parallel worktree floor with `<= 1` writer per worktree, a `25 min` stall watchdog, and an independent read-only adversarial verifier (`edit: deny`, high-reasoning for milestone/release audits) before any merge. Any `Blocked`/`PARTIAL`/`STUB`/`DEFERRED` marker blocks `DONE`.
 - **Harness-native session rotation:**
   - **OpenCode Desktop (v2):** Rotates directly via `opencode-cli run --title ...` against OpenCode's official local shared service (`opencode service status`).
   - **Antigravity Desktop:** External supervision inspects SQLite strictly read-only (`?mode=ro`); **only the active Antigravity session itself** invokes its official built-in `conversations` skill (`ConversationService/CreateConversation`) from its own shell using `.agents/antigravity-self-rotate.ps1` / `.sh`.
@@ -171,9 +176,9 @@ Full documentation lives in [`docs/README.md`](docs/README.md):
 - **Releases:** [Agent Overwatch v1.3.2 Release Notes](docs/releases/v1.3.2.md) · [v1.3.1 Release Notes](docs/releases/v1.3.1.md) · [v1.3.0 Release Notes](docs/releases/v1.3.0.md) · [Changelog](CHANGELOG.md)
 - **Example sets:** [Choose Your Cockpit](examples/README.md) · [Theo T3 Code Recommended](examples/theo-t3-recommended/README.md) · [Single Non-T3 Harness](examples/single-harness-non-t3/README.md) · [Combined Non-T3 Harnesses](examples/combined-harness-non-t3/README.md)
 - **Tutorials:** [Quickstart — Onboard a Repository](docs/tutorials/quickstart.md)
-- **How-To Guides:** [Drop-In Auto-Upgrade Prompts](docs/how-to/upgrade-prompts.md) · [Supervise from a Web AI](docs/how-to/supervise-from-web-ai.md) · [Rotate Sessions Safely](docs/how-to/rotate-sessions-safely.md) · [Run an Opt-In Swarm](docs/how-to/run-an-opt-in-swarm.md)
+- **How-To Guides:** [Drop-In Auto-Upgrade Prompts](docs/how-to/upgrade-prompts.md) · [Schedule Generic Web Supervision](docs/how-to/web-supervision-schedule.md) · [Dedicated T3 Cron Supervisor & Self-Rotation](docs/how-to/t3-self-rotation-and-cron.md) · [Supervise from a Web AI](docs/how-to/supervise-from-web-ai.md) · [Rotate Sessions Safely](docs/how-to/rotate-sessions-safely.md) · [Run an Opt-In Swarm](docs/how-to/run-an-opt-in-swarm.md)
 - **Reference:** [CLI Tools Reference](docs/reference/cli-tools.md) · [Configuration (`.agent-harness.json`)](docs/reference/configuration.md)
-- **Explanation:** [Multi-Stage Audits, Invariants, Perf & Diataxis](docs/explanation/multi-stage-audit-and-invariants.md) · [Context Engineering & Subagent Isolation](docs/explanation/context-engineering.md) · [7-scenario Recovery Taxonomy](docs/explanation/recovery-taxonomy.md) · [Opt-In Swarm Overlay](docs/explanation/swarm-overlay.md)
+- **Explanation:** [Why Dedicated Cron Threads & Rotation Exist](docs/explanation/why-dedicated-cron-and-rotation.md) · [Multi-Stage Audits, Invariants, Perf & Diataxis](docs/explanation/multi-stage-audit-and-invariants.md) · [Context Engineering & Subagent Isolation](docs/explanation/context-engineering.md) · [7-scenario Recovery Taxonomy](docs/explanation/recovery-taxonomy.md) · [Opt-In Swarm Overlay](docs/explanation/swarm-overlay.md)
 
 ---
 

@@ -10,6 +10,8 @@ Standing instructions for local coding agents (default cockpit: **T3 Code** in M
 3. On the default **T3 Code** cockpit (`cockpit: "t3"`, `t3.mode: "mcp"`), use native T3 threads, worktrees, messaging, and `schedule_task` — do not arm a blocking inbox polling loop. On non-T3 harnesses that opt into `_handoff/inbox/`, keep **one** singular reactive watcher armed via `node scripts/agent/inbox-watchdog.mjs --wait` (PID-locked, zero idle token burn) and archive finished packets to `_handoff/archive/<id>/` with `RESULT.md` **only** after all verification commands exit `0`.
 4. **Script-first context discipline:** Never dump whole large files into context:
    - `node scripts/agent/overwatch.mjs <verify|audit|wakeup|doctor|t3|sync|oc|ag>` — composite verification (`audit-guard`, `privacy-scan`, `doctor`, `agentScripts.test.mjs`, and `verifyHooks`), multi-stage adversarial audit (`privacy`, `hardcodes`, `diataxis`, `invariants`), status sweep, environment checks, and delegated T3/Drive/legacy tools
+   - `node scripts/agent/overwatch.mjs prompt --kind <web-schedule|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier> [--repo .] [--json]` — emits the canonical, skill-anchored prompt for that role (`web-schedule` and `cron-supervisor` are the supervised-schedule pair)
+   - `node scripts/agent/overwatch.mjs session-record [--repo .]` — appends one session telemetry record (minutes, context items, supervisor runs, approximate tokens) that `wakeup` folds into its `sessionHealth` block
    - `node scripts/agent/query-reqs.mjs <topic>` — ranked requirement & operator-quote search
    - `node scripts/agent/code-outline.mjs <file | --tokens-check>` — exact `start..end` symbol line ranges before bounded reads
    - `node scripts/agent/record-prompt.mjs --kind <operator|goal>` — record verbatim prompts (`15 KiB` active cap with auto-archiving)
@@ -35,9 +37,24 @@ Standing instructions for local coding agents (default cockpit: **T3 Code** in M
 
 ## Main Coordinator Session & Per-Session Subagent Swarms
 
-- **One authoritative `Main Coordinator Session` per project**, rotated proactively at `1.5-3h` / `~200K` tokens / milestone completion via `_handoff/HANDOFF.md`.
+- **One authoritative `Main Coordinator Session` per project**, rotated at the mechanical cutoffs below (`>= 150` minutes, `>= 800` items, `>= 30` runs, or `~200K` tokens - whichever hits first) via `_handoff/HANDOFF.md`.
 - It tracks companion/worker sessions, records active sessions/roles/harnesses/worktrees in `_handoff/HANDOFF.md` under `Active Sessions & Harness Topology`, owns integration/merge order, and hands off the full topology to its successor.
 - **Session-level control never replaces a per-session subagent swarm:** each session still runs its own `2-4` parallel read-only explorer/verifier subagents plus `<= 1` scoped writer per worktree.
+
+## Dedicated T3 Cron Supervisor (Never Hijack the Orchestrator Thread)
+
+- **One cron owner per project:** `schedule_task` runs on its own long-lived **Dedicated T3 Cron Supervisor** thread. It is launched once with an explicit `modelSelection` (durable supervisor tier) and never owns repository work.
+- **Never bind a schedule to the orchestrator:** never call `schedule_task` with `bindToCurrentThread: true` + `freshSession: true` from the `Main Coordinator Session`. That deploys a blank provider session onto the live working thread (Thread Hijack), parks the real work behind a fresh-context wakeup (Idle Trap), and leaves the schedule pointing at a settled thread after rotation (Orphaned Schedule).
+- **Discover, do not bind:** every cron run resolves the live orchestrator by calling `t3_thread_list` with `projectId` and reading `Active Sessions & Harness Topology` in `_handoff/HANDOFF.md`. It performs exactly one bounded action - `t3_thread_read` for status or one `t3_thread_send` wakeup - then stops. It never guesses a thread id and never reads a private id from a tracked file.
+- **Rotation-safe by construction:** record the cron thread id in `_handoff/HANDOFF.md`. When the orchestrator rotates, the cron discovers the successor on its next run instead of dying. When the cron thread itself rotates, `delete_scheduled_task` the old task and create the new one on the successor cron thread.
+- **Skill-anchored wakeup text:** generate the cron prompt with `overwatch.mjs prompt --kind cron-supervisor` and the Web supervision prompt with `overwatch.mjs prompt --kind web-schedule`; never hand-edit a hyper-focused wave prompt that drops standing skills.
+
+## Hard Mechanical Self-Rotation & Explicit Model Selection Gate
+
+- **Mechanical cutoffs (whichever hits first):** `>= 150` minutes (2.5 h) wall clock, `>= 800` context items, `>= 30` supervisor runs, or `~200K` active tokens. Any breach is a hard stop: finish the current atomic write, commit cleanly (all gates green), write a `<= 40`-line `_handoff/HANDOFF.md`, launch the successor with `t3_thread_launch` using an explicit `modelSelection`, settle the old thread (`t3_thread_organize`/`archive`), and record the successor id before dispatching new work. Never wait for auto-compaction, never rotate over uncommitted work, and never let "one more wave" cross a cutoff.
+- **Explicit `modelSelection` everywhere:** every `delegate_task`, `t3_thread_launch`, and `schedule_task` receives an explicit `modelSelection` resolved from `orchestrator_capabilities`. Omitting it lets bulk workers silently inherit the orchestrator's high-tier model. If the live catalog lacks the entry, stop and report "catalog unavailable" - never invent a provider/model and never fall back to a hidden default.
+- **Tier the fleet:** high-reasoning tier for the orchestrator and for milestone/release adversarial verification, a bulk worker tier for implementers, and the cheapest verified tier for read-only scouts - each passed explicitly per launch.
+- **Accounting:** `overwatch.mjs session-record` writes the telemetry record and `overwatch.mjs wakeup --json` reports `sessionHealth.rotationDue` with the reasons that fired. A `rotationDue: true` result blocks new dispatch until the rotation completes.
 
 ## Thin-Coordinator Subagent Delegation & Session Rotation
 
@@ -46,7 +63,14 @@ Standing instructions for local coding agents (default cockpit: **T3 Code** in M
   - **Implementer subagent** (**strictly `1` writer at a time** per working tree unless isolated in separate `git worktree` directories): implements one single-concern slice with tests and returns `<= 15` bullets.
   - **Dual-harness pairing & operator override:** OpenCode is not only a writer but also a planning, external research verification, adversarial auditing, and cross-checking partner - even when Antigravity is the primary writer. Enforce single-writer safety on any shared working tree with read-only companion lanes or isolated `git worktree` checkouts. Default asymmetry: Antigravity primary -> almost always pair OpenCode alongside planning/research/auditing/cross-checking/isolated-worktree work; OpenCode primary -> pair Antigravity selectively or rarely when its distinct strengths add value. The operator may override to `single-harness` or `dual-harness` at any time.
   - **Verifier subagent** (adversarial read-only, no file edits): independently checks `git diff`, requirement rows, and test outputs before marking a step `review` or `done`.
-- **Proactive rotation (`1.5–3h` / goal complete / `~200K` tokens):** Before auto-compaction fires — or after `2` failed strikes / rule drift — stop at a clean atomic commit boundary, write a `~35`-line `_handoff/HANDOFF.md` (`node scripts/agent/inbox-watchdog.mjs --write-handoff`), and rotate to a fresh session. On Antigravity Desktop, always rotate via `.agents/antigravity-self-rotate.ps1` (or `.sh`) using `[/goal](slashCommand;goal) <Instructions>` wire syntax — never raw `CreateConversation` calls with plain `/goal`.
+- **Rotation procedure:** at any mechanical cutoff (or after `2` failed strikes / rule drift) stop at a clean atomic commit boundary, write the `<= 40`-line `_handoff/HANDOFF.md`, launch the successor with an explicit `modelSelection`, and settle the predecessor. On Antigravity Desktop, always rotate via `.agents/antigravity-self-rotate.ps1` (or `.sh`) using `[/goal](slashCommand;goal) <Instructions>` wire syntax — never raw `CreateConversation` calls with plain `/goal`.
+
+## Parallel Worktree Floor, 25-Minute Stall Watchdog & Independent Adversarial Verifiers
+
+- **Parallel floor on multi-file waves:** fan out `2-4` disjoint isolated `git worktree` lanes (`<= 1` writer per worktree), each on its own branch with an explicit `modelSelection` and a self-contained brief. A serial single-lane sweep is acceptable only for a one-file or one-test slice.
+- **`25 min` stall watchdog:** every subagent or thread lane carries a `25`-minute heartbeat. At `25` minutes with no new commit, log line, or message, inspect it (`t3_thread_read` or subagent status), steer once with a narrower instruction, and relaunch from its last clean commit if the following `25` minutes are also silent. Never wedge a wave on a silent lane and never let one run `90` minutes unnoticed.
+- **Independent adversarial verifier stack:** every worker merge passes a separate read-only Adversarial Verifier (`edit: deny`) that was not the implementer. Routine slices use the standard verifier tier; milestone and release audits escalate that verifier to a high-reasoning model. The verifier re-runs the gates itself, inspects `git diff` for vacuous tests, and returns `PASS`/`BLOCK` with `file:line` evidence.
+- **Hourly live research on the hardest blocker:** while a blocker is `>= 90` minutes old (`researchStale`), every wakeup spends one bounded research action on it (web/primary docs/papers/forums/Context7) and records the finding before resuming implementation. Stale research is a blocker, not a background task.
 
 ## External Research, Context7 & Verification Protocol
 
@@ -67,6 +91,8 @@ Standing instructions for local coding agents (default cockpit: **T3 Code** in M
 - **Forum- & Guideline-Backed UI/UX Usability Proof:** For any CLI or graphical surface, require first-time-user clarity (everyday commands/flows first, copy-paste examples), informative actionable errors (what happened + exact next command), zero cryptic jargon, empirical usability walkthroughs/visual checks, and cross-checking real user expectations against UX guidelines (e.g., `clig.dev`, WCAG) and community feedback.
 - **Compute fence:** When two repositories share one workstation's GPU/CPU/disk, declare the exclusive resource and owning project for the current wave in `_handoff/HANDOFF.md`; pause the other project's heavy work and never let two harnesses saturate the same accelerator. See `docs/explanation/multi-project-compute-policy.md`.
 - **Anti-Substitution Fidelity Gate:** Never mark `DONE` when a lower-fidelity proxy (procedural render, placeholder asset, mocked service, trimmed dataset, or synthetic fixture) replaced the requested artifact. Mark `PARTIAL`, name the exact substitution, and keep completion blocked until the operator signs off.
+- **Zero-Silent-Block Gate:** completion is blocked while any requirement row, `TODO.md` entry, or handoff line still carries `Blocked`, `PARTIAL`, `STUB`, or `DEFERRED`. Surface every marker in the wakeup report and the handoff; never present a blocked milestone as `DONE`, and never delete a marker to clear the gate.
+
 ## Atomic Commits
 
 - One concern per commit (`<REQ-ID> <imperative>`, `<= 72` chars, present tense, code + test together, `overwatch.mjs verify` + `overwatch.mjs audit` green). Never report an unrun check as passing.
@@ -76,4 +102,3 @@ Standing instructions for local coding agents (default cockpit: **T3 Code** in M
 ## Project-Specific Rules
 
 - Add repository build/test commands, domain conventions, and project-specific guardrails here.
-
