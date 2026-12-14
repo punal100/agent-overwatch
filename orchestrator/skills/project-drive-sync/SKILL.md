@@ -1,7 +1,8 @@
 ---
 name: project-drive-sync
-description: Stack-agnostic cloud workspace sync procedure for organizing Google Drive project folders into a six-part layout (INDEX, research/, results/, data/, one-way live code/, immutable snapshots/), using rclone as the primary PC-to-Drive transport (gws CLI strictly fallback) with zero MCP binary payloads, enforcing a Drive Freshness Gate, routing full-resolution visual audits to the local harness, and keeping Web AI read_image checks to 1-2 spot-check images.
+description: Stack-agnostic cloud workspace sync procedure for organizing Google Drive project folders into a six-part layout (INDEX, research/, results/, data/, one-way live code/, immutable snapshots/), using rclone as the primary PC-to-Drive transport (gws CLI strictly fallback) with zero MCP binary payloads, enforcing a Drive Freshness Gate, routing full-resolution visual audits to the local harness, and keeping Web AI read_image checks to 1-2 spot-check images. Also triggers on casual project, dataset, asset, requirement, and status questions, not only formal scheduled wakeups or sync turns.
 ---
+> **MANDATORY PRE-RESPONSE GATE (ZERO-PARROT):** Before answering any project, dataset, asset, requirement, or status question, verify claims against live repo, Drive, or tool evidence, begin with a 1-line `Verified against:` header, let the newest `docs/reference/requirements/operator-words.md` override superseded terms, and flag hard governance violations (such as `freshSession: true` on the Main Orchestrator) directly as `VIOLATION`.
 # Project Drive Sync (Web Orchestrator Skill)
 
 Standardizes cloud handoffs, heavy-asset offloading, and zero-MCP-payload visual verification between a Web AI Orchestrator and local PC coding agents.

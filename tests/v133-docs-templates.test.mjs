@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { inspectManagedBlock, loadHarnessConfig } from "../harness/tools/harness-config.mjs";
 import { auditDiataxis } from "../harness/tools/audit-guard.mjs";
+import { generatePrompt } from "../harness/tools/overwatch.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
@@ -206,7 +207,7 @@ test("v1.3.3 payload, brief, and compaction caps are codified across templates, 
 
 test("v1.3.3 CLI reference documents prompt --kind, session-record, sessionHealth, requirementBlockAudit, and exit codes", () => {
   const cliDoc = read("docs/reference/cli-tools.md");
-  assert.match(cliDoc, /overwatch\.mjs prompt --kind <web-schedule\|cron-supervisor\|orchestrator-goal\|worker-slice\|adversarial-verifier>/);
+  assert.match(cliDoc, /overwatch\.mjs prompt --kind <web-schedule\|web-instructions\|cron-supervisor\|orchestrator-goal\|worker-slice\|adversarial-verifier>/);
   assert.match(cliDoc, /overwatch\.mjs session-record/);
   assert.match(cliDoc, /agent-overwatch prompt/);
   assert.match(cliDoc, /agent-overwatch session-record/);
@@ -234,6 +235,53 @@ test("v1.3.3 CLI reference documents prompt --kind, session-record, sessionHealt
       /(?:`--brief-out`|\s)or `--pointer`|`--brief-out` or `--pointer`/,
       `${rel} must not describe standalone --pointer as an alternative to --brief-out`,
     );
+  }
+});
+
+test("v1.3.3 web-custom-instructions template and all 3 Web skills carry the anti-parroting gate", () => {
+  const template = read("orchestrator/workflows/web-custom-instructions.md");
+  assert.match(template, /prompt --kind web-instructions/, "the template must reference the generator command");
+  assert.equal(/\b(chat|tasks?)\b/i.test(template), false, "the template must omit platform-specific mode names");
+  const blocks = [...template.matchAll(/```text\n([\s\S]*?)```/g)];
+  assert.equal(blocks.length, 1, "the template must contain exactly one copy-paste block");
+  const block = blocks[0][1];
+  assert.deepEqual(
+    [...block.matchAll(/^\d+\.\s/gm)].map((match) => match[0].trim()),
+    ["1.", "2.", "3."],
+    "the copy-paste block must contain exactly 3 numbered rules",
+  );
+  assert.equal(/^\s*4\./m.test(block), false, "the copy-paste block must not add a 4th rule");
+  for (const token of [
+    "Verified against:",
+    "pc-dev-workspace",
+    "t3-code-agent",
+    "project-drive-sync",
+    "docs/reference/requirements/operator-words.md",
+    "freshSession: true",
+    "Main Orchestrator",
+    "VIOLATION",
+  ]) {
+    assert.equal(block.includes(token), true, `web-custom-instructions block missing ${token}`);
+  }
+  assert.equal(generatePrompt("web-instructions").trim(), block.trim(), "generated web-instructions must match the drop-in template block");
+
+  for (const rel of [
+    "orchestrator/skills/pc-dev-workspace/SKILL.md",
+    "orchestrator/skills/project-drive-sync/SKILL.md",
+    "orchestrator/skills/t3-code-agent/SKILL.md",
+  ]) {
+    const text = read(rel);
+    const lines = text.split(/\r?\n/);
+    assert.equal(lines[0], "---", `${rel} must keep YAML frontmatter at line 1`);
+    const close = lines.indexOf("---", 1);
+    assert.ok(close > 1, `${rel} must close YAML frontmatter`);
+    const description = lines.slice(1, close).find((line) => line.startsWith("description:"));
+    assert.ok(description, `${rel} must keep a description line`);
+    for (const trigger of ["project", "dataset", "asset", "requirement", "status"]) {
+      assert.match(description, new RegExp(`\\b${trigger}\\b`, "i"), `${rel} description must trigger on casual ${trigger} prompts`);
+    }
+    assert.match(lines[close + 1], /^> \*\*MANDATORY PRE-RESPONSE GATE \(ZERO-PARROT\):\*\*/, `${rel} must open its body with the anti-parroting gate`);
+    assert.equal(lines[close + 2].startsWith("# "), true, `${rel} heading must follow the anti-parroting gate`);
   }
 });
 

@@ -101,6 +101,8 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
   const v133Notes = fs.readFileSync(path.join(REPO_ROOT, "docs", "releases", "v1.3.3.md"), "utf8");
   for (const token of [
     "overwatch.mjs prompt",
+    "web-instructions",
+    "web-custom-instructions.md",
     "overwatch.mjs session-record",
     "sessionHealth",
     "requirementBlockAudit",

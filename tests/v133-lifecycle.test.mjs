@@ -541,9 +541,10 @@ test("v1.3.3 wakeup forwards --age-warn-min into session health evaluation", asy
   }
 });
 
-test("v1.3.3 prompt generator covers all five kinds with privacy-clean generic content", () => {
+test("v1.3.3 prompt generator covers all six kinds with privacy-clean generic content", () => {
   assert.deepEqual([...VALID_PROMPT_KINDS], [
     "web-schedule",
+    "web-instructions",
     "cron-supervisor",
     "orchestrator-goal",
     "worker-slice",
@@ -574,7 +575,9 @@ test("v1.3.3 prompt generator covers all five kinds with privacy-clean generic c
     for (const token of forbidden) {
       assert.equal(prompt.toLowerCase().includes(token.toLowerCase()), false, `${kind} leaked ${token}`);
     }
-    assert.equal(prompt.includes("<project-id>"), true);
+    if (kind !== "web-instructions") {
+      assert.equal(prompt.includes("<project-id>"), true);
+    }
     assert.equal(prompt.includes("harness/tools/"), false, `${kind} must not hardcode the source-tree tool path`);
     if (prompt.includes("overwatch.mjs")) {
       assert.equal(prompt.includes("scripts/agent/overwatch.mjs"), true, `${kind} must use the installed scripts/agent path`);
@@ -587,6 +590,27 @@ test("v1.3.3 prompt generator covers all five kinds with privacy-clean generic c
   for (const token of ["single writer", "single-writer", "disjoint", "skeptical", "atomic commit", "PARTIAL", "STUB"]) {
     assert.equal(worker.includes(token), true, `worker-slice missing ${token}`);
   }
+
+  const instructions = generatePrompt("web-instructions");
+  assert.deepEqual(
+    [...instructions.matchAll(/^\d+\.\s/gm)].map((match) => match[0].trim()),
+    ["1.", "2.", "3."],
+    "web-instructions must contain exactly 3 numbered rules",
+  );
+  assert.equal(/^\s*4\./m.test(instructions), false, "web-instructions must not add a 4th numbered rule");
+  for (const token of [
+    "Verified against:",
+    "pc-dev-workspace",
+    "t3-code-agent",
+    "project-drive-sync",
+    "docs/reference/requirements/operator-words.md",
+    "freshSession: true",
+    "Main Orchestrator",
+    "VIOLATION",
+  ]) {
+    assert.equal(instructions.includes(token), true, `web-instructions missing ${token}`);
+  }
+  assert.equal(/\b(chat|tasks?)\b/i.test(instructions), false, "web-instructions must omit platform-specific mode names");
 
   const web = generatePrompt("web-schedule");
   for (const token of ["pc-dev-workspace", "t3-code-agent", "project-drive-sync", "scripts/agent/overwatch.mjs wakeup --repo . --json", "90m", "hourly", "150m", "800", "30", "2-4", "modelSelection", "25m", "Dedicated Cron Supervisor", "NEVER run", "Anti-Substitution", "PARTIAL", "STUB", "INDEX", "1,500", "1-2", "#51506", "#53720", "4,000", "auto-compaction", "400"]) {
@@ -644,9 +668,12 @@ test("v1.3.3 prompt CLI emits JSON and fail-closed errors with --help coverage",
   const help = captureCli();
   assert.equal(await runCli(["prompt", "--help"], help.io), 0);
   assert.match(help.out.join("\n"), /web-schedule/);
+  assert.match(help.out.join("\n"), /web-instructions/);
   assert.match(help.out.join("\n"), /--brief-out/);
   assert.match(PROMPT_HELP, /adversarial-verifier/);
+  assert.match(PROMPT_HELP, /web-instructions/);
   assert.match(OVERWATCH_HELP, /prompt/);
+  assert.match(OVERWATCH_HELP, /web-instructions/);
   assert.match(OVERWATCH_HELP, /--brief-out/);
 });
 
@@ -656,7 +683,7 @@ test("v1.3.3 prompt --brief-out writes full briefs and emits strictly capped poi
     for (const kind of VALID_PROMPT_KINDS) {
       const relativePath = `.cache/briefs/${kind}.md`;
       const expectedPath = path.join(repo, ".cache", "briefs", `${kind}.md`);
-      const cap = ["orchestrator-goal", "worker-slice", "adversarial-verifier"].includes(kind) ? 500 : 1500;
+      const cap = ["web-instructions", "orchestrator-goal", "worker-slice", "adversarial-verifier"].includes(kind) ? 500 : 1500;
       const cli = captureCli();
       const code = await runCli([
         "prompt", "--kind", kind, "--repo", repo, "--brief-out", relativePath, "--json",

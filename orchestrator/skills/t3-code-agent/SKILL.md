@@ -1,7 +1,8 @@
 ---
 name: t3-code-agent
-description: Web Orchestrator skill for Theo T3 Code (pingdotgg/t3code) MCP-first orchestration over its OAuth-protected T3 Connect endpoint or a host-local t3 CLI fallback: thread launch, steering, wait/read discipline, worktree isolation via workspaceStrategy, environment load telemetry, a Dedicated T3 Cron Supervisor, mechanical self-rotation, explicit modelSelection, scheduled tasks, access scopes, and strict privacy of environment IDs and links.
+description: Web Orchestrator skill for Theo T3 Code (pingdotgg/t3code) MCP-first orchestration over its OAuth-protected T3 Connect endpoint or a host-local t3 CLI fallback: thread launch, steering, wait/read discipline, worktree isolation via workspaceStrategy, environment load telemetry, a Dedicated T3 Cron Supervisor, mechanical self-rotation, explicit modelSelection, scheduled tasks, access scopes, and strict privacy of environment IDs and links. Also triggers on casual project, dataset, asset, requirement, and status questions, not only formal scheduled wakeups or orchestration turns.
 ---
+> **MANDATORY PRE-RESPONSE GATE (ZERO-PARROT):** Before answering any project, dataset, asset, requirement, or status question, verify claims against live repo, Drive, or tool evidence, begin with a 1-line `Verified against:` header, let the newest `docs/reference/requirements/operator-words.md` override superseded terms, and flag hard governance violations (such as `freshSession: true` on the Main Orchestrator) directly as `VIOLATION`.
 # T3 Code Agent (Web Orchestrator Skill)
 
 Tool-specific instructions for **Theo T3 Code**. Use it as the preferred cockpit for launching, steering, reading, and interrupting coding threads and worktrees. Combine with `pc-dev-workspace`.
