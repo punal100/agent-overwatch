@@ -317,11 +317,14 @@ test("v1.3.3 session-record validates, merges, resets, and writes .cache/overwat
     );
     for (const bad of [
       { startedAt: "yesterday" },
+      { startedAt: "2026-02-31T00:00:00Z" },
       { itemCount: "-1" },
       { activeWorkers: "1.5" },
       { backlogOpen: "yes" },
       { cronRole: "supervisor" },
       { workerIdleMin: ["w1"] },
+      { workerIdleMin: [""] },
+      { workerIdleMin: [","] },
       { workerIdleMin: ["bad name:3"] },
       { lastResearchAt: "2026-13-40T00:00:00Z" },
     ]) {
@@ -373,6 +376,16 @@ test("v1.3.3 session-record CLI emits structured JSON errors on stderr and suppo
     const badFlagCode = await runCli(["session-record", "--repo", repo, "--bogus", "--json"], badFlag.io);
     assert.equal(badFlagCode, 1);
     assert.equal(JSON.parse(badFlag.err.at(-1)).code, "OVERWATCH_INVALID_ARGS");
+
+    for (const emptyWorker of ["", ","]) {
+      const emptyWorkerCli = captureCli();
+      assert.equal(await runCli(["session-record", "--repo", repo, "--worker-idle-min", emptyWorker, "--json"], emptyWorkerCli.io), 1);
+      assert.equal(JSON.parse(emptyWorkerCli.err.at(-1)).code, "SESSION_INVALID_ARGS");
+    }
+
+    const impossibleDate = captureCli();
+    assert.equal(await runCli(["session-record", "--repo", repo, "--started-at", "2026-02-31T00:00:00Z", "--json"], impossibleDate.io), 1);
+    assert.equal(JSON.parse(impossibleDate.err.at(-1)).code, "SESSION_INVALID_ARGS");
 
     const plain = captureCli();
     const plainCode = await runCli(["session-record", "--repo", repo, "--cron-role", "wrong"], plain.io);
@@ -460,6 +473,70 @@ test("v1.3.3 wakeup carries sessionHealth, warnings, and fail-closed strict cron
   }
 });
 
+test("v1.3.3 wakeup escalates a T3 cron hijack risk into warnings and critical", async () => {
+  const repo = tempRepo();
+  try {
+    fs.writeFileSync(
+      path.join(repo, ".agent-harness.json"),
+      `${JSON.stringify({ cockpit: "t3", t3: { mode: "mcp" }, minSystemFreeGiB: 0.001 }, null, 2)}\n`,
+      "utf8",
+    );
+    const fakeT3 = {
+      status: T3_STATUS.OK,
+      bin: "t3",
+      version: "0.1.16",
+      reachable: true,
+      projectId: "project-1",
+      threads: { running: 1, needsInput: 0, stale: 0, duplicateWriters: [] },
+      threadHealth: { stallMin: 25, stalled: [], maxIdleMin: 1, cronThreadRole: "main-orchestrator", cronHijackRisk: true },
+      cronHijackRisk: true,
+      worktrees: [],
+      reason: null,
+    };
+    const report = await collectWakeup({ repo, minSystemFreeGiB: 0.001, t3Probe: async () => fakeT3 });
+    assert.equal(report.t3.cronHijackRisk, true);
+    assert.equal(report.warnings.filter((warning) => warning === "CRON_HIJACK_RISK").length, 1, "T3 hijack warning must be deduplicated");
+    assert.equal(report.critical.includes("CRON_HIJACK_RISK"), true);
+    assert.equal(report.ok, false);
+  } finally {
+    cleanup(repo);
+  }
+});
+
+test("v1.3.3 wakeup forwards --age-warn-min into session health evaluation", async () => {
+  const repo = tempRepo();
+  try {
+    fs.writeFileSync(
+      path.join(repo, ".agent-harness.json"),
+      `${JSON.stringify({ cockpit: "t3", t3: { mode: "mcp" }, minSystemFreeGiB: 0.001 }, null, 2)}\n`,
+      "utf8",
+    );
+    recordSessionState({
+      repo,
+      session: {
+        startedAt: new Date(Date.now() - 15 * 60000).toISOString(),
+        lastResearchAt: new Date().toISOString(),
+      },
+    });
+    const baseline = await collectWakeup({ repo, minSystemFreeGiB: 0.001 });
+    assert.equal(baseline.sessionHealth.thresholds.agentAgeWarnMin, 150);
+    assert.equal(baseline.sessionHealth.rotationReasons.includes("age"), false);
+
+    const overridden = await collectWakeup({ repo, minSystemFreeGiB: 0.001, ageWarnMin: 10 });
+    assert.equal(overridden.sessionHealth.thresholds.agentAgeWarnMin, 10);
+    assert.equal(overridden.sessionHealth.rotationReasons.includes("age"), true);
+    assert.equal(overridden.warnings.includes("SESSION_ROTATION_REQUIRED"), true);
+
+    const cli = captureCli();
+    assert.equal(await runCli(["wakeup", "--repo", repo, "--min-free-gib", "0.001", "--age-warn-min", "10", "--json"], cli.io), 0);
+    const parsed = JSON.parse(cli.out.at(-1));
+    assert.equal(parsed.sessionHealth.thresholds.agentAgeWarnMin, 10);
+    assert.equal(parsed.sessionHealth.rotationReasons.includes("age"), true);
+  } finally {
+    cleanup(repo);
+  }
+});
+
 test("v1.3.3 prompt generator covers all five kinds with privacy-clean generic content", () => {
   assert.deepEqual([...VALID_PROMPT_KINDS], [
     "web-schedule",
@@ -494,6 +571,10 @@ test("v1.3.3 prompt generator covers all five kinds with privacy-clean generic c
       assert.equal(prompt.toLowerCase().includes(token.toLowerCase()), false, `${kind} leaked ${token}`);
     }
     assert.equal(prompt.includes("<project-id>"), true);
+    assert.equal(prompt.includes("harness/tools/"), false, `${kind} must not hardcode the source-tree tool path`);
+    if (prompt.includes("overwatch.mjs")) {
+      assert.equal(prompt.includes("scripts/agent/overwatch.mjs"), true, `${kind} must use the installed scripts/agent path`);
+    }
   }
 
   const worker = generatePrompt("worker-slice");
@@ -504,20 +585,20 @@ test("v1.3.3 prompt generator covers all five kinds with privacy-clean generic c
   }
 
   const web = generatePrompt("web-schedule");
-  for (const token of ["pc-dev-workspace", "t3-code-agent", "project-drive-sync", "overwatch.mjs wakeup --repo . --json", "150m", "800", "30", "2-4", "modelSelection", "25m", "Dedicated Cron Supervisor", "NEVER run", "Anti-Substitution", "PARTIAL", "STUB", "INDEX"]) {
+  for (const token of ["pc-dev-workspace", "t3-code-agent", "project-drive-sync", "scripts/agent/overwatch.mjs wakeup --repo . --json", "90m", "hourly", "150m", "800", "30", "2-4", "modelSelection", "25m", "Dedicated Cron Supervisor", "NEVER run", "Anti-Substitution", "PARTIAL", "STUB", "INDEX", "1,500", "1-2", "#51506", "#53720", "4,000", "auto-compaction", "400"]) {
     assert.equal(web.includes(token), true, `web-schedule missing ${token}`);
   }
   assert.equal(web.toLowerCase().includes("single-plane t3 telemetry"), true, "web-schedule must name single-plane T3 telemetry");
 
   const cron = generatePrompt("cron-supervisor");
-  for (const token of ["freshSession: true", "t3_thread_list", "t3_thread_launch", "_handoff/HANDOFF.md", "ageMin", "itemCount", "runCount", "stalledWorkers", "parallelismDeficit", "researchStale", "settles", "never wipes"]) {
+  for (const token of ["scripts/agent/overwatch.mjs wakeup --repo . --json", "freshSession: true", "t3_thread_list", "t3_thread_launch", "_handoff/HANDOFF.md", "ageMin", "itemCount", "runCount", "stalledWorkers", "parallelismDeficit", "researchStale", "settles", "never wipes", "1,500", "1-2", "#51506", "#53720", "4,000", "auto-compaction", "400"]) {
     assert.equal(cron.includes(token), true, `cron-supervisor missing ${token}`);
   }
   assert.equal(cron.toLowerCase().includes("never wipe"), true, "cron-supervisor must protect active orchestrator context");
 
   const orchestrator = generatePrompt("orchestrator-goal");
   const orchestratorLower = orchestrator.toLowerCase();
-  for (const token of ["modelselection", "isolated", "25m", "150m", "4-stage", "3-stage", "proactive self-rotation", "ui/ux proof", "diataxis", "anti-substitution"]) {
+  for (const token of ["modelselection", "isolated", "25m", "150m", "4-stage", "3-stage", "proactive self-rotation", "ui/ux proof", "diataxis", "anti-substitution", "1,500", "1-2", "#51506", "#53720", "4,000", "auto-compaction", "400"]) {
     assert.equal(orchestratorLower.includes(token), true, `orchestrator-goal missing ${token}`);
   }
 
@@ -559,8 +640,81 @@ test("v1.3.3 prompt CLI emits JSON and fail-closed errors with --help coverage",
   const help = captureCli();
   assert.equal(await runCli(["prompt", "--help"], help.io), 0);
   assert.match(help.out.join("\n"), /web-schedule/);
+  assert.match(help.out.join("\n"), /--brief-out/);
   assert.match(PROMPT_HELP, /adversarial-verifier/);
   assert.match(OVERWATCH_HELP, /prompt/);
+  assert.match(OVERWATCH_HELP, /--brief-out/);
+});
+
+test("v1.3.3 prompt --brief-out writes full briefs and emits strictly capped pointers", async () => {
+  const repo = tempRepo();
+  try {
+    for (const kind of VALID_PROMPT_KINDS) {
+      const relativePath = `.cache/briefs/${kind}.md`;
+      const expectedPath = path.join(repo, ".cache", "briefs", `${kind}.md`);
+      const cap = ["orchestrator-goal", "worker-slice", "adversarial-verifier"].includes(kind) ? 500 : 1500;
+      const cli = captureCli();
+      const code = await runCli([
+        "prompt", "--kind", kind, "--repo", repo, "--brief-out", relativePath, "--json",
+      ], cli.io);
+      assert.equal(code, 0, cli.err.join("\n"));
+      const payload = JSON.parse(cli.out.at(-1));
+      assert.equal(payload.kind, kind);
+      assert.equal(payload.version, PROMPT_VERSION);
+      assert.equal(payload.privacyClean, true);
+      assert.equal(payload.briefPath, expectedPath);
+      assert.equal(fs.existsSync(expectedPath), true);
+      const fullBrief = fs.readFileSync(expectedPath, "utf8");
+      assert.equal(fullBrief, generatePrompt(kind));
+      assert.equal(fullBrief.endsWith("\n"), true);
+      assert.equal(payload.fullPromptChars, fullBrief.length);
+      assert.equal(payload.pointerChars, payload.prompt.length);
+      assert.equal(payload.prompt.length < cap, true, `${kind} pointer must be under ${cap} chars (got ${payload.prompt.length})`);
+      assert.equal(payload.prompt.includes("harness/tools/"), false);
+      for (const token of ["t3.codes", "http://", "https://", "@", "feat/", "wave", "C:\\"]) {
+        assert.equal(payload.prompt.includes(token), false, `${kind} pointer leaked ${token}`);
+      }
+      if (kind === "worker-slice") {
+        assert.equal(payload.prompt.startsWith("## Session /goal\n"), true);
+      }
+      if (kind === "web-schedule" || kind === "cron-supervisor") {
+        assert.equal(fullBrief.includes("scripts/agent/overwatch.mjs"), true);
+      }
+      if (kind === "web-schedule" || kind === "cron-supervisor" || kind === "orchestrator-goal") {
+        assert.equal(fullBrief.includes("Payload & compaction caps"), true);
+        assert.equal(fullBrief.includes("harness/tools/"), false);
+      }
+    }
+
+    const briefDir = path.join(repo, ".cache", "briefs");
+    const directory = captureCli();
+    assert.equal(await runCli(["prompt", "--kind", "worker-slice", "--repo", repo, "--brief-out", briefDir, "--json"], directory.io), 1);
+    assert.equal(JSON.parse(directory.err.at(-1)).code, "PROMPT_INVALID_ARGS");
+
+    const traversal = captureCli();
+    const escapePath = ["..", "escape.md"].join(path.sep);
+    assert.equal(await runCli(["prompt", "--kind", "worker-slice", "--repo", repo, "--brief-out", escapePath, "--json"], traversal.io), 1);
+    assert.equal(JSON.parse(traversal.err.at(-1)).code, "PROMPT_INVALID_ARGS");
+
+    const empty = captureCli();
+    assert.equal(await runCli(["prompt", "--kind", "worker-slice", "--repo", repo, "--brief-out", "", "--json"], empty.io), 1);
+    assert.equal(JSON.parse(empty.err.at(-1)).code, "PROMPT_INVALID_ARGS");
+
+    const missing = captureCli();
+    assert.equal(await runCli(["prompt", "--kind", "worker-slice", "--repo", repo, "--brief-out", "--json"], missing.io), 1);
+    assert.equal(JSON.parse(missing.err.at(-1)).code, "OVERWATCH_INVALID_ARGS");
+
+    const pointerOnly = captureCli();
+    assert.equal(await runCli(["prompt", "--kind", "worker-slice", "--repo", repo, "--pointer", "--json"], pointerOnly.io), 1);
+    assert.equal(JSON.parse(pointerOnly.err.at(-1)).code, "PROMPT_INVALID_ARGS");
+
+    const plain = captureCli();
+    assert.equal(await runCli(["prompt", "--kind", "worker-slice", "--repo", repo, "--brief-out", ".cache/briefs/plain.md"], plain.io), 0);
+    assert.equal(plain.out.at(-1).startsWith("## Session /goal\n"), true);
+    assert.equal(fs.existsSync(path.join(repo, ".cache", "briefs", "plain.md")), true);
+  } finally {
+    cleanup(repo);
+  }
 });
 
 test("v1.3.3 t3-ctl distinguishes exit 110 from real timeouts and signal-killed git", () => {
@@ -579,6 +733,7 @@ test("v1.3.3 t3-ctl distinguishes exit 110 from real timeouts and signal-killed 
   assert.equal(gitResultFromSpawn({ status: 0, stdout: "ok\n" }).status, 0);
   assert.equal(gitResultFromSpawn({ status: 2, stdout: "" }).status, 2);
   assert.equal(gitResultFromSpawn({ status: null, signal: null, stdout: "" }).status, 1);
+  assert.equal(gitResultFromSpawn({ status: 0, signal: "SIGTERM", stdout: "" }).status, 128, "signal must be checked before numeric status");
   assert.equal(gitResultFromSpawn({ status: null, signal: null, error: { code: "ETIMEDOUT" } }).timedOut, true);
 });
 
@@ -633,6 +788,29 @@ test("v1.3.3 t3-ctl probes exit 110 as a failure, not a timeout, and reports JSO
     assert.equal(healthy.cronHijackRisk, false);
     assert.equal(healthy.threadHealth.cronHijackRisk, false);
     assert.equal(healthy.threadHealth.cronThreadRole, "dedicated-supervisor");
+
+    const nullStallCfg = { ...structuredClone(DEFAULT_HARNESS_CONFIG), workerStallWarnMin: null };
+    const nullStall = await probeT3({
+      ...baseProbe,
+      cfg: nullStallCfg,
+      nowMs: NOW_MS,
+      runner: listThreads([
+        { threadId: "worker", status: "running", title: "Worker", lastActivityAt: minutesAgo(10), projectId: "project-1" },
+      ]),
+    });
+    assert.equal(nullStall.threadHealth.stallMin, THREAD_STALL_WARN_MIN, "null workerStallWarnMin must fall back to 25, not Number(null)=0");
+    assert.deepEqual(nullStall.threadHealth.stalled, []);
+    const emptyStallCfg = { ...structuredClone(DEFAULT_HARNESS_CONFIG), workerStallWarnMin: "" };
+    const emptyStall = await probeT3({
+      ...baseProbe,
+      cfg: emptyStallCfg,
+      nowMs: NOW_MS,
+      runner: listThreads([
+        { threadId: "worker", status: "running", title: "Worker", lastActivityAt: minutesAgo(10), projectId: "project-1" },
+      ]),
+    });
+    assert.equal(emptyStall.threadHealth.stallMin, THREAD_STALL_WARN_MIN, "empty workerStallWarnMin must fall back to 25");
+    assert.deepEqual(emptyStall.threadHealth.stalled, []);
 
     const hijacked = await probeT3({
       ...baseProbe,
@@ -702,6 +880,14 @@ test("v1.3.3 t3-ctl thread health detects 25m stalls and cron hijack risk", () =
     { threadId: "dual", status: "running", cronSupervisor: true, mainOrchestrator: true, lastActivityAt: minutesAgo(1) },
   ], { nowMs: NOW_MS });
   assert.equal(dual.cronHijackRisk, true);
+
+  const settled = evaluateThreadHealth([
+    { threadId: "settled", status: "completed", title: "Main Orchestrator / Cron Supervisor", lastActivityAt: minutesAgo(1) },
+    { threadId: "failed", status: "failed", cronSupervisor: true, mainOrchestrator: true, lastActivityAt: minutesAgo(1) },
+  ], { nowMs: NOW_MS });
+  assert.equal(settled.cronHijackRisk, false, "historical settled threads must never false-trigger cron hijack risk");
+  assert.equal(settled.cronThreadRole, null);
+  assert.deepEqual(settled.stalled, []);
 });
 
 test("v1.3.3 swarm-plan rejects non-numeric counts and reports cron supervisor guidance", () => {

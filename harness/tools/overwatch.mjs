@@ -904,6 +904,15 @@ function parseSessionIso(raw, flag) {
   if (!SESSION_ISO_RE.test(text) || !Number.isFinite(Date.parse(text))) {
     throw new SessionRecordError("SESSION_INVALID_ARGS", `Invalid ${flag} "${raw}". Expected an ISO-8601 timestamp.`);
   }
+  const [year, month, day] = text.slice(0, 10).split("-").map((part) => Number.parseInt(part, 10));
+  const calendar = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendar.getUTCFullYear() !== year
+    || calendar.getUTCMonth() !== month - 1
+    || calendar.getUTCDate() !== day
+  ) {
+    throw new SessionRecordError("SESSION_INVALID_ARGS", `Invalid ${flag} "${raw}". That calendar date does not exist.`);
+  }
   return new Date(text).toISOString();
 }
 
@@ -942,6 +951,9 @@ function parseSessionWorkerIdle(rawValues) {
       }
       map[name] = idleMin;
     }
+  }
+  if (Array.isArray(rawValues) && rawValues.length > 0 && Object.keys(map).length === 0) {
+    throw new SessionRecordError("SESSION_INVALID_ARGS", "Invalid --worker-idle-min. Provide at least one <name>:<minutes> entry.");
   }
   return map;
 }
@@ -1045,12 +1057,13 @@ Apply all three standing Web Skills on every tick, in this order:
 3. project-drive-sync - keep the project Drive mirror and INDEX current.
 
 ## Tick sequence (never skip or reorder)
-1. Single-plane T3 telemetry: run node harness/tools/overwatch.mjs wakeup --repo . --json
+1. Single-plane T3 telemetry: run node scripts/agent/overwatch.mjs wakeup --repo . --json
    and read the JSON as the only source of session truth. Do not infer status from chat
    text. If the command fails, stop and report the failure instead of guessing.
 2. Mandatory live external research: for the current hardest blocker, run fresh external
    research every tick (web search, papers, vendor forums, and official documentation via
-   Context7). Record the exact sources and what changed since the last tick. Never reuse
+   Context7). Refresh research on an hourly cadence; treat any research older than 90m as
+   stale. Record the exact sources and what changed since the last tick. Never reuse
    yesterday's answer for today's blocker.
 3. Mechanical rotation gate: rotate when ANY limit is reached - age >= 150m
    (150 minutes), itemCount >= 800 items, or runCount >= 30 runs. A rotation writes
@@ -1083,7 +1096,7 @@ bound to the Main Orchestrator and must never inherit its working context.
 1. Discover the active Main Orchestrator dynamically with t3_thread_list. Match the
    project <project-id> and choose the thread that is currently orchestrating; never
    hardcode a thread id, branch name, or delivery label.
-2. Evaluate health with: node harness/tools/overwatch.mjs wakeup --repo . --json
+2. Evaluate health with: node scripts/agent/overwatch.mjs wakeup --repo . --json
    Read sessionHealth: ageMin, itemCount, runCount, rotationRequired, stalledWorkers,
    parallelismDeficit, researchStale, cronHijackRisk, and warnings.
 3. When rotation is required (age >= 150m, itemCount >= 800, or runCount >= 30):
@@ -1187,18 +1200,150 @@ Never approve on partial evidence and never edit to make the patch pass.
 `,
 });
 
+export const PROMPT_POINTER_MAX_CHARS = 1500;
+export const PROMPT_COMPACT_POINTER_MAX_CHARS = 500;
+const PROMPT_COMPACT_POINTER_KINDS = new Set(["orchestrator-goal", "worker-slice", "adversarial-verifier"]);
+
+const PROMPT_PAYLOAD_GUARDRAILS = `
+## Payload & compaction caps
+- Keep every t3_thread_launch, t3_thread_send, delegate_task, and schedule_task message
+  strictly under 1,500 characters. Stage the detailed brief in .cache/briefs/<lane>.md
+  with prompt --brief-out, then send a pointer under 500 characters.
+- Emit at most 1-2 T3 MCP calls per planner step (pingdotgg/t3code#51506 and #53720).
+  Respect the OpenCode 4,000-char /goal cap and never lead a worker slice with /goal.
+- Sticky post-compaction recovery: rotate proactively BEFORE auto-compaction. Never
+  bare-retry a failed batched 400 turn; advance state with 1 single non-batched call or
+  rotate cleanly.
+`;
+
+const PROMPT_CAPPED_KINDS = new Set(["web-schedule", "cron-supervisor", "orchestrator-goal"]);
+
+const PROMPT_POINTER_TEMPLATES = Object.freeze({
+  "web-schedule": `# Web Supervision Schedule pointer
+
+Read the full brief at {{BRIEF}} before starting this tick.
+
+Apply pc-dev-workspace, t3-code-agent, and project-drive-sync on EVERY tick.
+Run node scripts/agent/overwatch.mjs wakeup --repo . --json first, then refresh
+external research for the hardest blocker (hourly, stale at 90m). Rotate at 150m /
+800 items / 30 runs on a Dedicated Cron Supervisor thread never bound to the Main
+Orchestrator. Keep 2-4 isolated lanes with explicit modelSelection and a 25m stall
+watchdog, audit Anti-Substitution, and verify Drive freshness plus INDEX.
+`,
+  "cron-supervisor": `# Dedicated T3 Cron Supervisor pointer
+
+Read the full brief at {{BRIEF}} before the cycle.
+
+Run freshSession: true on your OWN thread, never bound to the Main Orchestrator.
+Discover the active Main Orchestrator with t3_thread_list, then evaluate
+node scripts/agent/overwatch.mjs wakeup --repo . --json. Rotate at 150m / 800 items /
+30 runs via _handoff/HANDOFF.md and t3_thread_launch with explicit modelSelection.
+Settle the old thread only after the handoff is durable; never wipe active context.
+`,
+  "orchestrator-goal": `# Thin Main Orchestrator pointer
+
+Read the full goal brief at {{BRIEF}} before delegating.
+
+- Explicit modelSelection on every delegate_task and t3_thread_launch.
+- Isolated worktrees, 25m stall watchdog, proactive rotation.
+- 4-stage audit, 3-stage performance, UI/UX proof, Diataxis.
+- Anti-Substitution: no silent PARTIAL, STUB, or Blocked.
+`,
+  "worker-slice": `## Session /goal
+
+Read the full slice brief at {{BRIEF}} before editing.
+
+- One single writer, one isolated worktree, explicit disjoint file ownership.
+- Run skeptical checks and the full verification commands.
+- Commit atomically; no PARTIAL, STUB, or silent Blocked.
+`,
+  "adversarial-verifier": `# Adversarial Verifier pointer (edit: deny)
+
+Full brief: {{BRIEF}}
+
+- Inspect the real git diff; run tests and invariants.
+- Probe edge cases, hardcodes, privacy leaks, silent PARTIAL/STUB.
+- Check Diataxis purity; do not edit files.
+- Return APPROVE_MERGE, APPROVE_RELEASE, or HOLD_FOR_FIX.
+`,
+});
+
+function promptError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+function isPathInside(parent, child) {
+  const relative = path.relative(path.resolve(parent), path.resolve(child));
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+}
+
 export function generatePrompt(kind) {
   const key = typeof kind === "string" ? kind.trim() : "";
   if (!VALID_PROMPT_KINDS.includes(key)) {
-    const error = new Error(`Invalid --kind "${kind}". Expected one of: ${VALID_PROMPT_KINDS.join(", ")}.`);
-    error.code = "PROMPT_INVALID_KIND";
-    throw error;
+    throw promptError("PROMPT_INVALID_KIND", `Invalid --kind "${kind}". Expected one of: ${VALID_PROMPT_KINDS.join(", ")}.`);
   }
-  return PROMPT_TEMPLATES[key];
+  return PROMPT_CAPPED_KINDS.has(key) ? `${PROMPT_TEMPLATES[key]}${PROMPT_PAYLOAD_GUARDRAILS}` : PROMPT_TEMPLATES[key];
+}
+
+export function buildPromptPointer(kind, briefRef) {
+  const key = typeof kind === "string" ? kind.trim() : "";
+  if (!VALID_PROMPT_KINDS.includes(key)) {
+    throw promptError("PROMPT_INVALID_KIND", `Invalid --kind "${kind}". Expected one of: ${VALID_PROMPT_KINDS.join(", ")}.`);
+  }
+  const ref = typeof briefRef === "string" ? briefRef.trim() : "";
+  if (!ref) throw promptError("PROMPT_INVALID_ARGS", "A non-empty brief path is required for pointer mode.");
+  const pointer = PROMPT_POINTER_TEMPLATES[key].replace("{{BRIEF}}", ref);
+  const limit = PROMPT_COMPACT_POINTER_KINDS.has(key) ? PROMPT_COMPACT_POINTER_MAX_CHARS : PROMPT_POINTER_MAX_CHARS;
+  if (pointer.length >= limit) {
+    throw promptError("PROMPT_POINTER_TOO_LONG", `Pointer for ${key} must be under ${limit} chars (got ${pointer.length}). Use a shorter --brief-out path.`);
+  }
+  if (key === "worker-slice" && !pointer.startsWith("## Session /goal\n")) {
+    throw promptError("PROMPT_POINTER_INVALID", "The worker-slice pointer must open with a plain ## Session /goal heading.");
+  }
+  return pointer;
+}
+
+export function writePromptBrief({ kind, repo = process.cwd(), briefOut = "" } = {}) {
+  const prompt = generatePrompt(kind);
+  const raw = typeof briefOut === "string" ? briefOut.trim() : "";
+  if (!raw) throw promptError("PROMPT_INVALID_ARGS", "--brief-out requires a non-empty file path.");
+  if (/[\\/]$/.test(raw)) throw promptError("PROMPT_INVALID_ARGS", `--brief-out must be a file path, not a directory: "${briefOut}".`);
+  const segments = raw.split(/[\\/]+/);
+  if (segments.includes("..")) {
+    throw promptError("PROMPT_INVALID_ARGS", `--brief-out must not contain path traversal: "${briefOut}".`);
+  }
+  const repoRoot = path.resolve(repo);
+  const resolved = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(repoRoot, raw);
+  if (!path.isAbsolute(raw) && !isPathInside(repoRoot, resolved)) {
+    throw promptError("PROMPT_INVALID_ARGS", `--brief-out must stay inside the repository: "${briefOut}".`);
+  }
+  let stat = null;
+  try {
+    stat = fs.lstatSync(resolved);
+  } catch (err) {
+    if (!err || err.code !== "ENOENT") {
+      throw promptError("PROMPT_INVALID_ARGS", `Cannot inspect --brief-out "${briefOut}": ${err && err.message ? err.message : String(err)}`);
+    }
+  }
+  if (stat && (stat.isSymbolicLink() || !stat.isFile())) {
+    throw promptError("PROMPT_INVALID_ARGS", `--brief-out must be a regular file path: "${briefOut}".`);
+  }
+  writeTextAtomic(resolved, prompt.endsWith("\n") ? prompt : `${prompt}\n`);
+  const inside = isPathInside(repoRoot, resolved);
+  const briefRef = (inside ? path.relative(repoRoot, resolved) : resolved).split(path.sep).join("/");
+  return {
+    kind,
+    briefPath: resolved,
+    briefRef,
+    fullPrompt: prompt,
+    fullPromptChars: prompt.length,
+  };
 }
 
 export const PROMPT_HELP = [
-  "Usage: node scripts/agent/overwatch.mjs prompt --kind <kind> [--repo <path>] [--json]",
+  "Usage: node scripts/agent/overwatch.mjs prompt --kind <kind> [--repo <path>] [--brief-out <path>] [--json]",
   "",
   "Print a privacy-clean, ready-to-paste supervision prompt.",
   "",
@@ -1210,8 +1355,11 @@ export const PROMPT_HELP = [
   "  adversarial-verifier  Read-only skeptical verifier prompt",
   "",
   "Flags:",
-  "  --kind <kind>   Required prompt kind",
-  "  --json          Emit { kind, version, privacyClean, prompt }",
+  "  --kind <kind>       Required prompt kind",
+  "  --brief-out <path>  Write the full brief to <path> and print a short pointer",
+  "                      (under 1,500 chars; under 500 for compact kinds)",
+  "  --pointer           Force pointer output (requires --brief-out)",
+  "  --json              Emit JSON (includes briefPath and pointer metadata)",
 ].join("\n");
 
 export const SESSION_RECORD_HELP = [
@@ -1250,7 +1398,8 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   const worktrees = worktreeReport(repoRoot);
   const audit = auditDocs(repoRoot);
   const sessionState = readSessionStateFile(repoRoot);
-  const sessionHealth = evaluateSessionHealth(sessionState.state, { cfg, nowMs, parseError: sessionState.parseError });
+  const sessionCfg = { ...cfg, agentAgeWarnMin: ageWarnMin };
+  const sessionHealth = evaluateSessionHealth(sessionState.state, { cfg: sessionCfg, nowMs, parseError: sessionState.parseError });
 
   let inboxSummary = {
     skipped: true,
@@ -1468,7 +1617,10 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
     if (report.t3.threads.stale > 0) t3Warnings.push("T3_THREAD_STALE");
     if (report.t3.threads.duplicateWriters.length > 0) t3Warnings.push("T3_DUPLICATE_WRITERS");
   }
-  report.warnings = [...t3Warnings, ...(Array.isArray(sessionHealth.warnings) ? sessionHealth.warnings : [])];
+  const t3CronHijack = Boolean(report.t3 && report.t3.cronHijackRisk === true);
+  const warningSet = [...t3Warnings, ...(Array.isArray(sessionHealth.warnings) ? sessionHealth.warnings : [])];
+  if (t3CronHijack && !warningSet.includes("CRON_HIJACK_RISK")) warningSet.push("CRON_HIJACK_RISK");
+  report.warnings = warningSet;
 
   const critical = [];
   if (disk.rows.some((row) => row.low)) critical.push("DISK_LOW");
@@ -1482,7 +1634,7 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   if (report.opencode && !report.opencode.skipped && report.opencode.reachable && report.opencode.sessions.some((s) => s.pressure === "RED")) critical.push("CONTEXT_RED");
   if (report.antigravity && !report.antigravity.skipped && report.antigravity.pressure === "RED") critical.push("ANTIGRAVITY_RED");
   if (report.inbox && !report.inbox.skipped && report.inbox.staleReady.length > 0 && !report.inbox.watcherAlive) critical.push("STALE_INBOX_NO_WATCHER");
-  if (sessionHealth.cronHijackRisk === true && !critical.includes("CRON_HIJACK_RISK")) critical.push("CRON_HIJACK_RISK");
+  if ((sessionHealth.cronHijackRisk === true || t3CronHijack) && !critical.includes("CRON_HIJACK_RISK")) critical.push("CRON_HIJACK_RISK");
   if (cfg.t3WakeupCritical === true) {
     for (const warning of report.warnings) {
       if (!critical.includes(warning)) critical.push(warning);
@@ -2734,6 +2886,8 @@ function parseArgs(argv) {
     timeoutMs: null,
     minSystemFreeGiB: undefined,
     promptKind: null,
+    briefOut: null,
+    pointer: false,
     session: {
       reset: false,
       startedAt: null,
@@ -2795,6 +2949,8 @@ function parseArgs(argv) {
     else if (a === "--timeout-ms") opts.timeoutMs = parseNumericFlag(requireVal(argv, i++, "--timeout-ms", { allowNegativeNumber: true }), "--timeout-ms", { min: 1, integer: true, max: 3600000 });
     else if (a === "--min-free-gib") opts.minSystemFreeGiB = parseNumericFlag(requireVal(argv, i++, "--min-free-gib", { allowNegativeNumber: true }), "--min-free-gib", { min: 0, exclusiveMin: true, max: 1000000 });
     else if (a === "--kind") opts.promptKind = requireVal(argv, i++, "--kind");
+    else if (a === "--brief-out") opts.briefOut = requireVal(argv, i++, "--brief-out");
+    else if (a === "--pointer") opts.pointer = true;
     else if (a === "--started-at") opts.session.startedAt = requireVal(argv, i++, "--started-at");
     else if (a === "--run-count") opts.session.runCount = requireVal(argv, i++, "--run-count");
     else if (a === "--item-count") opts.session.itemCount = requireVal(argv, i++, "--item-count");
@@ -2837,7 +2993,7 @@ export const HELP = [
   "  doctor   Environment, manifest, managed-block, Diataxis, and governance checks",
   "  wakeup   Full status sweep (T3 MCP-first, disk, git, worktrees, audit, Drive; legacy probes opt-in)",
   "  session-record  Merge session health into .cache/overwatch-session.json (rotation gates)",
-  "  prompt   Print a privacy-clean supervision prompt (--kind <kind>)",
+  "  prompt   Print a privacy-clean supervision prompt (--kind <kind>; --brief-out <path> for pointer mode)",
   "  t3       Delegate to t3-ctl.mjs (pass flags after `t3`)",
   "  sync     Delegate to drive-code-sync.mjs (pass flags after `sync`)",
   "  oc       Delegate to opencode-ctl.mjs when installed (pass flags after `oc`)",
@@ -2861,11 +3017,12 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
   } catch (nextErr) {
     const wantsJson = argv.includes("--json");
     const explicitNewCommand = argv.includes("session-record") || argv.includes("prompt");
-    if (wantsJson && explicitNewCommand) {
+    if (explicitNewCommand) {
       const failure = nextErr instanceof SessionRecordError
         ? nextErr
         : { code: nextErr && nextErr.code ? nextErr.code : "OVERWATCH_INVALID_ARGS", message: nextErr && nextErr.message ? nextErr.message : String(nextErr) };
-      errOut(JSON.stringify({ status: "error", ok: false, code: failure.code, message: failure.message }, null, 2));
+      if (wantsJson) errOut(JSON.stringify({ status: "error", ok: false, code: failure.code, message: failure.message }, null, 2));
+      else errOut(`Error: ${failure.message}`);
       return 1;
     }
     throw nextErr;
@@ -2896,6 +3053,27 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
   }
   if (opts.command === "prompt") {
     try {
+      if (opts.pointer && opts.briefOut === null) {
+        throw promptError("PROMPT_INVALID_ARGS", "--pointer requires --brief-out <path>.");
+      }
+      if (opts.briefOut !== null && opts.briefOut !== undefined) {
+        const brief = writePromptBrief({ kind: opts.promptKind, repo: opts.repo, briefOut: opts.briefOut });
+        const pointer = buildPromptPointer(opts.promptKind, brief.briefRef);
+        if (opts.json) {
+          out(JSON.stringify({
+            kind: opts.promptKind,
+            version: PROMPT_VERSION,
+            privacyClean: true,
+            briefPath: brief.briefPath,
+            pointerChars: pointer.length,
+            prompt: pointer,
+            fullPromptChars: brief.fullPromptChars,
+          }, null, 2));
+        } else {
+          out(pointer);
+        }
+        return 0;
+      }
       const prompt = generatePrompt(opts.promptKind);
       if (opts.json) {
         out(JSON.stringify({ kind: opts.promptKind, version: PROMPT_VERSION, privacyClean: true, prompt }, null, 2));
