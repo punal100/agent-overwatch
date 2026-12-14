@@ -511,13 +511,6 @@ export function detectGitLockFiles(repoRoot, opts = {}) {
     };
   }
 
-  let gitProcessRunning = false;
-  try {
-    gitProcessRunning = Boolean(processCheck());
-  } catch {
-    gitProcessRunning = false;
-  }
-
   const candidates = [];
   for (const file of COMMON_LOCK_FILES) {
     candidates.push({
@@ -548,7 +541,7 @@ export function detectGitLockFiles(repoRoot, opts = {}) {
   }
   uniqueCandidates.sort((a, b) => (a.absPath < b.absPath ? -1 : a.absPath > b.absPath ? 1 : 0));
 
-  const locks = [];
+  const existingCandidates = [];
   for (const candidate of uniqueCandidates) {
     let stat = null;
     try {
@@ -557,6 +550,20 @@ export function detectGitLockFiles(repoRoot, opts = {}) {
       stat = null;
     }
     if (!stat || !stat.isFile() || stat.isSymbolicLink()) continue;
+    existingCandidates.push({ candidate, stat });
+  }
+
+  let gitProcessRunning = false;
+  if (existingCandidates.length > 0) {
+    try {
+      gitProcessRunning = Boolean(processCheck());
+    } catch {
+      gitProcessRunning = false;
+    }
+  }
+
+  const locks = [];
+  for (const { candidate, stat } of existingCandidates) {
     const ageMs = Math.max(0, Math.round(nowMs - stat.mtimeMs));
     const stale = !gitProcessRunning && ageMs >= staleAgeMs;
     const displayPath = redactPaths ? redactLockPath(candidate.absPath, meta.root, meta.commonDir) : candidate.absPath;

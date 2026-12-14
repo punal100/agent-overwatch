@@ -26,9 +26,10 @@ import {
   tokenPressure,
   HarnessConfigError,
 } from "./harness-config.mjs";
-import { auditDocs, auditDiff, auditHardcodedValues, auditDiataxis, auditRequirementBlocks } from "./audit-guard.mjs";
+import { auditDocs, auditDocsAsync, auditDiff, auditHardcodedValues, auditDiataxis, auditRequirementBlocks } from "./audit-guard.mjs";
 import {
   scanTrackedFilesForPrivacy,
+  scanTrackedFilesForPrivacyAsync,
   scanTextForPrivacy,
   compilePrivacyAllow,
   isFindingAllowedByConfig,
@@ -39,11 +40,125 @@ import {
 } from "./privacy-scan.mjs";
 import { inspectSyncLock, resolveRcloneConfig, readLocalSyncReceipt, LOCAL_SYNC_RECEIPT_REL } from "./drive-code-sync.mjs";
 import { probeT3, compareT3Versions, T3_STATUS } from "./t3-ctl.mjs";
+import {
+  writeFileAtomicSync,
+  runGitSync,
+  killProcessTree,
+  detectGitLockFiles,
+  classifyWorktreeSafety,
+  validateSafeRelativePath,
+  validateSafePathSegment,
+} from "./fs-git-safety.mjs";
+import {
+  buildControlCoverageSummary,
+  evaluateThrashAndOscillation,
+  computeNextThrashState,
+} from "./control-plane.mjs";
+import {
+  installEpipeHandler,
+  OVERWATCH_REVERSE_INDEX,
+  formatReverseIndex,
+  getSubcommandHelp,
+  formatUnknownCommandError,
+  formatUnknownFlagError,
+} from "./cli-ux.mjs";
 
 const DEFAULT_ACTIVE_WINDOW_MIN = 5;
+const DEFAULT_TOKEN_PRESSURE_YELLOW = 180000;
+const DEFAULT_TOKEN_PRESSURE_RED = 220000;
+const DEFAULT_AGENT_AGE_WARN_MIN = 150;
 const DEFAULT_VERIFY_HOOK_TIMEOUT_MS = 120000;
 const DEFAULT_SPAWN_MAX_BUFFER = 16 * 1024 * 1024;
+const PROCESS_PROBE_MAX_BUFFER = 4 * 1024 * 1024;
 const RCLONE_PROBE_TIMEOUT_MS = 5000;
+const ANTIGRAVITY_PROBE_TIMEOUT_MS = 4000;
+const DEFAULT_OPENCODE_CLI_TIMEOUT_MS = 60000;
+const DEFAULT_OPENCODE_PROBE_TIMEOUT_MS = 4000;
+const DEFAULT_PERMISSION_DWELL_MS = 20000;
+const DEFAULT_T3_CLI_TIMEOUT_MS = 5000;
+const DEFAULT_MIN_SYSTEM_FREE_GIB = 25;
+const DEFAULT_DRIVE_INDEX_MAX_AGE_HOURS = 24;
+const MIN_QUIET_WINDOW_MIN = 30;
+const MS_PER_MINUTE = 60000;
+const MS_PER_HOUR = 3600000;
+const EPOCH_MS_THRESHOLD = 1e12;
+const SECONDS_TO_MS = 1000;
+const SHORT_SHA_LENGTH = 7;
+const PRIVATE_STATE_FILE_MODE = 0o600;
+const MAX_DOCTOR_SAMPLE_ITEMS = 5;
+const MAX_DOCTOR_SAMPLE_ERRORS = 3;
+const MAX_AUDIT_FINDINGS_SHOWN = 10;
+const OVERWATCH_COMMANDS = Object.freeze([
+  "wakeup",
+  "doctor",
+  "verify",
+  "audit",
+  "init",
+  "adopt",
+  "upgrade",
+  "sync",
+  "oc",
+  "t3",
+  "ag",
+  "session-record",
+  "prompt",
+]);
+const OVERWATCH_KNOWN_FLAGS = Object.freeze([
+  "--repo",
+  "--target",
+  "--json",
+  "--no-color",
+  "--strict",
+  "--strict-diff",
+  "--staged",
+  "--stage",
+  "--skip-hooks",
+  "--skip-verify",
+  "--include-legacy",
+  "--cockpit",
+  "--harness",
+  "--dry-run",
+  "--apply",
+  "--force",
+  "--with-docs",
+  "--no-docs",
+  "--with-tests",
+  "--no-tests",
+  "--source",
+  "--ag-home",
+  "--index",
+  "--index-max-age-h",
+  "--yellow",
+  "--red",
+  "--age-warn-min",
+  "--active-window-min",
+  "--timeout-ms",
+  "--min-free-gib",
+  "--kind",
+  "--brief-out",
+  "--pointer",
+  "--started-at",
+  "--run-count",
+  "--item-count",
+  "--active-workers",
+  "--active-verifiers",
+  "--worker-idle-min",
+  "--backlog-open",
+  "--last-research-at",
+  "--last-rotation-at",
+  "--cron-role",
+  "--consecutive-failures",
+  "--record-failure",
+  "--reset-failures",
+  "--error-signature",
+  "--checkpoint-sha",
+  "--state-signature",
+  "--head-sha",
+  "--reset",
+  "--redact-paths",
+  "--help",
+  "-h",
+]);
 const AUDIT_STAGES = new Set(["all", "privacy", "invariants", "hardcodes", "diataxis"]);
 const AGENT_SCRIPTS_TEST_CANDIDATES = [
   "tests/agentScripts.test.mjs",
@@ -129,8 +244,11 @@ export async function cleanupTrackedProbes(tracker, probesPromise) {
     for (const child of tracker) {
       if (!isKillableChildProcess(child)) continue;
       try {
-        child.kill();
-      } catch {}
+        const res = killProcessTree(child.pid, { signal: "SIGTERM" });
+        if (!res.ok) child.kill();
+      } catch {
+        try { child.kill(); } catch {}
+      }
     }
     tracker.clear();
   }
@@ -153,7 +271,7 @@ async function runGitAsync(args, cwd, tracker = null) {
 async function gitReportAsync(repoRoot, tracker = null) {
   const res = await runExecFileAsync(
     "git",
-    ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--untracked-files=all"],
+    ["-c", "core.quotepath=false", "--no-optional-locks", "status", "--porcelain=v2", "--branch", "--untracked-files=all"],
     { cwd: repoRoot, env: cleanGitEnv(), timeout: RCLONE_PROBE_TIMEOUT_MS, maxBuffer: DEFAULT_SPAWN_MAX_BUFFER, tracker },
   );
   if (!res.ok) {
@@ -167,7 +285,7 @@ async function gitReportAsync(repoRoot, tracker = null) {
     if (!line) continue;
     if (line.startsWith("# branch.oid ")) {
       const oid = line.slice(13).trim();
-      head = oid && oid !== "(initial)" ? oid.slice(0, 7) : null;
+      head = oid && oid !== "(initial)" ? oid.slice(0, SHORT_SHA_LENGTH) : null;
     } else if (line.startsWith("# branch.head ")) {
       const name = line.slice(14).trim();
       branch = name === "(detached)" ? "HEAD" : (name || null);
@@ -188,18 +306,9 @@ async function gitReportAsync(repoRoot, tracker = null) {
 }
 
 function runGit(args, cwd) {
-  try {
-    return execFileSync("git", args, {
-      cwd,
-      env: cleanGitEnv(),
-      encoding: "utf8",
-      maxBuffer: DEFAULT_SPAWN_MAX_BUFFER,
-      stdio: ["ignore", "pipe", "ignore"],
-      windowsHide: true,
-    }).trim();
-  } catch {
-    return null;
-  }
+  const res = runGitSync(args, { cwd, maxBuffer: DEFAULT_SPAWN_MAX_BUFFER });
+  if (!res || res.error || res.status !== 0) return null;
+  return String(res.stdout || "").trim();
 }
 
 async function tryImportSibling(fileName) {
@@ -247,7 +356,7 @@ export function resolveDiskTargets(repoRoot = process.cwd(), opts = {}) {
   return [resolveSystemRoot(repoRoot, opts), path.resolve(repoRoot)];
 }
 
-export function diskReport(targets, { minFreeGiB = 25 } = {}) {
+export function diskReport(targets, { minFreeGiB = DEFAULT_MIN_SYSTEM_FREE_GIB } = {}) {
   const seen = new Set();
   const rows = [];
   for (const target of targets) {
@@ -365,8 +474,12 @@ export function worktreeReport(repoRoot) {
         }
       }
     }
+    const safety = classifyWorktreeSafety(wt);
+    wt.safetyCategory = safety.category;
     wt.removable =
+      safety.removable &&
       !wt.main &&
+      !wt.bare &&
       !wt.locked &&
       !wt.prunable &&
       !wt.missingPath &&
@@ -488,7 +601,7 @@ export function parseTranscriptTail(transcriptPath, { tailBytes = 512 * 1024 } =
       const value = record[key];
       const parsed = typeof value === "number" ? value : Date.parse(String(value || ""));
       if (Number.isFinite(parsed) && parsed > 0) {
-        const ms = parsed < 1e12 ? parsed * 1000 : parsed;
+        const ms = parsed < EPOCH_MS_THRESHOLD ? parsed * SECONDS_TO_MS : parsed;
         if (ms > lastEventMs) lastEventMs = ms;
       }
     }
@@ -496,7 +609,7 @@ export function parseTranscriptTail(transcriptPath, { tailBytes = 512 * 1024 } =
   return { records: lines.length, childActive, notFullyIdle, tokens, lastEventMs: lastEventMs || null };
 }
 
-export async function readNotFullyIdleFromDb(dbPath, { timeoutMs = 4000 } = {}) {
+export async function readNotFullyIdleFromDb(dbPath, { timeoutMs = ANTIGRAVITY_PROBE_TIMEOUT_MS } = {}) {
   if (!dbPath) return { value: null, driver: null, table: null };
   try {
     const sqlite = await import("node:sqlite");
@@ -523,6 +636,8 @@ export async function readNotFullyIdleFromDb(dbPath, { timeoutMs = 4000 } = {}) 
     const listTables = spawnSync("sqlite3", ["-readonly", "-json", dbPath, "SELECT name FROM sqlite_master WHERE type='table'"], {
       encoding: "utf8",
       timeout: timeoutMs,
+      maxBuffer: PROCESS_PROBE_MAX_BUFFER,
+      shell: false,
       windowsHide: true,
     });
     if (listTables.status === 0 && listTables.stdout) {
@@ -533,6 +648,8 @@ export async function readNotFullyIdleFromDb(dbPath, { timeoutMs = 4000 } = {}) 
         const info = spawnSync("sqlite3", ["-readonly", "-json", dbPath, `PRAGMA table_info("${name}")`], {
           encoding: "utf8",
           timeout: timeoutMs,
+          maxBuffer: PROCESS_PROBE_MAX_BUFFER,
+          shell: false,
           windowsHide: true,
         });
         if (info.status !== 0 || !info.stdout) continue;
@@ -542,6 +659,8 @@ export async function readNotFullyIdleFromDb(dbPath, { timeoutMs = 4000 } = {}) 
         const last = spawnSync("sqlite3", ["-readonly", "-json", dbPath, `SELECT not_fully_idle AS v FROM "${name}" ORDER BY rowid DESC LIMIT 1`], {
           encoding: "utf8",
           timeout: timeoutMs,
+          maxBuffer: PROCESS_PROBE_MAX_BUFFER,
+          shell: false,
           windowsHide: true,
         });
         if (last.status !== 0 || !last.stdout) continue;
@@ -556,11 +675,23 @@ export async function readNotFullyIdleFromDb(dbPath, { timeoutMs = 4000 } = {}) 
 export function isAntigravityRunning(platform = process.platform) {
   try {
     if (platform === "win32") {
-      const res = spawnSync("tasklist", ["/FI", "IMAGENAME eq Antigravity.exe", "/NH"], { encoding: "utf8", timeout: 4000, windowsHide: true });
+      const res = spawnSync("tasklist", ["/FI", "IMAGENAME eq Antigravity.exe", "/NH"], {
+        encoding: "utf8",
+        timeout: ANTIGRAVITY_PROBE_TIMEOUT_MS,
+        maxBuffer: PROCESS_PROBE_MAX_BUFFER,
+        shell: false,
+        windowsHide: true,
+      });
       if (res.error || res.status !== 0) return null;
       return /Antigravity\.exe/i.test(res.stdout || "");
     }
-    const res = spawnSync("pgrep", ["-fl", "Antigravity"], { encoding: "utf8", timeout: 4000, windowsHide: true });
+    const res = spawnSync("pgrep", ["-fl", "Antigravity"], {
+      encoding: "utf8",
+      timeout: ANTIGRAVITY_PROBE_TIMEOUT_MS,
+      maxBuffer: PROCESS_PROBE_MAX_BUFFER,
+      shell: false,
+      windowsHide: true,
+    });
     if (res.error) return null;
     if (res.status === 0) return true;
     if (res.status === 1) return false;
@@ -574,9 +705,9 @@ export async function inspectAntigravity({
   agHome = null,
   nowMs = Date.now(),
   activeWindowMin = DEFAULT_ACTIVE_WINDOW_MIN,
-  yellow = 180000,
-  red = 220000,
-  ageWarnMin = 150,
+  yellow = DEFAULT_TOKEN_PRESSURE_YELLOW,
+  red = DEFAULT_TOKEN_PRESSURE_RED,
+  ageWarnMin = DEFAULT_AGENT_AGE_WARN_MIN,
 } = {}) {
   const home = resolveAntigravityHome({ agHome });
   if (!home) {
@@ -587,8 +718,8 @@ export async function inspectAntigravity({
   if (!dbPath && !transcriptPath) {
     return { status: "UNKNOWN", reason: "no-antigravity-artifacts", home, active: null };
   }
-  const quietMinutes = Math.max(30, Number(activeWindowMin) || DEFAULT_ACTIVE_WINDOW_MIN);
-  const windowMs = quietMinutes * 60000;
+  const quietMinutes = Math.max(MIN_QUIET_WINDOW_MIN, Number(activeWindowMin) || DEFAULT_ACTIVE_WINDOW_MIN);
+  const windowMs = quietMinutes * MS_PER_MINUTE;
   const mtimes = [];
   for (const candidate of [dbPath, transcriptPath]) {
     if (!candidate) continue;
@@ -598,7 +729,7 @@ export async function inspectAntigravity({
   }
   const recentWrite = mtimes.some((ms) => nowMs - ms <= windowMs);
   const transcript = parseTranscriptTail(transcriptPath);
-  const dbIdle = await readNotFullyIdleFromDb(dbPath, { timeoutMs: 4000 });
+  const dbIdle = await readNotFullyIdleFromDb(dbPath, { timeoutMs: ANTIGRAVITY_PROBE_TIMEOUT_MS });
   const notFullyIdle = transcript.notFullyIdle === true || dbIdle.value === true;
   const childActive = transcript.childActive;
   const parentActive = recentWrite;
@@ -608,7 +739,7 @@ export async function inspectAntigravity({
   const status = unknown ? "UNKNOWN" : active ? "ACTIVE" : (processRunning === false ? "STOPPED" : "IDLE");
   const tokens = Number.isFinite(transcript.tokens) ? transcript.tokens : null;
   const lastWriteMs = mtimes.length > 0 ? Math.max(...mtimes) : null;
-  const lastWriteMinutes = lastWriteMs === null ? null : Math.round((nowMs - lastWriteMs) / 60000);
+  const lastWriteMinutes = lastWriteMs === null ? null : Math.round((nowMs - lastWriteMs) / MS_PER_MINUTE);
   return {
     status,
     active,
@@ -627,11 +758,11 @@ export async function inspectAntigravity({
   };
 }
 
-export function driveIndexReport({ indexPath = null, maxAgeHours = 24, nowMs = Date.now() } = {}) {
+export function driveIndexReport({ indexPath = null, maxAgeHours = DEFAULT_DRIVE_INDEX_MAX_AGE_HOURS, nowMs = Date.now() } = {}) {
   if (!indexPath) return { present: false, stale: null, path: null };
   try {
     const stat = fs.statSync(indexPath);
-    const mtimeAgeHours = Number(((nowMs - stat.mtimeMs) / 3600000).toFixed(2));
+    const mtimeAgeHours = Number(((nowMs - stat.mtimeMs) / MS_PER_HOUR).toFixed(2));
     let declared = null;
     let declaredAgeHours = null;
     try {
@@ -640,7 +771,7 @@ export function driveIndexReport({ indexPath = null, maxAgeHours = 24, nowMs = D
       if (match) {
         declared = match[1];
         const parsed = Date.parse(match[1]);
-        if (Number.isFinite(parsed)) declaredAgeHours = Number(((nowMs - parsed) / 3600000).toFixed(2));
+        if (Number.isFinite(parsed)) declaredAgeHours = Number(((nowMs - parsed) / MS_PER_HOUR).toFixed(2));
       }
     } catch {}
     const ageHours = declaredAgeHours !== null ? Math.max(mtimeAgeHours, declaredAgeHours) : mtimeAgeHours;
@@ -659,7 +790,7 @@ export function driveIndexReport({ indexPath = null, maxAgeHours = 24, nowMs = D
   }
 }
 
-function buildDriveReceiptReport(repoRoot, { git = null, maxAgeHours = 24, nowMs = Date.now() } = {}) {
+function buildDriveReceiptReport(repoRoot, { git = null, maxAgeHours = DEFAULT_DRIVE_INDEX_MAX_AGE_HOURS, nowMs = Date.now() } = {}) {
   const empty = {
     present: false,
     stale: null,
@@ -679,7 +810,7 @@ function buildDriveReceiptReport(repoRoot, { git = null, maxAgeHours = 24, nowMs
   }
   const syncedAt = typeof raw.syncedAt === "string" ? raw.syncedAt : null;
   const parsedMs = syncedAt ? Date.parse(syncedAt) : NaN;
-  const ageHours = Number.isFinite(parsedMs) ? Number(((nowMs - parsedMs) / 3600000).toFixed(2)) : null;
+  const ageHours = Number.isFinite(parsedMs) ? Number(((nowMs - parsedMs) / MS_PER_HOUR).toFixed(2)) : null;
   const reasons = [];
   const warnings = [];
   if (git && git.head && raw.head && raw.head !== git.head) {
@@ -814,7 +945,7 @@ const SESSION_INT_RE = /^\d+$/;
 const SESSION_DECIMAL_RE = /^(?:\d+|\d+\.\d+)$/;
 export const CRON_THREAD_ROLES = Object.freeze(["dedicated-supervisor", "main-orchestrator", "none"]);
 export const DEFAULT_T3_CRON_INTERVAL_MIN = 20;
-export const DEFAULT_T3_CRON_INTERVAL_MS = DEFAULT_T3_CRON_INTERVAL_MIN * 60 * 1000;
+export const DEFAULT_T3_CRON_INTERVAL_MS = DEFAULT_T3_CRON_INTERVAL_MIN * MS_PER_MINUTE;
 export const DEFAULT_SESSION_THRESHOLDS = Object.freeze({
   agentAgeWarnMin: 150,
   sessionRotationMaxItems: 800,
@@ -866,7 +997,7 @@ function sessionIso(value) {
 function sessionAgeMinutes(value, nowMs) {
   const iso = sessionIso(value);
   if (iso === null) return null;
-  return Math.max(0, Math.floor((nowMs - Date.parse(iso)) / 60000));
+  return Math.max(0, Math.floor((nowMs - Date.parse(iso)) / MS_PER_MINUTE));
 }
 
 function normalizeWorkerIdleRows(workerIdleMin) {
@@ -893,7 +1024,17 @@ function normalizeWorkerIdleMap(workerIdleMin) {
   return map;
 }
 
-export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), parseError = null } = {}) {
+const SESSION_THRASH_KEYS = Object.freeze([
+  "consecutiveFailures",
+  "repeatErrorSignature",
+  "repeatErrorCount",
+  "lastCheckpointSha",
+  "lastStateSignature",
+  "repeatStateCount",
+  "lastStateHeadSha",
+]);
+
+export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), parseError = null, repoRoot = null, currentHeadSha = null } = {}) {
   const thresholds = sessionHealthThresholds(cfg);
   const usable = Boolean(state && typeof state === "object" && !Array.isArray(state));
   if (!usable) {
@@ -955,6 +1096,11 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
     || (lastResearchAgeMin === null && ageMin !== null && ageMin >= thresholds.researchStaleWarnMin);
   const cronHijackRisk = cronThreadRole === "main-orchestrator";
 
+  const hasThrashFields = SESSION_THRASH_KEYS.some((key) => Object.prototype.hasOwnProperty.call(state, key));
+  const thrash = hasThrashFields
+    ? evaluateThrashAndOscillation(state, { repoRoot: repoRoot || process.cwd(), currentHeadSha })
+    : { ok: true, warnings: [], warningCodes: [] };
+
   const health = {
     present: true,
     stateFile: SESSION_STATE_REL,
@@ -978,12 +1124,16 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
     cronHijackRisk,
     warnings: [],
   };
+  if (hasThrashFields) health.thrash = thrash;
   if (parseError) health.parseError = String(parseError);
   if (health.rotationRequired) health.warnings.push("SESSION_ROTATION_REQUIRED");
   if (stalledWorkers.length > 0) health.warnings.push("STALLED_WORKERS");
   if (parallelismDeficit) health.warnings.push("PARALLELISM_DEFICIT");
   if (researchStale) health.warnings.push("RESEARCH_STALE");
   if (cronHijackRisk) health.warnings.push("CRON_HIJACK_RISK");
+  for (const code of thrash.warningCodes) {
+    if (!health.warnings.includes(code)) health.warnings.push(code);
+  }
   return health;
 }
 
@@ -1073,8 +1223,17 @@ function parseSessionWorkerIdle(rawValues) {
   return map;
 }
 
+function parseSessionNonEmptyText(raw, flag) {
+  const text = String(raw ?? "").trim();
+  if (!text || text.includes("\0")) {
+    throw new SessionRecordError("SESSION_INVALID_ARGS", `Invalid ${flag} "${raw}". Expected a non-empty string.`);
+  }
+  return text;
+}
+
 function buildSessionFields(session = {}) {
   const fields = {};
+  const thrashUpdate = {};
   if (session.startedAt !== null && session.startedAt !== undefined) fields.startedAt = parseSessionIso(session.startedAt, "--started-at");
   if (session.runCount !== null && session.runCount !== undefined) fields.runCount = parseSessionCount(session.runCount, "--run-count");
   if (session.itemCount !== null && session.itemCount !== undefined) fields.itemCount = parseSessionCount(session.itemCount, "--item-count");
@@ -1097,27 +1256,36 @@ function buildSessionFields(session = {}) {
   if (Array.isArray(session.workerIdleMin) && session.workerIdleMin.length > 0) {
     fields.workerIdleMin = parseSessionWorkerIdle(session.workerIdleMin);
   }
-  return fields;
+  if (session.resetFailures === true && session.recordFailure === true) {
+    throw new SessionRecordError("SESSION_INVALID_ARGS", "Cannot combine --reset-failures and --record-failure.");
+  }
+  if (session.consecutiveFailures !== null && session.consecutiveFailures !== undefined) {
+    thrashUpdate.consecutiveFailures = parseSessionCount(session.consecutiveFailures, "--consecutive-failures");
+  }
+  if (session.recordFailure === true) thrashUpdate.recordFailure = true;
+  if (session.resetFailures === true) thrashUpdate.resetFailures = true;
+  if (session.errorSignature !== null && session.errorSignature !== undefined) {
+    thrashUpdate.errorSignature = parseSessionNonEmptyText(session.errorSignature, "--error-signature");
+  }
+  if (session.checkpointSha !== null && session.checkpointSha !== undefined) {
+    thrashUpdate.lastCheckpointSha = parseSessionNonEmptyText(session.checkpointSha, "--checkpoint-sha");
+  }
+  if (session.stateSignature !== null && session.stateSignature !== undefined) {
+    thrashUpdate.stateSignature = parseSessionNonEmptyText(session.stateSignature, "--state-signature");
+  }
+  if (session.headSha !== null && session.headSha !== undefined) {
+    thrashUpdate.headSha = parseSessionNonEmptyText(session.headSha, "--head-sha");
+  }
+  return { fields, thrashUpdate };
 }
 
 function writeTextAtomic(targetPath, content) {
-  const dir = path.dirname(targetPath);
-  fs.mkdirSync(dir, { recursive: true });
-  const tempPath = path.join(dir, `.${path.basename(targetPath)}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`);
-  try {
-    fs.writeFileSync(tempPath, content, { encoding: "utf8", mode: 0o600 });
-    fs.renameSync(tempPath, targetPath);
-  } catch (err) {
-    try {
-      fs.rmSync(tempPath, { force: true });
-    } catch {}
-    throw err;
-  }
+  writeFileAtomicSync(targetPath, content, { encoding: "utf8", mode: PRIVATE_STATE_FILE_MODE });
 }
 
 export function recordSessionState({ repo = process.cwd(), reset = false, session = {} } = {}) {
   const repoRoot = path.resolve(repo);
-  const fields = buildSessionFields(session);
+  const { fields, thrashUpdate } = buildSessionFields(session);
   const current = reset ? { present: false, state: null, parseError: null } : readSessionStateFile(repoRoot);
   if (current.parseError) {
     throw new SessionRecordError(
@@ -1127,7 +1295,7 @@ export function recordSessionState({ repo = process.cwd(), reset = false, sessio
   }
   const base = current.state || {};
   const nowIso = new Date().toISOString();
-  const next = {
+  let next = {
     startedAt: sessionIso(base.startedAt),
     updatedAt: nowIso,
     runCount: sessionNumber(base.runCount),
@@ -1143,6 +1311,18 @@ export function recordSessionState({ repo = process.cwd(), reset = false, sessio
   for (const [key, value] of Object.entries(fields)) {
     if (key === "workerIdleMin") Object.assign(next.workerIdleMin, value);
     else next[key] = value;
+  }
+  const hasPrevThrash = SESSION_THRASH_KEYS.some((key) => Object.prototype.hasOwnProperty.call(base, key));
+  const hasThrashUpdate = Object.keys(thrashUpdate).length > 0;
+  if (hasPrevThrash || hasThrashUpdate) {
+    const thrashSeed = {};
+    for (const key of SESSION_THRASH_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(base, key)) thrashSeed[key] = base[key];
+    }
+    const mergedThrash = computeNextThrashState(thrashSeed, thrashUpdate);
+    for (const key of SESSION_THRASH_KEYS) {
+      next[key] = mergedThrash[key];
+    }
   }
   if (!next.startedAt) next.startedAt = nowIso;
   next.updatedAt = nowIso;
@@ -1501,6 +1681,27 @@ export function writePromptBrief({ kind, repo = process.cwd(), briefOut = "" } =
     throw promptError("PROMPT_INVALID_ARGS", `--brief-out must not contain path traversal: "${briefOut}".`);
   }
   const repoRoot = path.resolve(repo);
+  const isAbs = path.isAbsolute(raw) || path.win32.isAbsolute(raw) || /^[A-Za-z]:/.test(raw);
+  if (!isAbs) {
+    const trimmedRel = raw.replace(/^(?:\.[\\/])+/, "");
+    const relCheck = validateSafeRelativePath(trimmedRel);
+    if (!relCheck.ok) {
+      throw promptError("PROMPT_INVALID_ARGS", `--brief-out rejected (${relCheck.reason}): "${briefOut}".`);
+    }
+  } else {
+    if (raw.includes("\0") || /[\x00-\x1f\x7f]/.test(raw)) {
+      throw promptError("PROMPT_INVALID_ARGS", `--brief-out contains invalid control characters: "${briefOut}".`);
+    }
+    const resolvedCheck = path.resolve(raw);
+    const rootPart = path.parse(resolvedCheck).root;
+    const remainder = resolvedCheck.slice(rootPart.length);
+    for (const seg of remainder.split(/[\\/]+/).filter(Boolean)) {
+      const segCheck = validateSafePathSegment(seg);
+      if (!segCheck.ok) {
+        throw promptError("PROMPT_INVALID_ARGS", `--brief-out segment rejected (${segCheck.reason}): "${briefOut}".`);
+      }
+    }
+  }
   const resolved = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(repoRoot, raw);
   if (!path.isAbsolute(raw) && !isPathInside(repoRoot, resolved)) {
     throw promptError("PROMPT_INVALID_ARGS", `--brief-out must stay inside the repository: "${briefOut}".`);
@@ -1559,19 +1760,26 @@ export const SESSION_RECORD_HELP = [
   "Merge session health into .cache/overwatch-session.json (repo-local, gitignored).",
   "",
   "Flags:",
-  "  --repo <path>                 Repository root (default: current directory)",
-  "  --started-at <iso>            Session start timestamp",
-  "  --run-count <n>               Completed run count",
-  "  --item-count <n>              Consumed item count",
-  "  --active-workers <n>          Active worker count",
-  "  --active-verifiers <n>        Active verifier count",
-  "  --worker-idle-min <name:min>  Repeatable or comma-separated worker idle minutes",
-  "  --backlog-open <true|false>   Whether the backlog is open",
-  "  --last-research-at <iso>      Last external research timestamp",
-  "  --last-rotation-at <iso>      Last orchestrator rotation timestamp",
-  "  --cron-role <role>            dedicated-supervisor | main-orchestrator | none",
-  "  --reset                       Start a fresh state file before merging",
-  "  --json                        Emit machine-readable JSON",
+  "  --repo <path>                   Repository root (default: current directory)",
+  "  --started-at <iso>              Session start timestamp",
+  "  --run-count <n>                 Completed run count",
+  "  --item-count <n>                Consumed item count",
+  "  --active-workers <n>            Active worker count",
+  "  --active-verifiers <n>          Active verifier count",
+  "  --worker-idle-min <name:min>    Repeatable or comma-separated worker idle minutes",
+  "  --backlog-open <true|false>     Whether the backlog is open",
+  "  --last-research-at <iso>        Last external research timestamp",
+  "  --last-rotation-at <iso>        Last orchestrator rotation timestamp",
+  "  --cron-role <role>              dedicated-supervisor | main-orchestrator | none",
+  "  --consecutive-failures <n>      Explicit consecutive failure counter",
+  "  --record-failure                Increment consecutive failure counter by 1",
+  "  --reset-failures                Reset consecutive failure counter and error signature",
+  "  --error-signature <text>        Error signature for repeated-failure thrash detection",
+  "  --checkpoint-sha <sha>          Verified git commit SHA for safe rollback checkpoint",
+  "  --state-signature <text>        State transition signature for oscillation detection",
+  "  --head-sha <sha>                Current git HEAD SHA paired with --state-signature",
+  "  --reset                         Start a fresh state file before merging",
+  "  --json                          Emit machine-readable JSON",
 ].join("\n");
 
 export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
@@ -1580,17 +1788,25 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   const cockpit = cfg.cockpit || "t3";
   const t3Mode = (cfg.t3 && cfg.t3.mode) || "mcp";
   const legacyProbesEnabled = opts.includeLegacy === true || cockpit !== "t3";
-  const yellow = opts.yellow ?? cfg.tokenPressureYellow ?? 180000;
-  const red = opts.red ?? cfg.tokenPressureRed ?? 220000;
-  const ageWarnMin = opts.ageWarnMin ?? cfg.agentAgeWarnMin ?? 150;
+  const yellow = opts.yellow ?? cfg.tokenPressureYellow ?? DEFAULT_TOKEN_PRESSURE_YELLOW;
+  const red = opts.red ?? cfg.tokenPressureRed ?? DEFAULT_TOKEN_PRESSURE_RED;
+  const ageWarnMin = opts.ageWarnMin ?? cfg.agentAgeWarnMin ?? DEFAULT_AGENT_AGE_WARN_MIN;
 
-  const git = gitReport(repoRoot);
-  const disk = diskReport([...resolveDiskTargets(repoRoot), os.tmpdir()], { minFreeGiB: opts.minSystemFreeGiB ?? cfg.minSystemFreeGiB ?? 25 });
+  const [git, audit] = await Promise.all([
+    gitReportAsync(repoRoot),
+    auditDocsAsync(repoRoot, { cfg }),
+  ]);
+  const disk = diskReport([...resolveDiskTargets(repoRoot), os.tmpdir()], { minFreeGiB: opts.minSystemFreeGiB ?? cfg.minSystemFreeGiB ?? DEFAULT_MIN_SYSTEM_FREE_GIB });
   const worktrees = worktreeReport(repoRoot);
-  const audit = auditDocs(repoRoot);
   const sessionState = readSessionStateFile(repoRoot);
   const sessionCfg = { ...cfg, agentAgeWarnMin: ageWarnMin };
-  const sessionHealth = evaluateSessionHealth(sessionState.state, { cfg: sessionCfg, nowMs, parseError: sessionState.parseError });
+  const sessionHealth = evaluateSessionHealth(sessionState.state, {
+    cfg: sessionCfg,
+    nowMs,
+    parseError: sessionState.parseError,
+    repoRoot,
+    currentHeadSha: git.head,
+  });
   const requirementBlockAudit = auditRequirementBlocks(repoRoot, { cfg, strict: Boolean(opts.strict) });
 
   let inboxSummary = {
@@ -1635,7 +1851,7 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   const receiptMaxAgeHours = opts.receiptMaxAgeHours
     ?? opts.indexMaxAgeHours
     ?? cfg.driveIndexMaxAgeHours
-    ?? 24;
+    ?? DEFAULT_DRIVE_INDEX_MAX_AGE_HOURS;
   const driveReceipt = buildDriveReceiptReport(repoRoot, {
     git,
     maxAgeHours: receiptMaxAgeHours,
@@ -1677,7 +1893,7 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
     warnings: [],
     drive: {
       lock: inspectSyncLock(),
-      index: driveIndexReport({ indexPath: findDriveIndex(repoRoot, opts.index), maxAgeHours: opts.indexMaxAgeHours ?? cfg.driveIndexMaxAgeHours ?? 24, nowMs }),
+      index: driveIndexReport({ indexPath: findDriveIndex(repoRoot, opts.index), maxAgeHours: opts.indexMaxAgeHours ?? cfg.driveIndexMaxAgeHours ?? DEFAULT_DRIVE_INDEX_MAX_AGE_HOURS, nowMs }),
       receipt: driveReceipt.report,
     },
   };
@@ -1693,17 +1909,17 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
         const client = opts.openCodeClient || (openCodeTransport === "cli"
           ? new ocMod.CliOpenCodeClient({
               env: process.env,
-              timeoutMs: cfg.openCodeCliTimeoutMs || 60000,
+              timeoutMs: cfg.openCodeCliTimeoutMs || DEFAULT_OPENCODE_CLI_TIMEOUT_MS,
               cwd: repoRoot,
             })
           : new ocMod.OpenCodeClient({
               baseUrl: (process.env.OPENCODE_SERVER_URL || ocMod.DEFAULT_BASE_URL).replace(/\/+$/, ""),
               password: process.env.OPENCODE_SERVER_PASSWORD || "",
-              timeoutMs: opts.timeoutMs || cfg.openCodeProbeTimeoutMs || 4000,
+              timeoutMs: opts.timeoutMs || cfg.openCodeProbeTimeoutMs || DEFAULT_OPENCODE_PROBE_TIMEOUT_MS,
             }));
         const sessions = await client.scopedActive(scope);
         const described = [];
-        const dwellMs = ocMod ? ocMod.permissionDwellMs(cfg) : 20000;
+        const dwellMs = ocMod ? ocMod.permissionDwellMs(cfg) : DEFAULT_PERMISSION_DWELL_MS;
         const dwellSeen = ocMod ? ocMod.readPermissionDwell(repoRoot) : {};
         const dwellState = {};
         let permissionBlocked = 0;
@@ -1761,7 +1977,7 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   }
 
   try {
-    const t3TimeoutMs = cfg.t3CliTimeoutMs || 5000;
+    const t3TimeoutMs = cfg.t3CliTimeoutMs || DEFAULT_T3_CLI_TIMEOUT_MS;
     if (opts.t3Probe) {
       report.t3 = await opts.t3Probe({ repoRoot, cfg, timeoutMs: t3TimeoutMs, nowMs });
     } else if (t3Mode === "disabled") {
@@ -1828,7 +2044,7 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   if (t3CronHijack && !warningSet.includes("CRON_HIJACK_RISK")) warningSet.push("CRON_HIJACK_RISK");
   let requirementWarning = null;
   if (requirementBlockAudit.enabled && requirementBlockAudit.findings.length > 0) {
-    const samples = requirementBlockAudit.findings.slice(0, 3).map((f) => `${f.file}:${f.line} [${f.marker}]`);
+    const samples = requirementBlockAudit.findings.slice(0, MAX_DOCTOR_SAMPLE_ERRORS).map((f) => `${f.file}:${f.line} [${f.marker}]`);
     const extra = requirementBlockAudit.findings.length - samples.length;
     requirementWarning = `REQUIREMENT_BLOCKS: ${requirementBlockAudit.findings.length} unacknowledged marker(s) (${samples.join(", ")}${extra > 0 ? `, +${extra} more` : ""})`;
     warningSet.push(requirementWarning);
@@ -1882,6 +2098,11 @@ function formatSessionHealthLine(health) {
   if (health.parallelismDeficit) bits.push("PARALLELISM_DEFICIT");
   if (health.researchStale) bits.push("RESEARCH_STALE");
   if (health.cronHijackRisk) bits.push("CRON_HIJACK_RISK");
+  if (Array.isArray(health.warnings)) {
+    for (const code of ["THRASH_TWO_STRIKE", "CHECKPOINT_SHA_UNRESOLVED", "STATE_OSCILLATION_LOOP"]) {
+      if (health.warnings.includes(code)) bits.push(code);
+    }
+  }
   return `Session: ${bits.join(" ")}`;
 }
 
@@ -2180,7 +2401,9 @@ function defaultResolveCommand(command, { platform = process.platform, env = pro
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
     windowsHide: true,
+    shell: false,
     timeout: CACHE_ENV_PROBE_TIMEOUT_MS,
+    maxBuffer: PROCESS_PROBE_MAX_BUFFER,
   });
   return !res.error && res.status === 0 && String(res.stdout || "").trim().length > 0;
 }
@@ -2318,8 +2541,12 @@ export function auditStaleWorktrees(repoRoot = process.cwd(), options = {}) {
   const data = options.worktreeData || worktreeReport(repoRoot);
   const worktrees = Array.isArray(data) ? data : data && Array.isArray(data.worktrees) ? data.worktrees : [];
   const classified = classifyStaleWorktrees(worktrees);
-  const total = classified.prunable.length + classified.removable.length + classified.dirtySuperseded.length;
-  const detail = `${classified.removable.length} removable, ${classified.prunable.length} prunable, ${classified.dirtySuperseded.length} dirty-superseded${total > 0 ? " (run git worktree remove + git worktree prune)" : ""}`;
+  const cleanable = classified.prunable.length + classified.removable.length;
+  const total = cleanable + classified.dirtySuperseded.length;
+  const actionHint = cleanable > 0
+    ? " (run git worktree remove + git worktree prune)"
+    : (classified.dirtySuperseded.length > 0 ? " (dirty-worktree: commit or stash before removal)" : "");
+  const detail = `${classified.removable.length} removable, ${classified.prunable.length} prunable, ${classified.dirtySuperseded.length} dirty-superseded${actionHint}`;
   const sanitize = (wt) =>
     redactPaths ? { ...wt, path: "<path>", prunableReason: wt.prunableReason ? "<reason>" : null } : wt;
   return {
@@ -2395,7 +2622,7 @@ export async function runDoctor(opts = {}) {
   let probesSettled = false;
   try {
     const tAudit = Date.now();
-    audit = opts.precomputedAudit || auditDocs(repoRoot, { cfg });
+    audit = opts.precomputedAudit || await auditDocsAsync(repoRoot, { cfg });
     auditMs = opts.precomputedAudit ? 0 : (Date.now() - tAudit);
   } finally {
     if (!audit) {
@@ -2481,7 +2708,7 @@ export async function runDoctor(opts = {}) {
     add("handoff-inbox", handoff ? "PASS" : "WARN", handoff ? "_handoff/inbox present" : "run `agent-overwatch init`", 0);
   }
 
-  const disk = diskReport(resolveDiskTargets(repoRoot), { minFreeGiB: opts.minSystemFreeGiB ?? cfg.minSystemFreeGiB ?? 25 });
+  const disk = diskReport(resolveDiskTargets(repoRoot), { minFreeGiB: opts.minSystemFreeGiB ?? cfg.minSystemFreeGiB ?? DEFAULT_MIN_SYSTEM_FREE_GIB });
   const low = disk.rows.some((row) => row.low);
   const diskDetail = `${disk.rows.map((row) => `${row.path} ${row.freeGiB === null ? "?" : row.freeGiB} GiB free`).join("; ")}${low ? " LOW" : ""}`;
   add("disk-headroom", low ? "FAIL" : "PASS", diskDetail, 0);
@@ -2526,7 +2753,7 @@ export async function runDoctor(opts = {}) {
     }
   }
 
-  add("privacy-audit", audit.leaks.length === 0 ? "PASS" : "FAIL", audit.leaks.length === 0 ? "0 leaks" : `${audit.leaks.length} leaks: ${audit.leaks.slice(0, 5).join(" | ")}`, auditMs);
+  add("privacy-audit", audit.leaks.length === 0 ? "PASS" : "FAIL", audit.leaks.length === 0 ? "0 leaks" : `${audit.leaks.length} leaks: ${audit.leaks.slice(0, MAX_DOCTOR_SAMPLE_ITEMS).join(" | ")}`, auditMs);
   add("doc-links", audit.brokenLinks.length === 0 ? "PASS" : "FAIL", `${audit.brokenLinks.length} broken`, 0);
   add("encoding", audit.encodingIssues.length === 0 ? "PASS" : "FAIL", `${audit.encodingIssues.length} encoding issue(s)`, 0);
   add("operator-words", audit.owUnder15KB ? "PASS" : "FAIL", audit.owExists ? `${audit.owSize} B (<cap=${audit.owUnder15KB})` : "not present", 0);
@@ -2537,7 +2764,7 @@ export async function runDoctor(opts = {}) {
       audit.diataxis.ok ? "PASS" : "FAIL",
       audit.diataxis.ok
         ? `4 quadrants valid (${audit.diataxis.indexedCount} indexed links)`
-        : `${audit.diataxis.errors.length} error(s): ${audit.diataxis.errors.slice(0, 3).join(" | ")}`,
+        : `${audit.diataxis.errors.length} error(s): ${audit.diataxis.errors.slice(0, MAX_DOCTOR_SAMPLE_ERRORS).join(" | ")}`,
       audit.diataxis.durationMs || 0,
     );
   }
@@ -2547,7 +2774,7 @@ export async function runDoctor(opts = {}) {
     forbiddenHits.length === 0 ? "PASS" : "FAIL",
     forbiddenHits.length === 0
       ? ((cfg.forbiddenHarnessTerms || []).length > 0 ? `0 hits (${cfg.forbiddenHarnessTerms.length} rule(s))` : "not configured")
-      : `${forbiddenHits.length} violations: ${forbiddenHits.slice(0, 5).join(" | ")}`,
+      : `${forbiddenHits.length} violations: ${forbiddenHits.slice(0, MAX_DOCTOR_SAMPLE_ITEMS).join(" | ")}`,
     0,
   );
 
@@ -2586,6 +2813,68 @@ export async function runDoctor(opts = {}) {
     Date.now() - staleStarted,
   );
 
+  const gitLocksStarted = Date.now();
+  const gitLocks = detectGitLockFiles(repoRoot, {
+    redactPaths: Boolean(opts.redactPaths),
+    ...(opts.gitLockOptions && typeof opts.gitLockOptions === "object" ? opts.gitLockOptions : {}),
+  });
+  if (!gitLocks.ok) {
+    add("git-locks", "PASS", "not a git repository", Date.now() - gitLocksStarted);
+  } else if (gitLocks.staleCount > 0) {
+    const sample = gitLocks.staleLocks.slice(0, MAX_DOCTOR_SAMPLE_ERRORS).map((entry) => entry.relativePath).join(", ");
+    add(
+      "git-locks",
+      strictHardening ? "FAIL" : "WARN",
+      `${gitLocks.staleCount} stale lock(s) (${sample}); verify no git process is running before removing`,
+      Date.now() - gitLocksStarted,
+    );
+  } else if (gitLocks.activeCount > 0) {
+    const sample = gitLocks.activeLocks.slice(0, MAX_DOCTOR_SAMPLE_ERRORS).map((entry) => entry.relativePath).join(", ");
+    add(
+      "git-locks",
+      "WARN",
+      `${gitLocks.activeCount} active git lock(s) (${sample})`,
+      Date.now() - gitLocksStarted,
+    );
+  } else {
+    add("git-locks", "PASS", "0 lock files", Date.now() - gitLocksStarted);
+  }
+
+  const coverageStarted = Date.now();
+  const controlCoverage = buildControlCoverageSummary({
+    repoRoot,
+    cfg,
+    redactPaths: Boolean(opts.redactPaths),
+  });
+  const coverageMs = Date.now() - coverageStarted;
+  const unknownEntries = controlCoverage.unknownConfigKeys && Array.isArray(controlCoverage.unknownConfigKeys.unknownKeys)
+    ? controlCoverage.unknownConfigKeys.unknownKeys
+    : [];
+  if (controlCoverage.configError) {
+    add("config-keys", strictHardening ? "FAIL" : "WARN", `invalid config (${controlCoverage.configError})`, coverageMs);
+  } else if (unknownEntries.length > 0) {
+    const sample = unknownEntries
+      .slice(0, MAX_DOCTOR_SAMPLE_ITEMS)
+      .map((entry) => (entry.suggestion ? `${entry.path} (did you mean "${entry.suggestion}"?)` : entry.path))
+      .join(", ");
+    add(
+      "config-keys",
+      strictHardening ? "FAIL" : "WARN",
+      `${unknownEntries.length} unknown key(s): ${sample}`,
+      coverageMs,
+    );
+  } else {
+    add("config-keys", "PASS", "0 unknown keys", coverageMs);
+  }
+  const hookStatus = controlCoverage.gitHooks && controlCoverage.gitHooks.status;
+  if (hookStatus === "enforced") {
+    add("git-hooks", "PASS", controlCoverage.gitHooks.detail, 0);
+  } else if (hookStatus === "non-executable") {
+    add("git-hooks", strictHardening ? "FAIL" : "WARN", controlCoverage.gitHooks.detail, 0);
+  } else {
+    add("git-hooks", "PASS", `advisory: ${controlCoverage.gitHooks ? controlCoverage.gitHooks.detail : "no git hooks configured"}`, 0);
+  }
+
   const failed = checks.filter((c) => c.status === "FAIL");
   return {
     status: failed.length === 0 ? "ok" : "failed",
@@ -2596,12 +2885,20 @@ export async function runDoctor(opts = {}) {
     checks,
     warnings: checks.filter((c) => c.status === "WARN").map((c) => c.name),
     failed: failed.map((c) => c.name),
+    controlCoverage,
   };
 }
 
 export function formatDoctor(result) {
   const lines = [`Agent Overwatch doctor - ${result.repo} [cockpit=${result.cockpit || "t3"}, t3.mode=${result.t3Mode || "mcp"}]`];
   for (const check of result.checks) lines.push(`  [${check.status}] ${check.name}: ${check.detail}`);
+  if (result.controlCoverage && result.controlCoverage.counts) {
+    const cc = result.controlCoverage;
+    const ev = cc.evidenceGate
+      ? (cc.evidenceGate.ok ? `evidence=${cc.evidenceGate.executableChecksRun}` : cc.evidenceGate.code)
+      : "evidence=?";
+    lines.push(`  Control Coverage: hardEnforced=${cc.counts.hardEnforced}, advisory=${cc.counts.advisory}, ${ev}`);
+  }
   lines.push(result.status === "ok" ? "Doctor: OK" : `Doctor: FAILED (${result.failed.join(", ")})`);
   return lines.join("\n");
 }
@@ -2870,7 +3167,7 @@ export async function runVerify(opts = {}) {
 
     // 1. privacy-scan (computed once, reused by audit-guard and doctor)
     const tPrivacy = Date.now();
-    privacy = scanTrackedFilesForPrivacy(repoRoot, {
+    privacy = await scanTrackedFilesForPrivacyAsync(repoRoot, {
       trackedOnly: true,
       privacyAllow: cfg.privacyAllow,
       trackedFiles,
@@ -2880,7 +3177,8 @@ export async function runVerify(opts = {}) {
 
     // 2. audit-guard (docs + diff, reusing privacy + trackedFiles + identities)
     const tAudit = Date.now();
-    docRes = auditDocs(repoRoot, { cfg, trackedFiles, privacy, identities });
+    const docFileCache = new Map();
+    docRes = await auditDocsAsync(repoRoot, { cfg, trackedFiles, privacy, identities, docFileCache });
     diffRes = auditDiff({ repoRoot, staged: Boolean(opts.staged) });
     auditDurationMs = Date.now() - tAudit;
     precomputedProbes = await doctorProbesPromise;
@@ -2932,7 +3230,7 @@ export async function runVerify(opts = {}) {
       durationMs: privacyDurationMs,
       detail: ok
         ? `files=${privacy.filesScanned} findings=0 allowed=${privacy.allowedCount || 0}`
-        : `${privacy.findings.length} finding(s): ${privacy.findings.slice(0, 3).map((f) => `${f.kind}@${f.file}:${f.line}`).join(", ")}`,
+        : `${privacy.findings.length} finding(s): ${privacy.findings.slice(0, MAX_DOCTOR_SAMPLE_ERRORS).map((f) => `${f.kind}@${f.file}:${f.line}`).join(", ")}`,
       metrics: {
         filesScanned: privacy.filesScanned,
         filesSkipped: privacy.filesSkipped,
@@ -2953,6 +3251,7 @@ export async function runVerify(opts = {}) {
       precomputedProbes: { results: precomputedProbes, durationMs: Date.now() - tProbes },
       minSystemFreeGiB: opts.minSystemFreeGiB,
       includeLegacy: opts.includeLegacy,
+      redactPaths: Boolean(opts.redactPaths),
       agHome: opts.agHome,
       t3: opts.t3,
       t3Bin: opts.t3Bin,
@@ -3161,6 +3460,12 @@ export async function runVerify(opts = {}) {
     warned: checks.filter((c) => c.status === "WARN").length,
     skipped: checks.filter((c) => c.status === "SKIP").length,
   };
+  const controlCoverage = buildControlCoverageSummary({
+    repoRoot,
+    cfg,
+    verifyChecks: checks,
+    redactPaths: Boolean(opts.redactPaths),
+  });
 
   return {
     ok: failed.length === 0,
@@ -3172,6 +3477,7 @@ export async function runVerify(opts = {}) {
     summary,
     checks,
     failed,
+    controlCoverage,
   };
 }
 
@@ -3196,7 +3502,7 @@ export function formatVerify(result) {
   return lines.join("\n");
 }
 
-function runInvariantStage(repoRoot, cfg, { strict = false } = {}) {
+function runInvariantStage(repoRoot, cfg, { strict = false, redactPaths = false, controlCoverage = null } = {}) {
   const started = Date.now();
   const checks = [];
   const failures = [];
@@ -3312,24 +3618,46 @@ function runInvariantStage(repoRoot, cfg, { strict = false } = {}) {
   if (requirementFindings.length > 0 && !reqAudit.ok) {
     for (const line of requirementFindings) failures.push(line);
   }
+
+  // 7. Unknown .agent-harness.json keys (advisory WARN by default; FAIL under --strict).
+  const coverage = controlCoverage || buildControlCoverageSummary({ repoRoot, cfg, redactPaths });
+  const unknownConfigFindings = [];
+  if (coverage.configError) {
+    unknownConfigFindings.push(`config-keys: invalid .agent-harness.json (${coverage.configError})`);
+  } else if (coverage.unknownConfigKeys && Array.isArray(coverage.unknownConfigKeys.unknownKeys)) {
+    for (const entry of coverage.unknownConfigKeys.unknownKeys) {
+      const hint = entry.suggestion ? ` (did you mean "${entry.suggestion}"?)` : "";
+      unknownConfigFindings.push(`config-keys: unknown key "${entry.path}"${hint}`);
+    }
+  }
+  checks.push({ name: "unknown-config-keys", ok: unknownConfigFindings.length === 0 });
+  if (unknownConfigFindings.length > 0 && strict) {
+    for (const line of unknownConfigFindings) failures.push(line);
+  }
+
+  const advisoryFindings = [
+    ...(requirementFindings.length > 0 && reqAudit.ok ? requirementFindings : []),
+    ...(unknownConfigFindings.length > 0 && !strict ? unknownConfigFindings : []),
+  ];
   const hardFailures = failures.length > 0;
-  const status = hardFailures ? "FAIL" : (requirementFindings.length > 0 ? "WARN" : "PASS");
+  const status = hardFailures ? "FAIL" : (advisoryFindings.length > 0 ? "WARN" : "PASS");
   const detailBase = hardFailures
-    ? `${failures.length} invariant failure(s): ${failures.slice(0, 3).join(" | ")}`
+    ? `${failures.length} invariant failure(s): ${failures.slice(0, MAX_DOCTOR_SAMPLE_ERRORS).join(" | ")}`
     : `${checks.length}/${checks.length} invariants verified`;
-  const findings = [...failures, ...(requirementFindings.length > 0 && reqAudit.ok ? requirementFindings : [])];
+  const findings = [...failures, ...advisoryFindings];
 
   return {
     id: "invariants",
     name: "Formal Invariants & Safety Checks",
     status,
     durationMs: Date.now() - started,
-    detail: `${detailBase}; requirementBlocks=${reqAudit.findings.length}`,
+    detail: `${detailBase}; requirementBlocks=${reqAudit.findings.length}; unknownConfigKeys=${unknownConfigFindings.length}`,
     metrics: {
       total: checks.length,
       passed: checks.filter((c) => c.ok).length,
       failed: failures.length,
       requirementBlocks: reqAudit.findings.length,
+      unknownConfigKeys: unknownConfigFindings.length,
     },
     requirementBlocks: reqAudit,
     findings,
@@ -3348,21 +3676,28 @@ export async function runAudit(opts = {}) {
   const stages = [];
   const shouldRun = (id) => stage === "all" || stage === id;
 
-  // Compute shared file list & operator identities once across all stages.
+  // Compute shared file list, doc cache, & operator identities once across all stages.
   const needsFiles = shouldRun("privacy") || shouldRun("hardcodes");
   const trackedFiles = needsFiles ? (listTrackedFiles(repoRoot) || walkRepoFiles(repoRoot)) : null;
   const identities = shouldRun("privacy") ? collectIdentityPatterns(repoRoot) : null;
+  const docFileCache = new Map();
+  const controlCoverage = buildControlCoverageSummary({
+    repoRoot,
+    cfg,
+    redactPaths: Boolean(opts.redactPaths),
+  });
 
   // Stage 1: Bug, Hygiene & Privacy Scan
   if (shouldRun("privacy")) {
     const t0 = Date.now();
-    const privacy = scanTrackedFilesForPrivacy(repoRoot, {
-      trackedOnly: true,
-      privacyAllow: cfg.privacyAllow,
+    const docRes = await auditDocsAsync(repoRoot, {
+      cfg,
       trackedFiles,
       identities,
+      docFileCache,
+      checkDiataxis: false,
     });
-    const docRes = auditDocs(repoRoot, { cfg, trackedFiles, privacy, identities, checkDiataxis: false });
+    const privacy = docRes.privacy;
     const diffRes = auditDiff({ repoRoot, staged: Boolean(opts.staged) });
     const manifestState = readToolManifest(repoRoot);
     const manifestVerify = manifestState.present && manifestState.valid && manifestState.manifest
@@ -3441,7 +3776,7 @@ export async function runAudit(opts = {}) {
 
   // Stage 3: Strict Diataxis Documentation Gate
   if (shouldRun("diataxis")) {
-    const dx = auditDiataxis(repoRoot, { cfg });
+    const dx = auditDiataxis(repoRoot, { cfg, docFileCache });
     const strictGate = stage === "diataxis" || Boolean(cfg.diataxisEnforce);
     const status = dx.ok ? "PASS" : (strictGate ? "FAIL" : "WARN");
     stages.push({
@@ -3466,7 +3801,11 @@ export async function runAudit(opts = {}) {
 
   // Stage 4: Formal Invariants & Safety Checks
   if (shouldRun("invariants")) {
-    stages.push(runInvariantStage(repoRoot, cfg, { strict: Boolean(opts.strict) }));
+    stages.push(runInvariantStage(repoRoot, cfg, {
+      strict: Boolean(opts.strict),
+      redactPaths: Boolean(opts.redactPaths),
+      controlCoverage,
+    }));
   }
 
   const failed = stages.filter((s) => s.status === "FAIL").map((s) => s.id);
@@ -3487,6 +3826,7 @@ export async function runAudit(opts = {}) {
     summary,
     stages,
     failed,
+    controlCoverage,
   };
 }
 
@@ -3497,13 +3837,17 @@ export function formatAudit(result) {
   for (const st of result.stages) {
     lines.push(`  [${st.status}] ${st.id} - ${st.name} (${st.durationMs}ms): ${st.detail}`);
     if ((st.status === "FAIL" || st.status === "WARN") && Array.isArray(st.findings) && st.findings.length > 0) {
-      for (const item of st.findings.slice(0, 10)) {
+      for (const item of st.findings.slice(0, MAX_AUDIT_FINDINGS_SHOWN)) {
         lines.push(`      - ${item}`);
       }
-      if (st.findings.length > 10) {
-        lines.push(`      ...and ${st.findings.length - 10} more`);
+      if (st.findings.length > MAX_AUDIT_FINDINGS_SHOWN) {
+        lines.push(`      ...and ${st.findings.length - MAX_AUDIT_FINDINGS_SHOWN} more`);
       }
     }
+  }
+  if (result.controlCoverage && result.controlCoverage.counts) {
+    const cc = result.controlCoverage;
+    lines.push(`  Control Coverage: hardEnforced=${cc.counts.hardEnforced}, advisory=${cc.counts.advisory}`);
   }
   const s = result.summary;
   lines.push(
@@ -3550,6 +3894,7 @@ function parseArgs(argv) {
     command: "wakeup",
     repo: process.cwd(),
     json: false,
+    noColor: false,
     strict: false,
     strictDiff: false,
     staged: false,
@@ -3589,13 +3934,20 @@ function parseArgs(argv) {
       lastResearchAt: null,
       lastRotationAt: null,
       cronRole: null,
+      consecutiveFailures: null,
+      recordFailure: false,
+      resetFailures: false,
+      errorSignature: null,
+      checkpointSha: null,
+      stateSignature: null,
+      headSha: null,
     },
     passthrough: [],
   };
   let i = 0;
   for (; i < argv.length; i++) {
     const a = argv[i];
-    if (!opts.commandExplicit && ["wakeup", "doctor", "verify", "audit", "init", "adopt", "upgrade", "sync", "oc", "t3", "ag", "session-record", "prompt"].includes(a)) {
+    if (!opts.commandExplicit && OVERWATCH_COMMANDS.includes(a)) {
       opts.command = a;
       opts.commandExplicit = true;
       if (a === "sync" || a === "oc" || a === "t3") {
@@ -3606,6 +3958,7 @@ function parseArgs(argv) {
     }
     if (a === "--repo" || a === "--target") opts.repo = path.resolve(requireVal(argv, i++, a));
     else if (a === "--json") opts.json = true;
+    else if (a === "--no-color") opts.noColor = true;
     else if (a === "--strict") opts.strict = true;
     else if (a === "--strict-diff") opts.strictDiff = true;
     else if (a === "--staged") opts.staged = true;
@@ -3650,10 +4003,24 @@ function parseArgs(argv) {
     else if (a === "--last-research-at") opts.session.lastResearchAt = requireVal(argv, i++, "--last-research-at");
     else if (a === "--last-rotation-at") opts.session.lastRotationAt = requireVal(argv, i++, "--last-rotation-at");
     else if (a === "--cron-role") opts.session.cronRole = requireVal(argv, i++, "--cron-role");
+    else if (a === "--consecutive-failures") opts.session.consecutiveFailures = requireVal(argv, i++, "--consecutive-failures");
+    else if (a === "--record-failure") opts.session.recordFailure = true;
+    else if (a === "--reset-failures") opts.session.resetFailures = true;
+    else if (a === "--error-signature") opts.session.errorSignature = requireVal(argv, i++, "--error-signature");
+    else if (a === "--checkpoint-sha") opts.session.checkpointSha = requireVal(argv, i++, "--checkpoint-sha");
+    else if (a === "--state-signature") opts.session.stateSignature = requireVal(argv, i++, "--state-signature");
+    else if (a === "--head-sha") opts.session.headSha = requireVal(argv, i++, "--head-sha");
     else if (a === "--reset") opts.session.reset = true;
     else if (a === "--redact-paths") opts.redactPaths = true;
     else if (a === "-h" || a === "--help") opts.help = true;
-    else throw new Error(`Unknown option "${a}". Run with --help for usage.`);
+    else if (!a.startsWith("-") && !opts.commandExplicit) {
+      throw new Error(formatUnknownCommandError(a, OVERWATCH_COMMANDS, { binName: "node scripts/agent/overwatch.mjs" }));
+    } else {
+      throw new Error(formatUnknownFlagError(a, OVERWATCH_KNOWN_FLAGS, {
+        command: opts.commandExplicit ? opts.command : null,
+        binName: "node scripts/agent/overwatch.mjs",
+      }));
+    }
   }
   if (opts.yellow !== null && opts.red !== null && opts.yellow > opts.red) {
     throw new Error(`Invalid thresholds: --yellow (${opts.yellow}) must be <= --red (${opts.red}).`);
@@ -3665,6 +4032,9 @@ export const HELP = [
   "Agent Overwatch CLI - verify, audit, adopt, and supervise coding harnesses safely",
   "",
   "Usage: node scripts/agent/overwatch.mjs <command> [flags]",
+  "",
+  "What do you want to do?",
+  formatReverseIndex(OVERWATCH_REVERSE_INDEX),
   "",
   "Everyday Commands:",
   "  init     Greenfield scaffold (T3 core tools, managed AGENTS.md, manifest, docs, tests)",
@@ -3680,11 +4050,11 @@ export const HELP = [
   "",
   "Diagnostics & Orchestration:",
   "  doctor   Environment, manifest, managed-block, Diataxis, and governance checks",
-  "           Hardening detectors: cron-governance, build-cache-env, stale-worktrees",
+  "           Hardening detectors: cron-governance, build-cache-env, stale-worktrees, git-locks, config-keys, git-hooks",
   "           --strict promotes hardening WARN findings to FAIL (exit 1)",
   "           Example: node scripts/agent/overwatch.mjs doctor --repo . --redact-paths --strict",
   "  wakeup   Full status sweep (T3 MCP-first, disk, git, worktrees, audit, Drive; legacy probes opt-in)",
-  "  session-record  Merge session health into .cache/overwatch-session.json (rotation gates)",
+  "  session-record  Merge session health into .cache/overwatch-session.json (rotation & MAST thrash gates)",
   "  prompt   Print a privacy-clean supervision prompt (--kind web-schedule|web-instructions|web-handoff|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier; --brief-out <path> for pointer mode)",
   "  t3       Delegate to t3-ctl.mjs (pass flags after `t3`)",
   "  sync     Delegate to drive-code-sync.mjs (pass flags after `sync`)",
@@ -3693,7 +4063,7 @@ export const HELP = [
   "",
   "Common Flags:",
   "  --repo | --target <path> --cockpit | --harness <t3|opencode|antigravity|claude-code|kilo|codex|generic|all>",
-  "  --dry-run --apply --force --json --stage <all|privacy|invariants|hardcodes|diataxis>",
+  "  --dry-run --apply --force --json --no-color --stage <all|privacy|invariants|hardcodes|diataxis>",
   "  --strict --staged --strict-diff --skip-hooks --skip-verify --include-legacy",
   "  --with-docs --no-docs --with-tests --no-tests --source <dir> --redact-paths --help",
   "  --ag-home <dir> --index <file> --index-max-age-h <n> --yellow <n> --red <n>",
@@ -3722,6 +4092,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
   if (opts.help) {
     if (opts.command === "prompt") out(PROMPT_HELP);
     else if (opts.command === "session-record") out(SESSION_RECORD_HELP);
+    else if (opts.commandExplicit) out(getSubcommandHelp(opts.command, { binName: "node scripts/agent/overwatch.mjs" }) || HELP);
     else out(HELP);
     return 0;
   }
@@ -3993,6 +4364,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
 }
 
 if (isMainModule(import.meta.url)) {
+  installEpipeHandler();
   runCli()
     .then((code) => { if (typeof code === "number") process.exitCode = code; })
     .catch((err) => {

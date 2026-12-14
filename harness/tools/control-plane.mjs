@@ -250,10 +250,6 @@ function runGitProbe(repoRoot, args) {
 }
 
 function resolveGitCommonDir(repoRoot) {
-  const gitCommonDir = runGitProbe(repoRoot, ["rev-parse", "--git-common-dir"]);
-  if (gitCommonDir) {
-    return path.isAbsolute(gitCommonDir) ? path.normalize(gitCommonDir) : path.resolve(repoRoot, gitCommonDir);
-  }
   const dotGitPath = path.join(repoRoot, ".git");
   try {
     const stat = fs.statSync(dotGitPath);
@@ -261,21 +257,29 @@ function resolveGitCommonDir(repoRoot) {
     if (stat.isFile()) {
       const raw = fs.readFileSync(dotGitPath, "utf8");
       const match = raw.match(/^gitdir:\s*(.+)$/m);
-      if (!match) return null;
-      const rawGitDir = match[1].trim();
-      const gitDir = path.isAbsolute(rawGitDir) ? path.normalize(rawGitDir) : path.resolve(repoRoot, rawGitDir);
-      const commonDirFile = path.join(gitDir, "commondir");
-      try {
-        if (fs.statSync(commonDirFile).isFile()) {
-          const rawCommon = fs.readFileSync(commonDirFile, "utf8").trim();
-          if (rawCommon) {
-            return path.isAbsolute(rawCommon) ? path.normalize(rawCommon) : path.resolve(gitDir, rawCommon);
+      if (match) {
+        const rawGitDir = match[1].trim();
+        const gitDir = path.isAbsolute(rawGitDir) ? path.normalize(rawGitDir) : path.resolve(repoRoot, rawGitDir);
+        const commonDirFile = path.join(gitDir, "commondir");
+        try {
+          if (fs.statSync(commonDirFile).isFile()) {
+            const rawCommon = fs.readFileSync(commonDirFile, "utf8").trim();
+            if (rawCommon) {
+              const resolvedCommon = path.isAbsolute(rawCommon) ? path.normalize(rawCommon) : path.resolve(gitDir, rawCommon);
+              if (fs.statSync(resolvedCommon).isDirectory()) return resolvedCommon;
+            }
           }
-        }
-      } catch {}
-      return gitDir;
+        } catch {}
+        try {
+          if (fs.statSync(gitDir).isDirectory()) return gitDir;
+        } catch {}
+      }
     }
   } catch {}
+  const gitCommonDir = runGitProbe(repoRoot, ["rev-parse", "--git-common-dir"]);
+  if (gitCommonDir) {
+    return path.isAbsolute(gitCommonDir) ? path.normalize(gitCommonDir) : path.resolve(repoRoot, gitCommonDir);
+  }
   return null;
 }
 
@@ -735,7 +739,7 @@ export function formatControlCoverageSummary(summary) {
     );
   }
   const unknown = isPlainObject(data.unknownConfigKeys) ? data.unknownConfigKeys : { ok: true, unknownKeys: [] };
-  if (unknown.ok) {
+  if (unknown.ok && !data.configError) {
     lines.push("  Unknown Config Keys: OK (0)");
   } else {
     const unknowns = Array.isArray(unknown.unknownKeys) ? unknown.unknownKeys : [];
