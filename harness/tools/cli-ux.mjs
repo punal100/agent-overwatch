@@ -36,7 +36,9 @@ export function installEpipeHandler(streams = [process.stdout, process.stderr]) 
 // --json, and non-TTY output streams. Never emit ANSI codes when any condition applies.
 export function isColorEnabled({ argv = process.argv, env = process.env, stream = process.stdout, json = false } = {}) {
   if (json) return false;
-  const args = Array.isArray(argv) ? argv : [];
+  const rawArgs = Array.isArray(argv) ? argv : [];
+  const dashIdx = rawArgs.indexOf("--");
+  const args = dashIdx === -1 ? rawArgs : rawArgs.slice(0, dashIdx);
   if (args.includes("--json") || args.includes("--no-color")) return false;
   if (env && Object.prototype.hasOwnProperty.call(env, "NO_COLOR")) {
     const value = env.NO_COLOR;
@@ -49,6 +51,7 @@ export function isColorEnabled({ argv = process.argv, env = process.env, stream 
 // Minimal subtle ANSI styling. Returns raw `text` unchanged when disabled or unknown kind.
 export function styleText(kind, text, enabled) {
   if (!enabled) return text;
+  if (!Object.prototype.hasOwnProperty.call(STYLE_CODES, kind)) return text;
   const code = STYLE_CODES[kind];
   if (!code) return text;
   return `${code}${text}${ANSI_RESET}`;
@@ -56,11 +59,16 @@ export function styleText(kind, text, enabled) {
 
 // Deterministic edit distance (Levenshtein) over UTF-16 code units.
 export function levenshtein(a, b) {
-  const left = String(a === undefined || a === null ? "" : a);
-  const right = String(b === undefined || b === null ? "" : b);
+  let left = String(a === undefined || a === null ? "" : a);
+  let right = String(b === undefined || b === null ? "" : b);
   if (left === right) return 0;
   if (left.length === 0) return right.length;
   if (right.length === 0) return left.length;
+  if (right.length > left.length) {
+    const tmp = left;
+    left = right;
+    right = tmp;
+  }
   let prev = new Array(right.length + 1);
   let curr = new Array(right.length + 1);
   for (let j = 0; j <= right.length; j++) prev[j] = j;
@@ -81,6 +89,13 @@ export function levenshtein(a, b) {
   return prev[right.length];
 }
 
+function sharesAnyChar(left, right) {
+  for (let i = 0; i < left.length; i++) {
+    if (right.includes(left[i])) return true;
+  }
+  return false;
+}
+
 // Return the closest candidate within maxDistance (case-insensitive, deterministic tie-break
 // by lexicographic candidate order), or null when nothing is close enough.
 export function suggestClosest(input, candidates, { maxDistance = 2 } = {}) {
@@ -96,9 +111,12 @@ export function suggestClosest(input, candidates, { maxDistance = 2 } = {}) {
     if (typeof raw !== "string" || raw.length === 0) continue;
     const candidate = raw;
     const lowerCandidate = candidate.toLowerCase();
-    if (Math.abs(lowerCandidate.length - lowerNeedle.length) > limit) continue;
+    const maxLen = Math.max(lowerNeedle.length, lowerCandidate.length);
+    const effectiveLimit = maxLen <= 3 ? Math.min(limit, 1) : limit;
+    if (maxLen <= 2 && !sharesAnyChar(lowerNeedle, lowerCandidate)) continue;
+    if (Math.abs(lowerCandidate.length - lowerNeedle.length) > effectiveLimit) continue;
     const distance = levenshtein(lowerNeedle, lowerCandidate);
-    if (distance > limit) continue;
+    if (distance > effectiveLimit) continue;
     if (distance < bestDistance || (distance === bestDistance && (best === null || candidate < best))) {
       best = candidate;
       bestDistance = distance;
@@ -375,12 +393,12 @@ export const SUBCOMMAND_HELP = {
   },
   doctor: {
     purpose: "Check environment, git, tool manifest integrity, AGENTS.md managed block, disk headroom, docs, and hardening detectors (cron-governance, build-cache-env, stale-worktrees).",
-    usage: "[--repo|--target <dir>] [--min-free-gib <N>] [--redact-paths] [--strict] [--json]",
+    usage: "[--repo|--target <dir>] [--min-free-gib <N>] [--redact-paths] [--json]",
     options: [
       ...GLOBAL_OPTIONS,
       { flag: "--min-free-gib <N>", description: "Free-disk headroom floor in GiB (default: 25)." },
       { flag: "--redact-paths", description: "Redact local paths and identities from output." },
-      { flag: "--strict", description: "Promote advisory hardening WARN findings to FAIL in the overwatch runner." },
+      { flag: "--strict (overwatch.mjs)", description: "Promote advisory hardening WARN findings to FAIL when invoking scripts/agent/overwatch.mjs doctor directly." },
     ],
     examples: [
       "agent-overwatch doctor --repo .",
@@ -652,6 +670,7 @@ export function getSubcommandHelp(cmd, options = {}) {
   const settings = typeof options === "string" ? { binName: options } : (options || {});
   const binName = settings.binName || "agent-overwatch";
   const key = String(cmd || "").trim();
+  if (!Object.prototype.hasOwnProperty.call(SUBCOMMAND_HELP, key)) return null;
   const entry = SUBCOMMAND_HELP[key];
   if (!entry) return null;
   const lines = [];

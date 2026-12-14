@@ -15,6 +15,7 @@ import {
   GitSafetyError,
 } from "./install.mjs";
 import { PACKAGE_VERSION, getVersionPayload } from "./version.mjs";
+import { cleanGitEnv } from "../harness/tools/harness-config.mjs";
 import { buildRedactor, redactValue } from "../harness/tools/overwatch.mjs";
 import {
   AGENT_OVERWATCH_REVERSE_INDEX,
@@ -34,27 +35,18 @@ installEpipeHandler();
 const VALID_AUDIT_STAGES = new Set(["all", "privacy", "invariants", "hardcodes", "diataxis"]);
 const PASSTHROUGH_COMMANDS = new Set(["prompt", "session-record"]);
 const RUNTIME_COMMANDS = new Set(["init", "adopt", "upgrade", "verify", "audit", "doctor", "status"]);
-const KNOWN_COMMANDS = [
+const DISPATCHABLE_COMMANDS = [
   "init",
   "adopt",
   "upgrade",
-  "uninstall",
   "verify",
   "audit",
   "doctor",
-  "wakeup",
+  "status",
   "prompt",
   "session-record",
-  "sync",
-  "t3",
-  "oc",
-  "ag",
-  "plan",
-  "query",
-  "outline",
-  "record",
   "version",
-  "status",
+  "help",
 ];
 const COMMON_FLAG_SUGGESTIONS = ["--repo", "--target", "--json", "--no-color", "--help"];
 const VALID_FLAGS = {
@@ -99,12 +91,14 @@ Session & Prompt Recording:
 
 Diagnostics & Utility Commands:
   agent-overwatch doctor [--repo|--target <dir>] [--min-free-gib <N>] [--redact-paths] [--json]
-  agent-overwatch wakeup [--repo|--target <dir>] [--strict] [--redact-paths] [--json]
-  agent-overwatch sync --repo <path> --remote <name:subdir> [--dry-run | --apply] [--json]
-  agent-overwatch t3 <status|threads|launch|send|wait|read|interrupt|worktrees|env> [flags]
   agent-overwatch version [--json]
   agent-overwatch --version | -v [--json]
   agent-overwatch --help | -h
+
+Repo-Local Runner Commands (via node scripts/agent/overwatch.mjs):
+  node scripts/agent/overwatch.mjs wakeup [--repo|--target <dir>] [--strict] [--redact-paths] [--json]
+  node scripts/agent/overwatch.mjs sync --repo <path> --remote <name:subdir> [--dry-run | --apply] [--json]
+  node scripts/agent/overwatch.mjs t3 <status|threads|launch|send|wait|read|interrupt|worktrees|env> [flags]
 
 Lifecycle Flags:
   --harness <name>  --with-docs | --no-docs  --with-tests | --no-tests
@@ -121,9 +115,11 @@ function colorizeHelp(text, enabled) {
   if (!enabled) return text;
   const headings = new Set([
     "What do you want to do?",
+    "Focused subcommand help:",
     "Everyday Commands:",
     "Session & Prompt Recording:",
     "Diagnostics & Utility Commands:",
+    "Repo-Local Runner Commands (via node scripts/agent/overwatch.mjs):",
     "Lifecycle Flags:",
     "Environment:",
     "Exit Codes:",
@@ -146,7 +142,7 @@ function colorizeSubcommandHelp(text, enabled) {
 }
 
 function unknownCommandMessage(sub) {
-  const candidates = KNOWN_COMMANDS.filter((name) => name !== sub);
+  const candidates = DISPATCHABLE_COMMANDS.filter((name) => name !== sub);
   return formatUnknownCommandError(sub, candidates, { binName: "agent-overwatch" });
 }
 
@@ -155,6 +151,7 @@ function isGitRepository(dir) {
     if (!fs.existsSync(dir)) return false;
     const res = spawnSync("git", ["-C", dir, "rev-parse", "--is-inside-work-tree"], {
       encoding: "utf8",
+      env: cleanGitEnv(),
       windowsHide: true,
     });
     return res.status === 0 && String(res.stdout || "").trim() === "true";
@@ -181,11 +178,14 @@ function emitRepoRemediationHints(targetDir, err) {
   }
 }
 
-function displayRepoArg(targetDir) {
+function displayRepoArg(targetDir, { redactPaths = false } = {}) {
+  if (redactPaths) return "<repo>";
   try {
     if (path.resolve(targetDir) === path.resolve(process.cwd())) return ".";
   } catch {}
-  return targetDir;
+  const value = String(targetDir);
+  if (/[\s"'`]/.test(value)) return JSON.stringify(value);
+  return value;
 }
 
 function requireFlagValue(argv, idx, flag, { allowNegativeNumber = false } = {}) {
@@ -262,14 +262,28 @@ function formatAuditBrief(audit) {
 
 export function runCli(argv = process.argv.slice(2), { log = console.log, err = console.error, stream = process.stdout } = {}) {
   const rawArgv = Array.isArray(argv) ? argv.map((item) => String(item)) : [];
-  const args = rawArgv.filter((item) => item !== "--no-color");
-  const colorEnabled = isColorEnabled({ argv: rawArgv, env: process.env, stream, json: args.includes("--json") });
+  const rawDashIdx = rawArgv.indexOf("--");
+  const rawBeforeDash = rawDashIdx === -1 ? rawArgv : rawArgv.slice(0, rawDashIdx);
+  const rawAfterDash = rawDashIdx === -1 ? [] : rawArgv.slice(rawDashIdx);
+  const argsBeforeDash = rawBeforeDash.filter((item) => item !== "--no-color");
+  const args = [...argsBeforeDash, ...rawAfterDash];
+  const colorEnabled = isColorEnabled({ argv: rawArgv, env: process.env, stream, json: argsBeforeDash.includes("--json") });
   const isHelpToken = (token) => token === "-h" || token === "--help";
   const printGlobalHelp = () => {
     log(colorizeHelp(HELP_TEXT.trim(), colorEnabled));
     return 0;
   };
   const printSubcommandHelp = (cmd) => {
+    if (cmd === "status") {
+      const doctorHelp = getSubcommandHelp("doctor", { binName: "agent-overwatch" });
+      if (doctorHelp) {
+        const statusHelp = doctorHelp
+          .replace(/^Agent Overwatch doctor/, "Agent Overwatch status (alias for doctor)")
+          .replace("Usage: agent-overwatch doctor", "Usage: agent-overwatch status");
+        log(colorizeSubcommandHelp(statusHelp, colorEnabled));
+        return 0;
+      }
+    }
     const focused = getSubcommandHelp(cmd, { binName: "agent-overwatch" });
     if (focused) {
       log(colorizeSubcommandHelp(focused, colorEnabled));
@@ -285,13 +299,13 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
 
   if (args.length === 0) return printGlobalHelp();
   if (args[0] === "help") {
-    if (args[1]) return printSubcommandHelp(args[1]);
-    return printGlobalHelp();
+    if (!argsBeforeDash[1] || isHelpToken(argsBeforeDash[1])) return printGlobalHelp();
+    return printSubcommandHelp(argsBeforeDash[1]);
   }
-  if (isHelpToken(args[0])) return printGlobalHelp();
-  if (args.slice(1).some(isHelpToken)) {
-    if (args[0].startsWith("-")) return printGlobalHelp();
-    return printSubcommandHelp(args[0]);
+  if (isHelpToken(argsBeforeDash[0])) return printGlobalHelp();
+  if (argsBeforeDash.slice(1).some(isHelpToken)) {
+    if (argsBeforeDash[0].startsWith("-")) return printGlobalHelp();
+    return printSubcommandHelp(argsBeforeDash[0]);
   }
 
   if (args[0] === "-v" || args[0] === "--version") {
@@ -500,14 +514,14 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
     if (sub === "verify") {
       const res = runVerifySubprocess(targetDir, { skipHooks, staged, strictDiff, redactPaths, minSystemFreeGiB });
       log(asJson ? JSON.stringify(res, null, 2) : formatVerifyBrief(res));
-      if (!asJson) emitRepoRemediationHints(targetDir, err);
+      if (!asJson && !res.ok) emitRepoRemediationHints(targetDir, err);
       if (res.status === "refused" || res.exitCode === 2) return 2;
       return res.ok ? 0 : 1;
     }
     if (sub === "audit") {
       const res = runAuditSubprocess(targetDir, { stage, staged, redactPaths, strict });
       log(asJson ? JSON.stringify(res, null, 2) : formatAuditBrief(res));
-      if (!asJson) emitRepoRemediationHints(targetDir, err);
+      if (!asJson && !res.ok) emitRepoRemediationHints(targetDir, err);
       if (res.status === "refused" || res.exitCode === 2) return 2;
       return res.ok ? 0 : 1;
     }
@@ -515,9 +529,9 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
     const res = doctorOverwatch({ targetDir, minSystemFreeGiB, redactPaths });
     log(asJson ? JSON.stringify(res, null, 2) : formatDoctorOverwatch(res));
     if (!asJson) {
-      emitRepoRemediationHints(targetDir, err);
+      if (!res.healthy) emitRepoRemediationHints(targetDir, err);
       if (res.healthy) {
-        log(formatNextStepHint("doctor", { binName: "agent-overwatch", repo: displayRepoArg(targetDir) }));
+        log(formatNextStepHint("doctor", { binName: "agent-overwatch", repo: displayRepoArg(targetDir, { redactPaths }) }));
       }
     }
     return res.healthy ? 0 : 1;
