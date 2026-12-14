@@ -71,6 +71,7 @@ const DEFAULT_VERIFY_HOOK_TIMEOUT_MS = 120000;
 const DEFAULT_SPAWN_MAX_BUFFER = 16 * 1024 * 1024;
 const PROCESS_PROBE_MAX_BUFFER = 4 * 1024 * 1024;
 const RCLONE_PROBE_TIMEOUT_MS = 5000;
+const GIT_STATUS_TIMEOUT_MS = 15000;
 const ANTIGRAVITY_PROBE_TIMEOUT_MS = 4000;
 const DEFAULT_OPENCODE_CLI_TIMEOUT_MS = 60000;
 const DEFAULT_OPENCODE_PROBE_TIMEOUT_MS = 4000;
@@ -91,6 +92,7 @@ const MAX_AUDIT_FINDINGS_SHOWN = 10;
 const OVERWATCH_COMMANDS = Object.freeze([
   "wakeup",
   "doctor",
+  "status",
   "verify",
   "audit",
   "init",
@@ -102,6 +104,7 @@ const OVERWATCH_COMMANDS = Object.freeze([
   "ag",
   "session-record",
   "prompt",
+  "help",
 ]);
 const OVERWATCH_KNOWN_FLAGS = Object.freeze([
   "--repo",
@@ -120,6 +123,7 @@ const OVERWATCH_KNOWN_FLAGS = Object.freeze([
   "--dry-run",
   "--apply",
   "--force",
+  "--yes",
   "--with-docs",
   "--no-docs",
   "--with-tests",
@@ -268,13 +272,26 @@ async function runGitAsync(args, cwd, tracker = null) {
   return res.ok ? res.stdout.trim() : null;
 }
 
+function hasGitDirAncestor(dir) {
+  let current = path.resolve(dir);
+  while (true) {
+    if (fs.existsSync(path.join(current, ".git"))) return true;
+    const parent = path.dirname(current);
+    if (parent === current) return false;
+    current = parent;
+  }
+}
+
 async function gitReportAsync(repoRoot, tracker = null) {
   const res = await runExecFileAsync(
     "git",
     ["-c", "core.quotepath=false", "--no-optional-locks", "status", "--porcelain=v2", "--branch", "--untracked-files=all"],
-    { cwd: repoRoot, env: cleanGitEnv(), timeout: RCLONE_PROBE_TIMEOUT_MS, maxBuffer: DEFAULT_SPAWN_MAX_BUFFER, tracker },
+    { cwd: repoRoot, env: cleanGitEnv(), timeout: GIT_STATUS_TIMEOUT_MS, maxBuffer: DEFAULT_SPAWN_MAX_BUFFER, tracker },
   );
   if (!res.ok) {
+    if (res.timedOut || hasGitDirAncestor(repoRoot)) {
+      return gitReport(repoRoot);
+    }
     return { isRepo: false, branch: null, head: null, dirtyTracked: 0, untracked: 0, dirtyTotal: 0 };
   }
   let branch = null;
@@ -461,9 +478,15 @@ export function worktreeReport(repoRoot) {
       wt.evidence = "missing";
     } else {
       const status = runGit(["-C", wt.path, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all"]);
-      const lines = status ? status.split(/\r?\n/).filter(Boolean) : [];
-      wt.dirtyTracked = lines.filter((line) => !line.startsWith("??")).length;
-      wt.untracked = lines.filter((line) => line.startsWith("??")).length;
+      if (status === null) {
+        wt.dirtyTracked = 0;
+        wt.untracked = 0;
+        wt.clean = false;
+      } else {
+        const lines = status.split(/\r?\n/).filter(Boolean);
+        wt.dirtyTracked = lines.filter((line) => !line.startsWith("??")).length;
+        wt.untracked = lines.filter((line) => line.startsWith("??")).length;
+      }
       if (baseBranch && wt.branch && wt.branch !== baseBranch) {
         const cherry = runGit(["cherry", baseBranch, wt.branch], wt.path);
         if (cherry !== null) {
@@ -790,6 +813,19 @@ export function driveIndexReport({ indexPath = null, maxAgeHours = DEFAULT_DRIVE
   }
 }
 
+const HEX_SHA_RE = /^[0-9a-f]{7,40}$/i;
+
+function sameHexSha(left, right) {
+  if (left === right) return true;
+  if (typeof left !== "string" || typeof right !== "string") return false;
+  if (HEX_SHA_RE.test(left) && HEX_SHA_RE.test(right)) {
+    const a = left.toLowerCase();
+    const b = right.toLowerCase();
+    return a.startsWith(b) || b.startsWith(a);
+  }
+  return false;
+}
+
 function buildDriveReceiptReport(repoRoot, { git = null, maxAgeHours = DEFAULT_DRIVE_INDEX_MAX_AGE_HOURS, nowMs = Date.now() } = {}) {
   const empty = {
     present: false,
@@ -813,7 +849,7 @@ function buildDriveReceiptReport(repoRoot, { git = null, maxAgeHours = DEFAULT_D
   const ageHours = Number.isFinite(parsedMs) ? Number(((nowMs - parsedMs) / MS_PER_HOUR).toFixed(2)) : null;
   const reasons = [];
   const warnings = [];
-  if (git && git.head && raw.head && raw.head !== git.head) {
+  if (git && git.head && raw.head && !sameHexSha(raw.head, git.head)) {
     reasons.push("head-mismatch");
     warnings.push("DRIVE_CODE_STALE_HEAD");
   }
@@ -1256,15 +1292,26 @@ function buildSessionFields(session = {}) {
   if (Array.isArray(session.workerIdleMin) && session.workerIdleMin.length > 0) {
     fields.workerIdleMin = parseSessionWorkerIdle(session.workerIdleMin);
   }
+  const hasConsecutiveFailures = session.consecutiveFailures !== null && session.consecutiveFailures !== undefined;
+  const hasErrorSignature = session.errorSignature !== null && session.errorSignature !== undefined;
   if (session.resetFailures === true && session.recordFailure === true) {
     throw new SessionRecordError("SESSION_INVALID_ARGS", "Cannot combine --reset-failures and --record-failure.");
   }
-  if (session.consecutiveFailures !== null && session.consecutiveFailures !== undefined) {
+  if (session.resetFailures === true && hasConsecutiveFailures) {
+    throw new SessionRecordError("SESSION_INVALID_ARGS", "Cannot combine --reset-failures and --consecutive-failures.");
+  }
+  if (session.resetFailures === true && hasErrorSignature) {
+    throw new SessionRecordError("SESSION_INVALID_ARGS", "Cannot combine --reset-failures and --error-signature.");
+  }
+  if (session.recordFailure === true && hasConsecutiveFailures) {
+    throw new SessionRecordError("SESSION_INVALID_ARGS", "Cannot combine --record-failure and --consecutive-failures.");
+  }
+  if (hasConsecutiveFailures) {
     thrashUpdate.consecutiveFailures = parseSessionCount(session.consecutiveFailures, "--consecutive-failures");
   }
   if (session.recordFailure === true) thrashUpdate.recordFailure = true;
   if (session.resetFailures === true) thrashUpdate.resetFailures = true;
-  if (session.errorSignature !== null && session.errorSignature !== undefined) {
+  if (hasErrorSignature) {
     thrashUpdate.errorSignature = parseSessionNonEmptyText(session.errorSignature, "--error-signature");
   }
   if (session.checkpointSha !== null && session.checkpointSha !== undefined) {
@@ -1671,17 +1718,73 @@ export function buildPromptPointer(kind, briefRef) {
   return pointer;
 }
 
+function assertNoSymlinkBriefAncestors(repoRoot, resolvedTarget, briefOut) {
+  let rootReal;
+  try {
+    rootReal = fs.realpathSync(repoRoot);
+  } catch (err) {
+    throw promptError("PROMPT_INVALID_ARGS", `Cannot resolve repository root for --brief-out "${briefOut}": ${err && err.code ? err.code : String(err)}`);
+  }
+  const relDir = path.relative(repoRoot, path.dirname(resolvedTarget));
+  if (relDir.startsWith("..") || path.isAbsolute(relDir)) {
+    throw promptError("PROMPT_INVALID_ARGS", `--brief-out must stay inside the repository: "${briefOut}".`);
+  }
+  const parts = relDir ? relDir.split(path.sep).filter(Boolean) : [];
+  let cursor = repoRoot;
+  let deepestExisting = repoRoot;
+  for (const part of parts) {
+    cursor = path.join(cursor, part);
+    let st;
+    try {
+      st = fs.lstatSync(cursor);
+    } catch (err) {
+      if (err && err.code === "ENOENT") break;
+      throw promptError("PROMPT_INVALID_ARGS", `Cannot inspect --brief-out parent directory "${briefOut}": ${err && err.code ? err.code : String(err)}`);
+    }
+    if (st.isSymbolicLink()) {
+      throw promptError("PROMPT_INVALID_ARGS", `--brief-out refuses symlink ancestor directory: "${briefOut}".`);
+    }
+    if (!st.isDirectory()) {
+      throw promptError("PROMPT_INVALID_ARGS", `--brief-out parent path is not a directory: "${briefOut}".`);
+    }
+    deepestExisting = cursor;
+  }
+  let ancestorReal;
+  try {
+    ancestorReal = fs.realpathSync(deepestExisting);
+  } catch (err) {
+    throw promptError("PROMPT_INVALID_ARGS", `Cannot resolve --brief-out ancestor directory "${briefOut}": ${err && err.code ? err.code : String(err)}`);
+  }
+  if (!isRealpathInsideOrEqual(rootReal, ancestorReal)) {
+    throw promptError("PROMPT_INVALID_ARGS", `--brief-out escapes repository root via symbolic link: "${briefOut}".`);
+  }
+}
+
 export function writePromptBrief({ kind, repo = process.cwd(), briefOut = "" } = {}) {
   const prompt = generatePrompt(kind);
-  const raw = typeof briefOut === "string" ? briefOut.trim() : "";
-  if (!raw) throw promptError("PROMPT_INVALID_ARGS", "--brief-out requires a non-empty file path.");
+  if (typeof briefOut !== "string" || briefOut.length === 0 || briefOut.trim().length === 0) {
+    throw promptError("PROMPT_INVALID_ARGS", "--brief-out requires a non-empty file path.");
+  }
+  const raw = briefOut;
+  if (raw.includes("\0") || /[\x00-\x1f\x7f]/.test(raw)) {
+    throw promptError("PROMPT_INVALID_ARGS", `--brief-out contains invalid control characters: "${briefOut}".`);
+  }
+  if (raw !== raw.trim()) {
+    throw promptError("PROMPT_INVALID_ARGS", `--brief-out must not have leading or trailing whitespace: "${briefOut}".`);
+  }
   if (/[\\/]$/.test(raw)) throw promptError("PROMPT_INVALID_ARGS", `--brief-out must be a file path, not a directory: "${briefOut}".`);
-  const segments = raw.split(/[\\/]+/);
-  if (segments.includes("..")) {
+  const rawSegments = raw.split(/[\\/]+/);
+  if (rawSegments.includes("..")) {
     throw promptError("PROMPT_INVALID_ARGS", `--brief-out must not contain path traversal: "${briefOut}".`);
   }
+  if (process.platform !== "win32" && (/^[A-Za-z]:/.test(raw) || /^\\\\/.test(raw))) {
+    throw promptError("PROMPT_INVALID_ARGS", `--brief-out rejects non-native Windows path form on POSIX: "${briefOut}".`);
+  }
+  if (process.platform === "win32" && /^[A-Za-z]:(?![\\/])/.test(raw)) {
+    throw promptError("PROMPT_INVALID_ARGS", `--brief-out rejects drive-relative Windows path: "${briefOut}".`);
+  }
   const repoRoot = path.resolve(repo);
-  const isAbs = path.isAbsolute(raw) || path.win32.isAbsolute(raw) || /^[A-Za-z]:/.test(raw);
+  const isAbs = path.isAbsolute(raw);
   if (!isAbs) {
     const trimmedRel = raw.replace(/^(?:\.[\\/])+/, "");
     const relCheck = validateSafeRelativePath(trimmedRel);
@@ -1689,22 +1792,25 @@ export function writePromptBrief({ kind, repo = process.cwd(), briefOut = "" } =
       throw promptError("PROMPT_INVALID_ARGS", `--brief-out rejected (${relCheck.reason}): "${briefOut}".`);
     }
   } else {
-    if (raw.includes("\0") || /[\x00-\x1f\x7f]/.test(raw)) {
-      throw promptError("PROMPT_INVALID_ARGS", `--brief-out contains invalid control characters: "${briefOut}".`);
+    const rootPart = path.parse(raw).root;
+    const remainder = raw.slice(rootPart.length);
+    const absSegments = remainder.split(/[\\/]+/);
+    if (absSegments.length === 0 || absSegments.some((seg) => seg === "")) {
+      throw promptError("PROMPT_INVALID_ARGS", `--brief-out contains empty path segment: "${briefOut}".`);
     }
-    const resolvedCheck = path.resolve(raw);
-    const rootPart = path.parse(resolvedCheck).root;
-    const remainder = resolvedCheck.slice(rootPart.length);
-    for (const seg of remainder.split(/[\\/]+/).filter(Boolean)) {
+    for (const seg of absSegments) {
       const segCheck = validateSafePathSegment(seg);
       if (!segCheck.ok) {
         throw promptError("PROMPT_INVALID_ARGS", `--brief-out segment rejected (${segCheck.reason}): "${briefOut}".`);
       }
     }
   }
-  const resolved = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(repoRoot, raw);
-  if (!path.isAbsolute(raw) && !isPathInside(repoRoot, resolved)) {
+  const resolved = isAbs ? path.resolve(raw) : path.resolve(repoRoot, raw);
+  if (!isAbs && !isPathInside(repoRoot, resolved)) {
     throw promptError("PROMPT_INVALID_ARGS", `--brief-out must stay inside the repository: "${briefOut}".`);
+  }
+  if (!isAbs) {
+    assertNoSymlinkBriefAncestors(repoRoot, resolved, briefOut);
   }
   let stat = null;
   try {
@@ -1857,6 +1963,19 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
     maxAgeHours: receiptMaxAgeHours,
     nowMs,
   });
+  const redactPaths = Boolean(opts.redactPaths);
+  const redactWorktreePath = (wtPath) => {
+    if (!redactPaths || typeof wtPath !== "string" || !wtPath) return wtPath;
+    const resolvedWt = path.resolve(wtPath);
+    const eq = process.platform === "win32"
+      ? resolvedWt.toLowerCase() === repoRoot.toLowerCase()
+      : resolvedWt === repoRoot;
+    return eq ? "<repo>" : "<worktree>";
+  };
+  const visibleWorktrees = {
+    ...worktrees,
+    worktrees: worktrees.worktrees.map((wt) => (redactPaths ? { ...wt, path: redactWorktreePath(wt.path) } : wt)),
+  };
   const report = {
     generatedAt: new Date(nowMs).toISOString(),
     repo: repoRoot,
@@ -1880,9 +1999,9 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
     worktrees: {
       baseBranch: worktrees.baseBranch,
       count: worktrees.worktrees.length,
-      superseded: worktrees.worktrees.filter((wt) => wt.superseded).map((wt) => wt.path),
-      dirty: worktrees.worktrees.filter((wt) => wt.dirtyTracked > 0 || wt.untracked > 0).map((wt) => wt.path),
-      removable: worktrees.worktrees.filter((wt) => wt.removable).map((wt) => wt.path),
+      superseded: worktrees.worktrees.filter((wt) => wt.superseded).map((wt) => redactWorktreePath(wt.path)),
+      dirty: worktrees.worktrees.filter((wt) => wt.dirtyTracked > 0 || wt.untracked > 0).map((wt) => redactWorktreePath(wt.path)),
+      removable: worktrees.worktrees.filter((wt) => wt.removable).map((wt) => redactWorktreePath(wt.path)),
     },
     inbox: inboxSummary,
     sessionHealth,
@@ -1994,7 +2113,7 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
         reason: "t3-disabled-by-config",
       };
     } else if (t3Mode === "mcp" && !opts.t3Bin && !opts.t3Runner) {
-      report.t3 = buildMcpT3Report(worktrees, "mcp");
+      report.t3 = buildMcpT3Report(visibleWorktrees, "mcp");
     } else {
       const probed = await probeT3({
         repoRoot,
@@ -2011,9 +2130,12 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
         !cfg.t3Bin &&
         (probed.status === T3_STATUS.ABSENT || probed.status === T3_STATUS.UNSUPPORTED_SHIM)
       ) {
-        report.t3 = buildMcpT3Report(worktrees, "auto");
+        report.t3 = buildMcpT3Report(visibleWorktrees, "auto");
       } else {
-        report.t3 = { mode: t3Mode, ...probed };
+        const sanitizedWorktrees = redactPaths && Array.isArray(probed.worktrees)
+          ? probed.worktrees.map((wt) => (wt && typeof wt === "object" ? { ...wt, path: redactWorktreePath(wt.path) } : wt))
+          : probed.worktrees;
+        report.t3 = { mode: t3Mode, ...probed, worktrees: sanitizedWorktrees };
       }
     }
   } catch (err) {
@@ -3640,10 +3762,11 @@ function runInvariantStage(repoRoot, cfg, { strict = false, redactPaths = false,
     ...(unknownConfigFindings.length > 0 && !strict ? unknownConfigFindings : []),
   ];
   const hardFailures = failures.length > 0;
+  const passedCount = checks.filter((c) => c.ok).length;
   const status = hardFailures ? "FAIL" : (advisoryFindings.length > 0 ? "WARN" : "PASS");
   const detailBase = hardFailures
     ? `${failures.length} invariant failure(s): ${failures.slice(0, MAX_DOCTOR_SAMPLE_ERRORS).join(" | ")}`
-    : `${checks.length}/${checks.length} invariants verified`;
+    : `${passedCount}/${checks.length} invariants verified`;
   const findings = [...failures, ...advisoryFindings];
 
   return {
@@ -3654,7 +3777,7 @@ function runInvariantStage(repoRoot, cfg, { strict = false, redactPaths = false,
     detail: `${detailBase}; requirementBlocks=${reqAudit.findings.length}; unknownConfigKeys=${unknownConfigFindings.length}`,
     metrics: {
       total: checks.length,
-      passed: checks.filter((c) => c.ok).length,
+      passed: passedCount,
       failed: failures.length,
       requirementBlocks: reqAudit.findings.length,
       unknownConfigKeys: unknownConfigFindings.length,
@@ -3947,8 +4070,28 @@ function parseArgs(argv) {
   let i = 0;
   for (; i < argv.length; i++) {
     const a = argv[i];
+    if (a === "--") {
+      const trailing = argv.slice(i + 1);
+      if (trailing.length > 0) {
+        throw new Error(`Unexpected positional argument "${trailing[0]}". Run \`node scripts/agent/overwatch.mjs --help\` for usage.`);
+      }
+      break;
+    }
     if (!opts.commandExplicit && OVERWATCH_COMMANDS.includes(a)) {
-      opts.command = a;
+      if (a === "status") {
+        opts.command = "doctor";
+        opts.commandAlias = "status";
+      } else if (a === "help") {
+        opts.command = "help";
+        opts.help = true;
+        const next = argv[i + 1];
+        if (next && !next.startsWith("-")) {
+          opts.helpTarget = next;
+          i++;
+        }
+      } else {
+        opts.command = a;
+      }
       opts.commandExplicit = true;
       if (a === "sync" || a === "oc" || a === "t3") {
         opts.passthrough = argv.slice(i + 1);
@@ -3976,6 +4119,7 @@ function parseArgs(argv) {
     else if (a === "--dry-run") opts.dryRun = true;
     else if (a === "--apply") opts.apply = true;
     else if (a === "--force") opts.force = true;
+    else if (a === "--yes") opts.yes = true;
     else if (a === "--with-docs") opts.withDocs = true;
     else if (a === "--no-docs") opts.withDocs = false;
     else if (a === "--with-tests") opts.withTests = true;
@@ -4090,10 +4234,33 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
     throw nextErr;
   }
   if (opts.help) {
-    if (opts.command === "prompt") out(PROMPT_HELP);
-    else if (opts.command === "session-record") out(SESSION_RECORD_HELP);
-    else if (opts.commandExplicit) out(getSubcommandHelp(opts.command, { binName: "node scripts/agent/overwatch.mjs" }) || HELP);
-    else out(HELP);
+    const emitHelpFor = (cmd, alias = null) => {
+      if (cmd === "prompt") { out(PROMPT_HELP); return true; }
+      if (cmd === "session-record") { out(SESSION_RECORD_HELP); return true; }
+      if (cmd === "status" || alias === "status") {
+        const docHelp = getSubcommandHelp("doctor", { binName: "node scripts/agent/overwatch.mjs" });
+        if (docHelp) {
+          out(
+            docHelp
+              .replace(/^Agent Overwatch doctor/, "Agent Overwatch status (alias for doctor)")
+              .replace("Usage: node scripts/agent/overwatch.mjs doctor", "Usage: node scripts/agent/overwatch.mjs status"),
+          );
+          return true;
+        }
+      }
+      const focused = getSubcommandHelp(cmd, { binName: "node scripts/agent/overwatch.mjs" });
+      if (focused) { out(focused); return true; }
+      return false;
+    };
+    if (opts.command === "help") {
+      if (!opts.helpTarget) { out(HELP); return 0; }
+      if (!emitHelpFor(opts.helpTarget)) {
+        throw new Error(formatUnknownCommandError(opts.helpTarget, OVERWATCH_COMMANDS, { binName: "node scripts/agent/overwatch.mjs" }));
+      }
+      return 0;
+    }
+    if (opts.commandExplicit && emitHelpFor(opts.command, opts.commandAlias)) return 0;
+    out(HELP);
     return 0;
   }
   if (opts.command === "session-record") {
@@ -4240,6 +4407,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
             repo: opts.repo,
             minSystemFreeGiB: opts.minSystemFreeGiB,
             skipHooks: opts.skipHooks,
+            redactPaths: Boolean(opts.redactPaths),
           });
         }
       }

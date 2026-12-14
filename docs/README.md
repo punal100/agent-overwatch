@@ -53,6 +53,6 @@ Documentation follows the four-quadrant layout: **tutorials** walk through setup
 - [Why Dedicated Cron Threads and Mechanical Rotation Exist](explanation/why-dedicated-cron-and-rotation.md)
 - [Multi-Stage Adversarial Audits, Formal Invariants, Performance & Diataxis](explanation/multi-stage-audit-and-invariants.md)
 - [Context Engineering, Thin Coordinators & Why Pre-Compaction Rotation Beats `/compact`](explanation/context-engineering.md)
-- [The 7-Scenario Failure & Drift Recovery Taxonomy](explanation/recovery-taxonomy.md)
+- [The 8-Scenario Failure & Drift Recovery Taxonomy](explanation/recovery-taxonomy.md)
 - [Multi-Project Compute Policy & Anti-Substitution Fidelity Gate](explanation/multi-project-compute-policy.md)
 - [Opt-In Swarm Overlay: Demand, Pressure & ToS Separation](explanation/swarm-overlay.md)

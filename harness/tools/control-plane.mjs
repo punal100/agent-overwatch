@@ -734,9 +734,10 @@ export function formatControlCoverageSummary(summary) {
   if (evidence.ok) {
     lines.push(`  Evidence Gate: OK (executableChecksRun=${evidence.executableChecksRun ?? 0}, skipped=${evidence.skippedChecks ?? 0})`);
   } else {
-    lines.push(
-      `  Evidence Gate: FAIL (${evidence.code || "MISSING_VERIFICATION_EVIDENCE"}: ${evidence.message || "zero executable verification checks ran"})`,
-    );
+    const code = evidence.code || "MISSING_VERIFICATION_EVIDENCE";
+    const msg = evidence.message || "zero executable verification checks ran";
+    const detail = msg.startsWith(`${code}:`) ? msg : `${code}: ${msg}`;
+    lines.push(`  Evidence Gate: FAIL (${detail})`);
   }
   const unknown = isPlainObject(data.unknownConfigKeys) ? data.unknownConfigKeys : { ok: true, unknownKeys: [] };
   if (unknown.ok && !data.configError) {

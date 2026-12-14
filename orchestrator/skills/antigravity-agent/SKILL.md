@@ -1,6 +1,6 @@
 ---
 name: antigravity-agent
-description: Use when the user wants to check Antigravity Desktop liveness or supervise an interactive Antigravity Desktop session. Web Orchestrator skill for read-only supervision of Antigravity Desktop sessions over self-hosted Remote MCP, Thin-Coordinator invoke_subagent enforcement, reactive inbox-watchdog.mjs wakeups, 7-scenario recovery packets, and strictly ToS-compliant in-session self-rotation via Antigravity's built-in conversations skill. Antigravity is hard-routed to interactive, single-user work only: never an automated batch or swarm lane.
+description: Use when checking Antigravity Desktop liveness, supervising interactive single-user sessions via Remote MCP and inbox-watchdog.mjs, or rotating sessions with the conversations skill.
 ---
 # Antigravity Agent (Web Orchestrator Skill)
 

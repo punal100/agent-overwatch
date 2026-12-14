@@ -58,6 +58,8 @@ test("P12-D: cli-ux pure helpers cover EPIPE-safe color policy, styling, edit di
   assert.equal(suggestClosest("adpot", ["init", "adopt", "verify"]), "adopt");
   assert.equal(suggestClosest("audti", ["audit", "init"]), "audit");
   assert.equal(suggestClosest("zzzzzz", ["init", "audit"], { maxDistance: 2 }), null);
+  assert.equal(suggestClosest("-", ["-h", "--help"]), null);
+  assert.equal(suggestClosest("--", ["-h", "--help"]), null);
   assert.equal(suggestClosest("--strct", ["--strict", "--stage"]), "--strict");
   assert.equal(suggestClosest("--yess", ["--yes", "--force"]), "--yes");
 
@@ -105,15 +107,29 @@ test("P12-D: cli-ux pure helpers cover EPIPE-safe color policy, styling, edit di
     assert.ok(agentEntry && typeof agentEntry.command === "string" && agentEntry.command.length > 0, `missing agent-overwatch task ${task}`);
     assert.ok(overwatchEntry && typeof overwatchEntry.command === "string" && overwatchEntry.command.length > 0, `missing overwatch task ${task}`);
   }
-  for (const cmd of ["init", "adopt", "upgrade", "uninstall", "verify", "audit", "doctor", "wakeup", "prompt", "session-record", "sync", "t3", "oc", "ag", "plan", "query", "outline", "record"]) {
+  const standaloneUsage = {
+    plan: "Usage: node scripts/agent/swarm-plan.mjs ",
+    query: "Usage: node scripts/agent/query-reqs.mjs ",
+    outline: "Usage: node scripts/agent/code-outline.mjs ",
+    record: "Usage: node scripts/agent/record-prompt.mjs ",
+  };
+  const overwatchRunnerCmds = new Set(["wakeup", "sync", "t3", "oc", "ag"]);
+  for (const cmd of ["init", "adopt", "upgrade", "verify", "audit", "doctor", "wakeup", "prompt", "session-record", "sync", "t3", "oc", "ag", "plan", "query", "outline", "record"]) {
     assert.ok(SUBCOMMAND_HELP[cmd], `SUBCOMMAND_HELP missing ${cmd}`);
     const text = getSubcommandHelp(cmd);
     assert.match(text, /Purpose: /);
-    assert.match(text, /Usage: agent-overwatch /);
+    if (standaloneUsage[cmd]) {
+      assert.equal(text.includes(standaloneUsage[cmd]), true, `${cmd} must show standalone script Usage`);
+    } else if (overwatchRunnerCmds.has(cmd)) {
+      assert.equal(text.includes(`Usage: node scripts/agent/overwatch.mjs ${cmd}`), true, `${cmd} must show overwatch.mjs Usage`);
+    } else {
+      assert.equal(text.includes(`Usage: agent-overwatch ${cmd}`), true, `${cmd} must show agent-overwatch Usage`);
+    }
     assert.match(text, /Options:/);
     assert.match(text, /Examples:/);
     assert.match(text, /Exit codes:/);
   }
+  assert.equal(Object.prototype.hasOwnProperty.call(SUBCOMMAND_HELP, "uninstall"), false, "phantom uninstall must not exist");
 });
 
 test("P12-D: agent-overwatch --help leads with task-oriented Reverse Index groups and runnable commands", () => {
@@ -145,7 +161,6 @@ test("P12-D: agent-overwatch <subcommand> --help and -h print focused help and e
     "init",
     "adopt",
     "upgrade",
-    "uninstall",
     "doctor",
     "audit",
     "verify",
@@ -161,6 +176,13 @@ test("P12-D: agent-overwatch <subcommand> --help and -h print focused help and e
     "outline",
     "record",
   ];
+  const standalonePrefix = {
+    plan: "node scripts/agent/swarm-plan.mjs",
+    query: "node scripts/agent/query-reqs.mjs",
+    outline: "node scripts/agent/code-outline.mjs",
+    record: "node scripts/agent/record-prompt.mjs",
+  };
+  const overwatchCmds = new Set(["wakeup", "sync", "t3", "oc", "ag"]);
   const captured = {};
   for (const cmd of commands) {
     for (const flag of ["--help", "-h"]) {
@@ -168,7 +190,12 @@ test("P12-D: agent-overwatch <subcommand> --help and -h print focused help and e
       assert.equal(res.status, 0, `${cmd} ${flag} failed: ${res.stderr}`);
       assert.equal(res.stderr, "");
       assert.equal(ANSI_RE.test(res.stdout), false);
-      assert.ok(res.stdout.includes(`Usage: agent-overwatch ${cmd}`), `${cmd} help missing usage`);
+      const expectedUsage = standalonePrefix[cmd]
+        ? `Usage: ${standalonePrefix[cmd]}`
+        : overwatchCmds.has(cmd)
+          ? `Usage: node scripts/agent/overwatch.mjs ${cmd}`
+          : `Usage: agent-overwatch ${cmd}`;
+      assert.ok(res.stdout.includes(expectedUsage), `${cmd} help missing runnable usage "${expectedUsage}"`);
       for (const label of ["Purpose:", "Options:", "Examples:", "Exit codes:"]) {
         assert.ok(res.stdout.includes(label), `${cmd} help missing ${label}`);
       }
@@ -177,11 +204,13 @@ test("P12-D: agent-overwatch <subcommand> --help and -h print focused help and e
       if (flag === "--help") captured[cmd] = res.stdout;
     }
   }
+  const phantom = runBin(["uninstall", "--help"]);
+  assert.equal(phantom.status, 1, "phantom uninstall --help must exit 1");
+  assert.match(phantom.stderr, /Unknown command "uninstall"/);
   assert.match(captured.init, /--dry-run/);
   assert.match(captured.init, /--cockpit/);
   assert.match(captured.adopt, /--apply/);
   assert.match(captured.upgrade, /--skip-verify/);
-  assert.match(captured.uninstall, /--apply/);
   assert.match(captured.verify, /--skip-hooks/);
   assert.match(captured.audit, /--stage/);
   assert.match(captured.audit, /--strict/);
@@ -331,7 +360,7 @@ function runBrokenPipe(args) {
       clearTimeout(timer);
       reject(err);
     });
-    writer.on("exit", (code, signal) => {
+    writer.on("close", (code, signal) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);

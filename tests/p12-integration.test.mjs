@@ -7,6 +7,9 @@ import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { initRepo } from "../installer/install.mjs";
 import { T3_CORE_TOOL_FILES, TOOL_FILES, cleanGitEnv } from "../harness/tools/harness-config.mjs";
+import { detectGitLockFiles } from "../harness/tools/fs-git-safety.mjs";
+import { formatControlCoverageSummary } from "../harness/tools/control-plane.mjs";
+import { writeLocalSyncReceipt } from "../harness/tools/drive-code-sync.mjs";
 import {
   auditStaleWorktrees,
   collectWakeup,
@@ -41,6 +44,7 @@ function git(cwd, args) {
 function makeTempGitRepo(prefix = "overwatch-p12-int-") {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   git(dir, ["init", "-b", "main"]);
+  git(dir, ["config", "core.autocrlf", "false"]);
   git(dir, ["config", "user.name", "Test Bot"]);
   git(dir, ["config", "user.email", "test-bot@example.invalid"]);
   fs.writeFileSync(path.join(dir, "README.md"), "# Temp Project\n", "utf8");
@@ -87,7 +91,7 @@ test("P12 integration: initRepo ships all 13 T3 core tools and standalone script
       assert.equal(fs.existsSync(path.join(repo, "scripts", "agent", helper)), true, `Installed repo must contain ${helper}`);
     }
 
-    const docRun = runNode(installedOverwatch, ["doctor", "--repo", ".", "--redact-paths", "--json"], { cwd: repo });
+    const docRun = runNode(installedOverwatch, ["doctor", "--repo", ".", "--min-free-gib", "0.01", "--redact-paths", "--json"], { cwd: repo });
     assert.equal(docRun.status, 0, docRun.stderr || docRun.stdout);
     const docPayload = JSON.parse(docRun.stdout);
     assert.equal(docPayload.status, "ok");
@@ -103,13 +107,13 @@ test("P12 integration: initRepo ships all 13 T3 core tools and standalone script
     assert.equal(auditPayload.ok, true);
     assert.ok(auditPayload.controlCoverage);
 
-    const verifyRun = runNode(installedOverwatch, ["verify", "--repo", ".", "--skip-hooks", "--json"], { cwd: repo });
+    const verifyRun = runNode(installedOverwatch, ["verify", "--repo", ".", "--min-free-gib", "0.01", "--skip-hooks", "--json"], { cwd: repo });
     assert.equal(verifyRun.status, 0, verifyRun.stderr || verifyRun.stdout);
     const verifyPayload = JSON.parse(verifyRun.stdout);
     assert.equal(verifyPayload.ok, true);
     assert.equal(verifyPayload.controlCoverage.evidenceGate.ok, true);
 
-    const wakeupRun = runNode(installedOverwatch, ["wakeup", "--repo", ".", "--json"], { cwd: repo });
+    const wakeupRun = runNode(installedOverwatch, ["wakeup", "--repo", ".", "--min-free-gib", "0.01", "--json"], { cwd: repo });
     assert.equal(wakeupRun.status, 0, wakeupRun.stderr || wakeupRun.stdout);
     const wakeupPayload = JSON.parse(wakeupRun.stdout);
     assert.equal(wakeupPayload.ok, true);
@@ -137,6 +141,7 @@ test("P12 integration: doctor and audit detect stale git locks, unknown config k
 
     const lockWarn = await runDoctor({
       repo,
+      minSystemFreeGiB: 0.01,
       redactPaths: true,
       gitLockOptions: { _isGitProcessRunning: () => false },
     });
@@ -147,6 +152,7 @@ test("P12 integration: doctor and audit detect stale git locks, unknown config k
 
     const lockStrict = await runDoctor({
       repo,
+      minSystemFreeGiB: 0.01,
       strict: true,
       redactPaths: true,
       gitLockOptions: { _isGitProcessRunning: () => false },
@@ -161,13 +167,13 @@ test("P12 integration: doctor and audit detect stale git locks, unknown config k
     cfgRaw.cockpt = "t3";
     fs.writeFileSync(cfgPath, `${JSON.stringify(cfgRaw, null, 2)}\n`, "utf8");
 
-    const cfgWarn = await runDoctor({ repo, redactPaths: true });
+    const cfgWarn = await runDoctor({ repo, minSystemFreeGiB: 0.01, redactPaths: true });
     const cfgWarnCheck = cfgWarn.checks.find((c) => c.name === "config-keys");
     assert.equal(cfgWarnCheck.status, "WARN");
     assert.match(cfgWarnCheck.detail, /cockpt/);
     assert.match(cfgWarnCheck.detail, /did you mean "cockpit"\?/);
 
-    const cfgStrict = await runDoctor({ repo, strict: true, redactPaths: true });
+    const cfgStrict = await runDoctor({ repo, minSystemFreeGiB: 0.01, strict: true, redactPaths: true });
     assert.equal(cfgStrict.checks.find((c) => c.name === "config-keys").status, "FAIL");
     assert.equal(cfgStrict.status, "failed");
 
@@ -175,6 +181,7 @@ test("P12 integration: doctor and audit detect stale git locks, unknown config k
     assert.equal(invWarn.ok, true);
     assert.equal(invWarn.stages[0].status, "WARN");
     assert.equal(invWarn.stages[0].metrics.unknownConfigKeys, 1);
+    assert.match(invWarn.stages[0].detail, /5\/6 invariants verified/);
 
     const invStrict = await runAudit({ repo, stage: "invariants", strict: true });
     assert.equal(invStrict.ok, false);
@@ -186,9 +193,15 @@ test("P12 integration: doctor and audit detect stale git locks, unknown config k
     const hookPath = path.join(repo, ".git", "hooks", "pre-commit");
     fs.mkdirSync(path.dirname(hookPath), { recursive: true });
     fs.writeFileSync(hookPath, "#!/bin/sh\nexit 0\n", { encoding: "utf8", mode: 0o755 });
-    const hookDoc = await runDoctor({ repo, redactPaths: true });
+    const hookDoc = await runDoctor({ repo, minSystemFreeGiB: 0.01, redactPaths: true });
     assert.equal(hookDoc.checks.find((c) => c.name === "git-hooks").status, "PASS");
     assert.equal(hookDoc.controlCoverage.gitHooks.status, "enforced");
+
+    // 4. R2 A-P2-5: detectGitLockFiles resolves owning repo from subdirectory
+    const subDir = path.join(repo, "scripts", "agent");
+    const subLocks = detectGitLockFiles(subDir, { _isGitProcessRunning: () => false });
+    assert.equal(subLocks.ok, true);
+    assert.equal(subLocks.hasLocks, false);
   } finally {
     fs.rmSync(repo, RM_OPTS);
   }
@@ -231,10 +244,29 @@ test("P12 integration: session-record and wakeup enforce MAST thrash, checkpoint
     // Legacy record stays backward compatible (no thrash keys, zero thrash warnings)
     const legacy = recordSessionState({ repo, session: { runCount: "1", itemCount: "10" } });
     assert.equal(Object.prototype.hasOwnProperty.call(legacy.state, "consecutiveFailures"), false);
-    const legacyWake = await collectWakeup({ repo });
+    const legacyWake = await collectWakeup({ repo, minSystemFreeGiB: 0.01 });
     assert.equal(legacyWake.warnings.includes("THRASH_TWO_STRIKE"), false);
     assert.equal(legacyWake.warnings.includes("STATE_OSCILLATION_LOOP"), false);
     assert.equal(legacyWake.warnings.includes("CHECKPOINT_SHA_UNRESOLVED"), false);
+
+    // R2 A-P1-1: 10-char core.abbrev receipt head must match 7-char gitReportAsync head without false DRIVE_CODE_STALE_HEAD
+    writeLocalSyncReceipt(repo, {
+      schemaVersion: 1,
+      syncedAt: new Date().toISOString(),
+      head: headSha.slice(0, 10),
+      branch: "main",
+      dirty: false,
+      mode: "copy",
+      remote: "remote:Projects/Test/code",
+      files: 1,
+      bytes: 10,
+      skipped: 0,
+      skippedByReason: {},
+      manifestSha256: "0".repeat(64),
+    });
+    const receiptWake = await collectWakeup({ repo, minSystemFreeGiB: 0.01 });
+    assert.equal(receiptWake.warnings.includes("DRIVE_CODE_STALE_HEAD"), false, "10-char receipt SHA must match 7-char head prefix");
+    assert.equal(receiptWake.drive.receipt.stale, false);
 
     // Two consecutive failures with same error signature -> THRASH_TWO_STRIKE
     assert.equal(
@@ -245,7 +277,7 @@ test("P12 integration: session-record and wakeup enforce MAST thrash, checkpoint
       await runCli(["session-record", "--repo", repo, "--record-failure", "--error-signature", "ERR_COMPILE_42", "--json"], { out: () => {}, err: () => {} }),
       0,
     );
-    const thrashWake = await collectWakeup({ repo });
+    const thrashWake = await collectWakeup({ repo, minSystemFreeGiB: 0.01 });
     assert.equal(thrashWake.sessionHealth.warnings.includes("THRASH_TWO_STRIKE"), true);
     assert.equal(thrashWake.warnings.includes("THRASH_TWO_STRIKE"), true);
     assert.match(formatWakeup(thrashWake), /THRASH_TWO_STRIKE/);
@@ -255,7 +287,7 @@ test("P12 integration: session-record and wakeup enforce MAST thrash, checkpoint
       await runCli(["session-record", "--repo", repo, "--reset-failures", "--json"], { out: () => {}, err: () => {} }),
       0,
     );
-    const resetWake = await collectWakeup({ repo });
+    const resetWake = await collectWakeup({ repo, minSystemFreeGiB: 0.01 });
     assert.equal(resetWake.warnings.includes("THRASH_TWO_STRIKE"), false);
 
     // Unresolved checkpoint SHA -> CHECKPOINT_SHA_UNRESOLVED; real HEAD resolves cleanly
@@ -263,14 +295,14 @@ test("P12 integration: session-record and wakeup enforce MAST thrash, checkpoint
       await runCli(["session-record", "--repo", repo, "--checkpoint-sha", "deadbeef1234", "--json"], { out: () => {}, err: () => {} }),
       0,
     );
-    const badShaWake = await collectWakeup({ repo });
+    const badShaWake = await collectWakeup({ repo, minSystemFreeGiB: 0.01 });
     assert.equal(badShaWake.warnings.includes("CHECKPOINT_SHA_UNRESOLVED"), true);
 
     assert.equal(
       await runCli(["session-record", "--repo", repo, "--checkpoint-sha", headSha, "--json"], { out: () => {}, err: () => {} }),
       0,
     );
-    const goodShaWake = await collectWakeup({ repo });
+    const goodShaWake = await collectWakeup({ repo, minSystemFreeGiB: 0.01 });
     assert.equal(goodShaWake.warnings.includes("CHECKPOINT_SHA_UNRESOLVED"), false);
 
     // Repeated state signature without HEAD progress -> STATE_OSCILLATION_LOOP
@@ -282,31 +314,51 @@ test("P12 integration: session-record and wakeup enforce MAST thrash, checkpoint
       await runCli(["session-record", "--repo", repo, "--state-signature", "edit:noop-loop", "--head-sha", headSha, "--json"], { out: () => {}, err: () => {} }),
       0,
     );
-    const oscWake = await collectWakeup({ repo });
+    const oscWake = await collectWakeup({ repo, minSystemFreeGiB: 0.01 });
     assert.equal(oscWake.warnings.includes("STATE_OSCILLATION_LOOP"), true);
     assert.match(formatWakeup(oscWake), /STATE_OSCILLATION_LOOP/);
 
-    // Conflicting flags fail closed with exit 1
-    const errs = [];
-    const conflictCode = await runCli(
-      ["session-record", "--repo", repo, "--reset-failures", "--record-failure", "--json"],
-      { out: () => {}, err: (line) => errs.push(line) },
-    );
-    assert.equal(conflictCode, 1);
-    assert.match(errs.join("\n"), /SESSION_INVALID_ARGS/);
+    // Conflicting flags fail closed with exit 1 (R2 A-P2-2)
+    for (const conflictArgs of [
+      ["--reset-failures", "--record-failure"],
+      ["--reset-failures", "--consecutive-failures", "2"],
+      ["--reset-failures", "--error-signature", "ERR_X"],
+      ["--record-failure", "--consecutive-failures", "2"],
+    ]) {
+      const errs = [];
+      const conflictCode = await runCli(
+        ["session-record", "--repo", repo, ...conflictArgs, "--json"],
+        { out: () => {}, err: (line) => errs.push(line) },
+      );
+      assert.equal(conflictCode, 1, `Expected conflict error for ${conflictArgs.join(" ")}`);
+      assert.match(errs.join("\n"), /SESSION_INVALID_ARGS/);
+    }
   } finally {
     fs.rmSync(repo, RM_OPTS);
   }
 });
 
-test("P12 integration: writePromptBrief rejects reserved Windows device names, ADS colons, and trailing dots", () => {
+test("P12 integration: writePromptBrief rejects reserved devices, ADS, whitespace/control chars, and drive-relative/UNC forms", () => {
   const repo = makeTempGitRepo("overwatch-p12-brief-");
   try {
-    for (const badPath of [".cache/briefs/CON.md", ".cache/briefs/NUL.txt", ".cache/briefs/brief.md:stream", ".cache/briefs/bad."]) {
+    const badPaths = [
+      ".cache/briefs/CON.md",
+      ".cache/briefs/NUL.txt",
+      ".cache/briefs/brief.md:stream",
+      ".cache/briefs/bad.",
+      ".cache/briefs/brief.md ",
+      " .cache/briefs/brief.md",
+      ".cache/briefs/brief.md\n",
+      "\t.cache/briefs/brief.md",
+      ...(process.platform === "win32"
+        ? ["C:brief.md"]
+        : [["\\\\server", "share", "brief.md"].join("\\"), ["C:", "temp", "brief.md"].join("\\")]),
+    ];
+    for (const badPath of badPaths) {
       assert.throws(
         () => writePromptBrief({ kind: "worker-slice", repo, briefOut: badPath }),
         (err) => err && err.code === "PROMPT_INVALID_ARGS",
-        `Expected PROMPT_INVALID_ARGS for "${badPath}"`,
+        `Expected PROMPT_INVALID_ARGS for ${JSON.stringify(badPath)}`,
       );
     }
   } finally {
@@ -314,7 +366,7 @@ test("P12 integration: writePromptBrief rejects reserved Windows device names, A
   }
 });
 
-test("P12 integration: overwatch.mjs UX features (reverse index, subcommand help, typos, --no-color, EPIPE)", async () => {
+test("P12 integration: overwatch.mjs UX features, R2 parity (--yes, --, help, status), and crisp 1-sentence skill frontmatter", async () => {
   const globalOut = [];
   assert.equal(await runCli(["--help"], { out: (l) => globalOut.push(l), err: () => {} }), 0);
   const globalText = globalOut.join("\n");
@@ -325,8 +377,57 @@ test("P12 integration: overwatch.mjs UX features (reverse index, subcommand help
   assert.equal(await runCli(["doctor", "--help"], { out: (l) => subOut.push(l), err: () => {} }), 0);
   const subText = subOut.join("\n");
   assert.match(subText, /Purpose:/);
-  assert.match(subText, /Usage: node scripts\/agent\/overwatch\.mjs doctor/);
+  assert.match(subText, /Usage: node scripts\/agent\/overwatch\.mjs doctor \[--repo\|--target <dir>\] \[--min-free-gib <N>\] \[--redact-paths\] \[--strict\] \[--json\]/);
   assert.match(subText, /Exit codes:/);
+
+  // R2 B-P1-4 / B-P1-5 / B-P2-6 parity checks
+  const yesDry = runNode(OVERWATCH_BIN, ["init", "--repo", REPO_ROOT, "--dry-run", "--yes"]);
+  assert.equal(yesDry.status, 0, yesDry.stderr || yesDry.stdout);
+
+  const dashDash = runNode(OVERWATCH_BIN, ["--", "--help"]);
+  assert.equal(dashDash.status, 1);
+  assert.equal(dashDash.stderr.includes("Did you mean"), false, `Unexpected suggestion: ${dashDash.stderr}`);
+
+  const docDashDash = runNode(OVERWATCH_BIN, ["doctor", "--", "--help"]);
+  assert.equal(docDashDash.status, 1);
+  assert.equal(docDashDash.stderr.includes("Did you mean"), false, `Unexpected suggestion: ${docDashDash.stderr}`);
+
+  const statusHelp = runNode(OVERWATCH_BIN, ["status", "--help"]);
+  assert.equal(statusHelp.status, 0, statusHelp.stderr);
+  assert.match(statusHelp.stdout, /Agent Overwatch status \(alias for doctor\)/);
+
+  const helpDoctor = runNode(OVERWATCH_BIN, ["help", "doctor"]);
+  assert.equal(helpDoctor.status, 0, helpDoctor.stderr);
+  assert.match(helpDoctor.stdout, /Usage: node scripts\/agent\/overwatch\.mjs doctor/);
+
+  const helpProto = runNode(OVERWATCH_BIN, ["help", "__proto__"]);
+  assert.equal(helpProto.status, 1);
+
+  // R2 A-P2-6: formatControlCoverageSummary must not duplicate MISSING_VERIFICATION_EVIDENCE prefix
+  const formattedGap = formatControlCoverageSummary({
+    ok: false,
+    hardEnforcedGates: [],
+    advisoryMarkdownRules: [],
+    evidenceGate: {
+      ok: false,
+      code: "MISSING_VERIFICATION_EVIDENCE",
+      message: "MISSING_VERIFICATION_EVIDENCE: zero executable checks ran",
+    },
+    unknownConfigKeys: { ok: true, unknownKeys: [] },
+  });
+  assert.equal(formattedGap.includes("MISSING_VERIFICATION_EVIDENCE: MISSING_VERIFICATION_EVIDENCE:"), false);
+
+  // R2 B-P1-1: all 6 SKILL.md frontmatter descriptions must be crisp 1-sentence (< 260 chars)
+  const skillsDir = path.join(REPO_ROOT, "orchestrator", "skills");
+  for (const entry of fs.readdirSync(skillsDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const rawSkill = fs.readFileSync(path.join(skillsDir, entry.name, "SKILL.md"), "utf8");
+    const descLine = rawSkill.split(/\r?\n/).find((line) => line.startsWith("description:"));
+    assert.ok(descLine, `Missing description in ${entry.name}/SKILL.md`);
+    const desc = descLine.slice("description:".length).trim();
+    assert.equal(desc.length < 260, true, `${entry.name}/SKILL.md description too long (${desc.length} chars)`);
+    assert.equal(desc.split(/\.\s+/).length, 1, `${entry.name}/SKILL.md description must be 1 sentence`);
+  }
 
   const badCmd = runNode(OVERWATCH_BIN, ["doctr"]);
   assert.equal(badCmd.status, 1);
@@ -351,6 +452,7 @@ test("P12 integration: overwatch.mjs UX features (reverse index, subcommand help
     let stderr = "";
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk) => { stderr += chunk; });
+    child.stdout.on("error", () => {});
     child.stdout.once("data", () => {
       child.stdout.destroy();
     });
