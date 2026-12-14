@@ -634,7 +634,7 @@ test("v1.3.3 prompt generator covers all seven kinds with privacy-clean generic 
   assert.equal(web.toLowerCase().includes("single-plane t3 telemetry"), true, "web-schedule must name single-plane T3 telemetry");
 
   const cron = generatePrompt("cron-supervisor");
-  for (const token of ["scripts/agent/overwatch.mjs wakeup --repo . --json", "freshSession: true", "t3_thread_list", "t3_thread_launch", "_handoff/HANDOFF.md", "ageMin", "itemCount", "runCount", "stalledWorkers", "parallelismDeficit", "researchStale", "settles", "never wipes", "1,500", "1-2", "#51506", "#53720", "4,000", "auto-compaction", "400"]) {
+  for (const token of ["scripts/agent/overwatch.mjs wakeup --repo . --json", "1200000", "20 minutes", "freshSession: true", "t3_thread_list", "t3_thread_launch", "_handoff/HANDOFF.md", "ageMin", "itemCount", "runCount", "stalledWorkers", "parallelismDeficit", "researchStale", "settles", "never wipes", "1,500", "1-2", "#51506", "#53720", "4,000", "auto-compaction", "400"]) {
     assert.equal(cron.includes(token), true, `cron-supervisor missing ${token}`);
   }
   assert.equal(cron.toLowerCase().includes("never wipe"), true, "cron-supervisor must protect active orchestrator context");

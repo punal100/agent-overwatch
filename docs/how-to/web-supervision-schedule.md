@@ -21,7 +21,7 @@ node scripts/agent/overwatch.mjs prompt --kind web-schedule --repo . --json
 
 1. **Gemini Web:** create a recurring 1-hour (minimum interval), never-expiring schedule. Gemini Web cannot self-chain from inside a scheduled run.
 2. **Other Web AI hosts:** use the shortest reliable recurring interval the platform supports, and stop chaining once the milestone finishes or blocks.
-3. **T3 Code cockpit:** arm the schedule on a Dedicated T3 Cron Supervisor thread instead of the orchestrator; follow [`t3-self-rotation-and-cron.md`](t3-self-rotation-and-cron.md).
+3. **T3 Code cockpit:** arm the schedule on a Dedicated T3 Cron Supervisor thread at the **20-minute (`everyMs: 1200000`) default** (distinct from Gemini Web's 1-hour floor) instead of the orchestrator; follow [`t3-self-rotation-and-cron.md`](t3-self-rotation-and-cron.md).
 
 ## 3. Paste the Prompt Into the Schedule
 

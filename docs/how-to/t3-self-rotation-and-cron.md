@@ -19,7 +19,7 @@ The two procedures belong together: a schedule bound to the orchestrator dies or
    node scripts/agent/overwatch.mjs prompt --kind cron-supervisor --repo .
    ```
 
-2. Create the schedule on the cron thread with `schedule_task` and `{ type: "interval", everyMs: 3600000 }` (the minimum interval is `60000` ms).
+2. Create the schedule on the cron thread with `schedule_task` and `{ type: "interval", everyMs: 1200000 }` (20-minute default for a Dedicated T3 Cron Supervisor, distinct from Gemini Web's 1-hour recurring floor; the protocol minimum interval is `60000` ms).
 3. Confirm the prompt instructs the run to call `t3_thread_list`, read `Active Sessions & Harness Topology` from `_handoff/HANDOFF.md`, resolve the live orchestrator, perform one bounded action, and stop.
 4. Record the scheduled task id next to the cron thread id in the handoff.
 

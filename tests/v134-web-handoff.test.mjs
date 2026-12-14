@@ -9,6 +9,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  DEFAULT_T3_CRON_INTERVAL_MIN,
+  DEFAULT_T3_CRON_INTERVAL_MS,
   HELP as OVERWATCH_HELP,
   PROMPT_HELP,
   PROMPT_VERSION,
@@ -466,10 +468,10 @@ test("v1.3.4 release metadata, docs index, and tests wiring stay in sync", () =>
   );
 });
 
-test("v1.3.4 preserves verbatim operator words P01-P05, T3 shared MCP + lightweight operational guardrails, and verifier coverage", () => {
+test("v1.3.4 preserves verbatim operator words P01-P06, T3 shared MCP + lightweight operational guardrails, 20m T3 cron default, and verifier coverage", () => {
   const words = read("docs/reference/requirements/operator-words.md");
   assert.equal(Buffer.byteLength(words, "utf8") < 15 * 1024, true, "operator-words.md must stay under the 15 KB cap");
-  for (const marker of ["P01", "P02", "P03", "P04", "P05"]) {
+  for (const marker of ["P01", "P02", "P03", "P04", "P05", "P06"]) {
     assert.equal(words.includes(marker), true, `operator-words.md must preserve ${marker}`);
   }
   assert.equal(
@@ -481,6 +483,11 @@ test("v1.3.4 preserves verbatim operator words P01-P05, T3 shared MCP + lightwei
     words.includes("44 tools for `tinyfish` seems a bit too much, just need free stuff only\noption 2 then 1"),
     true,
     "operator-words.md must preserve verbatim P05 text",
+  );
+  assert.equal(
+    words.includes("`T3 Cron Supervisors` starts every 1 hour? it is supposed to check every 20 minutes, 1 hour is for web\nyes do so 1.3.4 and 1.3.5"),
+    true,
+    "operator-words.md must preserve verbatim P06 text",
   );
   for (const localPath of ["C:\\", "/Users/", "/home/"]) {
     assert.equal(words.includes(localPath), false, `operator-words.md must not leak ${localPath}`);
@@ -537,6 +544,34 @@ test("v1.3.4 preserves verbatim operator words P01-P05, T3 shared MCP + lightwei
   for (const forbidden of ["opencode", "antigravity", "inbox-watchdog"]) {
     assert.equal(agentsT3.toLowerCase().includes(forbidden), false, `AGENTS.t3.md must remain free of "${forbidden}"`);
   }
+
+  // P06: Dedicated T3 Cron defaults to 20m (1200000 ms), distinct from Gemini Web's 1-hour recurring floor.
+  assert.equal(DEFAULT_T3_CRON_INTERVAL_MIN, 20);
+  assert.equal(DEFAULT_T3_CRON_INTERVAL_MS, 1200000);
+  const cronPrompt = generatePrompt("cron-supervisor");
+  const cronPointer = buildPromptPointer("cron-supervisor", ".cache/briefs/cron-supervisor.md");
+  assertContainsAll("cron-supervisor prompt", cronPrompt, ["1200000", "20 minutes", "1-hour Gemini Web"]);
+  assertContainsAll("cron-supervisor pointer", cronPointer, ["1200000", "20 minutes"]);
+  assert.equal(cronPointer.length < 1500, true, `cron-supervisor pointer must stay under 1500 chars (got ${cronPointer.length})`);
+  for (const rel of [
+    "docs/how-to/t3-self-rotation-and-cron.md",
+    "orchestrator/workflows/scheduled-wakeup.md",
+    "docs/how-to/web-supervision-schedule.md",
+    "orchestrator/skills/t3-code-agent/SKILL.md",
+    "harness/templates/AGENTS.md",
+    "harness/templates/AGENTS.t3.md",
+    "README.md",
+    RELEASE_REL,
+    "CHANGELOG.md",
+  ]) {
+    const content = read(rel);
+    assert.equal(content.includes("1200000"), true, `${rel} must specify 1200000 ms (20m) Dedicated T3 Cron default`);
+    if (rel !== RELEASE_REL && rel !== "CHANGELOG.md") {
+      assert.equal(content.includes("everyMs: 3600000"), false, `${rel} must not prescribe legacy everyMs: 3600000 for Dedicated T3 Cron`);
+    }
+  }
+  assert.equal(read("orchestrator/workflows/scheduled-wakeup.md").includes("recurring 1-hour (minimum interval)"), true, "Gemini Web 1-hour recurring floor must remain intact");
+  assert.equal(read("docs/how-to/web-supervision-schedule.md").includes("recurring 1-hour (minimum interval)"), true, "Gemini Web 1-hour recurring floor must remain intact");
 
   assertContainsAll("scripts/verify-release.mjs", read("scripts/verify-release.mjs"), ['"web-handoff"']);
 });

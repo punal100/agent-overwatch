@@ -702,6 +702,8 @@ const SESSION_ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(
 const SESSION_INT_RE = /^\d+$/;
 const SESSION_DECIMAL_RE = /^(?:\d+|\d+\.\d+)$/;
 export const CRON_THREAD_ROLES = Object.freeze(["dedicated-supervisor", "main-orchestrator", "none"]);
+export const DEFAULT_T3_CRON_INTERVAL_MIN = 20;
+export const DEFAULT_T3_CRON_INTERVAL_MS = DEFAULT_T3_CRON_INTERVAL_MIN * 60 * 1000;
 export const DEFAULT_SESSION_THRESHOLDS = Object.freeze({
   agentAgeWarnMin: 150,
   sessionRotationMaxItems: 800,
@@ -1126,8 +1128,10 @@ model assignments, verifier verdicts, Anti-Substitution findings, and Drive/INDE
   "cron-supervisor": `# Dedicated T3 Cron Supervisor (generic project)
 
 You are the Dedicated T3 Cron Supervisor for <project-id>.
-Run with freshSession: true on your OWN dedicated thread. This thread must NEVER be
-bound to the Main Orchestrator and must never inherit its working context.
+Run every 20 minutes (schedule_task interval everyMs: 1200000; 60000 ms minimum;
+distinct from the 1-hour Gemini Web recurring floor) with freshSession: true on your
+OWN dedicated thread. This thread must NEVER be bound to the Main Orchestrator and
+must never inherit its working context.
 
 ## Each cycle
 1. Discover the active Main Orchestrator dynamically with t3_thread_list. Match the
@@ -1289,7 +1293,8 @@ watchdog, audit Anti-Substitution, and verify Drive freshness plus INDEX.
 
 Read the full brief at {{BRIEF}} before the cycle.
 
-Run freshSession: true on your OWN thread, never bound to the Main Orchestrator.
+Run every 20 minutes (everyMs: 1200000; distinct from 1h Web schedules) with
+freshSession: true on your OWN thread, never bound to the Main Orchestrator.
 Discover the active Main Orchestrator with t3_thread_list, then evaluate
 node scripts/agent/overwatch.mjs wakeup --repo . --json. Rotate at 150m / 800 items /
 30 runs via _handoff/HANDOFF.md and t3_thread_launch with explicit modelSelection.
