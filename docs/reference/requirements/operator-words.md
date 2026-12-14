@@ -39,3 +39,10 @@ i have configured context7 in both antigravity and opencode with the API
 this is a major issue,
 the agent-overwatch should state in readme that T3 Should have mcp configured as well because opencode and atnigravity mcp cant be used form t3 relaibely
 ```
+
+### P05 (2026-12-14) — v1.3.4 free-only MCP surface and lightweight T3 template/skill upgrades directive
+
+```text
+44 tools for `tinyfish` seems a bit too much, just need free stuff only
+option 2 then 1
+```
