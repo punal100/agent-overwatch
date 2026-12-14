@@ -49,7 +49,7 @@ function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-test("P12-D: cli-ux pure helpers cover EDIPE-safe color policy, styling, edit distance, and hints", () => {
+test("P12-D: cli-ux pure helpers cover EPIPE-safe color policy, styling, edit distance, and hints", () => {
   assert.equal(typeof installEpipeHandler, "function");
   assert.equal(levenshtein("doctor", "doctr"), 1);
   assert.equal(levenshtein("adpot", "adopt"), 2);
@@ -141,7 +141,26 @@ test("P12-D: agent-overwatch --help leads with task-oriented Reverse Index group
 });
 
 test("P12-D: agent-overwatch <subcommand> --help and -h print focused help and exit 0", () => {
-  const commands = ["init", "adopt", "upgrade", "uninstall", "doctor", "audit", "verify", "wakeup", "prompt", "session-record", "sync", "t3"];
+  const commands = [
+    "init",
+    "adopt",
+    "upgrade",
+    "uninstall",
+    "doctor",
+    "audit",
+    "verify",
+    "wakeup",
+    "prompt",
+    "session-record",
+    "sync",
+    "t3",
+    "oc",
+    "ag",
+    "plan",
+    "query",
+    "outline",
+    "record",
+  ];
   const captured = {};
   for (const cmd of commands) {
     for (const flag of ["--help", "-h"]) {
@@ -410,5 +429,82 @@ test("P12-D: first-run empty temp dir prints actionable remediation hints and ap
     assert.match(adopted.stdout, /Next: run `agent-overwatch verify --repo /);
   } finally {
     cleanup(adoptDir);
+  }
+});
+
+test("P12-D: adversarial audit regressions (redaction, prototype safety, -- terminator, short typos, quiet passing stderr)", () => {
+  // Finding 2: prototype-chain keys rejected in getSubcommandHelp, styleText, and CLI
+  assert.equal(getSubcommandHelp("constructor"), null);
+  assert.equal(getSubcommandHelp("toString"), null);
+  assert.equal(getSubcommandHelp("__proto__"), null);
+  assert.equal(styleText("toString", "hello", true), "hello");
+  assert.equal(styleText("constructor", "hello", true), "hello");
+  for (const protoArg of [
+    ["constructor", "--help"],
+    ["toString", "--help"],
+    ["help", "__proto__"],
+  ]) {
+    const res = runBin(protoArg);
+    assert.notEqual(res.status, 0, `${protoArg.join(" ")} must reject prototype key`);
+    assert.equal(res.stdout, "");
+  }
+
+  // Finding 3: -- terminator stops --help/--no-color scanning; status --help and help --help work
+  assert.equal(isColorEnabled({ argv: ["init", "--", "--no-color"], env: {}, stream: { isTTY: true } }), true);
+  assert.equal(isColorEnabled({ argv: ["init", "--", "--json"], env: {}, stream: { isTTY: true } }), true);
+  const afterDash = runBin(["init", "--", "--help"]);
+  assert.notEqual(afterDash.status, 0, "init -- --help must not treat post-terminator --help as help");
+  const globalAfterDash = runBin(["--", "--help"]);
+  assert.notEqual(globalAfterDash.status, 0, "-- --help must not print global help");
+  const statusHelp = runBin(["status", "--help"]);
+  assert.equal(statusHelp.status, 0, statusHelp.stderr);
+  assert.match(statusHelp.stdout, /Agent Overwatch status/);
+  assert.match(statusHelp.stdout, /Usage: agent-overwatch status/);
+  const helpHelp = runBin(["help", "--help"]);
+  assert.equal(helpHelp.status, 0, helpHelp.stderr);
+  assert.match(helpHelp.stdout, /What do you want to do\?/);
+
+  // Finding 4 & 6: suggestions only propose dispatchable commands and reject unrelated short strings
+  assert.equal(suggestClosest("zz", ["ag", "oc", "t3", "init"]), null);
+  assert.equal(suggestClosest("foo", ["ag", "oc", "t3", "init"]), null);
+  const badWakeup = runBin(["wakeupp"]);
+  assert.notEqual(badWakeup.status, 0);
+  assert.equal(badWakeup.stderr.includes("Did you mean `wakeup`"), false);
+  const badShort = runBin(["zz"]);
+  assert.notEqual(badShort.status, 0);
+  assert.equal(badShort.stderr.includes("Did you mean"), false);
+
+  // Finding 7: installEpipeHandler idempotency, null safety, and non-EPIPE re-throw
+  const listeners = [];
+  const fakeStream = {
+    on(event, fn) {
+      listeners.push({ event, fn });
+    },
+  };
+  assert.doesNotThrow(() => installEpipeHandler([null, undefined, {}, fakeStream]));
+  installEpipeHandler([fakeStream]);
+  assert.equal(listeners.length, 1, "installEpipeHandler must be idempotent per stream");
+  assert.throws(() => listeners[0].fn(Object.assign(new Error("boom"), { code: "EIO" })), /boom/);
+
+  // Finding 1 & 5: --redact-paths redacts Next hint, spaced paths are quoted, and passing runs keep stderr clean
+  const baseDir = makeTempDir("overwatch-p12-reg ");
+  const spacedRepo = path.join(baseDir, "my spaced repo");
+  fs.mkdirSync(spacedRepo, { recursive: true });
+  try {
+    const initRes = runBin(["init", "--repo", spacedRepo, "--no-docs", "--no-tests", "--cockpit", "t3"]);
+    assert.equal(initRes.status, 0, initRes.stderr || initRes.stdout);
+    assert.match(initRes.stdout, /Next: run `agent-overwatch verify --repo ".*my spaced repo"`/);
+
+    const doctorRedacted = runBin(["doctor", "--repo", spacedRepo, "--min-free-gib", "0.01", "--redact-paths"]);
+    assert.equal(doctorRedacted.status, 0, doctorRedacted.stderr || doctorRedacted.stdout);
+    assert.equal(doctorRedacted.stderr, "", "passing doctor must not emit stderr remediation hints");
+    assert.equal(doctorRedacted.stdout.includes("my spaced repo"), false, "redacted doctor Next hint must not leak local path");
+    assert.match(doctorRedacted.stdout, /Next: run `agent-overwatch verify --repo <repo>`/);
+
+    const auditPass = runBin(["audit", "--repo", spacedRepo, "--stage", "privacy"]);
+    assert.equal(auditPass.status, 0, auditPass.stderr || auditPass.stdout);
+    assert.equal(auditPass.stderr, "", "passing audit must not emit stderr remediation hints");
+  } finally {
+    cleanup(baseDir);
   }
 });
