@@ -876,6 +876,17 @@ test("v1.3.3 t3-ctl thread health detects 25m stalls and cron hijack risk", () =
   assert.equal(health.cronThreadRole, "dedicated-supervisor");
   assert.equal(health.cronHijackRisk, false);
 
+  // P2-5: null and empty-string stallMin fall back to the 25m default instead of silently becoming 0.
+  for (const fallback of [null, "", undefined]) {
+    const fallbackHealth = evaluateThreadHealth(
+      [{ threadId: "w1", status: "running", lastActivityAt: minutesAgo(1) }],
+      { nowMs: NOW_MS, stallMin: fallback },
+    );
+    assert.equal(fallbackHealth.stallMin, 25, `stallMin=${JSON.stringify(fallback)} must fall back to 25`);
+    assert.deepEqual(fallbackHealth.stalled, [], `stallMin=${JSON.stringify(fallback)} must not mark a 1m-idle thread stalled`);
+  }
+  assert.equal(evaluateThreadHealth([], { nowMs: NOW_MS, stallMin: 0 }).stallMin, 0);
+
   const hijack = evaluateThreadHealth([], { nowMs: NOW_MS, cronThreadId: "same", mainOrchestratorThreadId: "same" });
   assert.equal(hijack.cronHijackRisk, true);
   assert.equal(hijack.cronThreadRole, "main-orchestrator");
@@ -1063,6 +1074,66 @@ test("v1.3.3 wakeup exposes requirementBlockAudit and rotationDue, and strict fa
     assert.equal(cleanPayload.warnings.some((w) => w.startsWith("REQUIREMENT_BLOCKS:")), false);
     assert.equal(cleanPayload.critical.includes("REQUIREMENT_BLOCKS"), false);
     assert.equal(cleanPayload.ok, true);
+  } finally {
+    cleanup(repo);
+  }
+});
+
+test("v1.3.3 wakeup t3WakeupCritical promotes only t3Warnings and never sessionHealth or advisory requirement warnings", async () => {
+  const repo = tempRepo("overwatch-v133-t3critical-");
+  try {
+    fs.writeFileSync(
+      path.join(repo, ".agent-harness.json"),
+      `${JSON.stringify({
+        cockpit: "t3",
+        t3: { mode: "mcp" },
+        minSystemFreeGiB: 0.001,
+        t3WakeupCritical: true,
+        requirementBlockAudit: {
+          enabled: true,
+          failOnFindings: false,
+          scanPaths: ["docs/progress/TODO.md"],
+          markers: ["BLOCKED"],
+        },
+      }, null, 2)}\n`,
+      "utf8",
+    );
+    fs.mkdirSync(path.join(repo, "docs", "progress"), { recursive: true });
+    fs.writeFileSync(path.join(repo, "docs", "progress", "TODO.md"), "# TODO\n\n- [BLOCKED] open item\n", "utf8");
+    fs.mkdirSync(path.join(repo, ".cache"), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, ".cache", "overwatch-session.json"),
+      `${JSON.stringify(stateFixture({
+        startedAt: new Date(Date.now() - 160 * 60000).toISOString(),
+        updatedAt: new Date().toISOString(),
+        lastResearchAt: new Date(Date.now() - 120 * 60000).toISOString(),
+        runCount: 1,
+        itemCount: 1,
+      }), null, 2)}\n`,
+      "utf8",
+    );
+
+    const advisory = await collectWakeup({ repo, minSystemFreeGiB: 0.001, strict: false });
+    assert.equal(advisory.ok, true, JSON.stringify(advisory));
+    for (const token of ["SESSION_ROTATION_REQUIRED", "RESEARCH_STALE"]) {
+      assert.equal(advisory.warnings.includes(token), true, `${token} must stay in warnings[]`);
+      assert.equal(advisory.critical.includes(token), false, `${token} must not be promoted by t3WakeupCritical`);
+    }
+    const requirementWarning = advisory.warnings.find((warning) => warning.startsWith("REQUIREMENT_BLOCKS:"));
+    assert.ok(requirementWarning, "advisory requirement-block warning must be present in warnings[]");
+    assert.equal(advisory.critical.includes(requirementWarning), false);
+    assert.equal(advisory.critical.includes("REQUIREMENT_BLOCKS"), false);
+
+    const strict = await collectWakeup({ repo, minSystemFreeGiB: 0.001, strict: true });
+    assert.equal(strict.ok, false);
+    assert.equal(
+      strict.critical.filter((entry) => entry === "REQUIREMENT_BLOCKS").length,
+      1,
+      "strict wakeup must emit REQUIREMENT_BLOCKS exactly once in critical[]",
+    );
+    assert.equal(strict.critical.includes(requirementWarning), false, "the full warning string must not be duplicated into critical[]");
+    assert.equal(strict.critical.includes("SESSION_ROTATION_REQUIRED"), false);
+    assert.equal(strict.critical.includes("RESEARCH_STALE"), false);
   } finally {
     cleanup(repo);
   }

@@ -92,7 +92,7 @@ T3 creates the worktree as part of `t3_thread_launch`; there is no separate `t3_
 2. The verifier reads the final diff, requirement rows, and test output with `edit: deny`, then records pass/fail per requirement and residual risk. Routine lanes use the standard verifier tier; milestone and release audits escalate that verifier to a high-reasoning model, and the verifier is never the implementer.
 3. The verifier applies the Zero-Silent-Block audit: any `Blocked`, `PARTIAL`, `STUB`, or `DEFERRED` marker still present in the requirements, `TODO.md`, or `_handoff/HANDOFF.md` is a `BLOCK` with `file:line` evidence - never a pass.
 4. Run the repository gates: `npm test`, `npm run audit:docs`, `node harness/tools/privacy-scan.mjs --repo .`, and `npm run pack:check` (`npm run release:check` for a release).
-5. Confirm `wakeup --json` `sessionHealth.rotationDue` was honoured (`>= 150` minutes / `>= 800` items / `>= 30` runs / `~200K` tokens) and that no lane was left silent past the `25 min` watchdog window.
+5. Confirm `wakeup --json` `sessionHealth.rotationDue` was honoured for the mechanical cutoffs (`>= 150` minutes / `>= 800` items / `>= 30` runs), that `~200K` active token pressure was checked via harness context usage before forced compaction, and that no lane was left silent past the `25 min` watchdog window.
 6. Merge only verified lanes, in the recorded order. A feature-completion or turn-end phase may add audit/verification lanes but does not authorize unverified merges.
 
 ## 8. Teardown

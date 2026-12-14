@@ -57,8 +57,8 @@ Every field in `.agent-harness.json` is optional; tools fall back to portable de
 | `swarmRoles` | coordinator `maxConcurrent: 1`; implementer, scout, verifier `maxConcurrent: null` | Lane roster. Each role uses `id`, `kind` (`coordinator`, `implementer`, `scout`, `verifier`), `maxConcurrent` (`null` = demand-scaled, or a positive integer), and `readOnly`. Optional `provider`/`providerID`/`providerInstance` metadata participates in the ToS check |
 | `swarmInteractiveOnlyProviders` | `["antigravity"]` | Providers allowed only for one human-paced session. Assigning one to an `implementer`/`scout`/`verifier` lane, or to any role whose `maxConcurrent` is not exactly `1`, fails closed with `SWARM_TOS_VIOLATION` |
 | `swarmRequireVerifier` | `true` | Require a verifier gate; the planner emits the verifier lane last and fails closed when no verifier role exists |
-| `sessionRotationMaxItems` | `800` | Positive integer cap on the number of tracked rotation items a single handoff may carry before older entries must be archived |
-| `sessionRotationMaxRuns` | `30` | Positive integer cap on completed run records retained for one session lineage before rotation compacts them |
+| `sessionRotationMaxItems` | `800` | Positive integer `itemCount` threshold for `evaluateSessionHealth()`; when counted session items reach `>= 800`, `sessionHealth.rotationRequired`/`rotationDue` fires the `items` rotation reason |
+| `sessionRotationMaxRuns` | `30` | Positive integer `runCount` threshold for `evaluateSessionHealth()`; when completed supervisor runs reach `>= 30`, `sessionHealth.rotationRequired`/`rotationDue` fires the `runs` rotation reason |
 | `workerStallWarnMin` | `25` | Positive integer minutes without worker progress before a session is reported stalled |
 | `researchStaleWarnMin` | `90` | Positive integer minutes after which an unresolved research request is reported stale |
 | `minParallelWorkers` | `2` | Non-negative integer floor used by planning and audits that expect at least one parallel read-only worker alongside the writer |

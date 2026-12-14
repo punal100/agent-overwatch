@@ -13,8 +13,8 @@ node scripts/agent/overwatch.mjs prompt --kind web-schedule --repo .
 node scripts/agent/overwatch.mjs prompt --kind web-schedule --repo . --json
 ```
 
-- Use the plain output as the scheduled prompt body; use `--json` when a script needs the role, text, and required skill list as fields.
-- Do not edit the prompt per wave. Replace only the `<REPO_PATH>`-style placeholders and keep live ids in untracked state.
+- Use the plain output as the scheduled prompt body; use `--json` when a script needs `{ kind, version, privacyClean, prompt }` (plus `briefPath`, `pointerChars`, and `fullPromptChars` when `--brief-out` is used).
+- Do not edit the prompt per wave. Replace only the real placeholders (`<project-id>` and `<provider>/<model>#<variant>`) and keep live ids in untracked state.
 - The emitted prompt names all three standing skills (`pc-dev-workspace`, `t3-code-agent`, `project-drive-sync`) and the mechanical invariants, so a later wakeup cannot quietly lose them. The full reference copy lives in [`../../orchestrator/workflows/scheduled-wakeup.md`](../../orchestrator/workflows/scheduled-wakeup.md).
 
 ## 2. Choose the Host and Cadence
@@ -26,8 +26,8 @@ node scripts/agent/overwatch.mjs prompt --kind web-schedule --repo . --json
 ## 3. Paste the Prompt Into the Schedule
 
 1. Open the platform's scheduled-task or recurring-prompt surface.
-2. Paste the generated prompt verbatim, replacing `<REPO_PATH>` with the repository placeholder your host uses.
-3. Confirm the first line still declares the objective and the three standing skills; if it does not, regenerate instead of editing.
+2. Paste the generated prompt verbatim, replacing `<project-id>` and `<provider>/<model>#<variant>` with your project and model values.
+3. Confirm line 1 is `# Web Supervision Schedule (generic project)` followed by `## Required Web Skills - load on EVERY tick` listing all three standing skills (`pc-dev-workspace`, `t3-code-agent`, `project-drive-sync`); if it does not, regenerate instead of editing.
 4. Save the schedule and record its id plus cadence in `_handoff/HANDOFF.md`.
 
 ## 4. Verify the First Two Wakeups

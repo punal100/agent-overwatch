@@ -389,6 +389,10 @@ test("auditRequirementBlocks detects status labels, skips code and negative asse
       "my_stub_value stays clean",
       "prefix_substituted_suffix stays clean",
       "__blocked_lower__ stays clean",
+      "**Status:** BLOCKED",
+      "**Status**: PARTIAL",
+      "__Status:__ STUB",
+      "__Status__: DEFERRED",
       "",
     ].join("\n"));
     const emphasis = auditRequirementBlocks(repo, {
@@ -398,6 +402,10 @@ test("auditRequirementBlocks detects status labels, skips code and negative asse
     assert.equal(emphasisByLine.get(2), "BLOCKED", "__BLOCKED__ must be detected as a status label");
     assert.equal(emphasisByLine.get(3), "STUB", "Status: __STUB__ must be detected as a status label");
     assert.equal(emphasisByLine.get(4), "SUBSTITUTED", "__SUBSTITUTED__ must be detected as a status label");
+    assert.equal(emphasisByLine.get(9), "BLOCKED", "**Status:** BLOCKED must be detected as a status label");
+    assert.equal(emphasisByLine.get(10), "PARTIAL", "**Status**: PARTIAL must be detected as a status label");
+    assert.equal(emphasisByLine.get(11), "STUB", "__Status:__ STUB must be detected as a status label");
+    assert.equal(emphasisByLine.get(12), "DEFERRED", "__Status__: DEFERRED must be detected as a status label");
     for (const cleanLine of [5, 6, 7, 8]) {
       assert.equal(emphasisByLine.has(cleanLine), false, `single-underscore identifier join on line ${cleanLine} must not match`);
     }

@@ -1348,7 +1348,7 @@ export function writePromptBrief({ kind, repo = process.cwd(), briefOut = "" } =
 }
 
 export const PROMPT_HELP = [
-  "Usage: node scripts/agent/overwatch.mjs prompt --kind <kind> [--repo <path>] [--brief-out <path>] [--json]",
+  "Usage: node scripts/agent/overwatch.mjs prompt --kind <kind> [--repo <path>] [--brief-out <path>] [--pointer] [--json]",
   "",
   "Print a privacy-clean, ready-to-paste supervision prompt.",
   "",
@@ -1651,7 +1651,7 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   if ((sessionHealth.cronHijackRisk === true || t3CronHijack) && !critical.includes("CRON_HIJACK_RISK")) critical.push("CRON_HIJACK_RISK");
   if (requirementWarning && !requirementBlockAudit.ok && !critical.includes("REQUIREMENT_BLOCKS")) critical.push("REQUIREMENT_BLOCKS");
   if (cfg.t3WakeupCritical === true) {
-    for (const warning of report.warnings) {
+    for (const warning of t3Warnings) {
       if (!critical.includes(warning)) critical.push(warning);
     }
   }
