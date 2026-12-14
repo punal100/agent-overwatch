@@ -12,6 +12,11 @@ import { execFileSync } from "node:child_process";
 import { isMainModule, loadHarnessConfig, cleanGitEnv } from "./harness-config.mjs";
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
+const BINARY_PROBE_BYTES = 4096;
+const DEFAULT_MAX_FINDINGS = 400;
+const GIT_MAX_BUFFER = 64 * 1024 * 1024;
+const GIT_CONFIG_MAX_BUFFER = 4 * 1024 * 1024;
+export const DEFAULT_SCAN_CONCURRENCY = Math.max(2, Math.min(8, typeof os.availableParallelism === "function" ? os.availableParallelism() : 4));
 
 const PLACEHOLDER_NAMES = new Set([
   "user", "username", "users", "you", "yourname", "yournamehere", "your-name", "your_name",
@@ -100,7 +105,7 @@ const NETWORK_RULES = [
   {
     kind: "unc-share",
     hintAny: ["\\\\", "//"],
-    re: /(?:(?<![A-Za-z0-9_:\\/])(?:\\{2,4}(?:\?|\.)\\{1,2}UNC\\{1,2}|\/\/(?:\?|\.)\/UNC\/)|file:\/{2,4}(?:\?|\.)\/UNC\/)[A-Za-z0-9._$-]+(?:(?:\\{1,2}|\/)[^\s"'`<>|,;)]+(?:(?: [A-Za-z0-9._-]+){1,2}(?=[\\/]|["'\r]|$)[^\s"'`<>|,;)]*)*)+|(?<![A-Za-z0-9_:\\/])\\{2,4}(?:[A-Za-z0-9][A-Za-z0-9._$-]+\\{1,2}[A-Za-z0-9$._-]+|[A-Za-z0-9]\\{1,2}[A-Za-z0-9$._-]{2,})(?:\\{1,2}[^\s"'`<>|,;)]+(?:(?: [A-Za-z0-9._-]+){1,2}(?=\\|["'\r]|$)[^\s"'`<>|,;)]*)*)*/gim,
+    re: /(?:(?<![A-Za-z0-9_:\\/])(?:\\{2,4}(?:\?|\.)\\{1,2}UNC\\{1,2}|\/\/(?:\?|\.)\/UNC\/)|file:\/{2,4}(?:\?|\.)\/UNC\/)[A-Za-z0-9._$-]+(?:\\{1,2}|\/)[^\s"'`<>|,;)]+(?: [A-Za-z0-9._-]+(?: [A-Za-z0-9._-]+)?(?=[\\/]|["'\r]|$)[^\s"'`<>|,;)]*)*|(?<![A-Za-z0-9_:\\/])\\{2,4}(?:[A-Za-z0-9][A-Za-z0-9._$-]+\\{1,2}[A-Za-z0-9$._-]+|[A-Za-z0-9]\\{1,2}[A-Za-z0-9$._-]{2,})(?:\\{1,2}[^\s"'`<>|,;)]+(?: [A-Za-z0-9._-]+(?: [A-Za-z0-9._-]+)?(?=\\|["'\r]|$)[^\s"'`<>|,;)]*)*)?/gim,
   },
   { kind: "wsl-user-path", hintLower: "/mnt/", re: /\/mnt\/[A-Za-z]\/Users\/[A-Za-z0-9._-]+(?: [A-Za-z0-9._-]+){0,2}(?:\/[^\s"'`<>|,;)]*)?/gi },
   { kind: "external-volume-path", hint: "/Volumes/", re: /\/Volumes\/[A-Za-z0-9 ._-]{2,}\//g },
@@ -109,8 +114,18 @@ const NETWORK_RULES = [
   { kind: "private-model-flag", hintAny: ["-m", "--model"], re: /(?:^|[\s"'`([,])(?:-m|--model)(?:\s+|=)['"]?[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+(?:#[A-Za-z0-9._-]+)?['"]?/gm },
 ];
 
-const WINDOWS_PATH_RE = /(?:^|[\s("'`=:[{,;>]|[Ff][Ii][Ll][Ee]:\/\/(?:[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt])?\/?)(?:(?:\\{1,4}\?\\{1,2}|\\{1,4}\.\\{1,2}|\/{1,2}\?\/|\/{1,2}\.\/))?[A-Za-z]:(?:\\[^\s"'`<>|,;)]+(?:(?: [A-Za-z0-9._-]+){1,2}(?=\\|["'])[^\s"'`<>|,;)]*| [A-Z][A-Za-z0-9._-]+(?=$|[\s.,;!?)\]"'<]))*|\/(?!\/)[^\s"'`<>|,;)]+(?:(?: [A-Za-z0-9._-]+){1,2}(?=\/|["'])[^\s"'`<>|,;)]*| [A-Z][A-Za-z0-9._-]+(?=$|[\s.,;!?)\]"'<]))*)/gm;
-const POSIX_HOME_RE = /(?:^|[\s("'`=:[{,;>]|[Ff][Ii][Ll][Ee]:\/\/(?:[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt])?)\/(?:Users|home)\/([^/\s"'`<>|,;)]+(?:(?: [A-Za-z0-9._-]+){1,2}(?=\/|["'])| [A-Z][A-Za-z0-9._-]+(?=$|[\s.,;!?)\]"'<]))?)(?:\/[^\s"'`<>|,;)]*)?/gm;
+const WINDOWS_PATH_RE = /(?:^|[\s("'`=:[{,;>]|[Ff][Ii][Ll][Ee]:\/\/(?:[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt])?\/?)(?:(?:\\{1,4}\?\\{1,2}|\\{1,4}\.\\{1,2}|\/{1,2}\?\/|\/{1,2}\.\/))?[A-Za-z]:(?:\\[^\s"'`<>|,;)]+(?: [A-Za-z0-9._-]+(?: [A-Za-z0-9._-]+)?(?=\\|["'])[^\s"'`<>|,;)]*| [A-Z][A-Za-z0-9._-]+(?=$|[\s.,;!?)\]"'<]))*|\/(?!\/)[^\s"'`<>|,;)]+(?: [A-Za-z0-9._-]+(?: [A-Za-z0-9._-]+)?(?=\/|["'])[^\s"'`<>|,;)]*| [A-Z][A-Za-z0-9._-]+(?=$|[\s.,;!?)\]"'<]))*)/gm;
+const POSIX_HOME_RE = /(?:^|[\s("'`=:[{,;>]|[Ff][Ii][Ll][Ee]:\/\/(?:[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt])?)\/(?:Users|home)\/[^/\s"'`<>|,;)]+(?: (?:[A-Za-z0-9._-]+(?: [A-Za-z0-9._-]+)?(?=\/|["'])|[A-Z][A-Za-z0-9._-]+(?=$|[\s.,;!?)\]"'<])))?(?:\/[^\s"'`<>|,;)]*)?/gm;
+const WINDOWS_DRIVE_PREFILTER_RE = /[A-Za-z]:[\\/]/;
+const GOOGLE_COM_RE = /google\.com/i;
+const SHA_PREFIX_RE = /sha(?:256|384|512)-/i;
+const PRIVACY_ALLOW_HINT_RE = /privacy-allow/i;
+const DRIVE_BARE_ID_PREFILTER_RE = /[01][A-Za-z0-9_-]{27,}/;
+const UNC_PREFIX_PREFILTER_RE = /\\|\/\/(?:\?|\.)\/UNC\/|file:\/{2,4}(?:\?|\.)\/UNC\//i;
+const RFC1918_PREFILTER_RE = /10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\./;
+const CGNAT_PREFILTER_RE = /169\.254\.|100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\./;
+const PRIVATE_HOSTNAME_PREFILTER_RE = /\.(?:local|lan|internal|home\.arpa|home|corp)\b/;
+const ASSIGNED_SECRET_PREFILTER_RE = /(?:client[_-]?secret|refresh[_-]?token|access[_-]?token|api[_-]?key|password|passwd|secret)/i;
 const GENERIC_MODEL_SEGMENTS = new Set(["provider", "providerid", "model", "modelid", "your-provider", "your-model", "vendor", "name"]);
 
 // Local detector/weight/config artifacts are files, not private provider:model slugs.
@@ -131,11 +146,12 @@ function isLocalModelPath(pair) {
   return MODEL_FILE_EXTS.has(base.slice(dot).toLowerCase());
 }
 
-function ruleCouldMatch(line, lineLower, rule) {
+function ruleCouldMatch(line, rule) {
   if (rule.hint && !line.includes(rule.hint)) return false;
-  if (rule.hintLower && !lineLower.includes(rule.hintLower)) return false;
+  if (rule.hintLower && !rule.hintLowerRe.test(line)) return false;
   if (rule.hintAny && !rule.hintAny.some((h) => line.includes(h))) return false;
   if (rule.hintChar && !rule.hintChar.test(line)) return false;
+  if (rule.prefilter && !rule.prefilter(line)) return false;
   return true;
 }
 
@@ -200,6 +216,45 @@ const DRIVE_BARE_ID_RE = new RegExp(`(?<![A-Za-z0-9_-])${DRIVE_BARE_ID_PATTERN}(
 // A Drive-like run directly after `shaNNN-` is normally hidden by the ID lookbehind.
 // It is reported unless it is contained in a valid-length SRI digest (suppressed later).
 const SRI_DRIVE_ID_RE = new RegExp(`(?<![A-Za-z0-9_])(?:sha256|sha384|sha512)-(${DRIVE_BARE_ID_PATTERN})(?![A-Za-z0-9_-])`, "gi");
+
+function toCandidateRegex(rawRe) {
+  // Strip sticky (/y) and ensure multiline (/m) + global (/g) so anchored (^/$) and sticky regexes match across whole-file text.
+  const flags = rawRe.flags.replace(/y/g, "") + (rawRe.multiline ? "" : "m") + (rawRe.global ? "" : "g");
+  return flags === rawRe.flags ? rawRe : new RegExp(rawRe.source, flags);
+}
+
+const candidateRegexCache = new WeakMap();
+
+function getCandidateRegex(rawRe) {
+  if (!(rawRe instanceof RegExp)) return toCandidateRegex(rawRe);
+  let cached = candidateRegexCache.get(rawRe);
+  if (!cached) {
+    cached = toCandidateRegex(rawRe);
+    candidateRegexCache.set(rawRe, cached);
+  }
+  return cached;
+}
+
+const RULE_PREFILTERS = new Map([
+  ["assigned-secret", (text) => ASSIGNED_SECRET_PREFILTER_RE.test(text)],
+  ["rfc1918-address", (text) => RFC1918_PREFILTER_RE.test(text)],
+  ["cgnat-address", (text) => CGNAT_PREFILTER_RE.test(text)],
+  ["private-hostname", (text) => PRIVATE_HOSTNAME_PREFILTER_RE.test(text)],
+  ["unc-share", (text) => UNC_PREFIX_PREFILTER_RE.test(text)],
+]);
+
+const WINDOWS_PATH_CANDIDATE_RE = getCandidateRegex(WINDOWS_PATH_RE);
+const POSIX_HOME_CANDIDATE_RE = getCandidateRegex(POSIX_HOME_RE);
+const DRIVE_URL_CANDIDATE_RE = getCandidateRegex(DRIVE_URL_RE);
+const DRIVE_DOCS_CANDIDATE_RE = getCandidateRegex(DRIVE_DOCS_RE);
+const DRIVE_BARE_ID_CANDIDATE_RE = getCandidateRegex(DRIVE_BARE_ID_RE);
+const SRI_DRIVE_ID_CANDIDATE_RE = getCandidateRegex(SRI_DRIVE_ID_RE);
+
+for (const rule of [...SECRET_RULES, ...NETWORK_RULES]) {
+  rule.candidateRe = getCandidateRegex(rule.re);
+  if (rule.hintLower) rule.hintLowerRe = new RegExp(escapeRegex(rule.hintLower), "i");
+  if (RULE_PREFILTERS.has(rule.kind)) rule.prefilter = RULE_PREFILTERS.get(rule.kind);
+}
 const PRIVACY_ALLOW_COMMENT_RE = /^\s*privacy-allow(?!-)(?::|\s|$)(.*)$/i;
 const COMMENT_HASH_PREFIX_RE = /[\s;{}()[\],]/;
 const ALLOW_TOKEN_HINT_RE = /[./\\:@#=]/;
@@ -659,6 +714,7 @@ export function collectIdentityPatterns(repoRoot) {
       env: cleanGitEnv(),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
+      maxBuffer: GIT_CONFIG_MAX_BUFFER,
       windowsHide: true,
     }).trim();
     if (gitName) candidates.add(gitName);
@@ -714,10 +770,9 @@ export function scanTextForPrivacy(text, context = {}) {
   let findings = [];
   const line = String(text || "");
   if (!line) return findings;
-  const lineLower = line.toLowerCase();
   const allowTokens = context.allowTokens || [];
   const identities = context.identities || [];
-  const inlineAllow = lineLower.includes("privacy-allow")
+  const inlineAllow = PRIVACY_ALLOW_HINT_RE.test(line)
     ? analyzeInlinePrivacyAllow(line)
     : { matched: false, body: "", commentStart: -1, commentEnd: -1 };
   const add = (kind, detail, rawMatch = detail, index = -1, length = 0) => {
@@ -729,7 +784,7 @@ export function scanTextForPrivacy(text, context = {}) {
   };
 
   let m;
-  if (line.includes(":")) {
+  if (line.includes(":") && WINDOWS_DRIVE_PREFILTER_RE.test(line)) {
     WINDOWS_PATH_RE.lastIndex = 0;
     while ((m = WINDOWS_PATH_RE.exec(line)) !== null) {
       const raw = m[0]
@@ -770,7 +825,7 @@ export function scanTextForPrivacy(text, context = {}) {
   }
 
   for (const rule of SECRET_RULES) {
-    if (!ruleCouldMatch(line, lineLower, rule)) continue;
+    if (!ruleCouldMatch(line, rule)) continue;
     rule.re.lastIndex = 0;
     let sm;
     while ((sm = rule.re.exec(line)) !== null) {
@@ -780,7 +835,7 @@ export function scanTextForPrivacy(text, context = {}) {
   }
 
   for (const rule of NETWORK_RULES) {
-    if (!ruleCouldMatch(line, lineLower, rule)) continue;
+    if (!ruleCouldMatch(line, rule)) continue;
     const { kind, re } = rule;
     re.lastIndex = 0;
     let nm;
@@ -817,7 +872,7 @@ export function scanTextForPrivacy(text, context = {}) {
     }
   }
 
-  if (lineLower.includes("google.com")) {
+  if (GOOGLE_COM_RE.test(line)) {
     for (const re of [DRIVE_URL_RE, DRIVE_DOCS_RE]) {
       re.lastIndex = 0;
       let dm;
@@ -828,14 +883,14 @@ export function scanTextForPrivacy(text, context = {}) {
       }
     }
   }
-  if (line.length >= 28 && (line.includes("0") || line.includes("1"))) {
+  if (line.length >= 28 && (line.includes("0") || line.includes("1")) && DRIVE_BARE_ID_PREFILTER_RE.test(line)) {
     DRIVE_BARE_ID_RE.lastIndex = 0;
     while ((m = DRIVE_BARE_ID_RE.exec(line)) !== null) {
       const candidate = m[0];
       if (/^[0-9a-f]+$/.test(candidate) || /^[0-9A-F]+$/.test(candidate)) continue;
       add("real-cloud-folder-id", redact(candidate), candidate, m.index, m[0].length);
     }
-    if (/sha(?:256|384|512)-/i.test(line)) {
+    if (SHA_PREFIX_RE.test(line)) {
       SRI_DRIVE_ID_RE.lastIndex = 0;
       let si;
       while ((si = SRI_DRIVE_ID_RE.exec(line)) !== null) {
@@ -936,7 +991,7 @@ export function listTrackedFiles(repoRoot) {
       env: cleanGitEnv(),
       encoding: "buffer",
       stdio: ["ignore", "pipe", "ignore"],
-      maxBuffer: 64 * 1024 * 1024,
+      maxBuffer: GIT_MAX_BUFFER,
       windowsHide: true,
     });
     return out.toString("utf8").split("\u0000").filter(Boolean).map((f) => f.replace(/\\/g, "/"));
@@ -962,7 +1017,7 @@ export function walkRepoFiles(repoRoot) {
 
 function looksBinary(filePath, buffer) {
   if (BINARY_EXTS.has(path.extname(filePath).toLowerCase())) return true;
-  const probe = buffer.subarray(0, Math.min(buffer.length, 4096));
+  const probe = buffer.subarray(0, Math.min(buffer.length, BINARY_PROBE_BYTES));
   return probe.includes(0);
 }
 
@@ -988,7 +1043,6 @@ function lineIndexForOffset(lineStarts, offset) {
 }
 
 function findCandidateLineIndices(fileText, identities) {
-  const textLower = fileText.toLowerCase();
   const candidates = new Set();
   let lineStarts = null;
   const markSpan = (startOffset, length) => {
@@ -1000,10 +1054,7 @@ function findCandidateLineIndices(fileText, identities) {
       for (let li = first + 1; li <= last; li++) candidates.add(li);
     }
   };
-  const scanRe = (rawRe) => {
-    // Strip sticky (/y) and ensure multiline (/m) + global (/g) so anchored (^/$) and sticky regexes match across whole-file text.
-    const flags = rawRe.flags.replace(/y/g, "") + (rawRe.multiline ? "" : "m") + (rawRe.global ? "" : "g");
-    const re = flags === rawRe.flags ? rawRe : new RegExp(rawRe.source, flags);
+  const scanRe = (re) => {
     re.lastIndex = 0;
     let m;
     while ((m = re.exec(fileText)) !== null) {
@@ -1012,26 +1063,26 @@ function findCandidateLineIndices(fileText, identities) {
     }
   };
 
-  if (fileText.includes(":")) scanRe(WINDOWS_PATH_RE);
-  if (fileText.includes("/Users/") || fileText.includes("/home/")) scanRe(POSIX_HOME_RE);
+  if (fileText.includes(":") && WINDOWS_DRIVE_PREFILTER_RE.test(fileText)) scanRe(WINDOWS_PATH_CANDIDATE_RE);
+  if (fileText.includes("/Users/") || fileText.includes("/home/")) scanRe(POSIX_HOME_CANDIDATE_RE);
   for (const rule of SECRET_RULES) {
-    if (ruleCouldMatch(fileText, textLower, rule)) scanRe(rule.re);
+    if (ruleCouldMatch(fileText, rule)) scanRe(rule.candidateRe);
   }
   for (const rule of NETWORK_RULES) {
-    if (ruleCouldMatch(fileText, textLower, rule)) scanRe(rule.re);
+    if (ruleCouldMatch(fileText, rule)) scanRe(rule.candidateRe);
   }
-  if (textLower.includes("google.com")) {
-    scanRe(DRIVE_URL_RE);
-    scanRe(DRIVE_DOCS_RE);
+  if (GOOGLE_COM_RE.test(fileText)) {
+    scanRe(DRIVE_URL_CANDIDATE_RE);
+    scanRe(DRIVE_DOCS_CANDIDATE_RE);
   }
-  if (fileText.length >= 28 && (fileText.includes("0") || fileText.includes("1"))) {
-    scanRe(DRIVE_BARE_ID_RE);
-    if (textLower.includes("sha256-") || textLower.includes("sha384-") || textLower.includes("sha512-")) {
-      scanRe(SRI_DRIVE_ID_RE);
+  if (fileText.length >= 28 && (fileText.includes("0") || fileText.includes("1")) && DRIVE_BARE_ID_PREFILTER_RE.test(fileText)) {
+    scanRe(DRIVE_BARE_ID_CANDIDATE_RE);
+    if (SHA_PREFIX_RE.test(fileText)) {
+      scanRe(SRI_DRIVE_ID_CANDIDATE_RE);
     }
   }
   for (const pattern of identities) {
-    scanRe(pattern.re);
+    scanRe(getCandidateRegex(pattern.re));
   }
   if (candidates.size === 0) return [];
   return [...candidates].sort((a, b) => a - b);
@@ -1052,10 +1103,7 @@ export function scanFileTextForPrivacy(fileText, scanCtx = {}) {
   return out;
 }
 
-export function scanTrackedFilesForPrivacy(
-  repoRoot,
-  { trackedOnly = true, maxFindings = 400, privacyAllow = null, trackedFiles = null, identities = null, allowTokens = null } = {},
-) {
+function prepareScanContext(repoRoot, { trackedOnly = true, privacyAllow = null, trackedFiles = null, identities = null, allowTokens = null } = {}) {
   const started = Date.now();
   const root = path.resolve(repoRoot);
   const allowEntries = Array.isArray(privacyAllow)
@@ -1069,6 +1117,20 @@ export function scanTrackedFilesForPrivacy(
   const resolvedAllowTokens = Array.isArray(allowTokens) ? allowTokens : collectPublicAllowTokens(root);
   const allowTokenRes = compileAllowTokenRegexes(resolvedAllowTokens);
   const scanCtx = { identities: resolvedIdentities, allowTokens: resolvedAllowTokens, allowTokenRes };
+  return { started, root, compiledAllow, files, scanCtx };
+}
+
+export function scanTrackedFilesForPrivacy(
+  repoRoot,
+  { trackedOnly = true, maxFindings = DEFAULT_MAX_FINDINGS, privacyAllow = null, trackedFiles = null, identities = null, allowTokens = null } = {},
+) {
+  const { started, root, compiledAllow, files, scanCtx } = prepareScanContext(repoRoot, {
+    trackedOnly,
+    privacyAllow,
+    trackedFiles,
+    identities,
+    allowTokens,
+  });
   const findings = [];
   let filesScanned = 0;
   let filesSkipped = 0;
@@ -1101,6 +1163,95 @@ export function scanTrackedFilesForPrivacy(
     filesScanned++;
     const fileHits = scanFileTextForPrivacy(buffer.toString("utf8"), scanCtx);
     for (const { line, hit } of fileHits) {
+      if (isFindingAllowedByConfig({ file: rel, hit, compiledAllow })) {
+        allowedCount++;
+        continue;
+      }
+      findings.push({ file: rel, line, kind: hit.kind, detail: hit.detail });
+      if (findings.length >= maxFindings) break;
+    }
+  }
+  return {
+    filesScanned,
+    filesSkipped,
+    allowedCount,
+    findings,
+    truncated: findings.length >= maxFindings,
+    durationMs: Date.now() - started,
+  };
+}
+
+function resolveScanConcurrency(value) {
+  if (value === undefined || value === null) return DEFAULT_SCAN_CONCURRENCY;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 1) return DEFAULT_SCAN_CONCURRENCY;
+  return Math.min(Math.floor(parsed), DEFAULT_SCAN_CONCURRENCY);
+}
+
+async function scanOneFileForPrivacyAsync(root, rel, scanCtx) {
+  const full = path.join(root, rel);
+  let stat;
+  try {
+    stat = await fs.promises.lstat(full);
+  } catch {
+    return { status: "error" };
+  }
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_FILE_BYTES) {
+    return { status: "skipped" };
+  }
+  let buffer;
+  try {
+    buffer = await fs.promises.readFile(full);
+  } catch {
+    return { status: "skipped" };
+  }
+  if (looksBinary(rel, buffer)) {
+    return { status: "skipped" };
+  }
+  const fileHits = scanFileTextForPrivacy(buffer.toString("utf8"), scanCtx);
+  return { status: "scanned", fileHits };
+}
+
+export async function scanTrackedFilesForPrivacyAsync(
+  repoRoot,
+  { trackedOnly = true, maxFindings = DEFAULT_MAX_FINDINGS, privacyAllow = null, trackedFiles = null, identities = null, allowTokens = null, concurrency = DEFAULT_SCAN_CONCURRENCY } = {},
+) {
+  const { started, root, compiledAllow, files, scanCtx } = prepareScanContext(repoRoot, {
+    trackedOnly,
+    privacyAllow,
+    trackedFiles,
+    identities,
+    allowTokens,
+  });
+  const workerCount = resolveScanConcurrency(concurrency);
+  const outcomes = new Array(files.length);
+  if (maxFindings > 0 && files.length > 0) {
+    let nextIndex = 0;
+    const workers = Array.from({ length: Math.min(workerCount, files.length) }, async () => {
+      while (true) {
+        const idx = nextIndex++;
+        if (idx >= files.length) return;
+        outcomes[idx] = await scanOneFileForPrivacyAsync(root, files[idx], scanCtx);
+      }
+    });
+    await Promise.all(workers);
+  }
+
+  const findings = [];
+  let filesScanned = 0;
+  let filesSkipped = 0;
+  let allowedCount = 0;
+  for (let i = 0; i < files.length; i++) {
+    if (findings.length >= maxFindings) break;
+    const rel = files[i];
+    const outcome = outcomes[i];
+    if (!outcome || outcome.status === "error") continue;
+    if (outcome.status === "skipped") {
+      filesSkipped++;
+      continue;
+    }
+    filesScanned++;
+    for (const { line, hit } of outcome.fileHits) {
       if (isFindingAllowedByConfig({ file: rel, hit, compiledAllow })) {
         allowedCount++;
         continue;
