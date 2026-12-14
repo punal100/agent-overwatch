@@ -1,8 +1,8 @@
 # Web Session Handoff (Vendor-Neutral)
 
-Manual handoff template for any Web AI orchestrator. Flush durable state into the repository or Drive first, then paste the pointer-only block below into the successor session - or generate it cleanly with `node scripts/agent/overwatch.mjs prompt --kind web-handoff`.
+Manual handoff template for any Web AI orchestrator. Paste the block below into the closing session - or generate it cleanly with `node scripts/agent/overwatch.mjs prompt --kind web-handoff` - to flush durable state first and produce a `<= 20`-line pointer-only handoff prompt for the successor session.
 
-The block is mode-neutral, carries no local paths or real identifiers, and stays pointer-only on purpose so the successor orients from live tools instead of stale prose.
+The prompt is mode-neutral, carries no local paths or real identifiers, and keeps the emitted handoff pointer-only so the incoming session orients from live tools instead of stale prose.
 
 ```text
 # Web Session Handoff (generic project)

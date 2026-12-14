@@ -1268,11 +1268,11 @@ docs/reference/requirements/operator-words.md entry as authoritative.
 
 Brief: {{BRIEF}}
 
-Flush decisions, dead ends, research into docs/, research/, or the Drive INDEX first
-(never operator-words.md). Emit a <= 20-line pointer-only handoff: <project-id>,
-repo/INDEX pointers, <= 5 constraints or dead ends with WHY, KNOWN GAP:, Stranger Test.
-Incoming verifies t3_thread_list(includeSubagents=true), Drive INDEX, operator-words.md,
-TODO.md, open with \`Verified against:\`, then STOP.
+Flush decisions/dead ends/research to docs/, research/, Drive INDEX first
+(never operator-words.md). Emit <= 20-line pointer handoff: <project-id>,
+<= 5 constraints/dead ends + WHY, KNOWN GAP:, Stranger Test. Incoming checks
+t3_thread_list(includeSubagents=true), INDEX, operator-words.md, TODO.md,
+opens with Verified against:, then STOP.
 `,
   "web-schedule": `# Web Supervision Schedule pointer
 
