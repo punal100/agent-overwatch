@@ -251,11 +251,28 @@ test("v1.3.3 web-custom-instructions template and all 3 Web skills carry the ant
     "the copy-paste block must contain exactly 3 numbered rules",
   );
   assert.equal(/^\s*4\./m.test(block), false, "the copy-paste block must not add a 4th rule");
+  const casualLeadTriggers = [
+    "should we / shouldn't we",
+    "could we / can we / can't we",
+    "is it / is X",
+    "i assume...",
+    "wait so...",
+    "did you...",
+    "why is...",
+    "which is better",
+    "seems like / looks idle / i noticed",
+    "question...",
+    "..., yes?",
+  ];
   for (const token of [
     "Verified against:",
+    "TODO.md",
+    "active roadmaps",
+    "t3_thread_list(includeSubagents=true)",
     "pc-dev-workspace",
     "t3-code-agent",
     "project-drive-sync",
+    ...casualLeadTriggers,
     "docs/reference/requirements/operator-words.md",
     "freshSession: true",
     "Main Orchestrator",
@@ -280,7 +297,17 @@ test("v1.3.3 web-custom-instructions template and all 3 Web skills carry the ant
     for (const trigger of ["project", "dataset", "asset", "requirement", "status"]) {
       assert.match(description, new RegExp(`\\b${trigger}\\b`, "i"), `${rel} description must trigger on casual ${trigger} prompts`);
     }
-    assert.match(lines[close + 1], /^> \*\*MANDATORY PRE-RESPONSE GATE \(ZERO-PARROT\):\*\*/, `${rel} must open its body with the anti-parroting gate`);
+    for (const phrase of casualLeadTriggers) {
+      assert.equal(description.includes(phrase), true, `${rel} description must include casual lead trigger "${phrase}"`);
+    }
+    const gateLine = lines[close + 1];
+    assert.match(gateLine, /^> \*\*MANDATORY PRE-RESPONSE GATE \(ZERO-PARROT\):\*\*/, `${rel} must open its body with the anti-parroting gate`);
+    for (const phrase of casualLeadTriggers) {
+      assert.equal(gateLine.includes(phrase), true, `${rel} Line-1 gate must include casual lead trigger "${phrase}"`);
+    }
+    assert.equal(gateLine.includes("TODO.md"), true, `${rel} Line-1 gate must require checking TODO.md before saying complete`);
+    assert.equal(gateLine.includes("active roadmaps"), true, `${rel} Line-1 gate must require checking active roadmaps before saying complete`);
+    assert.equal(gateLine.includes("t3_thread_list(includeSubagents=true)"), true, `${rel} Line-1 gate must require t3_thread_list(includeSubagents=true) before claiming idle or recommending rotation`);
     assert.equal(lines[close + 2].startsWith("# "), true, `${rel} heading must follow the anti-parroting gate`);
   }
 });

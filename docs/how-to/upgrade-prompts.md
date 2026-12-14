@@ -79,6 +79,7 @@ Upgrade my Web AI orchestrator skills to match the latest `agent-overwatch` rele
    - `orchestrator/skills/project-drive-sync/SKILL.md`
    - (Include `orchestrator/skills/opencode-agent/SKILL.md` and `orchestrator/skills/antigravity-agent/SKILL.md` only if I use those non-T3 harnesses.)
    - `orchestrator/workflows/scheduled-wakeup.md` (Primary Web Supervision Schedule prompt + Dedicated T3 Cron Supervisor arming steps + legacy checklist)
+   - `orchestrator/workflows/web-custom-instructions.md` (Drop-in vendor-neutral 3-rule Web AI custom instructions block)
    - `orchestrator/workflows/recovery-playbooks.md` (including the missed-rotation / hijacked-thread / orphaned-schedule scenario)
    - `docs/how-to/web-supervision-schedule.md` and `docs/how-to/t3-self-rotation-and-cron.md`
 
