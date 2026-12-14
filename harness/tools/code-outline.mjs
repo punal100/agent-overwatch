@@ -59,17 +59,38 @@ function comparablePath(p) {
 
 // Removes `/* ... */` block comments (including cross-line state) and, for JS/TS/SCSS
 // sources only, `//` line comments. CSS is left untouched for `//` so protocol URLs in
-// `url(https://...)` are never clobbered.
+// `url(https://...)` are never clobbered. Quoted strings are tracked so `/*` inside a
+// string (`accept="image/*"`, `content: "/*"`) never opens a permanent block comment.
 function stripCodeComments(line, inBlockComment, allowSlashComments) {
   const text = String(line || "");
   let out = "";
   let inBlock = Boolean(inBlockComment);
+  let quote = null;
   for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
     if (inBlock) {
       const close = text.indexOf("*/", i);
       if (close === -1) return { text: out, inBlockComment: true };
       i = close + 1;
       inBlock = false;
+      continue;
+    }
+    if (quote) {
+      out += ch;
+      if (ch === "\\") {
+        if (i + 1 < text.length) {
+          out += text[i + 1];
+          i++;
+        }
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    const prev = i > 0 ? text[i - 1] : "";
+    if (ch === '"' || (ch === "'" && !/[A-Za-z0-9]/.test(prev)) || (allowSlashComments && ch === "`")) {
+      quote = ch;
+      out += ch;
       continue;
     }
     if (text[i] === "/" && text[i + 1] === "*") {
@@ -78,7 +99,6 @@ function stripCodeComments(line, inBlockComment, allowSlashComments) {
       continue;
     }
     if (allowSlashComments && text[i] === "/" && text[i + 1] === "/") {
-      const prev = i > 0 ? text[i - 1] : "";
       if (prev !== ":" && prev !== "\\") break;
     }
     out += text[i];

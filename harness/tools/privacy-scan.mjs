@@ -72,7 +72,10 @@ const SECRET_RULES = [
 // `http://192.168.1.x/api`, `"10.20.30.x"`) still match.
 const IPV4_OCTET = "(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])";
 const IPV4_PREFIX = "(?<![0-9A-Za-z_])(?<![0-9]\\.)";
-const IP_VERSION_TAIL = "(?![0-9A-Za-z_])(?!\\.[0-9])(?!-[A-Za-z0-9+._-])";
+// Only genuine package/semver suffixes are versions. `-host`, `-prod`, `--internal`,
+// and `-50` (an IP range) must stay detectable as real private addresses.
+const IP_VERSION_SUFFIX = "-(?:\\d+[.+~][A-Za-z0-9.+~-]+|(?:rc|alpha|beta|dev|pre|post|nightly|snapshot|canary|debian|ubuntu|cuda|cu)[0-9.+-]*)(?![A-Za-z0-9_-])";
+const IP_VERSION_TAIL = `(?![0-9A-Za-z_])(?!\\.\\d)(?!${IP_VERSION_SUFFIX})`;
 
 const NETWORK_RULES = [
   {
@@ -122,7 +125,7 @@ function isLocalModelPath(pair) {
   // A `#variant` suffix denotes a hosted router/model variant, never a plain local file.
   if (pair.includes("#")) return false;
   if (/^\.\.?[\\/]/.test(pair)) return true;
-  const base = pair.replace(/[.,;:)\]}]+$/, "").split(/[\\/]/).pop() || "";
+  const base = pair.replace(/[.,;:)\]}`]+$/, "").split(/[\\/]/).pop() || "";
   const dot = base.lastIndexOf(".");
   if (dot <= 0) return false;
   return MODEL_FILE_EXTS.has(base.slice(dot).toLowerCase());
@@ -172,10 +175,11 @@ function isAllowlistedEmailDomain(domain) {
   return EMAIL_RESERVED_SUFFIXES.some((suffix) => lower.endsWith(suffix));
 }
 
-// Subresource Integrity / CSP hashes (`sha256-`, `sha384-`, `sha512-` + base64) are
-// build metadata, not Drive IDs or credentials. Only findings fully contained inside
-// such a hash span are suppressed; standalone tokens and split secrets still fail.
-const SRI_HASH_SPAN_RE = /(?<![A-Za-z0-9_])sha(?:256|384|512)-[A-Za-z0-9+/=]+/gi;
+// Subresource Integrity / CSP hashes (`sha256-`, `sha384-`, `sha512-`) are build
+// metadata. Only *exact* RFC 4648 / W3C SRI digest lengths with trailing padding are
+// recognized, and only `real-cloud-folder-id` findings fully contained inside such a
+// digest are suppressed. Secrets, paths, and any other rule never hide behind SRI.
+const SRI_HASH_SPAN_RE = /(?<![A-Za-z0-9_])(?:sha256-[A-Za-z0-9+/]{43}=?|sha384-[A-Za-z0-9+/]{64}|sha512-[A-Za-z0-9+/]{86}(?:==)?)(?![A-Za-z0-9+/=])/gi;
 
 function collectSriHashSpans(line) {
   const spans = [];
@@ -191,11 +195,59 @@ function collectSriHashSpans(line) {
 
 const DRIVE_URL_RE = /https?:\/\/drive\.google\.com\/[^\s)"'<>]*/gi;
 const DRIVE_DOCS_RE = /https?:\/\/docs\.google\.com\/[^\s)"'<>]*\/(?:d|folders)\/[^\s)"'<>]*/gi;
-const DRIVE_BARE_ID_RE = /(?<![A-Za-z0-9_-])(?:0[A-Za-z0-9_-]{27,32}|1[A-Za-z0-9_-]{32}|1[A-Za-z0-9_-]{42})(?![A-Za-z0-9_-])/g;
+const DRIVE_BARE_ID_PATTERN = "(?:0[A-Za-z0-9_-]{27,32}|1[A-Za-z0-9_-]{32}|1[A-Za-z0-9_-]{42})";
+const DRIVE_BARE_ID_RE = new RegExp(`(?<![A-Za-z0-9_-])${DRIVE_BARE_ID_PATTERN}(?![A-Za-z0-9_-])`, "g");
+// A Drive-like run directly after `shaNNN-` is normally hidden by the ID lookbehind.
+// It is reported unless it is contained in a valid-length SRI digest (suppressed later).
+const SRI_DRIVE_ID_RE = new RegExp(`(?<![A-Za-z0-9_])(?:sha256|sha384|sha512)-(${DRIVE_BARE_ID_PATTERN})(?![A-Za-z0-9_-])`, "gi");
 const PRIVACY_ALLOW_COMMENT_RE = /^\s*privacy-allow(?!-)(?::|\s|$)(.*)$/i;
 const COMMENT_HASH_PREFIX_RE = /[\s;{}()[\],]/;
 const ALLOW_TOKEN_HINT_RE = /[./\\:@#=]/;
-const TOKEN_BOUNDARY_CHAR_RE = /[A-Za-z0-9._:/\\-]/;
+const EXPLICIT_MAC_TOKEN_RE = /^(?:[0-9a-f]{2}-){5}[0-9a-f]{2}$/i;
+
+function normalizeAllowComparable(value) {
+  // Preserve any Windows drive letter (`C:` vs `D:`); only slash style is normalized.
+  return String(value || "").replace(/\\+/g, "/").trim().toLowerCase();
+}
+
+function stripAllowTokenWrappers(token) {
+  return String(token || "")
+    .replace(/^[("'`\[{<]+/, "")
+    .replace(/[)"'`\]}>,.;:]+$/, "");
+}
+
+function splitAllowTokens(body) {
+  return String(body || "")
+    .split(/[\s,;]+/)
+    .map(stripAllowTokenWrappers)
+    .filter(Boolean);
+}
+
+function isExplicitAllowToken(token) {
+  if (!token) return false;
+  if (ALLOW_TOKEN_HINT_RE.test(token)) return true;
+  return EXPLICIT_MAC_TOKEN_RE.test(token);
+}
+
+function collectExplicitAllowTokens(body) {
+  const raw = String(body || "").trim();
+  const tokens = new Set();
+  const push = (value) => {
+    const stripped = stripAllowTokenWrappers(value);
+    const normalized = normalizeAllowComparable(stripped);
+    if (normalized && isExplicitAllowToken(normalized)) tokens.add(normalized);
+  };
+  // The full body is compared too, so an allow for a spaced path matches exactly.
+  push(raw);
+  for (const token of splitAllowTokens(raw)) push(token);
+  return tokens;
+}
+
+function allowTokenMatches(allowToken, rawToken) {
+  const needle = normalizeAllowComparable(stripAllowTokenWrappers(allowToken));
+  const haystack = normalizeAllowComparable(stripAllowTokenWrappers(rawToken));
+  return Boolean(needle) && needle === haystack;
+}
 
 function findStringClose(text, from, quote) {
   for (let i = from; i < text.length; i++) {
@@ -210,13 +262,62 @@ function findStringClose(text, from, quote) {
 
 // Only treat a quote as a string delimiter when it has a closing partner and, for
 // apostrophes, when it is not the possessive/contraction apostrophe in English prose
-// ("Don't", "it's", "user's"). This keeps `"10.0.0.x // privacy-allow: 10.0.0.x"`
-// spoofing blocked without swallowing legitimate trailing comments.
+// ("Don't", "it's", "user's"). Python string prefixes (`f'...'`, `rb'...'`) count as
+// openers even though the quote follows an identifier character.
+function pythonStringPrefixLength(text, index) {
+  for (const length of [2, 1]) {
+    if (index < length) continue;
+    const prefix = text.slice(index - length, index);
+    if (!/^[rRbBuUfF]{1,2}$/.test(prefix)) continue;
+    const before = index - length - 1 >= 0 ? text[index - length - 1] : "";
+    if (before && /[A-Za-z0-9_$]/.test(before)) continue;
+    return length;
+  }
+  return 0;
+}
+
 function isStringOpener(text, index) {
   const quote = text[index];
   const prev = index > 0 ? text[index - 1] : "";
-  if (quote === "'" && /[A-Za-z0-9]/.test(prev)) return false;
+  if (quote === "'" && /[A-Za-z0-9]/.test(prev) && pythonStringPrefixLength(text, index) === 0) return false;
   return findStringClose(text, index + 1, quote) !== -1;
+}
+
+const REGEX_KEYWORDS = new Set([
+  "return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "case", "do", "else", "yield", "await",
+]);
+
+// `/` starts a JS regex literal only where an expression may begin. This prevents
+// `//` and `/*` sequences inside `/'/` or `/[/* ... *\/]/` from being read as comments.
+function isRegexLiteralStart(text, index) {
+  let j = index - 1;
+  while (j >= 0 && (text[j] === " " || text[j] === "\t")) j--;
+  if (j < 0) return true;
+  const prev = text[j];
+  if (prev === "/" || prev === "<") return false;
+  if (/[A-Za-z0-9_$]/.test(prev)) {
+    let k = j;
+    while (k >= 0 && /[A-Za-z0-9_$]/.test(text[k])) k--;
+    return REGEX_KEYWORDS.has(text.slice(k + 1, j + 1));
+  }
+  if (/[)\]}"'`]/.test(prev)) return false;
+  return true;
+}
+
+function findRegexLiteralEnd(text, start) {
+  let inClass = false;
+  for (let i = start + 1; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "\\") {
+      i++;
+      continue;
+    }
+    if (ch === "[") inClass = true;
+    else if (ch === "]") inClass = false;
+    else if (ch === "/" && !inClass) return i;
+    else if (ch === "\n") return -1;
+  }
+  return -1;
 }
 
 function readCommentAt(text, start) {
@@ -271,6 +372,15 @@ function analyzeInlinePrivacyAllow(line) {
       if (i === 0 || COMMENT_HASH_PREFIX_RE.test(prev)) comment = readCommentAt(text, i);
     }
     if (!comment) {
+      // Skip JS regex literals so `//`, `/*`, `#`, or `<!--` inside them are not
+      // mistaken for a real privacy-allow comment.
+      if (ch === "/" && isRegexLiteralStart(text, i)) {
+        const regexEnd = findRegexLiteralEnd(text, i);
+        if (regexEnd !== -1) {
+          i = regexEnd + 1;
+          continue;
+        }
+      }
       i++;
       continue;
     }
@@ -290,36 +400,6 @@ export function extractInlinePrivacyAllow(line) {
   if (!analysis.matched) return { matched: false, body: "", commentStart: -1 };
   return { matched: true, body: analysis.body, commentStart: analysis.commentStart };
 }
-
-function splitAllowTokens(body) {
-  return String(body || "")
-    .split(/[\s,;]+/)
-    .map((token) => token.replace(/^[("'`\[{<]+/, "").replace(/[)"'`\]}>,.;]+$/, ""))
-    .filter(Boolean);
-}
-
-function normalizeAllowComparable(value) {
-  let token = String(value || "").replace(/\\+/g, "/");
-  if (/^[A-Za-z]:\//.test(token)) token = token.slice(2);
-  return token.toLowerCase();
-}
-
-function allowTokenMatches(allowToken, rawToken) {
-  const haystack = normalizeAllowComparable(rawToken);
-  const needle = normalizeAllowComparable(allowToken);
-  if (!needle || !haystack) return false;
-  let from = 0;
-  while (from <= haystack.length - needle.length) {
-    const idx = haystack.indexOf(needle, from);
-    if (idx === -1) return false;
-    const before = idx > 0 ? haystack[idx - 1] : "";
-    const after = idx + needle.length < haystack.length ? haystack[idx + needle.length] : "";
-    if ((!before || !TOKEN_BOUNDARY_CHAR_RE.test(before)) && (!after || !TOKEN_BOUNDARY_CHAR_RE.test(after))) return true;
-    from = idx + 1;
-  }
-  return false;
-}
-
 
 function normalizeName(raw) {
   return String(raw || "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -658,7 +738,11 @@ export function scanTextForPrivacy(text, context = {}) {
         .replace(/^\/+(?=[A-Za-z]:)/, "")
         .replace(/[.,;:]+$/, "");
       if (!raw || isPlaceholderPath(raw)) continue;
-      add("personal-windows-path", raw, raw, m.index, m[0].length);
+      // Store the exact offset of `raw` (excluding leading delimiter characters such
+      // as the `>` of `-->`), so allow-comment boundaries cannot swallow the path.
+      const rawOffset = m[0].indexOf(raw);
+      const rawStart = m.index + (rawOffset >= 0 ? rawOffset : 0);
+      add("personal-windows-path", raw, raw, rawStart, raw.length);
     }
   }
 
@@ -679,7 +763,9 @@ export function scanTextForPrivacy(text, context = {}) {
         const hasLiteralDollarSegment = trailing.some((s) => s.includes("$") && !isTemplateTokenSegment(s));
         if (!hasLiteralDollarSegment) continue;
       }
-      add("personal-home-path", raw, raw, m.index, m[0].length);
+      const rawOffset = m[0].indexOf(raw);
+      const rawStart = m.index + (rawOffset >= 0 ? rawOffset : 0);
+      add("personal-home-path", raw, raw, rawStart, raw.length);
     }
   }
 
@@ -706,7 +792,7 @@ export function scanTextForPrivacy(text, context = {}) {
       }
       if (kind === "private-model-flag") {
         const cleanHit = hit.replace(/^[\s"'`([,]+/, "");
-        const pair = (line.slice(nm.index).match(/(?:-m|--model)(?:\s+|=)['"]?([^\s'"\[\]<>]+)/) || [])[1] || "";
+        const pair = (line.slice(nm.index).match(/(?:-m|--model)(?:\s+|=)['"]?([^\s'"`\[\]<>]+)/) || [])[1] || "";
         if (/[<>]/.test(pair)) continue;
         if (isLocalModelPath(pair)) continue;
         const segments = pair.split("/").map((s) => s.split("#")[0].toLowerCase());
@@ -749,6 +835,16 @@ export function scanTextForPrivacy(text, context = {}) {
       if (/^[0-9a-f]+$/.test(candidate) || /^[0-9A-F]+$/.test(candidate)) continue;
       add("real-cloud-folder-id", redact(candidate), candidate, m.index, m[0].length);
     }
+    if (/sha(?:256|384|512)-/i.test(line)) {
+      SRI_DRIVE_ID_RE.lastIndex = 0;
+      let si;
+      while ((si = SRI_DRIVE_ID_RE.exec(line)) !== null) {
+        const candidate = si[1];
+        if (/^[0-9a-f]+$/.test(candidate) || /^[0-9A-F]+$/.test(candidate)) continue;
+        const offset = si[0].lastIndexOf(candidate);
+        add("real-cloud-folder-id", redact(candidate), candidate, si.index + offset, candidate.length);
+      }
+    }
   }
 
   if (identities.length > 0) {
@@ -771,10 +867,12 @@ export function scanTextForPrivacy(text, context = {}) {
     }
   }
 
-  // Integrity hashes are build metadata; drop findings fully contained in `shaNNN-` base64.
+  // Integrity hashes are build metadata; only a Drive-ID-like run fully contained
+  // inside a valid SRI digest is suppressed. Never drop secrets, paths, or other rules.
   const sriSpans = collectSriHashSpans(line);
   if (sriSpans.length > 0) {
     findings = findings.filter((item) => {
+      if (item.kind !== "real-cloud-folder-id") return true;
       const start = item[RAW_INDEX];
       const length = item[RAW_LENGTH];
       if (typeof start !== "number" || start < 0 || !length) return true;
@@ -794,7 +892,7 @@ export function scanTextForPrivacy(text, context = {}) {
 function applyInlinePrivacyAllow(findings, inlineAllow) {
   const commentStart = inlineAllow.commentStart;
   const commentEnd = inlineAllow.commentEnd;
-  const explicitTokens = splitAllowTokens(inlineAllow.body).filter((token) => ALLOW_TOKEN_HINT_RE.test(token));
+  const explicitTokens = collectExplicitAllowTokens(inlineAllow.body);
   const kept = [];
   const waivable = [];
   for (const item of findings) {
@@ -804,8 +902,10 @@ function applyInlinePrivacyAllow(findings, inlineAllow) {
     }
     const start = typeof item[RAW_INDEX] === "number" && item[RAW_INDEX] >= 0 ? item[RAW_INDEX] : 0;
     const end = start + (item[RAW_LENGTH] || 0);
-    if (start >= commentStart && start < commentEnd) continue;
-    if (start >= commentEnd) {
+    // Only a finding fully inside the allow comment is a duplicate to drop. Anything
+    // that starts inside or overflows past the comment boundary is a real leak.
+    if (start >= commentStart && end <= commentEnd) continue;
+    if (start >= commentStart || end > commentEnd) {
       kept.push(item);
       continue;
     }
@@ -813,11 +913,12 @@ function applyInlinePrivacyAllow(findings, inlineAllow) {
   }
   if (waivable.length === 0) return kept;
   let waived;
-  if (explicitTokens.length > 0) {
+  if (explicitTokens.size > 0) {
+    const explicitList = [...explicitTokens];
     waived = new Set(
       waivable.filter((item) => {
         const rawToken = typeof item[RAW_MATCH] === "string" ? item[RAW_MATCH] : String(item.detail || "");
-        return explicitTokens.some((token) => allowTokenMatches(token, rawToken));
+        return explicitList.some((token) => allowTokenMatches(token, rawToken));
       }),
     );
   } else if (waivable.length <= 1) {
@@ -925,6 +1026,9 @@ function findCandidateLineIndices(fileText, identities) {
   }
   if (fileText.length >= 28 && (fileText.includes("0") || fileText.includes("1"))) {
     scanRe(DRIVE_BARE_ID_RE);
+    if (textLower.includes("sha256-") || textLower.includes("sha384-") || textLower.includes("sha512-")) {
+      scanRe(SRI_DRIVE_ID_RE);
+    }
   }
   for (const pattern of identities) {
     scanRe(pattern.re);

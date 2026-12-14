@@ -26,7 +26,6 @@ const slash = (...parts) => parts.join("/");
 const winPath = (...parts) => parts.join("/");
 const kindsOf = (line, context = ctx) => scanTextForPrivacy(line, context).map((finding) => finding.kind);
 const hasKind = (line, kind, context = ctx) => kindsOf(line, context).includes(kind);
-const sha = (algo, body) => `${algo}-${body}`;
 
 function createRng(seed = 0x0a6e1333) {
   let state = seed >>> 0;
@@ -62,6 +61,17 @@ function makeJwtLike(seed = 0x0f0e0d0c) {
   return ["eyJ", rng.token(12, "AbCdEfGh0123456789")].join("") + "." + "eyJzdWIiOiIxMjM0NTY3ODkwIn0" + "." + rng.token(16, "abcdefghij0123456789");
 }
 
+// W3C SRI digests use exact RFC 4648 lengths: sha256=44, sha384=64, sha512=88.
+function padBase64(body, length) {
+  return body.length >= length ? body.slice(0, length) : body + "Z".repeat(length - body.length);
+}
+
+function validSri(algo, body) {
+  if (algo === "sha256") return `sha256-${padBase64(body, 43)}=`;
+  if (algo === "sha384") return `sha384-${padBase64(body, 64)}`;
+  return `sha512-${padBase64(body, 86)}==`;
+}
+
 // ---------------------------------------------------------------------------
 // 1. RFC 1918 / CGNAT: octet validation + version-suffix false positives
 // ---------------------------------------------------------------------------
@@ -84,6 +94,12 @@ test("v1.3.3 privacy: every RFC1918 octet validates 0..255 and genuine private h
     `${ip(10, 0, 0, 5)}.`,
     `The host is ${ip(192, 168, 1, 10)}.`,
     `host ${ip(192, 168, 1, 50)}`,
+    // P1-4: host labels and IP ranges are not package versions.
+    `${ip(10, 0, 0, 1)}-host`,
+    `${ip(192, 168, 1, 10)}-prod`,
+    `Server ${ip(10, 0, 0, 1)}--internal only`,
+    `${ip(192, 168, 1, 1)}-50`,
+    `${ip(10, 3, 0, 30)}-1`,
   ];
   for (const line of genuine) {
     assert.ok(hasKind(line, "rfc1918-address"), `genuine RFC1918 host must still be flagged: ${line}`);
@@ -112,7 +128,7 @@ test("v1.3.3 privacy: every RFC1918 octet validates 0..255 and genuine private h
     `V${ip(192, 168, 1, 2)}`,
     `${ip(10, 3, 0, 30)}.1`,
     `${ip(10, 3, 0, 30)}-debian1`,
-    `${ip(10, 3, 0, 30)}-1`,
+    `${ip(10, 1, 2, 3)}-ubuntu22.04`,
     `TensorRT ${ip(10, 3, 0, 30)}-1+cuda12.5`,
     `${ip(10, 0, 0, 5)}abc`,
   ];
@@ -172,7 +188,7 @@ test("v1.3.3 privacy: reserved RFC 2606/6761 domains and retina asset names neve
 // 3. SRI integrity hashes never look like Drive IDs or secrets
 // ---------------------------------------------------------------------------
 
-test("v1.3.3 privacy: sha256/sha384/sha512 integrity hashes never trigger Drive-ID or secret rules", () => {
+test("v1.3.3 privacy: valid SRI digests hide only Drive-ID-shaped base64 runs, never secrets or paths", () => {
   const driveLike = makeDriveLikeId();
   assert.equal(driveLike.length, 33);
 
@@ -180,31 +196,55 @@ test("v1.3.3 privacy: sha256/sha384/sha512 integrity hashes never trigger Drive-
   assert.ok(hasKind(`const id = "${driveLike}";`, "real-cloud-folder-id"), "standalone Drive-like ID must still fail");
   assert.ok(hasKind(driveLike, "real-cloud-folder-id"));
 
-  // Base64 charset contains `+`, `/`, and `=` which previously split the run and matched a bare ID.
-  for (const separator of ["+", "/", "="]) {
-    const body = `AAAA${separator}${driveLike}`;
-    for (const algo of ["sha256", "sha384", "sha512"]) {
-      const html = `<script src="https://cdn.example.org/x.js" integrity="${sha(algo, body)}" crossorigin></script>`;
-      assert.deepEqual(scanTextForPrivacy(html, ctx), [], `HTML SRI ${algo} must stay clean: ${html}`);
-      const lock = `  "integrity": "${sha(algo, body)}",`;
-      assert.deepEqual(scanTextForPrivacy(lock, ctx), [], `lockfile SRI ${algo} must stay clean: ${lock}`);
-      const jsx = `const sri = ${JSON.stringify(sha(algo, body))};`;
-      assert.deepEqual(scanTextForPrivacy(jsx, ctx), [], `bare SRI ${algo} must stay clean: ${jsx}`);
-    }
+  // Valid 44/64/88-char digests: a Drive-like base64 run after `/` is build metadata.
+  for (const algo of ["sha256", "sha384", "sha512"]) {
+    const body = `AAAA/${driveLike}+`;
+    const digest = validSri(algo, body);
+    const html = `<script src="https://cdn.example.org/x.js" integrity="${digest}" crossorigin></script>`;
+    assert.deepEqual(scanTextForPrivacy(html, ctx), [], `HTML SRI ${algo} must stay clean: ${html}`);
+    const lock = `  "integrity": "${digest}",`;
+    assert.deepEqual(scanTextForPrivacy(lock, ctx), [], `lockfile SRI ${algo} must stay clean: ${lock}`);
+    const jsx = `const sri = ${JSON.stringify(digest)};`;
+    assert.deepEqual(scanTextForPrivacy(jsx, ctx), [], `bare SRI ${algo} must stay clean: ${jsx}`);
+    const leading = validSri(algo, `${driveLike}+`);
+    assert.deepEqual(scanTextForPrivacy(`integrity="${leading}"`, ctx), [], `digest-leading ID run must stay clean: ${algo}`);
   }
 
   // Lockfile-style lines carry other fields; they must not become assigned secrets either.
-  const lockLine = `    "integrity": "${sha("sha512", "Zm9vYmFy" + driveLike)}", "resolved": "https://registry.example.org/pkg/-/pkg-1.0.0.tgz",`;
+  const lockLine = `    "integrity": "${validSri("sha512", "Zm9vYmFy/" + driveLike + "+")}", "resolved": "https://registry.example.org/pkg/-/pkg-1.0.0.tgz",`;
   assert.deepEqual(scanTextForPrivacy(lockLine, ctx), []);
 
-  // Secrets inside an integrity attribute are suppressed only when they are the hash value.
+  // P0-1: SRI-looking prefixes must never smuggle hard secrets or personal paths.
+  const secretName = ["PASSWORD", "SECRET", "passwd"];
+  const secretValue = ["MyRealProdPassword123", "MyRealProdSecret12345", "SuperSecretValue999"];
+  const paddedDigest = "A".repeat(43);
+  const sriSmuggling = [
+    { line: `sha256-a/${secretName[0]}=${secretValue[0]}`, kind: "assigned-secret" },
+    { line: `sha256-a/${secretName[1]}=${secretValue[1]}`, kind: "assigned-secret" },
+    { line: `sha512-x/${secretName[2]}=${secretValue[2]}`, kind: "assigned-secret" },
+    { line: `sha256-${paddedDigest}=${secretName[0]}=${secretValue[0]}`, kind: "assigned-secret" },
+    { line: `sha256-a/AIza${"SyB12345678901234567890123456789012"}`, kind: "google-api-key" },
+    { line: `sha256-AKIA${"IOSFODNN7EXAMPLE"}`, kind: "aws-access-key" },
+    { line: `sha256-${driveLike}`, kind: "real-cloud-folder-id" },
+    { line: `sha256-a=${slash("", "home", "RealVictim", "secrets")}`, kind: "personal-home-path" },
+    { line: `sha256-${paddedDigest}=${slash("", "home", "RealVictim", "secrets")}`, kind: "personal-home-path" },
+    { line: `sha256-a/${slash("", "Volumes", "CorpSecrets", "")}`, kind: "external-volume-path" },
+  ];
+  for (const { line, kind } of sriSmuggling) {
+    assert.ok(hasKind(line, kind), `P0-1: ${kind} must never hide behind an SRI-shaped prefix: ${line}`);
+  }
+
+  // Secrets inside a *valid* digest are still reported: only Drive IDs are suppressed.
   const awsLike = "AKIA" + "ABCDEFGHIJKLMNOP";
   assert.ok(hasKind(`const k = "${awsLike}";`, "aws-access-key"), "standalone AWS key must still fail");
-  assert.deepEqual(scanTextForPrivacy(`integrity="${sha("sha512", "AAAA/" + awsLike)}"`, ctx), []);
+  assert.ok(
+    hasKind(`integrity="${validSri("sha256", "AAAA/" + awsLike + "+")}"`, "aws-access-key"),
+    "P0-1: AWS-like runs inside a valid digest must still fail",
+  );
   const jwtLike = makeJwtLike();
   assert.ok(hasKind(`const t = "${jwtLike}";`, "jwt"), "standalone JWT must still fail");
   assert.ok(
-    hasKind(`integrity="${sha("sha512", "Zm9vYmFy")}" ${jwtLike}`, "jwt"),
+    hasKind(`integrity="${validSri("sha512", "Zm9vYmFy")}" ${jwtLike}`, "jwt"),
     "a JWT elsewhere on an SRI line must still be reported",
   );
 
@@ -217,7 +257,7 @@ test("v1.3.3 privacy: sha256/sha384/sha512 integrity hashes never trigger Drive-
   // GitHub tokens use `_` (outside base64); they can never hide inside an integrity hash.
   const githubToken = "ghp_" + "a".repeat(36);
   assert.ok(
-    hasKind(`integrity="${sha("sha512", "AAAA/" + githubToken)}"`, "github-token"),
+    hasKind(`integrity="${validSri("sha512", "AAAA/" + githubToken)}"`, "github-token"),
     "non-base64 tokens inserted into an integrity attribute must still fail",
   );
 
@@ -256,6 +296,8 @@ test("v1.3.3 privacy: local model/detector file paths never trigger private-mode
     "--model run/model.xml",
     "--model run/model.json",
     "--model weights/foo.pth, and then run it",
+    "`--model models/detector.onnx`",
+    "`--model checkpoints/model.safetensors`",
   ];
   for (const line of localPaths) {
     assert.equal(hasKind(line, "private-model-flag"), false, `local model file must never trigger private-model-flag: ${line}`);
@@ -390,12 +432,17 @@ test("v1.3.3 privacy: inline privacy-allow waives only exact prefix tokens and n
     "an unrelated explicit token must never waive a single soft hit",
   );
 
-  // Paths: child never waives parent, parent waives the whole location (drive-prefix aware).
+  // Paths: child never waives parent; an exact Windows allow waives that Windows hit,
+  // while the derived POSIX hit keeps its own token (drive letters are preserved).
   const parent = winPath("C:", "Users", "BobSmith");
   const child = winPath("C:", "Users", "BobSmith", "sub");
   const sibling = winPath("C:", "Users", "BobSmith2");
   assert.ok(scanTextForPrivacy(`const a = "${parent}"; // privacy-allow: ${child}`, ctx).length >= 1);
-  assert.deepEqual(scanTextForPrivacy(`const a = "${parent}"; // privacy-allow: ${parent}`, ctx), []);
+  assert.deepEqual(
+    scanTextForPrivacy(`const a = "${parent}"; // privacy-allow: ${parent}`, ctx).map((f) => f.kind),
+    ["personal-home-path"],
+    "the exact Windows path is waived; the derived POSIX token remains distinct",
+  );
   assert.ok(scanTextForPrivacy(`const a = "${sibling}"; // privacy-allow: ${parent}`, ctx).length >= 1);
   assert.ok(scanTextForPrivacy(`const a = "${child}"; // privacy-allow: ${parent}`, ctx).length >= 1);
 
@@ -470,6 +517,90 @@ test("v1.3.3 privacy: inline privacy-allow waives only exact prefix tokens and n
 });
 
 // ---------------------------------------------------------------------------
+// 6b. V2 remediation regressions (P1-1, P1-2, P1-3, P2-1, P2-3)
+// ---------------------------------------------------------------------------
+
+test("v1.3.3 privacy: comment-boundary offsets keep paths immediately after a leading privacy-allow block", () => {
+  const allowComment = "<!-- privacy-allow: anything -->";
+  const winSecret = ["D:", "Projects", "RealSecret"].join("/");
+  assert.ok(hasKind(`${allowComment}${winSecret}`, "personal-windows-path"), "P1-1: path right after --> must fail");
+  const winUser = ["C:", "Users", "RealVictim", "secrets"].join("\\");
+  assert.ok(hasKind(`${allowComment}${winUser}`, "personal-windows-path"), "P1-1: backslash path right after --> must fail");
+  const homeSecret = ["", "home", "RealVictim", "secrets"].join("/");
+  assert.ok(hasKind(`${allowComment}${homeSecret}`, "personal-home-path"), "P1-1: POSIX path right after --> must fail");
+  const winUserSlash = ["C:", "Users", "RealVictim", "secrets"].join("/");
+  const hits = scanTextForPrivacy(`${allowComment}${winUserSlash}`, ctx);
+  assert.ok(hits.some((f) => f.kind === "personal-windows-path"), "P1-1: windows path right after --> must fail");
+  assert.ok(hits.some((f) => f.kind === "personal-home-path"), "P1-1: derived POSIX hit right after --> must fail");
+});
+
+test("v1.3.3 privacy: privacy-allow cannot be spoofed from JS regex literals or Python prefixed strings", () => {
+  const a = ip(10, 0, 0, 1);
+  const spoofs = [
+    `const re = /${a} <!-- privacy-allow: ${a} -->/;`,
+    `const re = /${a} # privacy-allow: ${a} /;`,
+    `const re = /${a} [// privacy-allow: ${a} ]/;`,
+    `const leak = "${a}"; const re = /[/* privacy-allow: ${a} */]/;`,
+    `s = f'${a} # privacy-allow: ${a}'`,
+    `s = r'${a} # privacy-allow: ${a}'`,
+  ];
+  for (const line of spoofs) {
+    assert.equal(
+      extractInlinePrivacyAllow(line).matched,
+      false,
+      `P1-2: regex/Python spoof must not parse as a privacy-allow comment: ${line}`,
+    );
+    assert.ok(hasKind(line, "rfc1918-address"), `P1-2: spoofed allow must not waive the leak: ${line}`);
+  }
+  // P2-3: a genuine trailing comment after a regex literal is still honored.
+  const cleanLine = `const re = /'/; const x = "${a}"; // privacy-allow: ${a} (don't flag)`;
+  assert.equal(extractInlinePrivacyAllow(cleanLine).matched, true);
+  assert.deepEqual(scanTextForPrivacy(cleanLine, ctx), [], "P2-3: valid trailing allow after a regex must still work");
+});
+
+test("v1.3.3 privacy: allow tokens match exactly, MACs are explicit, and Windows drive letters are preserved", () => {
+  const ceo = `const e = "${email("ceo", "acme.io")}"; // privacy-allow: acme.io`;
+  assert.ok(hasKind(ceo, "email-address"), "P1-3: domain-only allow must not waive a longer mailbox");
+  const alice = `const e = "${email("alice.smith", "acme.io")}"; // privacy-allow: alice.smith`;
+  assert.ok(hasKind(alice, "email-address"), "P1-3: local-part-only allow must not waive a longer mailbox");
+
+  const bobSmith = winPath("C:", "Users", "Bob Smith", "secret");
+  const shortBob = winPath("C:", "Users", "Bob");
+  assert.ok(
+    hasKind(`const p = "${bobSmith}"; // privacy-allow: ${shortBob}`, "personal-windows-path"),
+    "P1-3: a shorter spaced-path prefix must not waive a longer path",
+  );
+
+  const smithProj = winPath("C:", "Users", "Bob Smith", "proj");
+  const jonesProj = winPath("C:", "Users", "Bob Jones", "proj");
+  const mixed = scanTextForPrivacy(`const a = "${smithProj}"; const b = "${jonesProj}"; // privacy-allow: ${smithProj}`, ctx);
+  assert.ok(mixed.some((f) => f.detail.includes("Bob Jones")), "P1-3: sibling spaced path must still fail");
+  assert.equal(
+    mixed.some((f) => f.kind === "personal-windows-path" && f.detail.includes("Bob Smith")),
+    false,
+    "P1-3: the exactly allowed spaced path is waived",
+  );
+
+  const mac = ["AA", "BB", "CC", "DD", "EE", "FF"].join("-");
+  const otherMac = ["11", "22", "33", "44", "55", "66"].join("-");
+  assert.ok(hasKind(`const mac = "${mac}"; // privacy-allow: ${otherMac}`, "mac-address"), "P1-3: wrong MAC allow must not waive");
+  assert.ok(
+    hasKind(`const ip = "${ip(10, 0, 0, 1)}"; // privacy-allow: ${otherMac}`, "rfc1918-address"),
+    "P1-3: a MAC allow token must not waive an unrelated IP",
+  );
+
+  // P2-1: `D:/...` never waives `C:/...` or the derived POSIX `/Users/...` hit.
+  const victim = winPath("C:", "Users", "RealVictim", "proj");
+  const dAllow = winPath("D:", "Users", "RealVictim", "proj");
+  assert.ok(hasKind(`const p = "${victim}"; // privacy-allow: ${dAllow}`, "personal-windows-path"), "P2-1: D: allow must never waive C:");
+  const posixVictim = winPath("", "Users", "RealVictim", "proj");
+  assert.ok(
+    hasKind(`const p = "${posixVictim}"; // privacy-allow: ${dAllow}`, "personal-home-path"),
+    "P2-1: D: allow must never waive a POSIX path",
+  );
+});
+
+// ---------------------------------------------------------------------------
 // 7. Randomized property checks (seeded, deterministic)
 // ---------------------------------------------------------------------------
 
@@ -504,11 +635,15 @@ test("v1.3.3 property: octet, reserved-domain, SRI, and token-boundary invariant
 
   for (let trial = 0; trial < 100; trial++) {
     const driveLike = "1" + rng.token(32, "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789");
-    const separator = rng.pick(["+", "/", "="]);
+    const opener = rng.pick(["+", "/"]);
+    const closer = opener === "+" ? "/" : "+";
     const algo = rng.pick(["sha256", "sha384", "sha512"]);
-    const line = `<link integrity="${sha(algo, `AAAA${separator}${driveLike}`)}" rel="stylesheet">`;
+    const digest = validSri(algo, `AAAA${opener}${driveLike}${closer}`);
+    const line = `<link integrity="${digest}" rel="stylesheet">`;
     assert.deepEqual(scanTextForPrivacy(line, ctx), [], `seed=${rng.seed} trial=${trial}: SRI false positive: ${line}`);
     assert.ok(hasKind(driveLike, "real-cloud-folder-id"), `seed=${rng.seed} trial=${trial}: standalone ID missed`);
+    const forged = `sha256-${driveLike}`;
+    assert.ok(hasKind(forged, "real-cloud-folder-id"), `seed=${rng.seed} trial=${trial}: short SRI prefix must not hide an ID`);
   }
 
   for (let trial = 0; trial < 120; trial++) {
@@ -557,7 +692,7 @@ test("v1.3.3 property: whole-file scan is equivalent to line-by-line scanning wi
       } else if (mode === 6) {
         lines.push(`const id = "${makeDriveLikeId(rng.int(1, 99999))}";`);
       } else if (mode === 7) {
-        lines.push(`<script integrity="${sha("sha512", "AAAA/" + makeDriveLikeId(rng.int(1, 99999)))}"></script>`);
+        lines.push(`<script integrity="${validSri("sha512", "AAAA/" + makeDriveLikeId(rng.int(1, 99999)) + "+")}"></script>`);
       } else if (mode === 8) {
         lines.push(`const h = "${ip(10, rng.int(0, 255), rng.int(0, 255), rng.int(1, 254))}"; // privacy-allow: fixture`);
       } else {
@@ -618,19 +753,42 @@ test("v1.3.3 code-outline: token file is never self-scanned and block/line comme
       ].join("\n") + "\n",
       "utf8",
     );
+    // P1-6: `/*` inside a quoted HTML attribute must never open a permanent block
+    // comment that hides the next line's real violations.
+    fs.writeFileSync(
+      path.join(tmp, "ui", "uploader.tsx"),
+      [
+        '<input type="file" accept="image/*" />',
+        'export const style = { fontSize: "8px", css: "font-size: 8px" };',
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(tmp, "ui", "content-str.css"),
+      ['content: "/*";', "color: #ff0000; font-size: 8px;"].join("\n") + "\n",
+      "utf8",
+    );
 
     const res = checkUiTokenHygiene(tmp);
     assert.equal(res.tokenCount, 2);
     assert.deepEqual(res.definedTokens, ["--bg-surface", "--fg-subtle"]);
     assert.deepEqual(
-      res.rawHex.map((entry) => `${entry.file}:${entry.line}`),
-      ["ui/comments.css:4", "ui/comments.css:6"],
-      "only the inline-comment sibling and post-URL hex colors are real violations",
+      res.rawHex.map((entry) => `${entry.file}:${entry.line}`).sort(),
+      ["ui/comments.css:4", "ui/comments.css:6", "ui/content-str.css:2"],
+      "only inline-comment siblings, post-URL hex, and post-string hex are real violations",
     );
     assert.deepEqual(
-      res.smallFonts.map((entry) => `${entry.file}:${entry.line}:${entry.px}`),
-      ["ui/comments.css:5:9", "ui/widget.tsx:2:9"],
-      "multi-line block comments and // comments must not report font sizes; real code must",
+      res.smallFonts.map((entry) => `${entry.file}:${entry.line}:${entry.px}`).sort(),
+      ["ui/comments.css:5:9", "ui/content-str.css:2:8", "ui/uploader.tsx:2:8", "ui/widget.tsx:2:9"],
+      "multi-line block comments and // comments must not report fonts; string-embedded /* must not hide next-line violations",
+    );
+    assert.ok(
+      res.smallFonts.some((entry) => entry.file === "ui/uploader.tsx" && entry.line === 2),
+      "P1-6: line 2 after accept=\"image/*\" must still be scanned",
+    );
+    assert.ok(
+      res.rawHex.some((entry) => entry.file === "ui/content-str.css" && entry.line === 2),
+      "P1-6: line 2 after content: \"/*\" must still report raw hex",
     );
 
     // Injected real violations must still fail --strict (while the self-scan does not false-fail).
@@ -641,12 +799,16 @@ test("v1.3.3 code-outline: token file is never self-scanned and block/line comme
     assert.equal(dirty.status, 1, "the injected real violations must still fail --strict");
     assert.match(dirty.stdout, /RAW_HEX ui\/comments\.css:4/);
     assert.match(dirty.stdout, /RAW_HEX ui\/comments\.css:6/);
+    assert.match(dirty.stdout, /RAW_HEX ui\/content-str\.css:2/);
     assert.match(dirty.stdout, /SMALL_FONT ui\/comments\.css:5/);
+    assert.match(dirty.stdout, /SMALL_FONT ui\/uploader\.tsx:2/);
     assert.doesNotMatch(dirty.stdout, /RAW_HEX ui\/tokens\.css/);
 
     // Remove the real violations: no self-scan, comments ignored, strict passes.
     fs.writeFileSync(path.join(tmp, "ui", "comments.css"), "/*\n.ghost { color: #ff00aa; font-size: 8px; }\n*/\n", "utf8");
     fs.writeFileSync(path.join(tmp, "ui", "widget.tsx"), "// font-size: 8px; color: #ff00aa;\n", "utf8");
+    fs.writeFileSync(path.join(tmp, "ui", "uploader.tsx"), '<input type="file" accept="image/*" />\n', "utf8");
+    fs.writeFileSync(path.join(tmp, "ui", "content-str.css"), 'content: "/*";\n', "utf8");
     const strictClean = spawnSync(process.execPath, [OUTLINE_BIN, "--repo", tmp, "--tokens-check", "--strict"], {
       encoding: "utf8",
       windowsHide: true,
