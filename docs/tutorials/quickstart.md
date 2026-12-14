@@ -16,6 +16,8 @@ node bin/agent-overwatch.mjs adopt --repo /path/to/existing-repo --cockpit t3 --
 
 Under the default `cockpit: "t3"`, Agent Overwatch installs the 10 T3 core tools under `scripts/agent/`, records their SHA-256 hashes in `.agent-harness.manifest.json`, writes `.agent-harness.json`, and inserts a versioned managed governance block into `AGENTS.md` while keeping all project-owned content outside the markers intact.
 
+> **T3 Shared MCP Setup:** Before launching research or audit threads in T3 Code, configure any shared MCP servers (such as Context7 for live documentation lookups) inside **T3 Code** (**Settings → MCP Servers**, using `${ENV_VAR}` or T3 secret storage rather than plaintext secrets) and verify them early via `t3_mcp_servers_read`. T3 isolates provider userdata (for example, Antigravity `antigravity-acp`), so MCP entries configured only in standalone Antigravity or OpenCode installs cannot be relied on across providers inside T3.
+
 ## 2. Run Composite Verification & Multi-Stage Audit
 
 ```bash
@@ -44,4 +46,3 @@ Your directive is stored verbatim in `docs/reference/requirements/operator-words
 - Upgrade an existing installation safely or manage non-T3 adapters/inbox watchdogs: see [`../reference/cli-tools.md`](../reference/cli-tools.md) and [`../how-to/rotate-sessions-safely.md`](../how-to/rotate-sessions-safely.md).
 - Configure `verifyHooks`, `privacyAllow`, `hardcodeAudit`, or strict Diataxis enforcement: see [`../reference/configuration.md`](../reference/configuration.md).
 - Understand why the governance architecture separates two planes and uses 4-stage audits: see [`../explanation/multi-stage-audit-and-invariants.md`](../explanation/multi-stage-audit-and-invariants.md).
-

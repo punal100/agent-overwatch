@@ -366,14 +366,19 @@ test("v1.3.4 web-handoff prompt kind works end-to-end through overwatch.mjs and 
   }
 });
 
-test("v1.3.4 CLI help surfaces list web-handoff for both entry points", () => {
+test("v1.3.4 CLI help surfaces list web-handoff for both entry points", async () => {
   assert.match(PROMPT_HELP, /web-handoff\s+Pointer-only manual session handoff prompt/);
   assert.match(OVERWATCH_HELP, /web-handoff/);
   assert.match(OVERWATCH_HELP, /prompt/);
   assert.match(HELP_TEXT, /Generate canonical skill-anchored prompts \(web-schedule, web-instructions, web-handoff, cron-supervisor, orchestrator-goal, worker-slice, adversarial-verifier\)/);
   assert.equal(HELP_TEXT.includes("web-handoff"), true);
 
-  const helpRun = runBin(["prompt", "--help"]);
+  const promptHelpCli = captureCli();
+  const promptHelpCode = await runCli(["prompt", "--help"], promptHelpCli.io);
+  assert.equal(promptHelpCode, 0, promptHelpCli.err.join("\n"));
+  assert.match(promptHelpCli.out.join("\n"), /web-handoff\s+Pointer-only manual session handoff prompt/);
+
+  const helpRun = runBin(["--help"]);
   assert.equal(helpRun.status, 0, `${helpRun.stdout}\n${helpRun.stderr}`);
   assert.match(helpRun.stdout, /web-handoff/);
 });
@@ -461,16 +466,38 @@ test("v1.3.4 release metadata, docs index, and tests wiring stay in sync", () =>
   );
 });
 
-test("v1.3.4 preserves the verbatim operator words P01-P03 and the release verifier coverage token", () => {
+test("v1.3.4 preserves verbatim operator words P01-P04, T3 shared MCP prerequisite docs, and verifier coverage", () => {
   const words = read("docs/reference/requirements/operator-words.md");
   assert.equal(Buffer.byteLength(words, "utf8") < 15 * 1024, true, "operator-words.md must stay under the 15 KB cap");
-  for (const marker of ["P01", "P02", "P03"]) {
+  for (const marker of ["P01", "P02", "P03", "P04"]) {
     assert.equal(words.includes(marker), true, `operator-words.md must preserve ${marker}`);
   }
+  assert.equal(
+    words.includes("the agent-overwatch should state in readme that T3 Should have mcp configured as well because opencode and atnigravity mcp cant be used form t3 relaibely"),
+    true,
+    "operator-words.md must preserve verbatim P04 text",
+  );
   for (const localPath of ["C:\\", "/Users/", "/home/"]) {
     assert.equal(words.includes(localPath), false, `operator-words.md must not leak ${localPath}`);
   }
   assert.equal(words.includes("t3.codes"), false, "operator-words.md must not leak a T3 Connect URL");
+
+  // P04: shared MCP prerequisite inside T3 Code + early t3_mcp_servers_read supervision check.
+  for (const rel of [
+    "README.md",
+    "orchestrator/skills/t3-code-agent/SKILL.md",
+    "docs/tutorials/quickstart.md",
+    "examples/theo-t3-recommended/README.md",
+    RELEASE_REL,
+  ]) {
+    const content = read(rel);
+    assertContainsAll(rel, content, [
+      "Context7",
+      "${ENV_VAR}",
+      "antigravity-acp",
+      "t3_mcp_servers_read",
+    ]);
+  }
 
   assertContainsAll("scripts/verify-release.mjs", read("scripts/verify-release.mjs"), ['"web-handoff"']);
 });
