@@ -25,25 +25,36 @@ function fallbackValidateSafeRelativePath(relPath) {
     if (!segment || segment === "." || segment === ".." || /[. ]$/.test(segment)) {
       return { ok: false, reason: "UNSAFE_SEGMENT", value: null };
     }
+    const base = segment.split(".")[0].trimEnd().toUpperCase();
+    if (/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(base)) {
+      return { ok: false, reason: "RESERVED_DEVICE_NAME", value: null };
+    }
   }
   return { ok: true, reason: null, value: normalized };
 }
 
 function fallbackWriteFileAtomicSync(targetPath, content, opts = {}) {
+  const options = typeof opts === "string"
+    ? { encoding: opts }
+    : (opts && typeof opts === "object" ? opts : {});
   const target = path.resolve(targetPath);
   const dir = path.dirname(target);
   fs.mkdirSync(dir, { recursive: true });
   const tmp = path.join(dir, `.${path.basename(target)}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`);
-  const writeOpts = { encoding: opts.encoding === undefined ? "utf8" : opts.encoding };
-  if (opts.mode !== undefined) writeOpts.mode = opts.mode;
+  const writeOpts = { encoding: options.encoding === undefined ? "utf8" : options.encoding };
+  if (options.mode !== undefined) writeOpts.mode = options.mode;
+  let renamed = false;
   try {
     fs.writeFileSync(tmp, content, writeOpts);
     fs.renameSync(tmp, target);
+    renamed = true;
     return target;
   } finally {
-    try {
-      fs.unlinkSync(tmp);
-    } catch {}
+    if (!renamed) {
+      try {
+        fs.unlinkSync(tmp);
+      } catch {}
+    }
   }
 }
 

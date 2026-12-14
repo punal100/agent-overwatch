@@ -35,6 +35,10 @@ function fallbackValidateSafeRelativePath(relPath) {
     if (!segment || segment === "." || segment === ".." || /[. ]$/.test(segment)) {
       return { ok: false, reason: "UNSAFE_SEGMENT", value: null };
     }
+    const base = segment.split(".")[0].trimEnd().toUpperCase();
+    if (/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(base)) {
+      return { ok: false, reason: "RESERVED_DEVICE_NAME", value: null };
+    }
   }
   return { ok: true, reason: null, value: normalized };
 }

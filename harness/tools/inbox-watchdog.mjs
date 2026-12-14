@@ -15,26 +15,35 @@ try {
   fsSafety = null;
 }
 
+const GIT_GLOBAL_VALUE_FLAGS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"]);
+
 function hasQuotepathArg(args) {
   for (let index = 0; index < args.length; index++) {
     const arg = String(args[index]);
-    if (/^core\.quotepath=/i.test(arg)) return true;
-    if (arg === "-c" && index + 1 < args.length && /^core\.quotepath=/i.test(String(args[index + 1]))) return true;
+    if (arg === "--" || !arg.startsWith("-")) break;
+    if (/^-ccore\.quotepath=/i.test(arg)) return true;
+    if (arg === "-c" && index + 1 < args.length) {
+      if (/^core\.quotepath=/i.test(String(args[index + 1]))) return true;
+      index += 1;
+      continue;
+    }
+    if (GIT_GLOBAL_VALUE_FLAGS.has(arg)) index += 1;
   }
   return false;
 }
 
 function fallbackRunGitSync(args, opts = {}) {
+  const options = opts && typeof opts === "object" ? opts : {};
   const rawArgs = Array.isArray(args) ? args.map(String) : [];
-  const finalArgs = hasQuotepathArg(rawArgs) || opts.quotePath === true
+  const finalArgs = hasQuotepathArg(rawArgs) || options.quotePath === true
     ? rawArgs
     : ["-c", "core.quotepath=false", ...rawArgs];
-  const baseEnv = opts.env && typeof opts.env === "object" ? { ...process.env, ...opts.env } : process.env;
+  const baseEnv = options.env && typeof options.env === "object" ? { ...process.env, ...options.env } : process.env;
   try {
     return spawnSync("git", finalArgs, {
-      cwd: opts.cwd || process.cwd(),
+      cwd: options.cwd || process.cwd(),
       env: harnessCleanGitEnv(baseEnv),
-      encoding: opts.encoding || "utf8",
+      encoding: options.encoding || "utf8",
       maxBuffer: 16 * 1024 * 1024,
       windowsHide: true,
       shell: false,
@@ -59,20 +68,27 @@ function fallbackValidateSafeSlug(slug) {
 }
 
 function fallbackWriteFileAtomicSync(targetPath, content, opts = {}) {
+  const options = typeof opts === "string"
+    ? { encoding: opts }
+    : (opts && typeof opts === "object" ? opts : {});
   const target = path.resolve(targetPath);
   const dir = path.dirname(target);
   fs.mkdirSync(dir, { recursive: true });
   const tmp = path.join(dir, `.${path.basename(target)}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`);
-  const writeOpts = { encoding: opts.encoding === undefined ? "utf8" : opts.encoding };
-  if (opts.mode !== undefined) writeOpts.mode = opts.mode;
+  const writeOpts = { encoding: options.encoding === undefined ? "utf8" : options.encoding };
+  if (options.mode !== undefined) writeOpts.mode = options.mode;
+  let renamed = false;
   try {
     fs.writeFileSync(tmp, content, writeOpts);
-    fs.renameSync(tmp, target);
+    renameSyncWithRetry(tmp, target);
+    renamed = true;
     return target;
   } finally {
-    try {
-      fs.unlinkSync(tmp);
-    } catch {}
+    if (!renamed) {
+      try {
+        fs.unlinkSync(tmp);
+      } catch {}
+    }
   }
 }
 
