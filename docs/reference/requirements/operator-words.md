@@ -59,3 +59,9 @@ yes do so 1.3.4 and 1.3.5
 ```text
 option b sounds good
 ```
+
+### P08 (2026-12-14) — v1.3.6 GitHub Actions CI failure report
+
+```text
+github tests fails
+```
