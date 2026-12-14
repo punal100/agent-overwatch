@@ -1,14 +1,88 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { verifyReleaseIntegrity } from "../scripts/verify-release.mjs";
 import { PACKAGE_VERSION } from "../installer/version.mjs";
 import { listTrackedFiles, scanTrackedFilesForPrivacy, scanTextForPrivacy } from "../harness/tools/privacy-scan.mjs";
+import { cleanGitEnv } from "../harness/tools/harness-config.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const RM_OPTS = { recursive: true, force: true, maxRetries: 5, retryDelay: 50 };
+
+function runGit(cwd, args) {
+  const res = spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true, env: cleanGitEnv() });
+  assert.equal(res.status, 0, `git ${args.join(" ")} failed: ${res.stderr}`);
+  return res.stdout;
+}
+
+// Isolated release-verification fixture: a committed git repository with NO tags. It copies the
+// real documentation coverage files and builds the minimal changelog/release notes so only the
+// local-tag gate can fail, never the surrounding release invariants.
+function createUntaggedReleaseRepo() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-release-untagged-"));
+  for (const rel of ["docs/releases", "docs/reference", "harness/templates"]) {
+    fs.mkdirSync(path.join(dir, rel), { recursive: true });
+  }
+  fs.writeFileSync(
+    path.join(dir, "package.json"),
+    `${JSON.stringify({
+      name: "release-probe",
+      version: PACKAGE_VERSION,
+      description: "Isolated untagged release verification fixture.",
+      engines: { node: ">=20.0.0" },
+      files: [],
+    }, null, 2)}\n`,
+    "utf8",
+  );
+  fs.writeFileSync(
+    path.join(dir, "CHANGELOG.md"),
+    [
+      "# Changelog",
+      "",
+      "Keep a Changelog format with Semantic Versioning adherence.",
+      "",
+      "## [Unreleased]",
+      "",
+      `## [${PACKAGE_VERSION}] - 2026-01-01`,
+      "",
+      "- Fixture entry.",
+      "",
+      `[Unreleased]: https://github.com/example/release-probe/compare/v${PACKAGE_VERSION}...HEAD`,
+      `[${PACKAGE_VERSION}]: https://github.com/example/release-probe/releases/tag/v${PACKAGE_VERSION}`,
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  fs.writeFileSync(
+    path.join(dir, "docs", "releases", `v${PACKAGE_VERSION}.md`),
+    [
+      `# v${PACKAGE_VERSION}`,
+      "",
+      "## Release Highlights",
+      "",
+      "## Install & Quickstart",
+      "",
+      "## Architecture & Subsystem Notes",
+      "",
+      "## Safety, Governance & Invariants",
+      "",
+      "## Compatibility & Verification Matrix",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  for (const rel of ["docs/reference/configuration.md", "docs/reference/cli-tools.md", "harness/templates/.agent-harness.example.json"]) {
+    fs.copyFileSync(path.join(REPO_ROOT, rel), path.join(dir, rel));
+  }
+  runGit(dir, ["init"]);
+  runGit(dir, ["add", "-A"]);
+  runGit(dir, ["-c", "user.name=Release Probe", "-c", "user.email=release-probe@example.com", "commit", "-m", "chore: untagged release fixture"]);
+  return dir;
+}
 
 test("release integrity, SemVer tag parity, 100% CLI/config documentation coverage, and tracked-tree privacy pass", () => {
   assert.equal(PACKAGE_VERSION, "1.3.2");
@@ -109,20 +183,54 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
   assert.equal(untaggedCli.status, 0, `expected --tag --allow-untagged exit 0: ${untaggedCli.stderr}`);
   assert.match(untaggedCli.stdout, /untagged-ok/);
 
-  // Negative check: requiring a local git tag that does not exist must fail closed when allowUntagged is false.
-  const nonexistentTagRes = verifyReleaseIntegrity({
-    repoRoot: REPO_ROOT,
-    expectedTag: `v${PACKAGE_VERSION}`,
-    allowUntagged: false,
-    requireGitTag: true,
-  });
-  const localTags = spawnSync("git", ["tag", "-l", `v${PACKAGE_VERSION}`], { cwd: REPO_ROOT, encoding: "utf8", windowsHide: true }).stdout.trim();
-  if (!localTags) {
-    assert.equal(nonexistentTagRes.ok, false, "requireGitTag without local tag must fail closed");
+  // P2-3: requiring a local git tag that does not exist must ALWAYS fail closed. Proven inside an
+  // isolated untagged repository so the result never depends on the developer's local tags.
+  const untaggedRepo = createUntaggedReleaseRepo();
+  try {
+    const localTagList = runGit(untaggedRepo, ["tag", "-l"]).trim();
+    assert.equal(localTagList, "", "isolated fixture must start with zero git tags");
+    const nonexistentTagRes = verifyReleaseIntegrity({
+      repoRoot: untaggedRepo,
+      expectedTag: `v${PACKAGE_VERSION}`,
+      allowUntagged: false,
+      requireGitTag: true,
+    });
+    assert.equal(nonexistentTagRes.ok, false, "requireGitTag without a local tag must fail closed");
     assert.match(nonexistentTagRes.errors.join(" "), /does not exist locally/);
-    const missingLocalTagCli = spawnSync(process.execPath, [verifyScript, "--tag", `v${PACKAGE_VERSION}`], { encoding: "utf8", windowsHide: true });
+    const missingLocalTagCli = spawnSync(
+      process.execPath,
+      [verifyScript, "--repo", untaggedRepo, "--tag", `v${PACKAGE_VERSION}`],
+      { encoding: "utf8", windowsHide: true, env: cleanGitEnv() },
+    );
     assert.equal(missingLocalTagCli.status, 1, "verify-release.mjs --tag vX.Y.Z without --allow-untagged must exit 1 when untagged");
     assert.match(missingLocalTagCli.stderr, /--allow-untagged/);
+
+    const untaggedAllowedRes = verifyReleaseIntegrity({
+      repoRoot: untaggedRepo,
+      expectedTag: `v${PACKAGE_VERSION}`,
+      allowUntagged: true,
+      requireGitTag: true,
+    });
+    assert.equal(untaggedAllowedRes.ok, true, `allowUntagged must bypass the tag gate: ${untaggedAllowedRes.errors.join("; ")}`);
+
+    // P2-3 cleanGitEnv hardening: an inherited GIT_DIR must never hide a real local tag.
+    runGit(untaggedRepo, ["tag", `v${PACKAGE_VERSION}`]);
+    const previousGitDir = process.env.GIT_DIR;
+    process.env.GIT_DIR = path.join(untaggedRepo, "does-not-exist", ".git");
+    try {
+      const taggedRes = verifyReleaseIntegrity({
+        repoRoot: untaggedRepo,
+        expectedTag: `v${PACKAGE_VERSION}`,
+        allowUntagged: false,
+        requireGitTag: true,
+      });
+      assert.equal(taggedRes.ok, true, `cleanGitEnv must ignore inherited GIT_DIR: ${taggedRes.errors.join("; ")}`);
+    } finally {
+      if (previousGitDir === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = previousGitDir;
+    }
+  } finally {
+    fs.rmSync(untaggedRepo, RM_OPTS);
   }
 
   // Positive detection: real-looking leaks must fail, documentation placeholders must pass.

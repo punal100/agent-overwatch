@@ -552,6 +552,9 @@ function mergeConfigNonDestructively(existingRaw, { cockpit, explicitCockpit = f
     hardcodeAudit: next.hardcodeAudit && typeof next.hardcodeAudit === "object" && !Array.isArray(next.hardcodeAudit)
       ? { ...defaults.hardcodeAudit, ...structuredClone(next.hardcodeAudit) }
       : (Object.prototype.hasOwnProperty.call(next, "hardcodeAudit") ? next.hardcodeAudit : defaults.hardcodeAudit),
+    requirementBlockAudit: next.requirementBlockAudit && typeof next.requirementBlockAudit === "object" && !Array.isArray(next.requirementBlockAudit)
+      ? { ...defaults.requirementBlockAudit, ...structuredClone(next.requirementBlockAudit) }
+      : (Object.prototype.hasOwnProperty.call(next, "requirementBlockAudit") ? next.requirementBlockAudit : defaults.requirementBlockAudit),
   });
   return { changed, content: `${JSON.stringify(next, null, 2)}\n`, config: next };
 }
@@ -750,6 +753,7 @@ function executeLifecyclePlan({
       const defaults = structuredClone(DEFAULT_HARNESS_CONFIG);
       const hasT3 = Object.prototype.hasOwnProperty.call(parsed, "t3");
       const hasHardcode = Object.prototype.hasOwnProperty.call(parsed, "hardcodeAudit");
+      const hasRequirementBlock = Object.prototype.hasOwnProperty.call(parsed, "requirementBlockAudit");
       validateHarnessConfig({
         ...defaults,
         ...structuredClone(parsed),
@@ -763,6 +767,11 @@ function executeLifecyclePlan({
             ? { ...defaults.hardcodeAudit, ...structuredClone(parsed.hardcodeAudit) }
             : parsed.hardcodeAudit)
           : { ...defaults.hardcodeAudit },
+        requirementBlockAudit: hasRequirementBlock
+          ? (parsed.requirementBlockAudit && typeof parsed.requirementBlockAudit === "object" && !Array.isArray(parsed.requirementBlockAudit)
+            ? { ...defaults.requirementBlockAudit, ...structuredClone(parsed.requirementBlockAudit) }
+            : parsed.requirementBlockAudit)
+          : { ...defaults.requirementBlockAudit },
       });
       existingParsedCfg = parsed;
     } catch (err) {
@@ -1247,9 +1256,12 @@ export function runVerifySubprocess(targetDir, { skipHooks = false, staged = fal
     windowsHide: true,
   });
   const stdout = String(res.stdout || "").trim();
+  const exitCode = typeof res.status === "number" ? res.status : 1;
   if (stdout) {
     try {
-      return JSON.parse(stdout);
+      const parsed = JSON.parse(stdout);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) parsed.exitCode = exitCode;
+      return parsed;
     } catch {}
   }
   const fallback = {
@@ -1258,6 +1270,7 @@ export function runVerifySubprocess(targetDir, { skipHooks = false, staged = fal
     repo: targetRoot,
     checks: [],
     failed: ["verify-runner"],
+    exitCode,
     error: res.error ? res.error.message : (String(res.stderr || "").trim() || `overwatch verify exited with ${res.status}`),
   };
   return redactPaths ? redactValue(fallback, buildSubprocessRedactor(targetRoot)) : fallback;
@@ -1278,9 +1291,12 @@ export function runAuditSubprocess(targetDir, { stage = "all", staged = false, r
     windowsHide: true,
   });
   const stdout = String(res.stdout || "").trim();
+  const exitCode = typeof res.status === "number" ? res.status : 1;
   if (stdout) {
     try {
-      return JSON.parse(stdout);
+      const parsed = JSON.parse(stdout);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) parsed.exitCode = exitCode;
+      return parsed;
     } catch {}
   }
   const fallback = {
@@ -1290,9 +1306,57 @@ export function runAuditSubprocess(targetDir, { stage = "all", staged = false, r
     repo: targetRoot,
     stages: [],
     failed: ["audit-runner"],
+    exitCode,
     error: res.error ? res.error.message : (String(res.stderr || "").trim() || `overwatch audit exited with ${res.status}`),
   };
   return redactPaths ? redactValue(fallback, buildSubprocessRedactor(targetRoot)) : fallback;
+}
+
+// Shared synchronous passthrough for overwatch subcommands so bin/agent-overwatch.mjs stays sync.
+function runOverwatchPassthrough(command, args = [], { targetDir = process.cwd() } = {}) {
+  const targetRoot = path.resolve(targetDir);
+  const overwatchBin = path.join(HARNESS_ROOT, "tools", "overwatch.mjs");
+  const forwarded = (Array.isArray(args) ? args : [args]).map((arg) => String(arg));
+  const argv = [overwatchBin, command, "--repo", targetRoot, ...forwarded];
+  let spawnCwd = process.cwd();
+  try {
+    if (fs.existsSync(targetRoot) && fs.statSync(targetRoot).isDirectory()) spawnCwd = targetRoot;
+  } catch {}
+  const res = spawnSync(process.execPath, argv, {
+    cwd: spawnCwd,
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+    windowsHide: true,
+  });
+  const stdout = String(res.stdout || "").trim();
+  const stderr = String(res.stderr || "").trim();
+  const exitCode = typeof res.status === "number" ? res.status : 1;
+  if (stdout) {
+    try {
+      const parsed = JSON.parse(stdout);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return { ...parsed, command, repo: targetRoot, exitCode, stdout, stderr };
+      }
+    } catch {}
+  }
+  return {
+    ok: exitCode === 0,
+    status: exitCode === 0 ? "ok" : "failed",
+    command,
+    repo: targetRoot,
+    exitCode,
+    stdout,
+    stderr,
+    error: res.error ? res.error.message : (stderr || null),
+  };
+}
+
+export function runPromptSubprocess(args = [], options = {}) {
+  return runOverwatchPassthrough("prompt", args, options);
+}
+
+export function runSessionRecordSubprocess(args = [], options = {}) {
+  return runOverwatchPassthrough("session-record", args, options);
 }
 
 export function doctorOverwatch({ targetDir = process.cwd(), minSystemFreeGiB, redactPaths = false } = {}) {
@@ -1350,7 +1414,19 @@ export function doctorOverwatch({ targetDir = process.cwd(), minSystemFreeGiB, r
   );
   const rawHealth = collectHealth(targetRoot, { minSystemFreeGiB });
   const resolvedFreeGiB = rawHealth.repoFreeGiB ?? rawHealth.systemFreeGiB ?? rawHealth.freeGiB ?? null;
-  const health = { ...rawHealth, freeGiB: resolvedFreeGiB };
+  const headroomFloorGiB = minSystemFreeGiB ?? cfg.minSystemFreeGiB ?? 25;
+  // A low OS/system drive is as unhealthy as a low project drive: never report PASS on the repo
+  // drive while the system drive is below the floor, and never hide a low repo drive.
+  const systemDiskLow = typeof rawHealth.systemFreeGiB === "number" && rawHealth.systemFreeGiB < headroomFloorGiB;
+  const repoDiskLow = typeof rawHealth.repoFreeGiB === "number" && rawHealth.repoFreeGiB < headroomFloorGiB;
+  const health = {
+    ...rawHealth,
+    freeGiB: resolvedFreeGiB,
+    headroomFloorGiB,
+    systemDiskLow,
+    repoDiskLow,
+    diskLow: Boolean(rawHealth.diskLow || systemDiskLow || repoDiskLow),
+  };
   const docs = auditDocs(targetRoot);
   const inboxOk = cockpit === "t3" ? true : hasInbox;
   const healthy =
@@ -1396,7 +1472,17 @@ export function doctorOverwatch({ targetDir = process.cwd(), minSystemFreeGiB, r
 }
 
 export function formatDoctorOverwatch(doc) {
-  const freeGiB = doc.health && (doc.health.freeGiB ?? doc.health.repoFreeGiB ?? doc.health.systemFreeGiB);
+  const health = doc.health || {};
+  const systemGiB = health.systemFreeGiB ?? health.freeGiB ?? health.repoFreeGiB;
+  const repoGiB = health.repoFreeGiB ?? health.freeGiB ?? health.systemFreeGiB;
+  const floorGiB = typeof health.headroomFloorGiB === "number" ? health.headroomFloorGiB : (typeof health.floorGiB === "number" ? health.floorGiB : null);
+  const lowSides = [];
+  if (health.systemDiskLow) lowSides.push("system");
+  if (health.repoDiskLow) lowSides.push("repo");
+  const lowLabel = lowSides.length >= 2
+    ? "system and repo drives below floor"
+    : (lowSides.length === 1 ? `${lowSides[0]} drive below floor` : null);
+  const diskDetail = `${systemGiB ?? "?"} GiB system / ${repoGiB ?? "?"} GiB repo free${floorGiB !== null ? ` (floor ${floorGiB} GiB)` : ""}${lowLabel ? ` - ${lowLabel}` : ""}`;
   const inboxOk = doc.cockpit === "t3" ? true : Boolean(doc.hasInbox);
   const lines = [
     `Agent Overwatch doctor - ${doc.targetRoot} [cockpit=${doc.cockpit}, v${doc.version}]`,
@@ -1427,7 +1513,7 @@ export function formatDoctorOverwatch(doc) {
   }
   const aiPacketCount = Array.isArray(doc.docs.aiPackets) ? doc.docs.aiPackets.length : 0;
   lines.push(
-    `  [${doc.health.diskLow ? "FAIL" : "PASS"}] disk-headroom: ${freeGiB ?? "?"} GiB free`,
+    `  [${doc.health.diskLow ? "FAIL" : "PASS"}] disk-headroom: ${diskDetail}`,
     `  [${doc.docs.leaks.length === 0 ? "PASS" : "FAIL"}] privacy-audit: ${doc.docs.leaks.length} leak(s)`,
     `  [${doc.docs.brokenLinks.length === 0 ? "PASS" : "FAIL"}] doc-links: ${doc.docs.brokenLinks.length} broken`,
     `  [${doc.docs.encodingIssues.length === 0 ? "PASS" : "FAIL"}] encoding: ${doc.docs.encodingIssues.length} issue(s)`,

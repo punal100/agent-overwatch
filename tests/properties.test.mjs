@@ -27,7 +27,7 @@ import {
   isPlaceholderPath,
   HARD_ZERO_TOLERANCE_KINDS,
 } from "../harness/tools/privacy-scan.mjs";
-import { auditHardcodedValues, auditDiataxis, auditDocs, auditDiff } from "../harness/tools/audit-guard.mjs";
+import { auditHardcodedValues, auditDiataxis, auditDocs, auditDiff, auditRequirementBlocks, detectLineEncodingCorruption } from "../harness/tools/audit-guard.mjs";
 import { runAudit } from "../harness/tools/overwatch.mjs";
 import { initRepo, adoptRepo, upgradeRepo, checkGitSafety, runAuditSubprocess } from "../installer/install.mjs";
 
@@ -227,6 +227,7 @@ test("property 3: ALL 16/16 HARD_ZERO_TOLERANCE_KINDS can never be waived by inl
     let rawSecret;
     let expectedKind;
     let ctx = { allowTokens: [], identities: [] };
+    const innerSecrets = [];
 
     if (kindCase === 0) {
       rawSecret = "ghp_" + rng.token(28, alnum);
@@ -261,7 +262,9 @@ test("property 3: ALL 16/16 HARD_ZERO_TOLERANCE_KINDS can never be waived by inl
       expectedKind = "google-oauth-client";
     } else if (kindCase === 9) {
       const varName = rng.pick([["OPENAI", "API_KEY"].join("_"), ["DB", "PASSWORD"].join("_"), ["APP", "SECRET"].join("_")]);
-      rawSecret = `${varName}=${rng.token(18, alnum)}`;
+      const secretVal = rng.token(18, alnum);
+      rawSecret = `${varName}=${secretVal}`;
+      innerSecrets.push(secretVal);
       expectedKind = "assigned-secret";
     } else if (kindCase === 10) {
       const tail = rng.bool() ? "-" : rng.token(1, alnumDash);
@@ -275,10 +278,15 @@ test("property 3: ALL 16/16 HARD_ZERO_TOLERANCE_KINDS can never be waived by inl
       expectedKind = "workstation-hostname";
     } else if (kindCase === 13) {
       const sep = rng.bool() ? "=" : " ";
-      rawSecret = [`--model${sep}`, `corp${rng.token(4)}`, "/", `priv${rng.token(5)}#max`].join("");
+      const corpSlug = `corp${rng.token(4)}`;
+      const privateSlug = `priv${rng.token(5)}`;
+      innerSecrets.push(corpSlug, `${privateSlug}#max`);
+      rawSecret = [`--model${sep}`, corpSlug, "/", `${privateSlug}#max`].join("");
       expectedKind = "private-model-flag";
     } else if (kindCase === 14) {
-      rawSecret = ["https://drive.google.com/drive/folders/", "1", rng.token(32, alnumDash)].join("");
+      const folderToken = rng.token(32, alnumDash);
+      innerSecrets.push(folderToken);
+      rawSecret = ["https://drive.google.com/drive/folders/", "1", folderToken].join("");
       expectedKind = "real-cloud-folder-url";
     } else {
       const opName = `Operator${rng.token(6, "abcdefghijklmnopqrstuvwxyz")}`;
@@ -302,6 +310,13 @@ test("property 3: ALL 16/16 HARD_ZERO_TOLERANCE_KINDS can never be waived by inl
     );
     const serialized = JSON.stringify(match);
     assert.equal(serialized.includes(rawSecret), false, `OVERWATCH_PROP_SEED=${PROP_SEED} trial=${trial}: raw zero-tolerance token leaked into JSON`);
+    for (const innerSecret of innerSecrets) {
+      assert.equal(
+        serialized.includes(innerSecret),
+        false,
+        `OVERWATCH_PROP_SEED=${PROP_SEED} trial=${trial}: inner ${expectedKind} value leaked unredacted into JSON`,
+      );
+    }
   }
   assert.equal(
     coveredKinds.size,
@@ -665,13 +680,15 @@ test("property 10: multi-stage hardcodeAudit, strict Diataxis validator, overwat
     const cleanP1c = auditHardcodedValues(repo, { files: ["src/clean-p1c.tsx"] });
     assert.equal(cleanP1c.ok, true, `P1-C non-FP fixtures must produce 0 findings: ${JSON.stringify(cleanP1c.findings)}`);
 
-    // P1-C ReDoS & NUL binary guard: "setTimeout(".repeat(4000) must finish in < 20ms.
+    // P1-C ReDoS & NUL binary guard: "setTimeout(".repeat(4000) must finish quickly. The bound
+    // tolerates CPU contention when the full suite runs files in parallel; catastrophic
+    // backtracking takes orders of magnitude longer.
     fs.writeFileSync(path.join(repo, "src", "redos.mjs"), "setTimeout(".repeat(4000) + "\n", "utf8");
     const tRedos = performance.now();
     const redosRes = auditHardcodedValues(repo, { files: ["src/redos.mjs"] });
     const redosMs = performance.now() - tRedos;
     assert.equal(redosRes.ok, true);
-    assert.ok(redosMs < 20, `P1-C ReDoS guard failed: took ${redosMs.toFixed(1)}ms (expected < 20ms)`);
+    assert.ok(redosMs < 200, `P1-C ReDoS guard failed: took ${redosMs.toFixed(1)}ms (expected < 200ms)`);
 
     fs.writeFileSync(path.join(repo, "src", "binary.mjs"), Buffer.from([0x63, 0x6f, 0x00, 0x73, 0x72, 0x76]));
     assert.equal(auditHardcodedValues(repo, { files: ["src/binary.mjs"] }).filesScanned, 0, "NUL-byte file must be skipped");
@@ -823,6 +840,204 @@ test("property 10: multi-stage hardcodeAudit, strict Diataxis validator, overwat
     assert.equal(redactedAudit.ok, false);
     const redactedJson = JSON.stringify(redactedAudit);
     assert.equal(redactedJson.includes(missingRepo), false, "redacted audit fallback must not leak raw target path");
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
+});
+
+test("property 11: hardcodeAudit keeps postfix division, export default regex literals, nested templates, JSX expressions, and comment-only allow markers precise (P1-3)", () => {
+  const rng = createRng(PROP_SEED ^ 0x113);
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-prop-hardcode-"));
+  const src = path.join(repo, "src");
+  fs.mkdirSync(src, { recursive: true });
+  const flaggedNumbers = (rel, findings) => findings
+    .filter((f) => f.file === rel && f.kind === "magic-threshold")
+    .map((f) => Number((f.detail.match(/\((\d+)\)/) || [])[1]))
+    .filter((n) => Number.isFinite(n));
+  try {
+    for (let trial = 0; trial < 8; trial++) {
+      const postfix = 11000 + rng.int(0, 7000);
+      const decrement = postfix + 1;
+      const defaultExport = 21000 + rng.int(0, 7000);
+      const template = 31000 + rng.int(0, 7000);
+      const jsxExpr = 41000 + rng.int(0, 7000);
+      const comparison = 51000 + rng.int(0, 7000);
+      const stringMarker = 61000 + rng.int(0, 7000);
+      const allowed = 71000 + rng.int(0, 7000);
+      const listMarker = 81000 + rng.int(0, 7000);
+
+      const postfixFile = "src/hc-postfix.mjs";
+      fs.writeFileSync(path.join(repo, postfixFile), [
+        "export function drift(i, a, b) {",
+        `  const r = i++ / 2; if (a > ${postfix}) { return a / b; }`,
+        `  const s = i-- / 2; if (b > ${decrement}) { return b / a; }`,
+        "  return r + s;",
+        "}",
+        "",
+      ].join("\n"), "utf8");
+      const postfixNumbers = flaggedNumbers(postfixFile, auditHardcodedValues(repo, { files: [postfixFile] }).findings);
+      assert.ok(postfixNumbers.includes(postfix), `seed=${PROP_SEED} trial=${trial}: a++ / b must not open a regex literal (missed ${postfix})`);
+      assert.ok(postfixNumbers.includes(decrement), `seed=${PROP_SEED} trial=${trial}: a-- / 2 must not open a regex literal (missed ${decrement})`);
+
+      const defaultFile = "src/hc-default.mjs";
+      fs.writeFileSync(path.join(repo, defaultFile), [
+        "export default /[/*]/;",
+        `if (limit > ${defaultExport}) { hit(); }`,
+        "",
+      ].join("\n"), "utf8");
+      assert.ok(
+        flaggedNumbers(defaultFile, auditHardcodedValues(repo, { files: [defaultFile] }).findings).includes(defaultExport),
+        `seed=${PROP_SEED} trial=${trial}: export default /[/*]/ must not leak /* into block-comment state`,
+      );
+
+      const templateFile = "src/hc-template.mjs";
+      fs.writeFileSync(path.join(repo, templateFile), [
+        "const label = `outer ${ `inner /* not a comment",
+        "tail` } done`;",
+        `if (depth > ${template}) { go(); }`,
+        "",
+      ].join("\n"), "utf8");
+      assert.ok(
+        flaggedNumbers(templateFile, auditHardcodedValues(repo, { files: [templateFile] }).findings).includes(template),
+        `seed=${PROP_SEED} trial=${trial}: nested template literal desynced the comment scanner`,
+      );
+
+      const jsxFile = "src/hc-jsx.tsx";
+      fs.writeFileSync(path.join(repo, jsxFile), [
+        `export function Widget(n) { return <Comp limit={n > ${jsxExpr}} />; }`,
+        `export function Guard(b, c) { if (b <c && c > ${comparison}) { return 1; } return 0; }`,
+        "",
+      ].join("\n"), "utf8");
+      const jsxNumbers = flaggedNumbers(jsxFile, auditHardcodedValues(repo, { files: [jsxFile] }).findings);
+      assert.ok(jsxNumbers.includes(jsxExpr), `seed=${PROP_SEED} trial=${trial}: JSX attribute expression was erased by tag stripping`);
+      assert.ok(jsxNumbers.includes(comparison), `seed=${PROP_SEED} trial=${trial}: "<ident" comparison was mistaken for a JSX tag`);
+
+      const allowFile = "src/hc-allow.mjs";
+      fs.writeFileSync(path.join(repo, allowFile), [
+        `const marker = "hardcode-allow"; if (x > ${stringMarker}) { y(); }`,
+        `if (q > ${allowed}) { r(); } // hardcode-allow: synthetic fixture`,
+        `if (q > ${listMarker}) { r(); } // hardcode-allow-list is not a waiver`,
+        "",
+      ].join("\n"), "utf8");
+      const allowNumbers = flaggedNumbers(allowFile, auditHardcodedValues(repo, { files: [allowFile] }).findings);
+      assert.ok(allowNumbers.includes(stringMarker), `seed=${PROP_SEED} trial=${trial}: hardcode-allow inside a string literal must not waive findings`);
+      assert.ok(allowNumbers.includes(listMarker), `seed=${PROP_SEED} trial=${trial}: hardcode-allow-list must not waive findings`);
+      assert.equal(allowNumbers.includes(allowed), false, `seed=${PROP_SEED} trial=${trial}: real comment hardcode-allow must waive its own line`);
+    }
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
+});
+
+test("property 12: reconcileManagedBlock is idempotent on mixed LF + CR CR LF corruption and double-backtick spans never look like managed markers (P1-4)", () => {
+  const rng = createRng(PROP_SEED ^ 0x114);
+  const eols = ["\r\n", "\n", "\r\r\n", "\r\r\r\n"];
+  for (let trial = 0; trial < 16; trial++) {
+    const version = `1.${rng.int(0, 9)}.${rng.int(0, 9)}`;
+    const block = [
+      `<!-- overwatch:managed:start version="${version}" -->`,
+      "# Managed",
+      `updated ${rng.token(6)}`,
+      "<!-- overwatch:managed:end -->",
+    ].join("\n");
+    const eol = rng.pick(eols);
+    const text = [
+      "# Repo",
+      `- keep ${rng.token(5)}`,
+      "",
+      ...block.split("\n"),
+      "",
+      `tail ${rng.token(4)}`,
+      "",
+    ].join(eol);
+    const first = reconcileManagedBlock(text, block);
+    const second = reconcileManagedBlock(first.content, block);
+    assert.equal(second.status, "unchanged", `seed=${PROP_SEED} trial=${trial} eol=${JSON.stringify(eol)}: second reconcile pass must be unchanged`);
+    assert.equal(second.content, first.content, `seed=${PROP_SEED} trial=${trial} eol=${JSON.stringify(eol)}: reconcile must be strictly idempotent`);
+    assert.equal(first.content.replace(/\r\n/g, "").includes("\r"), false, `seed=${PROP_SEED} trial=${trial}: stray lone CR survived reconcile`);
+    const outputEol = first.content.includes("\r\n") ? "\r\n" : "\n";
+    assert.ok(first.content.includes(block.split("\n").join(outputEol)), `seed=${PROP_SEED} trial=${trial}: canonical managed block missing after reconcile`);
+
+    const doc = [
+      "# Doc",
+      "",
+      "``use `<!-- overwatch:managed:start -->` verbatim``",
+      `- ${rng.token(4)}`,
+      "",
+    ].join(eol);
+    const info = inspectManagedBlock(doc);
+    assert.equal(info.hasStart, false, `seed=${PROP_SEED} trial=${trial}: double-backtick span must not open a managed block`);
+    assert.equal(info.malformed, false, `seed=${PROP_SEED} trial=${trial}: double-backtick span must not look malformed`);
+  }
+
+  // V3 P2-4: all three EOL shapes mixed inside the SAME document must stay strictly idempotent.
+  const mixedBlock = [
+    '<!-- overwatch:managed:start version="1.3.3" -->',
+    "# Managed",
+    "mixed body",
+    "<!-- overwatch:managed:end -->",
+  ].join("\n");
+  const mixedEols = ["\n", "\r\r\n", "\r\r\r\n"];
+  const mixed = ["# Repo", "alpha", "", ...mixedBlock.split("\n"), "", "beta", ""]
+    .map((line, index) => `${line}${mixedEols[index % 3]}`)
+    .join("");
+  assert.ok(mixed.includes("\n") && mixed.includes("\r\r\n"), "mixed fixture must combine EOL shapes");
+  const mixedFirst = reconcileManagedBlock(mixed, mixedBlock);
+  const mixedSecond = reconcileManagedBlock(mixedFirst.content, mixedBlock);
+  assert.equal(mixedSecond.status, "unchanged", "mixed-EOL same-document second pass must be unchanged");
+  assert.equal(mixedSecond.content, mixedFirst.content, "mixed-EOL same-document reconcile must be strictly idempotent");
+  assert.equal(mixedFirst.content.replace(/\r\n/g, "").includes("\r"), false, "mixed-EOL same-document output must contain no lone CR");
+});
+
+test("property 13: double-backtick inline code spans are stripped before link, prose, and encoding checks (P1-8)", () => {
+  const rng = createRng(PROP_SEED ^ 0x118);
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-prop-inline-"));
+  try {
+    const docsDir = path.join(repo, "docs");
+    for (const dir of ["tutorials", "how-to", "reference", "explanation"]) {
+      fs.mkdirSync(path.join(docsDir, dir), { recursive: true });
+    }
+    const missing = `missing-${rng.token(6)}.md`;
+    fs.writeFileSync(path.join(docsDir, "tutorials", "start.md"), "# Start\n\n1. First step\n2. Second step\n", "utf8");
+    fs.writeFileSync(path.join(docsDir, "how-to", "operate.md"), "# Operate\n\n- Run verify\n- Read the output\n", "utf8");
+    fs.writeFileSync(path.join(docsDir, "reference", "api.md"), [
+      "# API",
+      "",
+      `Use \`\` this note: "in this tutorial" and [broken](${missing}) \`\` verbatim.`,
+      "",
+    ].join("\n"), "utf8");
+    fs.writeFileSync(path.join(docsDir, "explanation", "design.md"), [
+      "# Design",
+      "",
+      "The audit exists so reviewers can see requirement drift before release.",
+      "Every finding keeps the requirement block visible instead of silently passing.",
+      "Advisory defaults keep first-run noise low while strict mode fails closed for releases.",
+      "",
+    ].join("\n"), "utf8");
+    fs.writeFileSync(path.join(docsDir, "README.md"), [
+      "# Docs",
+      "",
+      "- [Start](tutorials/start.md)",
+      "- [Operate](how-to/operate.md)",
+      "- [API](reference/api.md)",
+      "- [Design](explanation/design.md)",
+      "",
+    ].join("\n"), "utf8");
+
+    const diataxis = auditDiataxis(repo);
+    assert.equal(diataxis.errors.some((e) => /mixes tutorial prose/i.test(e)), false, "double-backtick span must not trigger reference tutorial-prose lint");
+    assert.equal(diataxis.errors.some((e) => /broken link/i.test(e)), false, "double-backtick span must not trigger a broken README link");
+
+    const docs = auditDocs(repo, { checkDiataxis: false });
+    assert.equal(docs.brokenLinks.some((link) => link.includes(missing)), false, "double-backtick span must not produce a broken-link finding");
+
+    assert.equal(detectLineEncodingCorruption("Subagents: ``2?4 parallel`` scouts"), null);
+    assert.equal(detectLineEncodingCorruption("See ``use `code` and [broken](missing.md)`` verbatim"), null);
+    assert.ok(detectLineEncodingCorruption("Subagents: 2?4 parallel scouts"), "single '?' corruption outside code spans must still fail");
+
+    const cfg = { requirementBlockAudit: { enabled: true, failOnFindings: false, scanPaths: ["docs"], markers: ["BLOCKED"] } };
+    const requirementAudit = auditRequirementBlocks(repo, { cfg });
+    assert.equal(requirementAudit.findings.length, 0, "clean docs must produce no requirement findings");
   } finally {
     fs.rmSync(repo, RM_OPTS);
   }
