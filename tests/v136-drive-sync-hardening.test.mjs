@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
   DRIVE_SYNC_RECEIPT_FILE,
@@ -26,6 +26,7 @@ import {
   buildBundleCompletePayload,
   writeBundleCompleteMarker,
   collectWhitelist,
+  isUnsupportedWindowsShim,
   acquireSyncLock,
   releaseSyncLock,
   inspectSyncLock,
@@ -107,15 +108,7 @@ process.exit(Number.isInteger(handler.exit) ? handler.exit : 0);
 function createMockRclone(dir) {
   const script = path.join(dir, "mock-rclone.mjs");
   fs.writeFileSync(script, MOCK_RCLONE_SCRIPT, "utf8");
-  let bin;
-  if (process.platform === "win32") {
-    bin = path.join(dir, "mock-rclone.cmd");
-    fs.writeFileSync(bin, `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`, "utf8");
-  } else {
-    bin = path.join(dir, "mock-rclone.sh");
-    fs.writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, "utf8");
-    fs.chmodSync(bin, 0o755);
-  }
+  const bin = [process.execPath, script];
   const statePath = path.join(dir, "mock-rclone-state.json");
   const logPath = path.join(dir, "mock-rclone-calls.json");
   return {
@@ -134,6 +127,10 @@ function createMockRclone(dir) {
       try { fs.rmSync(logPath, { force: true }); } catch {}
     },
   };
+}
+
+function testLockPath(dir) {
+  return path.join(dir, "test-drive-sync.lock");
 }
 
 function runSyncCaptured(argvOrOpts) {
@@ -196,6 +193,7 @@ test("v1.3.6 edge 1: dirty-tree guard aborts apply even with --force, allows exp
   withTempDirs("overwatch-v136-dirty-", (dir) => {
     const repo = tempGitRepo(dir, { dirty: true });
     const configPath = tempConfig(dir);
+    const lockPath = testLockPath(dir);
     const state = inspectGitSyncState(repo);
     assert.equal(state.isDirty, true);
     assert.equal(state.dirtyTrackedCount, 1);
@@ -211,7 +209,7 @@ test("v1.3.6 edge 1: dirty-tree guard aborts apply even with --force, allows exp
     assert.equal(evaluateGuards({ fileCount: 20, totalBytes: 100, maxMiB: 250, dirtyTrackedCount: 2, allowDirty: true }).ok, true);
     assert.equal(evaluateGuards({ fileCount: 20, totalBytes: 100, maxMiB: 250, dirtyTrackedCount: 2, allowDirty: true, force: true }).ok, true);
 
-    const plan = runSyncCaptured(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--json"]);
+    const plan = runSyncCaptured({ ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--json"]), lockPath });
     assert.equal(plan.code, 0);
     assert.equal(plan.json.status, "plan");
     assert.equal(plan.json.git.isDirty, true);
@@ -220,13 +218,15 @@ test("v1.3.6 edge 1: dirty-tree guard aborts apply even with --force, allows exp
     assert.equal(Array.isArray(plan.json.submodules), true);
     assert.equal(typeof plan.json.skippedByReason, "object");
 
-    const apply = runSyncCaptured(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--force", "--json"]);
+    const apply = runSyncCaptured({ ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--force", "--json"]), lockPath });
     assert.equal(apply.code, 2);
     assert.equal(apply.json.code, "DIRTY_TREE_ABORT");
 
     const mock = createMockRclone(dir);
     const allowed = runSyncCaptured({
-      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--allow-dirty", "--rclone", mock.bin, "--json"]),
+      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--allow-dirty", "--json"]),
+      rclone: mock.bin,
+      lockPath,
       rcloneDetector: () => 0,
     });
     assert.equal(allowed.code, 0);
@@ -240,9 +240,12 @@ test("v1.3.6 edge 2: successful apply writes local + remote _DRIVE_SYNC_RECEIPT.
     const repo = tempGitRepo(dir);
     const configPath = tempConfig(dir);
     const mock = createMockRclone(dir);
+    const lockPath = testLockPath(dir);
     mock.setState({ handlers: [] });
     const res = runSyncCaptured({
-      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--rclone", mock.bin, "--json"]),
+      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--json"]),
+      rclone: mock.bin,
+      lockPath,
       rcloneDetector: () => 0,
     });
     assert.equal(res.code, 0);
@@ -292,7 +295,9 @@ test("v1.3.6 edge 2: successful apply writes local + remote _DRIVE_SYNC_RECEIPT.
     fs.rmSync(receiptPath, { force: true });
     mock.clearCalls();
     const noReceipt = runSyncCaptured({
-      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--no-receipt", "--rclone", mock.bin, "--json"]),
+      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--no-receipt", "--json"]),
+      rclone: mock.bin,
+      lockPath,
       rcloneDetector: () => 0,
     });
     assert.equal(noReceipt.code, 0);
@@ -302,7 +307,7 @@ test("v1.3.6 edge 2: successful apply writes local + remote _DRIVE_SYNC_RECEIPT.
 });
 
 test("v1.3.6 edge 2b: overwatch wakeup exposes drive.receipt and emits stale-head, stale-age, and dirty warnings only when present", async () => {
-  withTempDirs("overwatch-v136-wakeup-", async (dir) => {
+  return withTempDirs("overwatch-v136-wakeup-", async (dir) => {
     const repo = tempGitRepo(dir);
     const git = inspectGitSyncState(repo);
     const missing = await collectWakeup({ repo, minSystemFreeGiB: 0.001 });
@@ -332,6 +337,7 @@ test("v1.3.6 edge 2b: overwatch wakeup exposes drive.receipt and emits stale-hea
     assert.equal(typeof fresh.drive.receipt.manifestSha256, "string");
     assert.equal(fresh.warnings.some((w) => w.startsWith("DRIVE_CODE_")), false);
     assert.match(formatWakeup(fresh), /Drive Receipt: head=/);
+    assert.equal(formatWakeup(fresh).includes("INDEX not found"), false, "fresh receipt must suppress INDEX not found");
 
     writeLocalSyncReceipt(repo, buildSyncReceipt({
       head: "0000000",
@@ -358,6 +364,25 @@ test("v1.3.6 edge 2b: overwatch wakeup exposes drive.receipt and emits stale-hea
     assert.match(formattedStale, /Drive Receipt:/);
     assert.match(formattedStale, /STALE/);
     assert.match(formattedStale, /DIRTY/);
+    for (const badFiles of [null, ""]) {
+      fs.writeFileSync(path.join(repo, LOCAL_SYNC_RECEIPT_REL), JSON.stringify({
+        schemaVersion: 1,
+        syncedAt: "2026-12-14T11:00:00.000Z",
+        head: git.head,
+        branch: git.branch,
+        dirty: false,
+        mode: "copy",
+        remote: REMOTE,
+        files: badFiles,
+        bytes: 10,
+        skipped: 0,
+        skippedByReason: {},
+        manifestSha256: "0".repeat(64),
+      }), "utf8");
+      const guarded = await collectWakeup({ repo, minSystemFreeGiB: 0.001 }, { nowMs: now });
+      assert.equal(guarded.drive.receipt.present, true);
+      assert.equal(guarded.drive.receipt.files, null, `files=${JSON.stringify(badFiles)} must remain null instead of coercing to 0`);
+    }
     fs.writeFileSync(path.join(repo, LOCAL_SYNC_RECEIPT_REL), "{broken", "utf8");
     const broken = await collectWakeup({ repo, minSystemFreeGiB: 0.001 }, { nowMs: now });
     assert.equal(broken.drive.receipt.present, false);
@@ -390,33 +415,43 @@ test("v1.3.6 edge 3: case-collision and case-rename drift helpers + guards and s
     runGit(repo, ["init", "-q"]);
     runGit(repo, ["config", "user.email", "tests@example.com"]);
     runGit(repo, ["config", "user.name", "Drive Sync Test"]);
-    runGit(repo, ["config", "core.ignorecase", "false"]);
     fs.writeFileSync(path.join(repo, "CaseFile.js"), "export const value = 1;\n", "utf8");
     runGit(repo, ["add", "-A"]);
     runGit(repo, ["commit", "-q", "-m", "chore: fixture"]);
     const configPath = tempConfig(dir);
+    const lockPath = testLockPath(dir);
     const mock = createMockRclone(dir);
     const first = runSyncCaptured({
-      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--rclone", mock.bin, "--json"]),
+      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--json"]),
+      rclone: mock.bin,
+      lockPath,
       rcloneDetector: () => 0,
     });
     assert.equal(first.code, 0);
-    fs.renameSync(path.join(repo, "CaseFile.js"), path.join(repo, "casefile.js"));
-    runGit(repo, ["add", "-A"]);
-    const plan = runSyncCaptured(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--json"]);
+    runGit(repo, ["mv", "CaseFile.js", "CaseFile.tmp.js"]);
+    runGit(repo, ["mv", "CaseFile.tmp.js", "casefile.js"]);
+    assert.equal(fs.readFileSync(path.join(repo, "casefile.js"), "utf8"), "export const value = 1;\n");
+    const tracked = runGit(repo, ["ls-files"]).split(/\r?\n/).filter(Boolean);
+    assert.equal(tracked.includes("casefile.js"), true);
+    assert.equal(tracked.includes("CaseFile.js"), false);
+    const staged = runGit(repo, ["diff", "--cached", "--name-only"]).split(/\r?\n/).filter(Boolean);
+    assert.equal(staged.includes(".cache/drive-sync-receipt.json"), false, "receipt must never be staged by edge 3 rename");
+    const plan = runSyncCaptured({ ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--json"]), lockPath });
     assert.equal(plan.code, 0);
     assert.equal(plan.json.caseRenameDrift.length, 1);
     assert.equal(plan.json.caseRenameDrift[0].current, "casefile.js");
     assert.equal(plan.json.caseRenameDrift[0].previous, "CaseFile.js");
     assert.deepEqual(plan.json.warnings, ["CASE_RENAME_DRIFT"]);
     const apply = runSyncCaptured({
-      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--allow-dirty", "--rclone", mock.bin, "--json"]),
+      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--allow-dirty", "--json"]),
+      rclone: mock.bin,
+      lockPath,
       rcloneDetector: () => 0,
     });
     assert.equal(apply.code, 0);
     assert.equal(apply.json.caseRenameDrift.length, 1);
     assert.deepEqual(apply.json.warnings, ["CASE_RENAME_DRIFT"]);
-    const prunePlan = runSyncCaptured(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--prune-remote", "--json"]);
+    const prunePlan = runSyncCaptured({ ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--prune-remote", "--json"]), lockPath });
     assert.equal(prunePlan.code, 0);
     assert.equal(prunePlan.json.mode, "sync");
     assert.deepEqual(prunePlan.json.warnings, []);
@@ -456,7 +491,8 @@ test("v1.3.6 edge 4: _COMPLETE.json bundle marker is atomic, relative-only, excl
 
     // CLI-style marker-only invocation writes the marker without requiring --remote.
     fs.rmSync(markerPath, { force: true });
-    const markerOnly = runSyncCaptured({ ...parseSyncArgs(["--write-complete", bundle, "--repo", dir, "--json"]), rcloneDetector: () => 0 });
+    const lockPath = testLockPath(dir);
+    const markerOnly = runSyncCaptured({ ...parseSyncArgs(["--write-complete", bundle, "--repo", dir, "--json"]), lockPath, rcloneDetector: () => 0 });
     assert.equal(markerOnly.code, 0);
     assert.equal(markerOnly.json.status, "complete");
     assert.equal(fs.existsSync(markerPath), true);
@@ -465,7 +501,9 @@ test("v1.3.6 edge 4: _COMPLETE.json bundle marker is atomic, relative-only, excl
     const configPath = tempConfig(dir);
     const mock = createMockRclone(dir);
     const uploaded = runSyncCaptured({
-      ...parseSyncArgs(["--repo", repo, "--write-complete", bundle, "--remote", "remote:Projects/App/results/run-1", "--apply", "--config", configPath, "--rclone", mock.bin, "--json"]),
+      ...parseSyncArgs(["--repo", repo, "--write-complete", bundle, "--remote", "remote:Projects/App/results/run-1", "--apply", "--config", configPath, "--json"]),
+      rclone: mock.bin,
+      lockPath,
       rcloneDetector: () => 0,
     });
     assert.equal(uploaded.code, 0);
@@ -477,10 +515,73 @@ test("v1.3.6 edge 4: _COMPLETE.json bundle marker is atomic, relative-only, excl
     assert.equal(calls[0][2], "remote:Projects/App/results/run-1");
     assert.equal(calls[0].includes("--exclude"), true);
     assert.equal(calls[0].includes(COMPLETE_MARKER_FILE), true);
+    for (const flag of ["--transfers", "--checkers", "--drive-pacer-min-sleep", "--tpslimit=8", "--drive-stop-on-upload-limit"]) {
+      assert.equal(calls[0].includes(flag), true, `bundle copy must include ${flag}`);
+    }
+    assert.equal(calls[0][calls[0].indexOf("--transfers") + 1], "3");
+    assert.equal(calls[0][calls[0].indexOf("--checkers") + 1], "6");
+    assert.equal(calls[0][calls[0].indexOf("--drive-pacer-min-sleep") + 1], "100ms");
+    assert.equal(calls[1].includes("--drive-stop-on-upload-limit"), true, "marker copyto must include stop-on-upload-limit by default");
+    for (const pattern of [".*", "*.tmp", "*.temp", "*.part", "*.swp", "*.swx", "*~", COMPLETE_MARKER_FILE]) {
+      let found = false;
+      for (let i = 0; i < calls[0].length - 1; i++) {
+        if (calls[0][i] === "--exclude" && calls[0][i + 1] === pattern) found = true;
+      }
+      assert.equal(found, true, `bundle copy must exclude ${pattern}`);
+    }
     assert.equal(calls[1][0], "copyto");
     assert.equal(calls[1][1], markerPath);
     assert.equal(calls[1][2], `remote:Projects/App/results/run-1/${COMPLETE_MARKER_FILE}`);
-    assert.equal(inspectSyncLock().present, false, "lock must be released after complete upload");
+    assert.equal(inspectSyncLock({ lockPath }).present, false, "lock must be released after complete upload");
+
+    mock.clearCalls();
+    const noStop = runSyncCaptured({
+      ...parseSyncArgs(["--repo", repo, "--write-complete", bundle, "--remote", "remote:Projects/App/results/run-2", "--apply", "--no-stop-on-upload-limit", "--config", configPath, "--json"]),
+      rclone: mock.bin,
+      lockPath,
+      rcloneDetector: () => 0,
+    });
+    assert.equal(noStop.code, 0);
+    const noStopCalls = mock.calls().filter((args) => args[0] !== "version");
+    assert.equal(noStopCalls.length, 2);
+    assert.equal(noStopCalls[0].includes("--drive-stop-on-upload-limit"), false, "--no-stop-on-upload-limit must omit flag from bundle copy");
+    assert.equal(noStopCalls[1].includes("--drive-stop-on-upload-limit"), false, "--no-stop-on-upload-limit must omit flag from marker copyto");
+
+    fs.writeFileSync(markerPath, "{\"old\":true}\n", "utf8");
+    const dryNoApply = runSyncCaptured({
+      ...parseSyncArgs(["--repo", repo, "--write-complete", bundle, "--dry-run", "--json"]),
+      lockPath,
+      rcloneDetector: () => 0,
+    });
+    assert.equal(dryNoApply.code, 0);
+    assert.equal(dryNoApply.json.status, "dry-run");
+    assert.equal(fs.readFileSync(markerPath, "utf8"), "{\"old\":true}\n", "dry-run must not mutate _COMPLETE.json");
+
+    mock.clearCalls();
+    const dryUpload = runSyncCaptured({
+      ...parseSyncArgs(["--repo", repo, "--write-complete", bundle, "--remote", "remote:Projects/App/results/run-3", "--apply", "--dry-run", "--config", configPath, "--json"]),
+      rclone: mock.bin,
+      lockPath,
+      rcloneDetector: () => 0,
+    });
+    assert.equal(dryUpload.code, 0);
+    assert.equal(dryUpload.json.status, "dry-run");
+    assert.equal(fs.readFileSync(markerPath, "utf8"), "{\"old\":true}\n", "dry-run upload must not mutate _COMPLETE.json");
+    const dryCalls = mock.calls().filter((args) => args[0] !== "version");
+    assert.equal(dryCalls.length, 2);
+    assert.equal(dryCalls[1][0], "copyto");
+    assert.notEqual(dryCalls[1][1], markerPath, "dry-run upload must stage marker payload via temp file");
+    assert.equal(fs.existsSync(dryCalls[1][1]), false, "dry-run temp marker must be unlinked in finally");
+    assert.equal(dryCalls[0].includes("--dry-run"), true);
+    assert.equal(dryCalls[1].includes("--dry-run"), true);
+
+    assert.throws(() => runSyncCaptured({
+      ...parseSyncArgs(["--repo", repo, "--write-complete", bundle, "--remote", "remote:../escape", "--apply", "--json"]),
+      rclone: mock.bin,
+      lockPath,
+      rcloneDetector: () => 0,
+    }), /\.\./);
+    assert.equal(fs.readFileSync(markerPath, "utf8"), "{\"old\":true}\n", "invalid remote must not mutate _COMPLETE.json");
   });
 });
 
@@ -507,6 +608,26 @@ test("v1.3.6 edge 5: crash-safe lock nonce/heartbeat/maxAge + active rclone dete
     assert.equal(legacy.acquired, true);
     releaseSyncLock(lockPath);
     assert.equal(fs.existsSync(lockPath), false, "release without nonce keeps backward compatibility");
+
+    fs.writeFileSync(lockPath, JSON.stringify({
+      pid: process.pid,
+      host: os.hostname(),
+      repo: dir,
+      startedAt: "2020-01-01T00:00:00.000Z",
+      tool: "drive-code-sync",
+      nonce: "now-nonce",
+      heartbeatMs: 30000,
+    }), "utf8");
+    const freshByNow = acquireSyncLock({
+      lockPath,
+      waitSec: 0,
+      repoRoot: dir,
+      nowMs: Date.parse("2020-01-01T00:00:05.000Z"),
+      maxAgeMs: 60000,
+    });
+    assert.equal(freshByNow.acquired, false, "maxAgeMs must be evaluated against injected nowMs, not raw Date.now()");
+    releaseSyncLock(lockPath, { nonce: "now-nonce" });
+    assert.equal(fs.existsSync(lockPath), false);
 
     fs.writeFileSync(lockPath, JSON.stringify({
       pid: process.pid,
@@ -553,18 +674,23 @@ test("v1.3.6 edge 5: crash-safe lock nonce/heartbeat/maxAge + active rclone dete
   withTempDirs("overwatch-v136-active-", (dir) => {
     const repo = tempGitRepo(dir);
     const configPath = tempConfig(dir);
+    const lockPath = testLockPath(dir);
     const mock = createMockRclone(dir);
     const blocked = runSyncCaptured({
-      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--rclone", mock.bin, "--json"]),
+      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--json"]),
+      rclone: mock.bin,
+      lockPath,
       rcloneDetector: () => 1,
     });
     assert.equal(blocked.code, 3);
     assert.equal(blocked.json.code, "ACTIVE_RCLONE_RUNNING");
     assert.equal(mock.calls().length, 0, "rclone must not run when another rclone process is active");
-    assert.equal(inspectSyncLock().present, false);
+    assert.equal(inspectSyncLock({ lockPath }).present, false, "lock must be released after active-rclone abort");
 
     const skipped = runSyncCaptured({
-      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--skip-rclone-check", "--rclone", mock.bin, "--json"]),
+      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--skip-rclone-check", "--json"]),
+      rclone: mock.bin,
+      lockPath,
       rcloneDetector: () => 1,
     });
     assert.equal(skipped.code, 0);
@@ -584,7 +710,10 @@ test("v1.3.6 edge 6: --drive-stop-on-upload-limit default/opt-out and classifyRc
     ["none", "", "", 0, false],
     ["upload-limit", "googleapi: Error 403: upload limit reached", "", 1, false],
     ["upload-limit", "", "storageQuotaExceeded", 1, false],
+    ["upload-limit", "googleapi: Error 403: User rate limit exceeded, userRateLimitExceeded (750 GB/day)", "", 1, false],
+    ["upload-limit", "googleapi: Error 403: User rate limit exceeded, userRateLimitExceeded\n--drive-stop-on-upload-limit: Stopping because of upload limit", "", 1, false],
     ["rate-limit", "googleapi: Error 403: User rate limit exceeded, userRateLimitExceeded", "", 1, true],
+    ["rate-limit", "googleapi: Error 403: Quota exceeded for quota metric 'Queries' and limit 'Queries per minute' of service 'drive.googleapis.com', rateLimitExceeded", "", 1, true],
     ["rate-limit", "HTTP 429 Too many requests", "", 1, true],
     ["auth-expired", "oauth2: token expired", "", 1, false],
     ["auth-expired", "", "invalid_grant", 1, false],
@@ -596,6 +725,21 @@ test("v1.3.6 edge 6: --drive-stop-on-upload-limit default/opt-out and classifyRc
     ["network", "", "connection refused", 1, true],
     ["unknown", "mysterious backend failure", "", 1, false],
   ];
+  const sharedQuotaFixture = "googleapi: Error 403: Quota exceeded for quota metric 'Queries' and limit 'Queries per minute' of service 'drive.googleapis.com', rateLimitExceeded";
+  const sharedQuota = classifyRcloneError(sharedQuotaFixture, "", 1);
+  assert.equal(sharedQuota.errorKind, "rate-limit");
+  assert.equal(sharedQuota.retryable, true);
+  assert.match(sharedQuota.advice, /client_id/);
+  assert.match(sharedQuota.advice, /retry/i);
+  const userUploadCap = classifyRcloneError("googleapi: Error 403: User rate limit exceeded, userRateLimitExceeded\n--drive-stop-on-upload-limit: Stopping because of upload limit", "", 1);
+  assert.equal(userUploadCap.errorKind, "upload-limit");
+  assert.equal(userUploadCap.retryable, false);
+  assert.match(userUploadCap.advice, /750 GB\/day/);
+  assert.match(userUploadCap.advice, /quota/i);
+  const authExpired = classifyRcloneError("oauth2: token expired: invalid_grant", "", 1);
+  assert.equal(authExpired.errorKind, "auth-expired");
+  assert.equal(authExpired.retryable, false);
+  assert.match(authExpired.advice, /rclone config reconnect/);
   for (const [kind, stderr, stdout, exitCode, retryable] of cases) {
     const classified = classifyRcloneError(stderr, stdout, exitCode);
     assert.equal(classified.errorKind, kind, `expected ${kind} for ${stderr || stdout}`);
@@ -607,6 +751,7 @@ test("v1.3.6 edge 6: --drive-stop-on-upload-limit default/opt-out and classifyRc
   withTempDirs("overwatch-v136-error-", (dir) => {
     const repo = tempGitRepo(dir);
     const configPath = tempConfig(dir);
+    const lockPath = testLockPath(dir);
     const mock = createMockRclone(dir);
     mock.setState({
       handlers: [{
@@ -617,7 +762,9 @@ test("v1.3.6 edge 6: --drive-stop-on-upload-limit default/opt-out and classifyRc
       }],
     });
     const jsonRes = runSyncCaptured({
-      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--rclone", mock.bin, "--json"]),
+      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--json"]),
+      rclone: mock.bin,
+      lockPath,
       rcloneDetector: () => 0,
     });
     assert.equal(jsonRes.code, 4);
@@ -628,7 +775,9 @@ test("v1.3.6 edge 6: --drive-stop-on-upload-limit default/opt-out and classifyRc
     assert.equal(readLocalSyncReceipt(repo), null, "failed sync must not write a receipt");
 
     const humanRes = runSyncCaptured({
-      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--rclone", mock.bin]),
+      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply"]),
+      rclone: mock.bin,
+      lockPath,
       rcloneDetector: () => 0,
     });
     assert.equal(humanRes.code, 4);
@@ -650,10 +799,37 @@ test("v1.3.6 edge 7: --check-dedupe uses read-only list args and aborts fail-clo
   assert.deepEqual(parsed.samples, ["dir/dup.txt", "dir/dup.txt"]);
   assert.deepEqual(parseDedupeOutput(""), { hasDuplicates: false, duplicateCount: 0, samples: [] });
   assert.deepEqual(parseDedupeOutput("0 files with duplicate names:\n"), { hasDuplicates: false, duplicateCount: 0, samples: [] });
+  const fileNoticeOut = [
+    "2026/12/14 12:00:00 NOTICE: sub/file.txt: Found 2 files with duplicate names",
+    "sub/file.txt: 2 duplicates",
+    "   1) sub/file.txt (10 Bytes)",
+    "   2) sub/file.txt (20 Bytes)",
+  ].join("\n");
+  const fileNotice = parseDedupeOutput(fileNoticeOut);
+  assert.equal(fileNotice.hasDuplicates, true);
+  assert.equal(fileNotice.duplicateCount, 2, "notice plus duplicates summary for the same path must not double-count");
+  assert.equal(fileNotice.samples.includes("sub/file.txt"), true);
+  assert.deepEqual(fileNotice.samples, ["sub/file.txt"]);
+  const dirNotice = parseDedupeOutput([
+    "2026/12/14 12:00:00 NOTICE: src: Found 2 duplicate directories",
+    "2026/12/14 12:00:00 NOTICE: src/sub: Found 3 directories with duplicate names",
+  ].join("\n"));
+  assert.equal(dirNotice.hasDuplicates, true);
+  assert.ok(dirNotice.duplicateCount >= 2);
+  assert.equal(dirNotice.samples.includes("src"), true);
+  assert.equal(dirNotice.samples.includes("src/sub"), true);
+  const dirAlt = parseDedupeOutput("2026/12/14 12:00:00 NOTICE: src: Found 2 directories with duplicate names");
+  assert.equal(dirAlt.hasDuplicates, true);
+  assert.equal(dirAlt.duplicateCount, 2);
+  assert.deepEqual(dirAlt.samples, ["src"]);
+  const pathlessDirs = parseDedupeOutput("Found 2 duplicate directories");
+  assert.equal(pathlessDirs.hasDuplicates, true);
+  assert.equal(pathlessDirs.duplicateCount, 2);
 
   withTempDirs("overwatch-v136-dedupe-", (dir) => {
     const repo = tempGitRepo(dir);
     const configPath = tempConfig(dir);
+    const lockPath = testLockPath(dir);
     const mock = createMockRclone(dir);
     mock.setState({
       handlers: [{
@@ -664,7 +840,9 @@ test("v1.3.6 edge 7: --check-dedupe uses read-only list args and aborts fail-clo
       }],
     });
     const blocked = runSyncCaptured({
-      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--check-dedupe", "--rclone", mock.bin, "--json"]),
+      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--check-dedupe", "--json"]),
+      rclone: mock.bin,
+      lockPath,
       rcloneDetector: () => 0,
     });
     assert.equal(blocked.code, 2);
@@ -677,12 +855,14 @@ test("v1.3.6 edge 7: --check-dedupe uses read-only list args and aborts fail-clo
     assert.equal(dedupeCall.includes("list"), true);
     assert.equal(dedupeCall.includes("--dry-run"), true);
     assert.equal(mock.calls().some((args) => args[0] === "copy"), false, "sync must not start when duplicates exist");
-    assert.equal(inspectSyncLock().present, false);
+    assert.equal(inspectSyncLock({ lockPath }).present, false);
 
     mock.clearCalls();
     mock.setState({ handlers: [{ contains: ["dedupe"], exit: 0, stdout: "", stderr: "" }] });
     const clean = runSyncCaptured({
-      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--check-dedupe", "--rclone", mock.bin, "--json"]),
+      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--check-dedupe", "--json"]),
+      rclone: mock.bin,
+      lockPath,
       rcloneDetector: () => 0,
     });
     assert.equal(clean.code, 0);
@@ -715,12 +895,211 @@ test("v1.3.6 edge 8: submodule 160000 and symlink 120000 entries are skipped wit
     assert.equal(whitelist.skipped.some((item) => item.path === "link.txt" && item.reason === "symlink"), true);
 
     const configPath = tempConfig(dir);
-    const plan = runSyncCaptured(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--json"]);
+    const lockPath = testLockPath(dir);
+    const plan = runSyncCaptured({ ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--json"]), lockPath });
     assert.equal(plan.code, 0);
     assert.deepEqual(plan.json.submodules, ["vendor/sub"]);
     assert.equal(plan.json.skippedByReason.submodule, 1);
     assert.equal(plan.json.skippedByReason.symlink, 1);
     assert.equal(plan.json.files, 2);
+  });
+});
+
+test("v1.3.6 R1 P1-3: sync lock is acquired before checkActiveRcloneGuard and released on active-rclone abort", () => {
+  withTempDirs("overwatch-v136-lock-order-", (dir) => {
+    const repo = tempGitRepo(dir);
+    const configPath = tempConfig(dir);
+    const lockPath = testLockPath(dir);
+    const mock = createMockRclone(dir);
+    mock.setState({ handlers: [] });
+    const holderScript = path.join(dir, "lock-holder.mjs");
+    fs.writeFileSync(holderScript, [
+      "import fs from \"node:fs\";",
+      "const lockPath = process.argv[2];",
+      "const delay = Number(process.argv[3] || 250);",
+      "setTimeout(() => { try { fs.unlinkSync(lockPath); } catch {} process.exit(0); }, delay);",
+    ].join("\n") + "\n", "utf8");
+    const holder = spawn(process.execPath, [holderScript, lockPath, "250"], { stdio: "ignore", windowsHide: true });
+    fs.writeFileSync(lockPath, JSON.stringify({
+      pid: holder.pid,
+      host: os.hostname(),
+      repo: dir,
+      startedAt: new Date().toISOString(),
+      tool: "drive-code-sync",
+      nonce: "holder-nonce",
+      heartbeatMs: 30000,
+    }), "utf8");
+    let guardCalls = 0;
+    let lockPidAtGuard = null;
+    let lockPresentAtGuard = false;
+    try {
+      const waitRes = runSyncCaptured({
+        ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--wait-sec", "10", "--json"]),
+        rclone: mock.bin,
+        lockPath,
+        rcloneDetector: () => {
+          guardCalls++;
+          lockPresentAtGuard = fs.existsSync(lockPath);
+          if (lockPresentAtGuard) {
+            try { lockPidAtGuard = JSON.parse(fs.readFileSync(lockPath, "utf8")).pid; } catch {}
+          }
+          return 0;
+        },
+      });
+      assert.equal(waitRes.code, 0, "runSync must wait for the held lock then succeed");
+      assert.equal(waitRes.json.status, "synced");
+      assert.equal(guardCalls, 1, "rclone detector must be called once after lock acquisition");
+      assert.equal(lockPresentAtGuard, true, "rclone guard must not run before the sync lock is acquired");
+      assert.equal(lockPidAtGuard, process.pid, "guard must observe this process holding the sync lock");
+      assert.equal(inspectSyncLock({ lockPath }).present, false, "lock must be released after success");
+      assert.equal(fs.existsSync(lockPath), false);
+
+      mock.clearCalls();
+      let abortGuardCalls = 0;
+      const abortRes = runSyncCaptured({
+        ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--json"]),
+        rclone: mock.bin,
+        lockPath,
+        rcloneDetector: () => { abortGuardCalls++; return 1; },
+      });
+      assert.equal(abortRes.code, 3);
+      assert.equal(abortRes.json.code, "ACTIVE_RCLONE_RUNNING");
+      assert.equal(abortGuardCalls, 1);
+      assert.equal(fs.existsSync(lockPath), false, "lock must be released in finally when active-rclone abort fires");
+      assert.equal(mock.calls().length, 0, "no rclone work runs after active-rclone abort");
+    } finally {
+      try { holder.kill(); } catch {}
+      try { fs.rmSync(lockPath, { force: true }); } catch {}
+    }
+  });
+});
+
+test("v1.3.6 R1 P1-5: Windows .cmd/.bat rclone shims are refused with UNSUPPORTED_SHIM and never execute", () => {
+  assert.equal(isUnsupportedWindowsShim("C:\\tools\\rclone.cmd", "win32"), true); // privacy-allow: synthetic shim fixture
+  assert.equal(isUnsupportedWindowsShim("C:\\tools\\rclone.bat", "win32"), true); // privacy-allow: synthetic shim fixture
+  assert.equal(isUnsupportedWindowsShim("rclone.BAT", "win32"), true);
+  assert.equal(isUnsupportedWindowsShim("rclone.exe", "win32"), false);
+  assert.equal(isUnsupportedWindowsShim("rclone.cmd", "linux"), false);
+  assert.equal(isUnsupportedWindowsShim(["node.exe", "rclone.cmd"], "win32"), false);
+  assert.equal(isUnsupportedWindowsShim(["rclone.cmd"], "win32"), true);
+  if (process.platform !== "win32") return;
+  withTempDirs("overwatch-v136-shim-", (dir) => {
+    const repo = tempGitRepo(dir);
+    const configPath = tempConfig(dir);
+    const lockPath = testLockPath(dir);
+    const marker = path.join(dir, "shim-executed.txt");
+    const shimPath = path.join(dir, "rclone.cmd");
+    fs.writeFileSync(shimPath, `@echo off\r\necho executed > "${marker}"\r\nexit /b 0\r\n`, "utf8");
+    const res = runSyncCaptured({
+      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--json"]),
+      rclone: shimPath,
+      lockPath,
+      rcloneDetector: () => 0,
+    });
+    assert.equal(res.code, 4);
+    assert.equal(res.json.status, "error");
+    assert.equal(res.json.code, "UNSUPPORTED_SHIM");
+    assert.match(res.json.message, /Refusing Windows batch shim/i);
+    assert.match(res.json.message, /rclone\.exe/);
+    assert.equal(fs.existsSync(marker), false, ".cmd shim must never be executed");
+    assert.equal(fs.existsSync(lockPath), false, "lock must be released after shim refusal");
+  });
+});
+
+test("v1.3.6 R1 P2-5: receipt upload failure surfaces RECEIPT_UPLOAD_FAILED in JSON and human output", () => {
+  withTempDirs("overwatch-v136-receipt-fail-", (dir) => {
+    const repo = tempGitRepo(dir);
+    const configPath = tempConfig(dir);
+    const lockPath = testLockPath(dir);
+    const mock = createMockRclone(dir);
+    mock.setState({ handlers: [{ contains: [DRIVE_SYNC_RECEIPT_FILE], exit: 1, stderr: "mock receipt upload failure\n" }] });
+    const jsonRes = runSyncCaptured({
+      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--json"]),
+      rclone: mock.bin,
+      lockPath,
+      rcloneDetector: () => 0,
+    });
+    assert.equal(jsonRes.code, 0);
+    assert.equal(jsonRes.json.status, "synced");
+    assert.equal(jsonRes.json.receipt.uploaded, false);
+    assert.equal(jsonRes.json.warnings.includes("RECEIPT_UPLOAD_FAILED"), true);
+    assert.equal(readLocalSyncReceipt(repo) !== null, true);
+    const humanRes = runSyncCaptured({
+      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply"]),
+      rclone: mock.bin,
+      lockPath,
+      rcloneDetector: () => 0,
+    });
+    assert.equal(humanRes.code, 0);
+    assert.equal(
+      humanRes.out.join("\n").includes(`WARNING (RECEIPT_UPLOAD_FAILED): remote ${DRIVE_SYNC_RECEIPT_FILE} upload failed; local receipt written=true.`),
+      true,
+    );
+  });
+});
+
+test("v1.3.6 R1 P2-5: prune preflight excludes _DRIVE_SYNC_RECEIPT.json replacement delete from destructive count", () => {
+  withTempDirs("overwatch-v136-prune-delete-", (dir) => {
+    const repo = tempGitRepo(dir);
+    const configPath = tempConfig(dir);
+    const lockPath = testLockPath(dir);
+    const mock = createMockRclone(dir);
+    mock.setState({ handlers: [{ contains: ["sync", "--dry-run"], exit: 0, stdout: "Deleted: 2\n" }] });
+    const noNotice = runSyncCaptured({
+      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--prune-remote", "--json"]),
+      rclone: mock.bin,
+      lockPath,
+      rcloneDetector: () => 0,
+    });
+    assert.equal(noNotice.code, 2);
+    assert.equal(noNotice.json.code, "DELETE_RATIO_ABORT");
+    assert.equal(noNotice.json.deleted, 2);
+    assert.equal(noNotice.json.message.includes("[object Object]"), false);
+    assert.equal(noNotice.json.message.includes("of 13"), true);
+    assert.equal(fs.existsSync(lockPath), false);
+
+    mock.clearCalls();
+    mock.setState({
+      handlers: [{
+        contains: ["sync", "--dry-run"],
+        exit: 0,
+        stdout: "Deleted: 2\nNOTICE: _DRIVE_SYNC_RECEIPT.json: Skipped delete as --dry-run is set\n",
+      }],
+    });
+    const withNotice = runSyncCaptured({
+      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--config", configPath, "--min-files", "1", "--apply", "--prune-remote", "--json"]),
+      rclone: mock.bin,
+      lockPath,
+      rcloneDetector: () => 0,
+    });
+    assert.equal(withNotice.code, 0);
+    assert.equal(withNotice.json.status, "synced");
+    assert.equal(fs.existsSync(lockPath), false);
+  });
+});
+
+test("v1.3.6 R1 P2-6: collectWhitelist deduplicates merge-conflict stage entries", () => {
+  withTempDirs("overwatch-v136-conflict-", (dir) => {
+    const repo = fs.mkdtempSync(path.join(dir, "repo-"));
+    runGit(repo, ["init", "-q"]);
+    runGit(repo, ["config", "user.email", "tests@example.com"]);
+    runGit(repo, ["config", "user.name", "Drive Sync Test"]);
+    fs.writeFileSync(path.join(repo, "README.md"), "# conflict fixture\n", "utf8");
+    runGit(repo, ["add", "-A"]);
+    runGit(repo, ["commit", "-q", "-m", "chore: fixture"]);
+    const blob = runGit(repo, ["rev-parse", "HEAD:README.md"]);
+    fs.writeFileSync(path.join(repo, "conflict.txt"), "resolved content\n", "utf8");
+    execFileSync("git", ["update-index", "--index-info"], {
+      cwd: repo,
+      encoding: "utf8",
+      env: cleanGitEnv(),
+      windowsHide: true,
+      input: `100644 ${blob} 1\tconflict.txt\n100644 ${blob} 2\tconflict.txt\n100644 ${blob} 3\tconflict.txt\n`,
+    });
+    const whitelist = collectWhitelist(repo, { maxFileSize: 1024 * 1024 });
+    assert.equal(whitelist.files.length, 2);
+    assert.equal(whitelist.files.filter((f) => f.path === "conflict.txt").length, 1);
+    assert.equal(whitelist.files.some((f) => f.path === "README.md"), true);
   });
 });
 

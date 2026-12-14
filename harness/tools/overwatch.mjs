@@ -702,7 +702,7 @@ function buildDriveReceiptReport(repoRoot, { git = null, maxAgeHours = 24, nowMs
     ageHours,
     dirty: raw.dirty === true,
     mode: raw.mode ? String(raw.mode) : null,
-    files: Number.isFinite(Number(raw.files)) ? Number(raw.files) : null,
+    files: raw.files !== null && raw.files !== "" && Number.isFinite(Number(raw.files)) ? Number(raw.files) : null,
     manifestSha256: raw.manifestSha256 ? String(raw.manifestSha256) : null,
   };
   return { report, warnings };

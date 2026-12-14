@@ -58,31 +58,25 @@ function createRandomNonce() {
   }
 }
 
-function isWindowsBatchFile(bin) {
-  return process.platform === "win32" && typeof bin === "string" && /\.(?:cmd|bat)$/i.test(bin);
-}
-
-function quoteCmdToken(value) {
-  const text = String(value ?? "");
-  if (text === "") return '""';
-  if (/[\s"&|<>^()%!]/.test(text)) return `"${text.replace(/"/g, '""').replace(/%/g, "%%")}"`;
-  return text;
+export function isUnsupportedWindowsShim(bin, platform = process.platform) {
+  if (platform !== "win32") return false;
+  const candidate = Array.isArray(bin) ? bin[0] : bin;
+  return typeof candidate === "string" && /\.(?:cmd|bat)$/i.test(candidate.trim());
 }
 
 function spawnRcloneSync(bin, args, options = {}) {
   const commandArgs = Array.isArray(args) ? args.map(String) : [];
+  if (isUnsupportedWindowsShim(bin)) {
+    const label = Array.isArray(bin) ? bin[0] : bin;
+    const error = Object.assign(
+      new Error(`Refusing Windows batch shim "${label}" (UNSUPPORTED_SHIM); pass native rclone.exe instead.`),
+      { code: "UNSUPPORTED_SHIM" },
+    );
+    return { status: null, signal: null, stdout: "", stderr: "", error };
+  }
   if (Array.isArray(bin)) {
     const [head, ...prefix] = bin.map(String);
-    return spawnSync(head, [...prefix, ...commandArgs], options);
-  }
-  if (isWindowsBatchFile(bin)) {
-    const comspec = process.env.ComSpec || "cmd.exe";
-    const line = `"${String(bin).replace(/%/g, "%%")}" ${commandArgs.map(quoteCmdToken).join(" ")}`;
-    return spawnSync(comspec, ["/d", "/s", "/c", `"${line}"`], {
-      ...options,
-      windowsHide: true,
-      windowsVerbatimArguments: true,
-    });
+    return spawnSync(head, [...prefix, ...commandArgs], { windowsHide: true, ...options });
   }
   return spawnSync(bin, commandArgs, { windowsHide: true, ...options });
 }
@@ -265,6 +259,7 @@ export function collectWhitelist(repoRoot, { excludeRegexes = [], forceInclude =
   const files = [];
   const skipped = [];
   const submodules = [];
+  const seenRel = new Set();
   let totalBytes = 0;
 
   for (const entry of entries) {
@@ -275,6 +270,8 @@ export function collectWhitelist(repoRoot, { excludeRegexes = [], forceInclude =
       skipped.push({ path: rel, reason: "unsafe-filename" });
       continue;
     }
+    if (seenRel.has(rel)) continue;
+    seenRel.add(rel);
     if (mode === "160000") {
       skipped.push({ path: rel, reason: "submodule" });
       submodules.push(rel);
@@ -491,11 +488,24 @@ export function buildDedupeCheckArgs({ remote, configPath = null } = {}) {
 export function parseDedupeOutput(output) {
   const lines = String(output ?? "").split(/\r?\n/);
   let headerCount = 0;
+  const pathCounts = new Map();
+  const pathSamples = [];
   const entries = [];
   for (const rawLine of lines) {
-    let line = rawLine.replace(/^\d{4}\/\d{2}\/\d{2}\s+\d{2}:\d{2}:\d{2}\s+(?:INFO|NOTICE|ERROR|DEBUG|WARNING)\s*:\s*/i, "").trim();
+    const line = rawLine.replace(/^\d{4}\/\d{2}\/\d{2}\s+\d{2}:\d{2}:\d{2}\s+(?:INFO|NOTICE|ERROR|DEBUG|WARNING)\s*:\s*/i, "").trim();
     if (!line) continue;
-    const header = line.match(/(?:found\s+)?(\d+)\s+(?:files?\s+with\s+duplicate\s+names?|duplicate\s+files?|duplicates?)\b/i);
+    const pathNotice = line.match(/^(.+?):\s+(?:found\s+)?(\d+)\s+(?:(?:files?|director(?:y|ies)|dirs?)\s+with\s+duplicate\s+names?|duplicate\s+(?:files?|director(?:y|ies)|dirs?)|duplicates?)\b/i);
+    if (pathNotice) {
+      const sample = pathNotice[1].trim();
+      const count = Number.parseInt(pathNotice[2], 10) || 0;
+      if (sample && count > 0) {
+        const previousCount = pathCounts.get(sample) || 0;
+        if (count > previousCount) pathCounts.set(sample, count);
+        if (!pathSamples.includes(sample)) pathSamples.push(sample);
+      }
+      continue;
+    }
+    const header = line.match(/^(?:found\s+)?(\d+)\s+(?:(?:files?|director(?:y|ies)|dirs?)\s+with\s+duplicate\s+names?|duplicate\s+(?:files?|director(?:y|ies)|dirs?)|duplicates?)\b/i);
     if (header) {
       headerCount += Number.parseInt(header[1], 10) || 0;
       continue;
@@ -514,11 +524,25 @@ export function parseDedupeOutput(output) {
       if (sample) entries.push(sample);
     }
   }
-  const duplicateCount = Math.max(headerCount, entries.length);
+  const pathCount = [...pathCounts.values()].reduce((sum, count) => sum + count, 0);
+  const duplicateCount = Math.max(headerCount, pathCount, entries.length);
+  let samples;
+  if (pathSamples.length > 0) {
+    const seenSamples = new Set();
+    samples = [];
+    for (const sample of [...pathSamples, ...entries]) {
+      if (seenSamples.has(sample)) continue;
+      seenSamples.add(sample);
+      samples.push(sample);
+      if (samples.length >= 10) break;
+    }
+  } else {
+    samples = entries.slice(0, 10);
+  }
   return {
     hasDuplicates: duplicateCount > 0,
     duplicateCount,
-    samples: entries.slice(0, 10),
+    samples,
   };
 }
 
@@ -571,18 +595,19 @@ export function acquireSyncLock({
   lockPath,
   waitSec = 0,
   repoRoot = process.cwd(),
-  nowMs = Date.now(),
+  nowMs = null,
   emptyGraceMs = EMPTY_LOCK_GRACE_MS,
   maxAgeMs = DEFAULT_LOCK_MAX_AGE_MS,
   heartbeatMs = DEFAULT_LOCK_HEARTBEAT_MS,
   nonce = createRandomNonce(),
 } = {}) {
   const target = lockPath || path.join(os.tmpdir(), LOCK_FILE_NAME);
+  const startNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
   const payload = {
     pid: process.pid,
     host: os.hostname(),
     repo: path.resolve(repoRoot),
-    startedAt: new Date(nowMs).toISOString(),
+    startedAt: new Date(startNowMs).toISOString(),
     tool: "drive-code-sync",
     nonce,
     heartbeatMs,
@@ -609,6 +634,7 @@ export function acquireSyncLock({
       } catch {}
     }
     const existingPid = existing && Number.isInteger(existing.pid) ? existing.pid : null;
+    const currentNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
     let alive = existingPid ? isPidAlive(existingPid) : false;
     if (alive && Number.isFinite(maxAgeMs) && maxAgeMs > 0) {
       let referenceMs = null;
@@ -617,10 +643,10 @@ export function acquireSyncLock({
         if (Number.isFinite(parsed)) referenceMs = parsed;
       }
       if (referenceMs === null && stat && stat.isFile()) referenceMs = stat.mtimeMs;
-      if (referenceMs !== null && Date.now() - referenceMs > maxAgeMs) alive = false;
+      if (referenceMs !== null && currentNowMs - referenceMs > maxAgeMs) alive = false;
     }
     if (!existing && stat && stat.isFile() && !stat.isSymbolicLink()) {
-      const ageMs = Date.now() - stat.mtimeMs;
+      const ageMs = currentNowMs - stat.mtimeMs;
       if (emptyGraceMs > 0 && ageMs < emptyGraceMs) {
         alive = true;
       }
@@ -747,14 +773,21 @@ export function classifyRcloneError(stderr = "", stdout = "", exitCode = 1) {
     return { errorKind: "none", retryable: false, advice: "No rclone error." };
   }
   const text = `${String(stderr ?? "")}\n${String(stdout ?? "")}`;
-  if (/upload\s*limit|uploadLimitExceeded|daily\s+upload|\b750\s*GB\b|storage\s*quota\s*(?:has\s+been\s+)?exceeded|storageQuotaExceeded|quota\s+exceeded|drive[^\n]*quota/i.test(text)) {
+  if (/invalid_grant|token\s+(?:has\s+)?expired|expired\s+token|\b401\b|unauthorized|re-?authenticate|oauth2[^\n]*(?:expired|invalid)|credentials?\s+(?:have\s+)?expired/i.test(text)) {
+    return {
+      errorKind: "auth-expired",
+      retryable: false,
+      advice: "rclone authentication expired; re-run rclone config reconnect for the remote.",
+    };
+  }
+  if (/uploadLimitExceeded|upload\s*limit|daily\s+upload|\b750\s*GB\b|storageQuotaExceeded|storage\s*quota|quota[^\n]*storage|stop[-_]on[-_]upload[-_]limit|userRateLimitExceeded[^\n]*(?:upload|750|daily|stop)|(?:upload|750|daily|stop)[^\n]*userRateLimitExceeded/i.test(text)) {
     return {
       errorKind: "upload-limit",
       retryable: false,
       advice: "Google Drive upload limit or 750 GB/day storage quota reached; stop via --drive-stop-on-upload-limit and retry after the quota window resets.",
     };
   }
-  if (/userRateLimitExceeded|rateLimitExceeded|rate\s*limit|too\s+many\s+requests|\b429\b|dailyLimitExceeded|userratelimit/i.test(text)) {
+  if (/userRateLimitExceeded|\brateLimitExceeded\b|rate\s*limit|too\s+many\s+requests|\b429\b|dailyLimitExceeded|userratelimit|quota\s+exceeded\s+for\s+quota\s+metric|queries\s+per\s+minute/i.test(text)) {
     const sharedClientQuota = /\brateLimitExceeded\b/i.test(text) && !/\buserRateLimitExceeded\b/i.test(text);
     return {
       errorKind: "rate-limit",
@@ -762,13 +795,6 @@ export function classifyRcloneError(stderr = "", stdout = "", exitCode = 1) {
       advice: sharedClientQuota
         ? "Google Drive shared client ID rateLimitExceeded hit; configure a dedicated personal OAuth client_id and retry single-flight after a cool-down."
         : "Google Drive userRateLimitExceeded/rate limit hit; keep single-flight, honor --drive-stop-on-upload-limit if at the 750 GB/day cap, and retry after a cool-down.",
-    };
-  }
-  if (/invalid_grant|token\s+(?:has\s+)?expired|expired\s+token|\b401\b|unauthorized|re-?authenticate|oauth2[^\n]*(?:expired|invalid)|credentials?\s+(?:have\s+)?expired/i.test(text)) {
-    return {
-      errorKind: "auth-expired",
-      retryable: false,
-      advice: "rclone authentication expired; re-run rclone config reconnect for the remote.",
     };
   }
   if (/(?:remote|config|section|directory|file|bucket|object)[^\n]{0,40}\b(?:not\s+found|does\s+not\s+exist)\b|didn'?t\s+find\s+(?:section|remote|directory|file)|couldn'?t\s+find\s+(?:section|remote|directory|file)|(?:couldn'?t|could\s+not|can'?t|cannot)\s+find\s+(?:remote|config|section|directory|file)|no\s+such\s+remote|dirNotFound|\b404\b/i.test(text)) {
@@ -1072,9 +1098,24 @@ function writeSyncState(statePath, payload) {
   } catch {}
 }
 
+function resolveSyncLockPath(opts) {
+  const custom = opts && typeof opts.lockPath === "string" ? opts.lockPath.trim() : "";
+  return custom ? path.resolve(custom) : path.join(os.tmpdir(), LOCK_FILE_NAME);
+}
+
+function hasReceiptDeleteNotice(output) {
+  const escaped = DRIVE_SYNC_RECEIPT_FILE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const noticeRe = new RegExp(`(?:NOTICE|INFO)\\s*:\\s*[^\\n]*${escaped}\\s*:\\s*(?:Skipped delete|Deleted)`, "i");
+  return noticeRe.test(String(output || ""));
+}
+
 function parseDeletedCount(output) {
-  const match = /Deleted:\s*(\d+)/i.exec(String(output || ""));
-  return match ? Number(match[1]) : null;
+  const text = String(output || "");
+  const match = /Deleted:\s*(\d+)/i.exec(text);
+  if (!match) return null;
+  let count = Number(match[1]);
+  if (count > 0 && hasReceiptDeleteNotice(text)) count -= 1;
+  return count;
 }
 
 function checkActiveRcloneGuard(opts) {
@@ -1117,8 +1158,13 @@ function runWriteComplete(opts) {
   } catch {
     head = null;
   }
-  const markerPayload = writeBundleCompleteMarker(bundleDir, { head });
+  const remote = opts.remote ? validateRemote(opts.remote) : null;
+  const dryRun = Boolean(opts.dryRun);
   const markerPath = path.join(bundleDir, COMPLETE_MARKER_FILE);
+  let tempMarkerPath = null;
+  const markerPayload = dryRun
+    ? buildBundleCompletePayload(bundleDir, { head })
+    : writeBundleCompleteMarker(bundleDir, { head });
   const base = {
     repo: root,
     bundle: bundleDir,
@@ -1127,44 +1173,34 @@ function runWriteComplete(opts) {
     marker: markerPayload,
   };
   if (!opts.remote || !opts.apply) {
+    if (dryRun) {
+      if (opts.json) console.log(JSON.stringify({ status: "dry-run", ...base }, null, 2));
+      else console.log(`Bundle complete dry-run: ${markerPayload.fileCount} files, ${markerPayload.totalBytes} bytes (marker not written)`);
+      return 0;
+    }
     if (opts.json) console.log(JSON.stringify({ status: "complete", ...base }, null, 2));
     else console.log(`Bundle complete marker written: ${markerPath} (${markerPayload.fileCount} files, ${markerPayload.totalBytes} bytes)`);
     return 0;
   }
-  const remote = validateRemote(opts.remote);
-  const active = checkActiveRcloneGuard(opts);
-  if (active.active > 0) {
-    const message = `Detected ${active.active} active rclone process(es); wait for them to finish or pass --skip-rclone-check.`;
-    if (opts.json) console.log(JSON.stringify({ status: "aborted", code: "ACTIVE_RCLONE_RUNNING", message, activeRclone: active.active, remote, ...base }, null, 2));
-    else console.error(`ABORT (ACTIVE_RCLONE_RUNNING): ${message}`);
-    return 3;
-  }
-  const childEnv = buildChildEnv();
-  const version = spawnRcloneSync(opts.rclone, ["version"], { encoding: "utf8", env: childEnv });
-  if (version.error || version.status !== 0) {
-    const message = `rclone is not runnable ("${opts.rclone}"). Install rclone or pass --rclone <path>.`;
-    if (opts.json) console.log(JSON.stringify({ status: "error", message, remote, ...base }, null, 2));
-    else console.error(`Error: ${message}`);
-    return 4;
-  }
-  const resolved = resolveConfigOrNull(opts);
-  if (resolved.error) {
-    if (opts.json) console.log(JSON.stringify({ status: "error", message: resolved.error, remote, ...base }, null, 2));
-    else console.error(`Error: ${resolved.error}`);
-    return 4;
-  }
-  const configPath = resolved.configPath;
-  const lock = acquireSyncLock({ lockPath: path.join(os.tmpdir(), LOCK_FILE_NAME), waitSec: Number.isFinite(opts.waitSec) && opts.waitSec >= 0 ? opts.waitSec : 0, repoRoot: root });
+  const waitSec = Number.isFinite(opts.waitSec) && opts.waitSec >= 0 ? opts.waitSec : 0;
+  const lock = acquireSyncLock({ lockPath: resolveSyncLockPath(opts), waitSec, repoRoot: root });
   if (!lock.acquired) {
     const message = `Another drive sync is running (pid ${lock.existingPid}, repo ${lock.existingRepo || "unknown"}). Re-run with --wait-sec <n> to queue.`;
     if (opts.json) console.log(JSON.stringify({ status: "locked", message, remote, ...base }, null, 2));
     else console.error(`Error: ${message}`);
     return 3;
   }
+  const cleanupTempMarker = () => {
+    if (tempMarkerPath) {
+      try { fs.unlinkSync(tempMarkerPath); } catch {}
+      tempMarkerPath = null;
+    }
+  };
   const signalHandlers = [];
   const installSignalHandlers = () => {
     for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
       const handler = () => {
+        cleanupTempMarker();
         try { releaseSyncLock(lock.lockPath, { nonce: lock.nonce }); } catch {}
         process.exit(code);
       };
@@ -1180,8 +1216,47 @@ function runWriteComplete(opts) {
   };
   installSignalHandlers();
   try {
-    const bundleArgs = ["copy", bundleDir, remote, "--exclude", COMPLETE_MARKER_FILE, "--fast-list"];
-    if (opts.dryRun) bundleArgs.push("--dry-run");
+    const active = checkActiveRcloneGuard(opts);
+    if (active.active > 0) {
+      const message = `Detected ${active.active} active rclone process(es); wait for them to finish or pass --skip-rclone-check.`;
+      if (opts.json) console.log(JSON.stringify({ status: "aborted", code: "ACTIVE_RCLONE_RUNNING", message, activeRclone: active.active, remote, ...base }, null, 2));
+      else console.error(`ABORT (ACTIVE_RCLONE_RUNNING): ${message}`);
+      return 3;
+    }
+    const childEnv = buildChildEnv();
+    const version = spawnRcloneSync(opts.rclone, ["version"], { encoding: "utf8", env: childEnv });
+    if (version.error || version.status !== 0) {
+      const unsupportedShim = Boolean(version.error && version.error.code === "UNSUPPORTED_SHIM");
+      const message = unsupportedShim ? version.error.message : `rclone is not runnable ("${opts.rclone}"). Install rclone or pass --rclone <path>.`;
+      const failure = { status: "error", ...(unsupportedShim ? { code: "UNSUPPORTED_SHIM" } : {}), message, remote, ...base };
+      if (opts.json) console.log(JSON.stringify(failure, null, 2));
+      else console.error(`Error: ${message}`);
+      return 4;
+    }
+    const resolved = resolveConfigOrNull(opts);
+    if (resolved.error) {
+      if (opts.json) console.log(JSON.stringify({ status: "error", message: resolved.error, remote, ...base }, null, 2));
+      else console.error(`Error: ${resolved.error}`);
+      return 4;
+    }
+    const configPath = resolved.configPath;
+    const transfers = opts.transfers ?? DEFAULT_TRANSFERS;
+    const checkers = opts.checkers ?? DEFAULT_CHECKERS;
+    const pacerMinSleep = opts.pacerMinSleep ?? DEFAULT_PACER_MIN_SLEEP;
+    const stopOnUploadLimit = opts.stopOnUploadLimit !== false;
+    const bundleArgs = ["copy", bundleDir, remote, "--exclude", COMPLETE_MARKER_FILE];
+    for (const pattern of [".*", ".*/**", "*.tmp", "*.temp", "*.part", "*.swp", "*.swx", "*~"]) {
+      bundleArgs.push("--exclude", pattern);
+    }
+    bundleArgs.push(
+      "--fast-list",
+      "--transfers", String(transfers),
+      "--checkers", String(checkers),
+      "--drive-pacer-min-sleep", String(pacerMinSleep),
+      "--tpslimit=8",
+    );
+    if (stopOnUploadLimit) bundleArgs.push("--drive-stop-on-upload-limit");
+    if (dryRun) bundleArgs.push("--dry-run");
     bundleArgs.push("--config", configPath);
     const bundleResult = spawnRcloneSync(opts.rclone, bundleArgs, { encoding: "utf8", env: childEnv, maxBuffer: 32 * 1024 * 1024 });
     if (!opts.json) {
@@ -1196,8 +1271,16 @@ function runWriteComplete(opts) {
       else console.log(`Bundle upload failed (rclone exit ${payload.exitCode}, ${classified.errorKind}).`);
       return 4;
     }
-    const markerArgs = ["copyto", markerPath, `${remote}/${COMPLETE_MARKER_FILE}`];
-    if (opts.dryRun) markerArgs.push("--dry-run");
+    let uploadMarkerPath = markerPath;
+    if (dryRun) {
+      tempMarkerPath = path.join(os.tmpdir(), `agent-overwatch-complete-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}.json`);
+      fs.writeFileSync(tempMarkerPath, `${asciiJsonStringify(markerPayload, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+      uploadMarkerPath = tempMarkerPath;
+    }
+    const markerArgs = ["copyto", uploadMarkerPath, `${remote}/${COMPLETE_MARKER_FILE}`];
+    markerArgs.push("--drive-pacer-min-sleep", String(pacerMinSleep), "--tpslimit=8");
+    if (stopOnUploadLimit) markerArgs.push("--drive-stop-on-upload-limit");
+    if (dryRun) markerArgs.push("--dry-run");
     markerArgs.push("--config", configPath);
     const markerResult = spawnRcloneSync(opts.rclone, markerArgs, { encoding: "utf8", env: childEnv, maxBuffer: 32 * 1024 * 1024 });
     if (!opts.json) {
@@ -1212,11 +1295,12 @@ function runWriteComplete(opts) {
       else console.log(`Complete marker upload failed (rclone exit ${payload.exitCode}, ${classified.errorKind}).`);
       return 4;
     }
-    if (opts.json) console.log(JSON.stringify({ status: opts.dryRun ? "dry-run" : "uploaded", exitCode: 0, configResolved: true, remote, ...base }, null, 2));
+    if (opts.json) console.log(JSON.stringify({ status: dryRun ? "dry-run" : "uploaded", exitCode: 0, configResolved: true, remote, ...base }, null, 2));
     else console.log(`Bundle uploaded with ${COMPLETE_MARKER_FILE} last: ${markerPayload.fileCount} files, ${markerPayload.totalBytes} bytes (${remote})`);
     return 0;
   } finally {
     removeSignalHandlers();
+    cleanupTempMarker();
     releaseSyncLock(lock.lockPath, { nonce: lock.nonce });
   }
 }
@@ -1323,33 +1407,7 @@ export function runSync(opts) {
     return 0;
   }
 
-  const active = checkActiveRcloneGuard(opts);
-  if (active.active > 0) {
-    const message = `Detected ${active.active} active rclone process(es); wait for them to finish or pass --skip-rclone-check.`;
-    const failure = { status: "aborted", code: "ACTIVE_RCLONE_RUNNING", message, activeRclone: active.active, ...base };
-    if (opts.json) console.log(JSON.stringify(failure, null, 2));
-    else console.error(`ABORT (ACTIVE_RCLONE_RUNNING): ${message}`);
-    return 3;
-  }
-
-  const childEnv = buildChildEnv();
-  const version = spawnRcloneSync(opts.rclone, ["version"], { encoding: "utf8", env: childEnv });
-  if (version.error || version.status !== 0) {
-    const message = `rclone is not runnable ("${opts.rclone}"). Install rclone or pass --rclone <path>.`;
-    if (opts.json) console.log(JSON.stringify({ status: "error", message, ...base }, null, 2));
-    else console.error(`Error: ${message}`);
-    return 4;
-  }
-
-  const resolved = resolveConfigOrNull(opts);
-  if (resolved.error) {
-    if (opts.json) console.log(JSON.stringify({ status: "error", message: resolved.error, ...base }, null, 2));
-    else console.error(`Error: ${resolved.error}`);
-    return 4;
-  }
-  const configPath = resolved.configPath;
-
-  const lock = acquireSyncLock({ lockPath: path.join(os.tmpdir(), LOCK_FILE_NAME), waitSec, repoRoot: root });
+  const lock = acquireSyncLock({ lockPath: resolveSyncLockPath(opts), waitSec, repoRoot: root });
   if (!lock.acquired) {
     const message = `Another drive sync is running (pid ${lock.existingPid}, repo ${lock.existingRepo || "unknown"}). Re-run with --wait-sec <n> to queue.`;
     if (opts.json) console.log(JSON.stringify({ status: "locked", message, ...base }, null, 2));
@@ -1386,6 +1444,34 @@ export function runSync(opts) {
   };
 
   try {
+    const active = checkActiveRcloneGuard(opts);
+    if (active.active > 0) {
+      const message = `Detected ${active.active} active rclone process(es); wait for them to finish or pass --skip-rclone-check.`;
+      const failure = { status: "aborted", code: "ACTIVE_RCLONE_RUNNING", message, activeRclone: active.active, ...base };
+      if (opts.json) console.log(JSON.stringify(failure, null, 2));
+      else console.error(`ABORT (ACTIVE_RCLONE_RUNNING): ${message}`);
+      return 3;
+    }
+
+    const childEnv = buildChildEnv();
+    const version = spawnRcloneSync(opts.rclone, ["version"], { encoding: "utf8", env: childEnv });
+    if (version.error || version.status !== 0) {
+      const unsupportedShim = Boolean(version.error && version.error.code === "UNSUPPORTED_SHIM");
+      const message = unsupportedShim ? version.error.message : `rclone is not runnable ("${opts.rclone}"). Install rclone or pass --rclone <path>.`;
+      const failure = { status: "error", ...(unsupportedShim ? { code: "UNSUPPORTED_SHIM" } : {}), message, ...base };
+      if (opts.json) console.log(JSON.stringify(failure, null, 2));
+      else console.error(`Error: ${message}`);
+      return 4;
+    }
+
+    const resolved = resolveConfigOrNull(opts);
+    if (resolved.error) {
+      if (opts.json) console.log(JSON.stringify({ status: "error", message: resolved.error, ...base }, null, 2));
+      else console.error(`Error: ${resolved.error}`);
+      return 4;
+    }
+    const configPath = resolved.configPath;
+
     if (opts.checkDedupe) {
       const dedupeArgs = buildDedupeCheckArgs({ remote, configPath });
       const dedupe = spawnRcloneSync(opts.rclone, dedupeArgs, { encoding: "utf8", env: childEnv, maxBuffer: 16 * 1024 * 1024 });
@@ -1440,7 +1526,7 @@ export function runSync(opts) {
           return 2;
         }
       } else if (deleted > limit) {
-        const message = `Prune preflight would delete ${deleted} remote files (> ${limit}, ${opts.maxDeletePct}% of ${whitelist.files}). Use --allow-mass-delete if intended.`;
+        const message = `Prune preflight would delete ${deleted} remote files (> ${limit}, ${opts.maxDeletePct}% of ${whitelist.files.length}). Use --allow-mass-delete if intended.`;
         if (!opts.allowMassDelete) {
           if (opts.json) console.log(JSON.stringify({ status: "aborted", code: "DELETE_RATIO_ABORT", message, deleted, ...base }, null, 2));
           else console.error(`ABORT: ${message}`);
@@ -1512,6 +1598,9 @@ export function runSync(opts) {
         }
       }
     }
+    if (ok && !opts.dryRun && !opts.noReceipt && receiptInfo.uploaded === false) {
+      if (!warningCodes.includes("RECEIPT_UPLOAD_FAILED")) warningCodes.push("RECEIPT_UPLOAD_FAILED");
+    }
     const failureClass = ok ? null : classifyRcloneError(result.stderr || "", result.stdout || "", exitCode);
     const payload = {
       status: ok ? (opts.dryRun ? "dry-run" : "synced") : "failed",
@@ -1533,6 +1622,9 @@ export function runSync(opts) {
       if (!ok && failureClass) console.log(`  errorKind=${failureClass.errorKind} retryable=${failureClass.retryable} advice=${failureClass.advice}`);
       if (warningCodes.includes("CASE_RENAME_DRIFT")) {
         console.log(`  WARNING (CASE_RENAME_DRIFT): ${caseRenameDrift.length} case-only rename(s) detected; use --prune-remote to remove stale remote casing.`);
+      }
+      if (warningCodes.includes("RECEIPT_UPLOAD_FAILED")) {
+        console.log(`  WARNING (RECEIPT_UPLOAD_FAILED): remote ${DRIVE_SYNC_RECEIPT_FILE} upload failed; local receipt written=${receiptInfo.written}.`);
       }
     }
     return ok ? 0 : 4;

@@ -1531,8 +1531,8 @@ test("property 19: rclone error classification, bundle completion payloads, and 
 
   const errorFixtures = [
     { kind: "none", retryable: false, exit: 0, text: "" },
-    { kind: "upload-limit", retryable: false, exit: 1, texts: ["googleapi: Error 403: Upload limit reached", "storageQuotaExceeded"] },
-    { kind: "rate-limit", retryable: true, exit: 1, texts: ["googleapi: Error 403: User rate limit exceeded, userRateLimitExceeded", "HTTP 429 too many requests"] },
+    { kind: "upload-limit", retryable: false, exit: 1, texts: ["googleapi: Error 403: Upload limit reached", "storageQuotaExceeded", "googleapi: Error 403: User rate limit exceeded, userRateLimitExceeded (750 GB/day)"] },
+    { kind: "rate-limit", retryable: true, exit: 1, texts: ["googleapi: Error 403: User rate limit exceeded, userRateLimitExceeded", "HTTP 429 too many requests", "googleapi: Error 403: Quota exceeded for quota metric 'Queries' and limit 'Queries per minute' of service 'drive.googleapis.com', rateLimitExceeded"] },
     { kind: "auth-expired", retryable: false, exit: 1, texts: ["oauth2: token expired", "invalid_grant"] },
     { kind: "remote-not-found", retryable: false, exit: 1, texts: ["directory not found", "didn't find section in config file"] },
     { kind: "permission-denied", retryable: false, exit: 1, texts: ["googleapi: Error 403: Forbidden", "permission denied"] },
@@ -1550,6 +1550,9 @@ test("property 19: rclone error classification, bundle completion payloads, and 
     assert.equal(classified.retryable, fixture.retryable, `trial ${trial}: wrong retryable for ${decorated}`);
     assert.equal(typeof classified.advice, "string");
     assert.ok(classified.advice.length > 0);
+    if (fixture.kind === "upload-limit") assert.match(classified.advice, /750 GB\/day/);
+    if (fixture.kind === "rate-limit") assert.match(classified.advice, /client_id|cool-down/);
+    if (fixture.kind === "auth-expired") assert.match(classified.advice, /rclone config reconnect/);
   }
 
   for (let trial = 0; trial < 25; trial++) {
