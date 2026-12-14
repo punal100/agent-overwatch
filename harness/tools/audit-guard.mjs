@@ -494,7 +494,7 @@ export function auditHardcodedValues(repoRoot = REPO_ROOT, { cfg = null, files =
 // while ignoring fenced code, inline code spans, negative assertions, and raw verbatim operator
 // prose. Advisory by default: `ok` only fails when `failOnFindings` is on or `strict: true` is
 // passed explicitly.
-const REQUIREMENT_STATUS_LABEL_RE = /\b(?:status|state|result|verdict|todo|phase|gate|requirement|req(?:\s+status)?)\s*[:=]\s*(?:\*\*|__|\[)?\s*$/i;
+const REQUIREMENT_STATUS_LABEL_RE = /(?:^|(?<![A-Za-z0-9_]))(?:__)?(?:status|state|result|verdict|todo|phase|gate|requirement|req(?:\s+status)?)(?:\*\*|__)?\s*[:=]\s*(?:\*\*|__|\[)?\s*$/i;
 const REQUIREMENT_NEGATION_RE = /(?:\b(?:no|zero|none|not|never|without|anti)\b|(?<![A-Za-z0-9])0)[\s\-_/]*$/i;
 // CommonMark emphasis-aware marker boundaries: `__BLOCKED__` is a bold status label while
 // `my_blocked_var` is an identifier join. `__` emphasis is allowed on either side; a single `_`

@@ -31,8 +31,8 @@ The two procedures belong together: a schedule bound to the orchestrator dies or
 
 ## 4. Run the Mechanical Self-Rotation
 
-1. Watch for any cutoff: `>= 150` minutes, `>= 800` context items, `>= 30` supervisor runs, or `~200K` active tokens. Any one of them is a hard stop.
-2. Refresh the telemetry record with `node scripts/agent/overwatch.mjs session-record --repo .` and confirm `node scripts/agent/overwatch.mjs wakeup --repo . --json` reports `sessionHealth.rotationDue` with the reasons that fired.
+1. Watch for any cutoff: `>= 150` minutes, `>= 800` context items, `>= 30` supervisor runs, or `~200K` active tokens (monitored via harness context usage before forced compaction). Any one of them is a hard stop.
+2. Refresh the telemetry record with `node scripts/agent/overwatch.mjs session-record --repo .` (merging `ageMin`/`itemCount`/`runCount`, workers, research/rotation timestamps, and cron role into `.cache/overwatch-session.json`) and confirm `node scripts/agent/overwatch.mjs wakeup --repo . --json` reports `sessionHealth.rotationDue` with the reasons that fired for the mechanical age/items/runs cutoffs.
 3. Finish the current atomic write, commit cleanly, and exit `0` on `node scripts/agent/overwatch.mjs verify --repo .` plus `node scripts/agent/overwatch.mjs audit --repo .`.
 4. Write a `<= 40`-line `_handoff/HANDOFF.md` covering `HEAD`, landed commits, open metrics, the exact next task, verification commands, the cron thread id, and the current `Active Sessions & Harness Topology`.
 5. `t3_thread_launch` the successor with an explicit `modelSelection` and a message pointing at the handoff; use a fresh `workspaceStrategy` worktree when the tree is shared.
@@ -55,7 +55,7 @@ The two procedures belong together: a schedule bound to the orchestrator dies or
 
 ## 7. Enforce Payload & Compaction Caps
 
-1. Stage each detailed worker/verifier brief in `.cache/briefs/<lane>.md` and generate it with `node scripts/agent/overwatch.mjs prompt --kind <role> --brief-out .cache/briefs/<lane>.md` (or `--pointer` for the pointer alone).
+1. Stage each detailed worker/verifier brief in `.cache/briefs/<lane>.md` and generate it with `node scripts/agent/overwatch.mjs prompt --kind <role> --brief-out .cache/briefs/<lane>.md` (which writes the full brief and prints the pointer; optionally pass `--pointer`, which requires `--brief-out`).
 2. Send only a `<= 500`-char `/goal` pointer, and keep every `t3_thread_launch`, `t3_thread_send`, `delegate_task`, and `schedule_task` message `< 1,500` chars.
 3. Keep `/goal` objectives `< 4,000` chars (OpenCode rejects longer objectives at `itemCount: 4`) and emit at most `1-2` T3 MCP calls per planner step.
 4. Rotate before auto-compaction. If a batched `400 INVALID_ARGUMENT` arrives (Antigravity `>= 1.5.26` lazy `call_mcp_tool` fails on `5,000-11,000`-char args at ~`2%`, and turns ~`6%` sticky after auto-compaction on batched `t3-code` calls; upstream `pingdotgg/t3code#51506` and `#53720`), never bare-retry it - advance with exactly `1` single non-batched call or rotate cleanly.

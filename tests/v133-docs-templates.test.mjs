@@ -204,7 +204,7 @@ test("v1.3.3 payload, brief, and compaction caps are codified across templates, 
   assert.match(read("docs/how-to/t3-self-rotation-and-cron.md"), /## 7\. Enforce Payload & Compaction Caps/, "the cron how-to must teach the payload caps");
 });
 
-test("v1.3.3 CLI reference documents prompt --kind, session-record, sessionHealth, requirementBlockAudit, and exit code 2", () => {
+test("v1.3.3 CLI reference documents prompt --kind, session-record, sessionHealth, requirementBlockAudit, and exit codes", () => {
   const cliDoc = read("docs/reference/cli-tools.md");
   assert.match(cliDoc, /overwatch\.mjs prompt --kind <web-schedule\|cron-supervisor\|orchestrator-goal\|worker-slice\|adversarial-verifier>/);
   assert.match(cliDoc, /overwatch\.mjs session-record/);
@@ -213,10 +213,27 @@ test("v1.3.3 CLI reference documents prompt --kind, session-record, sessionHealt
   assert.match(cliDoc, /`sessionHealth`/);
   assert.match(cliDoc, /sessionHealth` block: `\{ present, ageMin, itemCount, runCount, rotationRequired, rotationDue, rotationReasons\[\], stalledWorkers\[\], parallelismDeficit, researchStale, cronHijackRisk, thresholds \}`/);
   assert.match(cliDoc, /requirementBlockAudit/);
+  assert.match(cliDoc, /do not read `\.agent-harness\.json` and exit `0` on success or `1`/);
   assert.match(cliDoc, /HarnessConfigError/);
   assert.match(cliDoc, /`2` — invalid or fail-closed configuration/);
   for (const kind of ["web-schedule", "cron-supervisor", "orchestrator-goal", "worker-slice", "adversarial-verifier"]) {
     assert.equal(cliDoc.includes(kind), true, `cli reference must document prompt kind ${kind}`);
+  }
+  const pointerDocs = [
+    "docs/reference/cli-tools.md",
+    "docs/how-to/t3-self-rotation-and-cron.md",
+    "harness/templates/AGENTS.md",
+    "harness/templates/AGENTS.t3.md",
+    "orchestrator/skills/t3-code-agent/SKILL.md",
+    "orchestrator/workflows/recovery-playbooks.md",
+  ];
+  for (const rel of pointerDocs) {
+    const text = read(rel);
+    assert.doesNotMatch(
+      text,
+      /(?:`--brief-out`|\s)or `--pointer`|`--brief-out` or `--pointer`/,
+      `${rel} must not describe standalone --pointer as an alternative to --brief-out`,
+    );
   }
 });
 

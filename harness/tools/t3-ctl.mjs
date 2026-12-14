@@ -262,7 +262,8 @@ export function evaluateThreadHealth(threads, {
   mainOrchestratorThreadId = null,
 } = {}) {
   const rows = Array.isArray(threads) ? threads : [];
-  const boundedStallMin = Number.isFinite(Number(stallMin)) && Number(stallMin) >= 0 ? Number(stallMin) : THREAD_STALL_WARN_MIN;
+  const rawStallMin = stallMin === undefined || stallMin === null || stallMin === "" ? THREAD_STALL_WARN_MIN : Number(stallMin);
+  const boundedStallMin = Number.isFinite(rawStallMin) && rawStallMin >= 0 ? rawStallMin : THREAD_STALL_WARN_MIN;
   const stalled = [];
   let maxIdleMin = 0;
   let cronThreadRole = null;
