@@ -1318,8 +1318,12 @@ function runOverwatchPassthrough(command, args = [], { targetDir = process.cwd()
   const overwatchBin = path.join(HARNESS_ROOT, "tools", "overwatch.mjs");
   const forwarded = (Array.isArray(args) ? args : [args]).map((arg) => String(arg));
   const argv = [overwatchBin, command, "--repo", targetRoot, ...forwarded];
+  let spawnCwd = process.cwd();
+  try {
+    if (fs.existsSync(targetRoot) && fs.statSync(targetRoot).isDirectory()) spawnCwd = targetRoot;
+  } catch {}
   const res = spawnSync(process.execPath, argv, {
-    cwd: fs.existsSync(targetRoot) ? targetRoot : process.cwd(),
+    cwd: spawnCwd,
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,
     windowsHide: true,
@@ -1472,8 +1476,13 @@ export function formatDoctorOverwatch(doc) {
   const systemGiB = health.systemFreeGiB ?? health.freeGiB ?? health.repoFreeGiB;
   const repoGiB = health.repoFreeGiB ?? health.freeGiB ?? health.systemFreeGiB;
   const floorGiB = typeof health.headroomFloorGiB === "number" ? health.headroomFloorGiB : (typeof health.floorGiB === "number" ? health.floorGiB : null);
-  const lowSide = health.systemDiskLow ? "system" : (health.repoDiskLow ? "repo" : null);
-  const diskDetail = `${systemGiB ?? "?"} GiB system / ${repoGiB ?? "?"} GiB repo free${floorGiB !== null ? ` (floor ${floorGiB} GiB)` : ""}${lowSide ? ` - ${lowSide} drive below floor` : ""}`;
+  const lowSides = [];
+  if (health.systemDiskLow) lowSides.push("system");
+  if (health.repoDiskLow) lowSides.push("repo");
+  const lowLabel = lowSides.length >= 2
+    ? "system and repo drives below floor"
+    : (lowSides.length === 1 ? `${lowSides[0]} drive below floor` : null);
+  const diskDetail = `${systemGiB ?? "?"} GiB system / ${repoGiB ?? "?"} GiB repo free${floorGiB !== null ? ` (floor ${floorGiB} GiB)` : ""}${lowLabel ? ` - ${lowLabel}` : ""}`;
   const inboxOk = doc.cockpit === "t3" ? true : Boolean(doc.hasInbox);
   const lines = [
     `Agent Overwatch doctor - ${doc.targetRoot} [cockpit=${doc.cockpit}, v${doc.version}]`,

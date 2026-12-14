@@ -62,18 +62,29 @@ function requireFlagValue(argv, idx, flag, { allowNegativeNumber = false } = {})
   return val;
 }
 
-function formatRefusalLine(payload) {
-  const code = payload && typeof payload.code === "string" && payload.code ? payload.code : null;
-  const message = payload && typeof payload.message === "string" && payload.message ? payload.message : null;
-  if (!code && !message) return null;
-  return `  [REFUSED]${code ? ` ${code}:` : ""}${message ? ` ${message}` : ""}`;
+// A refusal is strictly `status: "refused"` or exit code 2 (GitSafetyError / HarnessConfigError).
+// Runtime errors (`status: "error"`, exit 1) are ordinary failures and must never be labelled REFUSED.
+function isRefusedPayload(payload) {
+  return Boolean(payload && (payload.status === "refused" || payload.exitCode === 2));
+}
+
+function formatDiagnosticText(payload) {
+  if (!payload) return null;
+  const code = typeof payload.code === "string" && payload.code ? payload.code : null;
+  const message = typeof payload.message === "string" && payload.message ? payload.message : null;
+  const error = typeof payload.error === "string" && payload.error ? payload.error : null;
+  const tail = message || error || null;
+  if (!code && !tail) return null;
+  if (code && tail) return tail.startsWith(`${code}:`) ? tail : `${code}: ${tail}`;
+  return code || tail;
 }
 
 function formatVerifyBrief(verify, heading = "Agent Overwatch verify") {
   if (!verify) return "";
   const lines = [`${heading} (${verify.status || (verify.ok ? "ok" : "failed")})${verify.repo ? ` - ${verify.repo}` : ""}:`];
-  const refusal = verify.status === "refused" || verify.code || verify.message ? formatRefusalLine(verify) : null;
-  if (refusal) lines.push(refusal);
+  const refused = isRefusedPayload(verify);
+  const diagnostic = formatDiagnosticText(verify);
+  if (refused && diagnostic) lines.push(`  [REFUSED] ${diagnostic}`);
   for (const check of verify.checks || []) {
     lines.push(`  [${check.status}] ${check.name}${typeof check.durationMs === "number" ? ` (${check.durationMs}ms)` : ""}: ${check.detail}`);
     if (check.status === "FAIL" && check.output) {
@@ -82,13 +93,13 @@ function formatVerifyBrief(verify, heading = "Agent Overwatch verify") {
       if (snippet.length === 0) lines.push("      (no output captured)");
     }
   }
-  if (verify.error && !refusal) lines.push(`  [FAIL] verify-runner: ${verify.error}`);
+  if (!refused && diagnostic) lines.push(`  [FAIL] verify-runner: ${diagnostic}`);
   if (verify.ok) {
     lines.push(`Verify: OK${typeof verify.durationMs === "number" ? ` (${verify.durationMs}ms)` : ""}`);
-  } else if (refusal) {
+  } else if (refused) {
     lines.push(`Verify: REFUSED (${verify.code || "error"})\n  Next step: fix the invalid .agent-harness.json or unsafe git state shown above, then re-run "agent-overwatch verify --repo .".`);
   } else {
-    lines.push(`Verify: FAILED (${(verify.failed || []).join(", ") || "error"})\n  Next step: fix the failing check output above, then re-run "agent-overwatch verify --repo ."; use "agent-overwatch audit --repo ." for stage-by-stage diagnostics.`);
+    lines.push(`Verify: FAILED (${(verify.failed || []).join(", ") || verify.code || "error"})\n  Next step: fix the failing check output above, then re-run "agent-overwatch verify --repo ."; use "agent-overwatch audit --repo ." for stage-by-stage diagnostics.`);
   }
   return lines.join("\n");
 }
@@ -96,8 +107,9 @@ function formatVerifyBrief(verify, heading = "Agent Overwatch verify") {
 function formatAuditBrief(audit) {
   if (!audit) return "";
   const lines = [`Agent Overwatch audit - ${audit.repo || "."} [stage=${audit.stage || "all"}]`];
-  const refusal = audit.status === "refused" || audit.code || audit.message ? formatRefusalLine(audit) : null;
-  if (refusal) lines.push(refusal);
+  const refused = isRefusedPayload(audit);
+  const diagnostic = formatDiagnosticText(audit);
+  if (refused && diagnostic) lines.push(`  [REFUSED] ${diagnostic}`);
   for (const st of audit.stages || []) {
     lines.push(`  [${st.status}] ${st.id} - ${st.name}${typeof st.durationMs === "number" ? ` (${st.durationMs}ms)` : ""}: ${st.detail}`);
     if ((st.status === "FAIL" || st.status === "WARN") && Array.isArray(st.findings) && st.findings.length > 0) {
@@ -105,11 +117,11 @@ function formatAuditBrief(audit) {
       if (st.findings.length > 10) lines.push(`      ...and ${st.findings.length - 10} more`);
     }
   }
-  if (audit.error && !refusal) lines.push(`  [FAIL] audit-runner: ${audit.error}`);
+  if (!refused && diagnostic) lines.push(`  [FAIL] audit-runner: ${diagnostic}`);
   lines.push(
     audit.ok
       ? `Audit: OK${typeof audit.durationMs === "number" ? ` (${audit.durationMs}ms)` : ""}`
-      : `${refusal ? "Audit: REFUSED" : "Audit: FAILED"} (${(audit.failed || []).join(", ") || (audit.code || "error")})\n  Next step: fix .agent-harness.json or the failing stage(s) above, then re-run "agent-overwatch audit --repo . --stage ${(audit.failed && audit.failed[0]) || audit.stage || "all"}".`,
+      : `${refused ? "Audit: REFUSED" : "Audit: FAILED"} (${(audit.failed || []).join(", ") || (audit.code || "error")})\n  Next step: ${refused ? "fix .agent-harness.json or the unsafe git state shown above" : "fix the failing stage(s) above"}, then re-run "agent-overwatch audit --repo . --stage ${(audit.failed && audit.failed[0]) || audit.stage || "all"}".`,
   );
   return lines.join("\n");
 }
