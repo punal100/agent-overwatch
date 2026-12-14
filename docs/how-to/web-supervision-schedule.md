@@ -1,0 +1,59 @@
+# Schedule Generic Web Supervision Wakeups
+
+Set up a recurring Web AI supervision schedule that keeps three standing skills loaded, spends one bounded call per wakeup, and survives session rotation. Use this guide when a local coding session runs unattended and a Web AI (Gemini Web, Claude Web, ChatGPT Web) must supervise it.
+
+Hyper-focused wave prompts are the failure mode this guide removes: they describe one wave in detail, drop the standing skills, and silently stop supervising once that wave ends. The generated prompt is skill-anchored and re-derives every wave from live evidence instead.
+
+## 1. Generate the Canonical Prompt
+
+Run the generator in the target repository:
+
+```bash
+node scripts/agent/overwatch.mjs prompt --kind web-schedule --repo .
+node scripts/agent/overwatch.mjs prompt --kind web-schedule --repo . --json
+```
+
+- Use the plain output as the scheduled prompt body; use `--json` when a script needs the role, text, and required skill list as fields.
+- Do not edit the prompt per wave. Replace only the `<REPO_PATH>`-style placeholders and keep live ids in untracked state.
+- The emitted prompt names all three standing skills (`pc-dev-workspace`, `t3-code-agent`, `project-drive-sync`) and the mechanical invariants, so a later wakeup cannot quietly lose them. The full reference copy lives in [`../../orchestrator/workflows/scheduled-wakeup.md`](../../orchestrator/workflows/scheduled-wakeup.md).
+
+## 2. Choose the Host and Cadence
+
+1. **Gemini Web:** create a recurring 1-hour (minimum interval), never-expiring schedule. Gemini Web cannot self-chain from inside a scheduled run.
+2. **Other Web AI hosts:** use the shortest reliable recurring interval the platform supports, and stop chaining once the milestone finishes or blocks.
+3. **T3 Code cockpit:** arm the schedule on a Dedicated T3 Cron Supervisor thread instead of the orchestrator; follow [`t3-self-rotation-and-cron.md`](t3-self-rotation-and-cron.md).
+
+## 3. Paste the Prompt Into the Schedule
+
+1. Open the platform's scheduled-task or recurring-prompt surface.
+2. Paste the generated prompt verbatim, replacing `<REPO_PATH>` with the repository placeholder your host uses.
+3. Confirm the first line still declares the objective and the three standing skills; if it does not, regenerate instead of editing.
+4. Save the schedule and record its id plus cadence in `_handoff/HANDOFF.md`.
+
+## 4. Verify the First Two Wakeups
+
+- **First wakeup:** confirm it read `operator-words.md`, `GOAL.md`, `TODO.md`, and `HANDOFF.md` before acting, then made exactly one control-plane call.
+- **Second wakeup:** confirm it still names all three skills. A wakeup that skips one is defective - stop the schedule and re-arm with the generated prompt.
+- **Dispatch safety:** confirm any dispatched harness job returned a `job_id` and log path instead of a blocking wait.
+- **Research cadence:** confirm a blocker older than `>= 90` minutes (`researchStale`) received one bounded research action with a cited finding.
+- **Gate report:** confirm the wakeup reported `sessionHealth` and `requirementBlockAudit` rather than a free-form "looks good".
+
+## 5. Keep the Invariants Visible
+
+- Rotation cutoffs (`>= 150` minutes, `>= 800` items, `>= 30` runs, `~200K` tokens) belong in the scheduled prompt, not only in the handoff.
+- The `2-4` parallel worktree floor with `<= 1` writer per worktree, the `25 min` stall watchdog, explicit `modelSelection` on every launch, and the independent read-only adversarial verifier (`edit: deny`) are part of the prompt contract.
+- Any `Blocked`, `PARTIAL`, `STUB`, or `DEFERRED` marker keeps completion blocked; the wakeup must surface it instead of reporting `DONE`.
+
+## 6. Stop Cleanly
+
+1. When the milestone finishes or a human blocker is reached, pause or delete the schedule.
+2. Surface the blocker in the final wakeup reply; the ultra-minimal 3-tool profile has no separate notification tool.
+3. Record the final gate status and next action in `_handoff/HANDOFF.md`.
+
+## Related Guides
+
+- [Set Up a Dedicated T3 Cron Supervisor and Mechanical Self-Rotation](t3-self-rotation-and-cron.md)
+- [Supervise Local Coding Harnesses from a Web AI](supervise-from-web-ai.md)
+- [Rotate Sessions Safely Without Losing Context or Violating ToS](rotate-sessions-safely.md)
+- [Why Dedicated Cron Threads and Mechanical Rotation Exist](../explanation/why-dedicated-cron-and-rotation.md)
+- [CLI Tools & Exit Codes Reference](../reference/cli-tools.md)

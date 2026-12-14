@@ -12,7 +12,7 @@ Three ready-to-use starting points. Each set contains a short README, an `AGENTS
 
 Use [`theo-t3-recommended/`](theo-t3-recommended/README.md) when T3 Code is available. T3 gives the supervisor native threads, server-assigned git worktrees, cross-provider messaging, completion callbacks, context transfer, native schedules, and PR watches. The governance layer stays in `agent-overwatch`: verbatim operator words, single-writer discipline, read-only scouts, verifier gates, privacy scanning, and release checks.
 
-The pure T3 set intentionally has **no blocking `inbox-watchdog.mjs --wait` loop and no `_handoff/inbox/` file-drop polling**. A `schedule_task` with `bindToCurrentThread: true` and `freshSession: true` runs one-shot `node scripts/agent/overwatch.mjs wakeup --repo . --json` per wakeup, then reads `_handoff/HANDOFF.md` and the operator words. That replaces the inbox loop for this cockpit.
+The pure T3 set intentionally has **no blocking `inbox-watchdog.mjs --wait` loop and no `_handoff/inbox/` file-drop polling**. Supervision runs on a **Dedicated T3 Cron Supervisor** thread: the cron discovers the live orchestrator with `t3_thread_list` and `Active Sessions & Harness Topology`, then runs one-shot `node scripts/agent/overwatch.mjs wakeup --repo . --json` against `_handoff/HANDOFF.md` and the operator words. Never call `schedule_task` with `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator - that hijacks the live thread and orphans the schedule after rotation. That replaces the inbox loop for this cockpit.
 
 ## Optional Compatibility Boilerplate
 
@@ -27,7 +27,9 @@ They are **not** a requirement of `agent-overwatch`, and a pure T3 workflow shou
 ## Rules for Every Set
 
 - Replace `<REPO_PATH>`, `<PROJECT_ID>`, `<thread-id>`, `<provider-id>`, and `<model-slug>` with your own values in **untracked** local state. Never commit real environment IDs, T3 Connect URLs, machine hostnames, Drive IDs, or private model/router flags.
-- Keep one implementation writer per working tree. Use isolated worktrees for parallel writers.
+- Keep one implementation writer per working tree. Use isolated worktrees for parallel writers, and keep the `2-4` parallel lane floor on multi-file waves with a `25 min` stall watchdog on every lane.
+- Pass an explicit `modelSelection` on every `delegate_task`, `t3_thread_launch`, and `schedule_task`; never let a bulk lane inherit the orchestrator's high-tier model.
+- Rotate at the mechanical cutoffs (`>= 150` minutes / `>= 800` items / `>= 30` runs / `~200K` tokens), and gate every merge behind an independent read-only adversarial verifier (`edit: deny`).
 - Keep Antigravity interactive and single-user; never route automated batch/swarm lanes to it.
 - Run `node scripts/agent/overwatch.mjs doctor` after installing the helpers, and the repository gates before every handoff.
 - The examples are starting points, not an installer. See [`../docs/tutorials/quickstart.md`](../docs/tutorials/quickstart.md) and the skills under [`../orchestrator/skills/`](../orchestrator/README.md).

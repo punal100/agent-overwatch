@@ -80,15 +80,20 @@ T3 creates the worktree as part of `t3_thread_launch`; there is no separate `t3_
 - **Queue control:** `t3_queue` lists/read/edits/cancels/reorders pending messages and can `promote_to_steer` a queued correction.
 - **Completion callbacks:** launch helpers with `notifyOnCompletion: true` and an `outputSchema`, then wait with `untilDelegatedWorkSettled`/`untilOutput` when the current turn truly needs the result.
 - **Interrupt before force-stop:** `t3_thread_interrupt` stops the running turn. `t3_thread_force_stop` can kill the agent process, so use it only on an explicit operator request.
-- **Wakeups:** prefer `schedule_task` with `bindToCurrentThread: true` and `freshSession: true` so each wakeup rereads `_handoff/HANDOFF.md` and `operator-words.md` without context rot. Add `watch_pull_request` for PR-gated work instead of polling checks.
+- **Wakeups:** never call `schedule_task` with `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator. Instead run supervision from a **Dedicated T3 Cron Supervisor** thread that rediscovers the live orchestrator through `t3_thread_list`, rereads `_handoff/HANDOFF.md` and `operator-words.md`, and performs one bounded action per tick. Generate its prompt with `overwatch.mjs prompt --kind cron-supervisor`. Add `watch_pull_request` for PR-gated work instead of polling checks.
+- **Stall watchdog:** give every lane a `25`-minute heartbeat. A lane with no new commit, message, or log line at `25` minutes is inspected with `t3_thread_read`, steered once with a narrower instruction, and relaunched from its last clean commit if the next `25` minutes are also silent. Never wedge the wave on one silent lane.
+- **Explicit `modelSelection`:** pass it on every `t3_thread_launch`, `delegate_task`, and `schedule_task`; omitting it lets a bulk lane silently inherit the coordinator's high-tier model.
+- **Mechanical rotation:** at `>= 150` minutes, `>= 800` items, `>= 30` runs, or `~200K` tokens, commit cleanly, write a `<= 40`-line `_handoff/HANDOFF.md`, and `t3_thread_launch` a successor with an explicit `modelSelection` before the coordinator degrades.
 - **Host-level check:** `node scripts/agent/overwatch.mjs wakeup --repo . --json` folds disk, git, audit, inbox, T3, and daemon state into one command when T3 MCP is not the active cockpit.
 
 ## 7. Verify
 
 1. Each scout's worktree must show an empty `git status --porcelain` before its findings count; discard findings from a scout that wrote files.
-2. The verifier reads the final diff, requirement rows, and test output with `edit: deny`, then records pass/fail per requirement and residual risk.
-3. Run the repository gates: `npm test`, `npm run audit:docs`, `node harness/tools/privacy-scan.mjs --repo .`, and `npm run pack:check` (`npm run release:check` for a release).
-4. Merge only verified lanes, in the recorded order. A feature-completion or turn-end phase may add audit/verification lanes but does not authorize unverified merges.
+2. The verifier reads the final diff, requirement rows, and test output with `edit: deny`, then records pass/fail per requirement and residual risk. Routine lanes use the standard verifier tier; milestone and release audits escalate that verifier to a high-reasoning model, and the verifier is never the implementer.
+3. The verifier applies the Zero-Silent-Block audit: any `Blocked`, `PARTIAL`, `STUB`, or `DEFERRED` marker still present in the requirements, `TODO.md`, or `_handoff/HANDOFF.md` is a `BLOCK` with `file:line` evidence - never a pass.
+4. Run the repository gates: `npm test`, `npm run audit:docs`, `node harness/tools/privacy-scan.mjs --repo .`, and `npm run pack:check` (`npm run release:check` for a release).
+5. Confirm `wakeup --json` `sessionHealth.rotationDue` was honoured (`>= 150` minutes / `>= 800` items / `>= 30` runs / `~200K` tokens) and that no lane was left silent past the `25 min` watchdog window.
+6. Merge only verified lanes, in the recorded order. A feature-completion or turn-end phase may add audit/verification lanes but does not authorize unverified merges.
 
 ## 8. Teardown
 

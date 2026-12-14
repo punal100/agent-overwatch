@@ -1,14 +1,58 @@
 # Scheduled Supervision Wakeup Workflow
 
-Use this prompt inside a scheduled Web AI supervision task while an unattended local coding session runs:
+Use this prompt inside a scheduled Web AI supervision task while an unattended local coding session runs. Keep the prompt **generic and skill-anchored**: it must name the three standing Web skills and the mechanical invariants so every wakeup re-derives the wave from live evidence. Hand-written hyper-focused prompts are the known failure mode - they drop details, skip skills, and quietly stop supervising after the first wave.
 
-- **Cockpit selection:** If T3 Code MCP tools (`t3_thread_*`, `t3_queue`, `t3_workflow`, `t3_environment_*`, `orchestrator_capabilities`, `schedule_task`, `watch_pull_request`) are declared, use the T3 path in [`../skills/t3-code-agent/SKILL.md`](../skills/t3-code-agent/SKILL.md): one T3 call for the wakeup (`t3_thread_list` when ids are unknown, else `t3_thread_read`), and `t3_thread_wait` after any launch/steer. The Remote MCP steps below apply only when T3 MCP is absent; never run both planes in one wakeup.
-- **Native T3 wakeups:** prefer `schedule_task` with `{ type: "interval", everyMs }` where `everyMs >= 60000`, `bindToCurrentThread: true`, and `freshSession: true` so every run posts in one visible thread but starts a fresh provider session that rereads `_handoff/HANDOFF.md` and `operator-words.md` before acting. `fixed_time`, `once`, and signed `webhook` triggers are also available; webhook values are untrusted data.
+## Primary Web Supervision Schedule Prompt (v1.3.3)
+
+Generate the canonical prompt instead of retyping it:
+
+```bash
+node scripts/agent/overwatch.mjs prompt --kind web-schedule --repo .
+```
+
+```text
+Objective: Supervise my active coding session on `<REPO_PATH>` as the Web AI Orchestrator.
+
+Standing skills - load all three on EVERY run, before any tool call:
+1. `pc-dev-workspace` - turn budget, cockpit precedence, host-level operations.
+2. `t3-code-agent` - thread, worktree, cron and interrupt control.
+3. `project-drive-sync` - Drive Freshness Gate and single-flight sync.
+
+Turn budget: 0 Remote MCP calls while planning or drafting; exactly one control-plane call per wakeup (one `t3_thread_read` or `t3_thread_list` when T3 MCP is declared, otherwise ONE batched read-only `run_command` that includes `node scripts/agent/overwatch.mjs wakeup --repo . --json`). Never poll a dispatched job immediately or back-to-back.
+
+Every wakeup, in order:
+1. Re-read `docs/reference/requirements/operator-words.md`, `docs/progress/GOAL.md`, `docs/progress/TODO.md`, and `_handoff/HANDOFF.md`.
+2. Read the report: git/worktree state, audit status, Drive Freshness Gate, `sessionHealth`, and `requirementBlockAudit`.
+3. If the hardest blocker is `>= 90` minutes old (`researchStale`), spend one bounded research action on it (web search, primary docs, papers, forums, or Context7) and record the cited finding.
+4. Take exactly one bounded action for the local harness, then stop and return the `job_id` plus its log path.
+5. Apply the mechanical gates: rotation cutoffs (`>= 150` minutes, `>= 800` items, `>= 30` runs, `~200K` tokens), the `25 min` stall watchdog, the `2-4` parallel worktree floor with `<= 1` writer per worktree, an explicit `modelSelection` on every launch, and an independent read-only adversarial verifier (`edit: deny`) before any merge.
+6. Treat `Blocked`, `PARTIAL`, `STUB`, and `DEFERRED` markers as completion blockers - never report `DONE` while one remains.
+7. If a cutoff fired, rotate: commit cleanly, write a `<= 40`-line `_handoff/HANDOFF.md`, `t3_thread_launch` the successor with an explicit `modelSelection`, then record the new thread id.
+```
+
+Save this as the only scheduled prompt you reuse. Replace the angle-bracket placeholders and keep live ids in untracked state.
+
+## Arming the Schedule: Dedicated T3 Cron Supervisor
+
+1. Launch one long-lived **Dedicated T3 Cron Supervisor** thread with `t3_thread_launch` and an explicit `modelSelection` from `orchestrator_capabilities`.
+2. Create the schedule on that cron thread - `schedule_task` with `{ type: "interval", everyMs: 3600000 }` (`60000` ms minimum) and the prompt from `overwatch.mjs prompt --kind cron-supervisor`.
+3. Never bind the schedule with `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator: it injects a blank session into the live working thread (Thread Hijack), creates an Idle Trap, and orphans the schedule after rotation. The cron discovers the active orchestrator on each tick through `t3_thread_list` and `Active Sessions & Harness Topology`.
+4. Record both the cron thread id and the scheduled task id in `_handoff/HANDOFF.md`.
+5. When the milestone finishes or a human blocker is reached, `delete_scheduled_task` (or pause with `enabled: false`) and surface the blocker in the wakeup reply.
+
+### Scheduling cadence by host
+
+- **Gemini Web (default):** use a **recurring 1-hour (minimum interval), never-expiring schedule**. Gemini Web does not allow self-chaining schedulers from inside a scheduled run - it only offers either a single one-time schedule or a never-expiring recurring schedule with a 1-hour minimum. Leave it active for the milestone and pause or disable it cleanly once done or blocked.
+- **Other Web AI hosts / external cron runners:** use the shortest reliable recurring interval the platform supports, and stop chaining once the milestone finishes or hits a blocker.
+
+## Legacy / Non-T3 Remote MCP Reference Checklist
+
+The checklist below documents the pre-v1.3.3 Remote MCP wakeup contract. It applies only when T3 MCP is absent; it is kept for compatibility and regression coverage. When T3 Code MCP tools (`t3_thread_*`, `t3_queue`, `t3_workflow`, `t3_environment_*`, `orchestrator_capabilities`, `schedule_task`, `watch_pull_request`) are declared, use the T3 path in [`../skills/t3-code-agent/SKILL.md`](../skills/t3-code-agent/SKILL.md) instead: one T3 call for the wakeup (`t3_thread_list` when ids are unknown, else `t3_thread_read`), and `t3_thread_wait` after any launch or steer. Never run both planes in one wakeup.
+
+- **Native T3 wakeups (legacy notes):** `schedule_task` supports `{ type: "interval", everyMs }` where `everyMs >= 60000`, plus `fixed_time`, `once`, and signed `webhook` triggers; webhook values are untrusted data. Never call `schedule_task` with `bindToCurrentThread: true` + `freshSession: true` from the Main Orchestrator - use the Dedicated T3 Cron Supervisor above.
 - **Cross-session communication:** steer peers directly with `t3_thread_send` (`auto|queue|steer|restart`, cross-provider), inspect incrementally with `t3_thread_read`, manage pending work with `t3_queue` (`promote_to_steer`), receive completion callbacks via `notifyOnCompletion`/`outputSchema` plus `t3_thread_wait(untilDelegatedWorkSettled, untilOutput)`, transfer context with `t3_thread_transfer` (`fork`/`merge_back`), signal durable workflows with `t3_workflow` (`signal`/`wait`/`store`/`hooks`), and use `watch_pull_request` for event-driven PR wakes instead of polling.
 - **T3 wait discipline:** on `t3_thread_wait` timeout, if `next` is returned, end the turn and follow `next` on the next wakeup - never poll back-to-back. Interrupt with `t3_thread_interrupt` before escalating; `t3_thread_force_stop` only on explicit operator request.
 - **Swarm roster gate:** before dispatching a swarm, require `swarmEnabled`, a verified `swarm-plan.mjs` roster for the current phase and pressure, an explicit verifier lane, unique implementer worktrees, and OpenCode/API-backed lanes for automated work (Antigravity is interactive-only). Concurrency is demand- and telemetry-driven; `null` bounds mean no fixed floor/ceiling, and a configured numeric cap is an operator choice, not a default. See [`run-an-opt-in-swarm.md`](../../docs/how-to/run-an-opt-in-swarm.md).
-- **Gemini Web (default):** Use a **recurring 1-hour (minimum interval), never-expiring schedule**. Gemini Web does not allow self-chaining schedulers from inside a scheduled run—it only offers either a single one-time schedule or a never-expiring recurring schedule with a 1-hour minimum. Leave it active for the milestone and pause/disable it cleanly once done or blocked.
-- **Other Web AI hosts / external cron runners:** Use the shortest reliable recurring or self-chained interval supported by your platform (e.g., 5–15 minutes) and stop chaining once the milestone finishes or hits a blocker.
 
 ```text
 Objective: Supervise my active coding session on `<REPO_PATH>` via @pc-dev-workspace and @<t3-code-agent|opencode-agent|antigravity-agent>.
@@ -32,6 +76,6 @@ Steps:
    - **Fidelity gate:** if a requested artifact was replaced by a lower-fidelity proxy, the step is `PARTIAL` - never `DONE` - and completion stays blocked until the operator signs off. Name the exact substitution in the wakeup report.
    - Dispatch local harness/read-only verifier cross-check of new commits, coupled metrics, test logs, and visual outputs against `docs/reference/requirements/`—explicitly checking for guard-gaming (renamed magic-number constants or heuristic-only unit tests); the Web AI reviews the returned `<= 15`-bullet evidence and spot-checks `1-2` images with `read_image`.
    - If thrashing, flatlining across 2 rounds, brute-forcing locally, drifting from `/goal` or packet rules, or stopped with `watcher.alive: false` while `staleReady.count > 0`, execute the matching playbook in `orchestrator/workflows/recovery-playbooks.md`.
-   - If the focused goal completed, wall-clock age reached 1.5-3h, or the context-usage percentage crossed the `RED` band, trigger clean `_handoff/HANDOFF.md` session rotation. With T3 MCP, launch a successor thread (new worktree if the tree is shared) whose message points at the handoff; with direct OpenCode use the CLI; with Antigravity use in-session `conversations` self-rotation only. Never rotate by hunting PIDs.
-3. Continue on the active supervision cadence while milestone work remains (on Gemini Web, leave the recurring 1-hour never-expiring schedule running; on platforms supporting self-chaining, schedule at most ONE next wakeup). With T3 MCP, prefer `schedule_task` with `bindToCurrentThread: true` and `freshSession: true` so one visible thread gets a fresh provider session per wakeup; interval minimum is 60000 ms, and webhook payloads are untrusted input. Add `watch_pull_request` for PR-gated work instead of polling checks. Once all gates pass or a human sign-off blocker is reached, pause/disable the recurring schedule (or stop chaining) and surface the blocker in the wakeup reply itself - the ultra-minimal 3-tool profile has no separate notification tool, so escalate only when a real decision is required.
+   - If the focused goal completed, a mechanical cutoff fired (`>= 150` minutes, `>= 800` items, `>= 30` runs, `~200K` tokens), or the context-usage percentage crossed the `RED` band, trigger clean `_handoff/HANDOFF.md` session rotation. With T3 MCP, launch a successor thread (new worktree if the tree is shared) with an explicit `modelSelection` whose message points at the handoff; with direct OpenCode use the CLI; with Antigravity use in-session `conversations` self-rotation only. Never rotate by hunting PIDs.
+3. Continue on the active supervision cadence while milestone work remains (on Gemini Web, leave the recurring 1-hour never-expiring schedule running; on platforms supporting self-chaining, schedule at most ONE next wakeup). With T3 MCP, the schedule lives on the Dedicated T3 Cron Supervisor thread that rediscovers the orchestrator each tick - never re-bind it with `bindToCurrentThread: true` + `freshSession: true`; interval minimum is 60000 ms, and webhook payloads are untrusted input. Add `watch_pull_request` for PR-gated work instead of polling checks. Once all gates pass or a human sign-off blocker is reached, pause/disable the recurring schedule (or stop chaining) and surface the blocker in the wakeup reply itself - the ultra-minimal 3-tool profile has no separate notification tool, so escalate only when a real decision is required.
 ```

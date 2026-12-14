@@ -1,0 +1,62 @@
+# Set Up a Dedicated T3 Cron Supervisor and Mechanical Self-Rotation
+
+Run T3 Code supervision from its own cron thread and rotate the orchestrator on hard cutoffs. Use this guide when a T3 Code project needs recurring wakeups that survive rotation, instead of a schedule bound to the thread that is doing the work.
+
+The two procedures belong together: a schedule bound to the orchestrator dies or hijacks the thread during rotation, and a rotation that leaves the schedule behind produces orphaned wakes. Set the cron first, then the rotation rules.
+
+## 1. Launch the Dedicated Cron Supervisor Thread
+
+1. Call `orchestrator_capabilities` and pick a durable supervisor model from the live catalog.
+2. Launch it with `t3_thread_launch`, passing `projectId`, a scoped `title`, a self-contained `message` that says "cron supervisor: wake the live orchestrator, never edit code", an explicit `modelSelection`, and a reusable `clientRequestId`.
+3. Confirm the thread started on the pinned model; a missing catalog entry means stop and report "catalog unavailable" rather than inventing one.
+4. Record the cron thread id in `_handoff/HANDOFF.md`.
+
+## 2. Create the Schedule on the Cron Thread
+
+1. Generate the cron prompt:
+
+   ```bash
+   node scripts/agent/overwatch.mjs prompt --kind cron-supervisor --repo .
+   ```
+
+2. Create the schedule on the cron thread with `schedule_task` and `{ type: "interval", everyMs: 3600000 }` (the minimum interval is `60000` ms).
+3. Confirm the prompt instructs the run to call `t3_thread_list`, read `Active Sessions & Harness Topology` from `_handoff/HANDOFF.md`, resolve the live orchestrator, perform one bounded action, and stop.
+4. Record the scheduled task id next to the cron thread id in the handoff.
+
+## 3. Never Bind the Schedule to the Orchestrator
+
+- Never call `schedule_task` with `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator. It replaces the live working session with a blank one (Thread Hijack), parks real work behind an Idle Trap, and keeps firing at a settled thread after rotation.
+- Keep the cron prompt generic and skill-anchored. A hand-written wave prompt drops the three standing skills and stops supervising when the wave ends.
+- Keep live thread ids and schedule ids in untracked state; never commit a real project, environment, or thread id.
+
+## 4. Run the Mechanical Self-Rotation
+
+1. Watch for any cutoff: `>= 150` minutes, `>= 800` context items, `>= 30` supervisor runs, or `~200K` active tokens. Any one of them is a hard stop.
+2. Refresh the telemetry record with `node scripts/agent/overwatch.mjs session-record --repo .` and confirm `node scripts/agent/overwatch.mjs wakeup --repo . --json` reports `sessionHealth.rotationDue` with the reasons that fired.
+3. Finish the current atomic write, commit cleanly, and exit `0` on `node scripts/agent/overwatch.mjs verify --repo .` plus `node scripts/agent/overwatch.mjs audit --repo .`.
+4. Write a `<= 40`-line `_handoff/HANDOFF.md` covering `HEAD`, landed commits, open metrics, the exact next task, verification commands, the cron thread id, and the current `Active Sessions & Harness Topology`.
+5. `t3_thread_launch` the successor with an explicit `modelSelection` and a message pointing at the handoff; use a fresh `workspaceStrategy` worktree when the tree is shared.
+6. Settle the predecessor with `t3_thread_organize`/`archive`, then record the successor id in the handoff before dispatching any new work.
+
+## 5. Prevent Orphaned Schedules After Rotation
+
+- The cron rediscovers the successor on its next tick via `t3_thread_list` plus `Active Sessions & Harness Topology`; it never holds a guessed id.
+- When the cron thread itself rotates, `delete_scheduled_task` the old task and create the replacement on the successor cron thread, then update the recorded ids.
+- If a wakeup lands in a settled thread, stop the schedule, re-point it at the live orchestrator, and record the incident under the recovery playbook for missed rotation.
+- Never rely on auto-compaction to force a rotation; it drops requirements and leaves the schedule untouched.
+
+## 6. Verify the Loop
+
+1. Trigger `run_scheduled_task_now` once and confirm it discovered the correct orchestrator.
+2. Confirm the wakeup spent exactly one control-plane call and reported `sessionHealth` plus `requirementBlockAudit`.
+3. Confirm the `25 min` stall watchdog is active on every concurrent lane and that a silent lane gets inspected, steered once, then relaunched from its last clean commit.
+4. Confirm the `2-4` parallel worktree floor held with `<= 1` writer per worktree, and that every merge passed a read-only adversarial verifier (`edit: deny`) that did not write the change.
+5. Confirm every `delegate_task`, `t3_thread_launch`, and `schedule_task` in the run carried an explicit `modelSelection`.
+
+## Related Guides
+
+- [Schedule Generic Web Supervision Wakeups](web-supervision-schedule.md)
+- [Rotate Sessions Safely Without Losing Context or Violating ToS](rotate-sessions-safely.md)
+- [Drop-In Auto-Upgrade Prompts](upgrade-prompts.md)
+- [Why Dedicated Cron Threads and Mechanical Rotation Exist](../explanation/why-dedicated-cron-and-rotation.md)
+- [CLI Tools & Exit Codes Reference](../reference/cli-tools.md)
