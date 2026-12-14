@@ -466,16 +466,21 @@ test("v1.3.4 release metadata, docs index, and tests wiring stay in sync", () =>
   );
 });
 
-test("v1.3.4 preserves verbatim operator words P01-P04, T3 shared MCP prerequisite docs, and verifier coverage", () => {
+test("v1.3.4 preserves verbatim operator words P01-P05, T3 shared MCP + lightweight operational guardrails, and verifier coverage", () => {
   const words = read("docs/reference/requirements/operator-words.md");
   assert.equal(Buffer.byteLength(words, "utf8") < 15 * 1024, true, "operator-words.md must stay under the 15 KB cap");
-  for (const marker of ["P01", "P02", "P03", "P04"]) {
+  for (const marker of ["P01", "P02", "P03", "P04", "P05"]) {
     assert.equal(words.includes(marker), true, `operator-words.md must preserve ${marker}`);
   }
   assert.equal(
     words.includes("the agent-overwatch should state in readme that T3 Should have mcp configured as well because opencode and atnigravity mcp cant be used form t3 relaibely"),
     true,
     "operator-words.md must preserve verbatim P04 text",
+  );
+  assert.equal(
+    words.includes("44 tools for `tinyfish` seems a bit too much, just need free stuff only\noption 2 then 1"),
+    true,
+    "operator-words.md must preserve verbatim P05 text",
   );
   for (const localPath of ["C:\\", "/Users/", "/home/"]) {
     assert.equal(words.includes(localPath), false, `operator-words.md must not leak ${localPath}`);
@@ -489,6 +494,7 @@ test("v1.3.4 preserves verbatim operator words P01-P04, T3 shared MCP prerequisi
     "docs/tutorials/quickstart.md",
     "examples/theo-t3-recommended/README.md",
     RELEASE_REL,
+    "CHANGELOG.md",
   ]) {
     const content = read(rel);
     assertContainsAll(rel, content, [
@@ -497,6 +503,39 @@ test("v1.3.4 preserves verbatim operator words P01-P04, T3 shared MCP prerequisi
       "antigravity-acp",
       "t3_mcp_servers_read",
     ]);
+  }
+
+  // P05: 4 lightweight T3 operational guardrails across template, skill, release notes, and changelog.
+  for (const rel of [
+    "harness/templates/AGENTS.t3.md",
+    "orchestrator/skills/t3-code-agent/SKILL.md",
+    RELEASE_REL,
+    "CHANGELOG.md",
+  ]) {
+    const content = read(rel);
+    assertContainsAll(rel, content, [
+      "context7",
+      "free-only",
+      "billing/wallet",
+      "40+ tool bloat",
+      "30-45",
+      "Round-2",
+      "CUDA",
+      "notifyOnCompletion",
+      "fixed sleep loops",
+      "git worktree remove",
+      "git worktree prune",
+      "SCCACHE_DIR",
+      "RUSTC_WRAPPER",
+      "CMAKE_*_COMPILER_LAUNCHER",
+      "GRADLE_USER_HOME",
+      "CARGO_TARGET_DIR",
+      "GOCACHE",
+    ]);
+  }
+  const agentsT3 = read("harness/templates/AGENTS.t3.md");
+  for (const forbidden of ["opencode", "antigravity", "inbox-watchdog"]) {
+    assert.equal(agentsT3.toLowerCase().includes(forbidden), false, `AGENTS.t3.md must remain free of "${forbidden}"`);
   }
 
   assertContainsAll("scripts/verify-release.mjs", read("scripts/verify-release.mjs"), ['"web-handoff"']);
