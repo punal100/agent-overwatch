@@ -81,7 +81,7 @@ Google Drive throttles sustained writes to roughly `2-3` files/sec, so two concu
 - **Treat `403 userRateLimitExceeded` as back-pressure, not corruption:** stop the run, keep single-flight, and retry after a cool-down rather than adding workers or deleting the partial destination. `--drive-stop-on-upload-limit` is on by default (`--no-stop-on-upload-limit` opts out), and failures classify `errorKind` / `retryable` / `advice` across `upload-limit`, `rate-limit`, `auth-expired`, `remote-not-found`, `permission-denied`, `network`, and `unknown`.
 - **Read-only duplicate detection (`--dedupe-mode list`):** Run `rclone dedupe --dedupe-mode list <remote:path>` (read-only) when auditing drift or after interrupted runs. NEVER run bare `rclone dedupe` (its default interactive mode deletes identical copies without prompting); only run a mutating mode after `--dry-run` review and explicit operator confirmation. `--check-dedupe` uses the read-only `--dedupe-mode list --dry-run` preflight and aborts with `DRIVE_DUPLICATES_DETECTED` before any upload.
 
-## 7. Wakeup Preconditions, Research Cadence & Rotation (v1.3.3)
+## 5. Wakeup Preconditions, Research Cadence & Rotation (v1.3.3)
 
 Every scheduled supervision wakeup runs the three standing Web skills together - `pc-dev-workspace` (budget and cockpit precedence), `t3-code-agent` (thread/cron control), and this Drive skill (Freshness Gate and single-flight transport). A wakeup that loads only one of them is defective; generate the generic prompt with `node scripts/agent/overwatch.mjs prompt --kind web-schedule` rather than hand-writing a wave-specific one.
 
