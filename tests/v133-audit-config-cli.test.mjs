@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -32,8 +33,10 @@ import {
   runVerifySubprocess,
 } from "../installer/install.mjs";
 import { HELP_TEXT, runCli } from "../installer/cli.mjs";
+import { runAudit } from "../harness/tools/overwatch.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const OVERWATCH_BIN = path.join(REPO_ROOT, "harness", "tools", "overwatch.mjs");
 const RM_OPTS = { recursive: true, force: true, maxRetries: 5, retryDelay: 50 };
 
 function makeRepo(prefix) {
@@ -722,4 +725,129 @@ test("doctor disk alignment: diskLow reflects both system and repo free space an
     docs: { owExists: true, owSize: 100, owUnder15KB: true, leaks: [], brokenLinks: [], encodingIssues: [], forbiddenTerms: [], aiPackets: [], diataxisErrors: [] },
   });
   assert.match(repoLowText, /\[FAIL\] disk-headroom: 500 GiB system \/ 2 GiB repo free \(floor 25 GiB\) - repo drive below floor/);
+});
+
+test("v1.3.3 CLI HELP_TEXT accurately documents prompt --kind, session-record flags, and audit --strict", () => {
+  assert.match(HELP_TEXT, /agent-overwatch audit \[--repo\|--target <dir>\] .*\[--strict\] \[--json\]/);
+  assert.match(HELP_TEXT, /agent-overwatch prompt --kind <role> \[--repo\|--target <dir>\] \[--brief-out <path>\] \[--pointer\] \[--json\]/);
+  assert.match(HELP_TEXT, /Generate canonical skill-anchored prompts \(web-schedule, cron-supervisor, orchestrator-goal, worker-slice, adversarial-verifier\)/);
+  assert.match(HELP_TEXT, /agent-overwatch session-record \[--repo\|--target <dir>\] \[--started-at <iso>\] \[--run-count <n>\] \[--item-count <n>\] \[--cron-role <role>\] \[--reset\] \[--json\]/);
+  assert.match(HELP_TEXT, /Merge session health telemetry into \.cache\/overwatch-session\.json for wakeup rotation cutoffs/);
+  assert.match(HELP_TEXT, /Example: agent-overwatch prompt --kind web-schedule --repo \. --json/);
+  assert.match(HELP_TEXT, /Example: agent-overwatch session-record --repo \. --run-count 1 --item-count 50 --json/);
+  assert.equal(HELP_TEXT.includes("Record this session's operator prompt verbatim"), false);
+  assert.equal(HELP_TEXT.includes("(harness, model, task, outcome)"), false);
+});
+
+test("v1.3.3 audit Stage 4 wires requirementBlockAudit advisory WARN, strict/failOnFindings FAIL, and CLI exit parity", async () => {
+  const repo = makeRepo("overwatch-v133-audit-req-");
+  const markers = ["BLOCKED", "PARTIAL", "STUB", "DEFERRED", "SUBSTITUTED"];
+  const spawnAudit = (extra = []) => spawnSync(process.execPath, [OVERWATCH_BIN, "audit", "--repo", repo, ...extra], {
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  const markerDoc = [
+    "# TODO",
+    "",
+    "| Requirement | Status |",
+    "| --- | --- |",
+    "| Auth flow | BLOCKED |",
+    "- [PARTIAL] telemetry",
+    "Status: STUB",
+    "",
+  ].join("\n");
+  try {
+    writeFile(repo, "README.md", "# Fixture\n");
+    writeFile(repo, "docs/progress/TODO.md", markerDoc);
+    writeConfig(repo, {
+      cockpit: "generic",
+      diataxisEnforce: false,
+      requirementBlockAudit: { enabled: true, failOnFindings: false, scanPaths: ["docs/progress/TODO.md"], markers },
+    });
+
+    const advisory = await runAudit({ repo, stage: "all" });
+    assert.equal(advisory.ok, true, JSON.stringify(advisory));
+    assert.deepEqual(advisory.stages.map((s) => s.id), ["privacy", "hardcodes", "diataxis", "invariants"]);
+    const inv = advisory.stages.find((s) => s.id === "invariants");
+    assert.equal(inv.status, "WARN");
+    assert.equal(inv.requirementBlocks.enabled, true);
+    assert.equal(inv.requirementBlocks.findings.length, 3);
+    assert.equal(inv.requirementBlocks.ok, true);
+    assert.match(inv.detail, /requirementBlocks=3/);
+    assert.ok(inv.findings.some((line) => line.startsWith("requirement-block-audit: docs/progress/TODO.md:")));
+    assert.ok(inv.findings.some((line) => line.includes("[BLOCKED]")));
+
+    const advisoryJson = spawnAudit(["--json"]);
+    assert.equal(advisoryJson.status, 0, `${advisoryJson.stdout}\n${advisoryJson.stderr}`);
+    const advPayload = JSON.parse(advisoryJson.stdout);
+    assert.equal(advPayload.ok, true);
+    assert.deepEqual(advPayload.stages.map((s) => s.id), ["privacy", "hardcodes", "diataxis", "invariants"]);
+    const advInv = advPayload.stages.find((s) => s.id === "invariants");
+    assert.equal(advInv.status, "WARN");
+    assert.equal(advInv.requirementBlocks.findings.length, 3);
+    assert.match(advInv.detail, /requirementBlocks=3/);
+    const advisoryText = spawnAudit([]);
+    assert.equal(advisoryText.status, 0);
+    assert.match(advisoryText.stdout, /\[WARN\] invariants/);
+    assert.match(advisoryText.stdout, /requirement-block-audit: docs\/progress\/TODO\.md:\d+ \[BLOCKED\]/);
+    assert.match(advisoryText.stdout, /requirementBlocks=3/);
+
+    const strictRun = await runAudit({ repo, stage: "all", strict: true });
+    assert.equal(strictRun.ok, false);
+    const strictInv = strictRun.stages.find((s) => s.id === "invariants");
+    assert.equal(strictInv.status, "FAIL");
+    assert.equal(strictInv.requirementBlocks.ok, false);
+    const strictJson = spawnAudit(["--strict", "--json"]);
+    assert.equal(strictJson.status, 1);
+    const strictPayload = JSON.parse(strictJson.stdout);
+    assert.equal(strictPayload.ok, false);
+    assert.equal(strictPayload.stages.find((s) => s.id === "invariants").status, "FAIL");
+    assert.ok(strictPayload.stages.find((s) => s.id === "invariants").findings.some((line) => line.includes("requirement-block-audit:")));
+    const strictText = spawnAudit(["--strict"]);
+    assert.equal(strictText.status, 1);
+    assert.match(strictText.stdout, /\[FAIL\] invariants/);
+    assert.match(strictText.stdout, /requirement-block-audit:/);
+    assert.match(strictText.stdout, /Audit: FAILED/);
+
+    writeConfig(repo, {
+      cockpit: "generic",
+      diataxisEnforce: false,
+      requirementBlockAudit: { enabled: true, failOnFindings: true, scanPaths: ["docs/progress/TODO.md"], markers },
+    });
+    const cfgFail = await runAudit({ repo, stage: "all" });
+    assert.equal(cfgFail.ok, false);
+    assert.equal(cfgFail.stages.find((s) => s.id === "invariants").status, "FAIL");
+    const cfgFailJson = spawnAudit(["--json"]);
+    assert.equal(cfgFailJson.status, 1);
+    assert.equal(JSON.parse(cfgFailJson.stdout).stages.find((s) => s.id === "invariants").status, "FAIL");
+
+    const cliStrict = runCliCapture(["audit", "--repo", repo, "--strict", "--json"]);
+    assert.equal(cliStrict.code, 1);
+    assert.equal(JSON.parse(cliStrict.lines.at(-1)).stages.find((s) => s.id === "invariants").status, "FAIL");
+    const cliText = runCliCapture(["audit", "--repo", repo, "--strict"]);
+    assert.equal(cliText.code, 1);
+    assert.match(cliText.text, /requirement-block-audit:/);
+    assert.match(cliText.text, /Audit: FAILED/);
+
+    writeConfig(repo, {
+      cockpit: "generic",
+      diataxisEnforce: false,
+      requirementBlockAudit: { enabled: true, failOnFindings: false, scanPaths: ["docs/progress/TODO.md"], markers },
+    });
+    writeFile(repo, "docs/progress/TODO.md", "# TODO\n\nAll requirements verified with zero blockers.\n");
+    const clean = await runAudit({ repo, stage: "all", strict: true });
+    assert.equal(clean.ok, true, JSON.stringify(clean));
+    const cleanInv = clean.stages.find((s) => s.id === "invariants");
+    assert.equal(cleanInv.status, "PASS");
+    assert.equal(cleanInv.requirementBlocks.findings.length, 0);
+    assert.match(cleanInv.detail, /requirementBlocks=0/);
+    const cleanJson = spawnAudit(["--strict", "--json"]);
+    assert.equal(cleanJson.status, 0, `${cleanJson.stdout}\n${cleanJson.stderr}`);
+    assert.equal(JSON.parse(cleanJson.stdout).stages.find((s) => s.id === "invariants").status, "PASS");
+    const cleanText = spawnAudit(["--strict"]);
+    assert.equal(cleanText.status, 0);
+    assert.match(cleanText.stdout, /\[PASS\] invariants/);
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
 });

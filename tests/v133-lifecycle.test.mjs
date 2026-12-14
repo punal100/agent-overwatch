@@ -2,10 +2,11 @@
 // and disk-drive alignment. Zero dependencies; runs on Windows, Linux, and macOS.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   DEFAULT_SESSION_THRESHOLDS,
@@ -50,6 +51,8 @@ import {
 import { collectHealth } from "../harness/tools/inbox-watchdog.mjs";
 
 const NOW_MS = Date.parse("2026-06-15T12:00:00.000Z");
+const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const BIN_PATH = path.join(PACKAGE_ROOT, "bin", "agent-overwatch.mjs");
 
 function minutesAgo(minutes) {
   return new Date(NOW_MS - minutes * 60000).toISOString();
@@ -114,6 +117,7 @@ test("v1.3.3 session health reports the documented absent-state shape with safe 
     cronThreadRole: null,
     thresholds: { ...DEFAULT_SESSION_THRESHOLDS },
     rotationRequired: false,
+    rotationDue: false,
     rotationReasons: [],
     stalledWorkers: [],
     parallelismDeficit: false,
@@ -988,6 +992,135 @@ test("v1.3.3 disk checks cover system and repo drives without duplication on one
 
     const healthy = collectHealth(repo, { minSystemFreeGiB: 25, freeSpace: () => 100 });
     assert.equal(healthy.diskLow, false);
+  } finally {
+    cleanup(repo);
+  }
+});
+
+test("v1.3.3 wakeup exposes requirementBlockAudit and rotationDue, and strict fails on unacknowledged markers", async () => {
+  const repo = tempRepo("overwatch-v133-wakeup-req-");
+  try {
+    fs.writeFileSync(
+      path.join(repo, ".agent-harness.json"),
+      `${JSON.stringify({ cockpit: "t3", t3: { mode: "mcp" }, minSystemFreeGiB: 0.001 }, null, 2)}\n`,
+      "utf8",
+    );
+    fs.mkdirSync(path.join(repo, "docs", "progress"), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, "docs", "progress", "TODO.md"),
+      "# TODO\n\n| Requirement | Status |\n| --- | --- |\n| Auth flow | BLOCKED |\n- [PARTIAL] telemetry\n",
+      "utf8",
+    );
+
+    const report = await collectWakeup({ repo, minSystemFreeGiB: 0.001 });
+    assert.equal(report.requirementBlockAudit.enabled, true);
+    assert.equal(report.requirementBlockAudit.findings.length, 2);
+    assert.equal(report.requirementBlockAudit.ok, true);
+    assert.equal(report.sessionHealth.rotationDue, report.sessionHealth.rotationRequired);
+    assert.equal(report.sessionHealth.rotationDue, false);
+    assert.equal(report.warnings.some((w) => w.startsWith("REQUIREMENT_BLOCKS: 2 unacknowledged marker(s) (")), true);
+    assert.equal(report.critical.includes("REQUIREMENT_BLOCKS"), false, "advisory wakeup must not mark markers critical");
+    assert.equal(report.ok, true);
+
+    const advisoryCli = captureCli();
+    assert.equal(await runCli(["wakeup", "--repo", repo, "--min-free-gib", "0.001", "--json"], advisoryCli.io), 0);
+    const advisoryPayload = JSON.parse(advisoryCli.out.at(-1));
+    assert.equal(advisoryPayload.requirementBlockAudit.findings.length, 2);
+    assert.equal(advisoryPayload.sessionHealth.rotationDue, advisoryPayload.sessionHealth.rotationRequired);
+
+    const strictCli = captureCli();
+    assert.equal(await runCli(["wakeup", "--repo", repo, "--min-free-gib", "0.001", "--strict", "--json"], strictCli.io), 1);
+    const strictPayload = JSON.parse(strictCli.out.at(-1));
+    assert.equal(strictPayload.critical.includes("REQUIREMENT_BLOCKS"), true);
+    assert.equal(strictPayload.ok, false);
+
+    const human = captureCli();
+    assert.equal(await runCli(["wakeup", "--repo", repo, "--min-free-gib", "0.001"], human.io), 0);
+    const text = human.out.join("\n");
+    assert.match(text, /Requirement Blocks: 2 unacknowledged marker\(s\)/);
+    assert.match(text, /REQUIREMENT_BLOCKS: 2 unacknowledged marker\(s\)/);
+
+    // rotationDue mirrors rotationRequired in a present, rotating session state.
+    recordSessionState({
+      repo,
+      session: {
+        startedAt: new Date(Date.now() - 15 * 60000).toISOString(),
+        lastResearchAt: new Date().toISOString(),
+        runCount: 30,
+      },
+    });
+    const rotating = await collectWakeup({ repo, minSystemFreeGiB: 0.001 });
+    assert.equal(rotating.sessionHealth.rotationRequired, true);
+    assert.equal(rotating.sessionHealth.rotationDue, true);
+    assert.equal(rotating.sessionHealth.rotationDue, rotating.sessionHealth.rotationRequired);
+
+    // Clean requirement file passes wakeup --strict with zero requirement warnings.
+    fs.writeFileSync(path.join(repo, "docs", "progress", "TODO.md"), "# TODO\n\nAll requirements verified with zero blockers.\n", "utf8");
+    const cleanCli = captureCli();
+    assert.equal(await runCli(["wakeup", "--repo", repo, "--min-free-gib", "0.001", "--strict", "--json"], cleanCli.io), 0);
+    const cleanPayload = JSON.parse(cleanCli.out.at(-1));
+    assert.equal(cleanPayload.requirementBlockAudit.findings.length, 0);
+    assert.equal(cleanPayload.warnings.some((w) => w.startsWith("REQUIREMENT_BLOCKS:")), false);
+    assert.equal(cleanPayload.critical.includes("REQUIREMENT_BLOCKS"), false);
+    assert.equal(cleanPayload.ok, true);
+  } finally {
+    cleanup(repo);
+  }
+});
+
+test("v1.3.3 end-to-end bin agent-overwatch: prompt, session-record, audit --strict, and atomic pointer validation", () => {
+  const repo = tempRepo("overwatch-v133-e2e-bin-");
+  const runBin = (args, cwd = repo) => spawnSync(process.execPath, [BIN_PATH, ...args], {
+    cwd,
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  try {
+    fs.writeFileSync(
+      path.join(repo, ".agent-harness.json"),
+      `${JSON.stringify({ cockpit: "t3", t3: { mode: "mcp" }, minSystemFreeGiB: 0.001 }, null, 2)}\n`,
+      "utf8",
+    );
+    fs.mkdirSync(path.join(repo, "docs", "progress"), { recursive: true });
+    fs.writeFileSync(path.join(repo, "docs", "progress", "TODO.md"), "# TODO\n\n- [BLOCKED] release gate\n", "utf8");
+
+    const webPrompt = runBin(["prompt", "--kind", "web-schedule", "--repo", repo, "--json"]);
+    assert.equal(webPrompt.status, 0, `${webPrompt.stdout}\n${webPrompt.stderr}`);
+    assert.equal(JSON.parse(webPrompt.stdout).kind, "web-schedule");
+
+    const briefOut = ".cache/briefs/e2e.md";
+    const slicePrompt = runBin(["prompt", "--kind", "worker-slice", "--repo", repo, "--brief-out", briefOut, "--json"]);
+    assert.equal(slicePrompt.status, 0, `${slicePrompt.stdout}\n${slicePrompt.stderr}`);
+    const slicePayload = JSON.parse(slicePrompt.stdout);
+    assert.equal(slicePayload.kind, "worker-slice");
+    assert.equal(slicePayload.pointerChars < 500, true, `pointerChars must be < 500 (got ${slicePayload.pointerChars})`);
+    assert.equal(slicePayload.pointerChars < 1500, true);
+    assert.equal(fs.existsSync(path.join(repo, briefOut)), true);
+
+    const session = runBin(["session-record", "--repo", repo, "--run-count", "2", "--item-count", "40", "--json"]);
+    assert.equal(session.status, 0, `${session.stdout}\n${session.stderr}`);
+    const sessionState = JSON.parse(fs.readFileSync(path.join(repo, ".cache", "overwatch-session.json"), "utf8"));
+    assert.equal(sessionState.runCount, 2);
+    assert.equal(sessionState.itemCount, 40);
+
+    const auditStrict = runBin(["audit", "--repo", repo, "--strict", "--json"]);
+    assert.equal(auditStrict.status, 1, `${auditStrict.stdout}\n${auditStrict.stderr}`);
+    const auditPayload = JSON.parse(auditStrict.stdout);
+    assert.equal(auditPayload.ok, false);
+    const invStage = auditPayload.stages.find((s) => s.id === "invariants");
+    assert.equal(invStage.status, "FAIL");
+    assert.equal(invStage.requirementBlocks.findings.length, 1);
+
+    // V1 P2 regression: oversized --brief-out pointer must fail closed before writing any file.
+    const longRelative = `.cache/briefs/${["a", "b", "c", "d"].map((ch) => ch.repeat(120)).join("/")}/brief.md`;
+    const briefDir = path.join(repo, ".cache", "briefs");
+    const beforeFiles = fs.readdirSync(briefDir).sort();
+    const tooLong = runBin(["prompt", "--kind", "orchestrator-goal", "--repo", repo, "--brief-out", longRelative, "--json"]);
+    assert.equal(tooLong.status, 1, `${tooLong.stdout}\n${tooLong.stderr}`);
+    const errorPayload = JSON.parse(tooLong.stderr.trim());
+    assert.equal(errorPayload.code, "PROMPT_POINTER_TOO_LONG");
+    assert.equal(fs.existsSync(path.join(repo, longRelative)), false, "oversized --brief-out must leave zero file at target path");
+    assert.deepEqual(fs.readdirSync(briefDir).sort(), beforeFiles, "oversized --brief-out must not create any orphan file");
   } finally {
     cleanup(repo);
   }

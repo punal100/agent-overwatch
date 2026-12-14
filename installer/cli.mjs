@@ -28,16 +28,16 @@ Everyday Commands:
       Example: agent-overwatch upgrade --repo . --apply
   agent-overwatch verify [--repo|--target <dir>] [--skip-hooks] [--staged] [--strict-diff] [--min-free-gib <N>] [--redact-paths] [--json]
       Example: agent-overwatch verify --repo .
-  agent-overwatch audit [--repo|--target <dir>] [--stage all|privacy|invariants|hardcodes|diataxis] [--staged] [--redact-paths] [--json]
+  agent-overwatch audit [--repo|--target <dir>] [--stage all|privacy|invariants|hardcodes|diataxis] [--staged] [--redact-paths] [--strict] [--json]
       Example: agent-overwatch audit --repo . --stage all
 
 Session & Prompt Recording:
-  agent-overwatch prompt [--repo|--target <dir>] [flags...] [--json]
-      Record this session's operator prompt verbatim, then re-run verify/audit as needed.
-      Example: agent-overwatch prompt --repo . --json
-  agent-overwatch session-record [--repo|--target <dir>] [flags...] [--json]
-      Append a session rotation record (harness, model, task, outcome) for handoff audits.
-      Example: agent-overwatch session-record --repo . --json
+  agent-overwatch prompt --kind <role> [--repo|--target <dir>] [--brief-out <path>] [--pointer] [--json]
+      Generate canonical skill-anchored prompts (web-schedule, cron-supervisor, orchestrator-goal, worker-slice, adversarial-verifier).
+      Example: agent-overwatch prompt --kind web-schedule --repo . --json
+  agent-overwatch session-record [--repo|--target <dir>] [--started-at <iso>] [--run-count <n>] [--item-count <n>] [--cron-role <role>] [--reset] [--json]
+      Merge session health telemetry into .cache/overwatch-session.json for wakeup rotation cutoffs.
+      Example: agent-overwatch session-record --repo . --run-count 1 --item-count 50 --json
   Both commands forward every remaining flag to harness/tools/overwatch.mjs and propagate its exit code.
 
 Diagnostics & Utility Commands:
@@ -196,6 +196,7 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
   let skipHooks = false;
   let staged = false;
   let strictDiff = false;
+  let strict = false;
   let redactPaths = false;
   let stage = "all";
   let sourceDir = null;
@@ -235,7 +236,7 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
       else if (a === "--staged") staged = true;
       else if (a === "--strict-diff") strictDiff = true;
       else if (a === "--redact-paths") redactPaths = true;
-    } else if (sub === "audit" && (a === "--stage" || a === "--staged" || a === "--redact-paths")) {
+    } else if (sub === "audit" && (a === "--stage" || a === "--staged" || a === "--redact-paths" || a === "--strict")) {
       if (a === "--stage") {
         const raw = requireFlagValue(argv, i++, "--stage").trim().toLowerCase();
         if (!VALID_AUDIT_STAGES.has(raw)) {
@@ -244,6 +245,7 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
         stage = raw;
       } else if (a === "--staged") staged = true;
       else if (a === "--redact-paths") redactPaths = true;
+      else if (a === "--strict") strict = true;
     } else if (a === "--min-free-gib" && (sub === "doctor" || sub === "status" || sub === "upgrade" || sub === "verify")) {
       const raw = requireFlagValue(argv, i++, "--min-free-gib", { allowNegativeNumber: true });
       const parsed = Number(raw);
@@ -322,7 +324,7 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
       return res.ok ? 0 : 1;
     }
     if (sub === "audit") {
-      const res = runAuditSubprocess(targetDir, { stage, staged, redactPaths });
+      const res = runAuditSubprocess(targetDir, { stage, staged, redactPaths, strict });
       log(asJson ? JSON.stringify(res, null, 2) : formatAuditBrief(res));
       if (res.status === "refused" || res.exitCode === 2) return 2;
       return res.ok ? 0 : 1;

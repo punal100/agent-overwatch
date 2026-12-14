@@ -1,4 +1,4 @@
-<!-- overwatch:managed:start version="1.3.2" -->
+<!-- overwatch:managed:start version="1.3.3" -->
 # Repository Instructions for Coding Agents
 
 Standing instructions for local coding agents (default cockpit: **T3 Code** in MCP mode, with optional multi-harness adapters for OpenCode, Antigravity, Claude Code, Codex CLI, Kilo, Cursor, etc.). Keep this managed block intact — `overwatch upgrade` updates only the delimited block and leaves all project-owned sections outside the markers untouched.

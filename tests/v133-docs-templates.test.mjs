@@ -211,7 +211,7 @@ test("v1.3.3 CLI reference documents prompt --kind, session-record, sessionHealt
   assert.match(cliDoc, /agent-overwatch prompt/);
   assert.match(cliDoc, /agent-overwatch session-record/);
   assert.match(cliDoc, /`sessionHealth`/);
-  assert.match(cliDoc, /sessionHealth` block: `\{ minutes, items, runs, tokens, rotationDue, reasons\[\] \}`/);
+  assert.match(cliDoc, /sessionHealth` block: `\{ present, ageMin, itemCount, runCount, rotationRequired, rotationDue, rotationReasons\[\], stalledWorkers\[\], parallelismDeficit, researchStale, cronHijackRisk, thresholds \}`/);
   assert.match(cliDoc, /requirementBlockAudit/);
   assert.match(cliDoc, /HarnessConfigError/);
   assert.match(cliDoc, /`2` — invalid or fail-closed configuration/);
