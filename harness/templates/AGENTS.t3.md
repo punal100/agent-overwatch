@@ -59,6 +59,13 @@ Standing governance instructions managed by Agent Overwatch for a **T3 Code** co
 - **Tiered fleet:** high-reasoning tier for the orchestrator and milestone/release auditors, a bulk worker tier for implementers, and the cheapest verified tier for read-only scouts.
 - **Accounting:** `overwatch.mjs session-record` records minutes/items/runs/tokens and `wakeup --json` reports `sessionHealth.rotationDue` with the fired reasons; a `rotationDue: true` result blocks new dispatch until the successor is live.
 
+## File-Backed Briefs, Payload Caps & Sticky Compaction Recovery (v1.3.3)
+
+- **Briefs live on disk:** stage detailed worker/verifier specs in gitignored `.cache/briefs/<lane>.md`; the launch carries only a `<= 500`-char `/goal` pointer. Generate with `overwatch.mjs prompt --kind <role> --brief-out .cache/briefs/<lane>.md` (or `--pointer`) instead of pasting long instructions.
+- **Strict payload caps:** keep every `delegate_task`, `t3_thread_launch`, `t3_thread_send`, and `schedule_task` message `< 1,500` chars, every `/goal` objective `< 4,000` chars (a strict harness rejects longer objectives at `itemCount: 4`), and emit at most `1-2` T3 MCP calls per planner step.
+- **Verified failure modes:** a lazy `call_mcp_tool` bridge on harness release `>= 1.5.26` fails mid-stream with `400 INVALID_ARGUMENT` on `5,000-11,000`-char args (~`2%`, `0/1,089` under `5,000` chars) and turns ~`6%` sticky after auto-compaction on batched `t3-code` calls (`0/745` never-compacted; upstream `pingdotgg/t3code#51506` and `#53720`).
+- **Sticky post-compaction recovery:** rotate before auto-compaction and never bare-retry a failed batched `400` turn - advance with exactly `1` single non-batched call or rotate cleanly, recording the incident in `_handoff/HANDOFF.md`.
+
 ## Parallel Worktree Floor, 25-Minute Stall Watchdog & Adversarial Verifier Stack
 
 - **Parallel floor:** multi-file waves fan out `2-4` disjoint isolated worktrees (`workspaceStrategy: { type: "worktree" }`, `<= 1` writer per worktree), each with its own branch, explicit `modelSelection`, and self-contained brief. Commit before launching because T3 does not copy uncommitted edits.
