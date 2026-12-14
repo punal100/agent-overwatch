@@ -65,3 +65,10 @@ option b sounds good
 ```text
 github tests fails
 ```
+
+### P09 (2026-12-14) — v1.3.6 Google Drive sync edge-case hardening directive
+
+```text
+@project-drive-sync Lets discuss Edge cases that have not yet been covered or ignored
+all
+```
