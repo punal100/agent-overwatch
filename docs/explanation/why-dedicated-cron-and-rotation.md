@@ -32,6 +32,14 @@ Mechanical rotation controls how much degraded context a session can accumulate;
 
 The adversarial posture matters more than the tier. A verifier that accepts quoted test output, or that treats a `PARTIAL` marker as a pass, reproduces the original failure with extra ceremony. Silent-block detection is therefore part of verification rather than an adjacent nicety: any `Blocked`, `PARTIAL`, `STUB`, or `DEFERRED` marker that survives into a completion claim is evidence that the reported state and the actual state have diverged.
 
+## Payload Size, Compaction, and Sticky Failure
+
+Tool-call failures are not distributed evenly across a session; they concentrate around large payloads and freshly compacted contexts. The observed Antigravity `>= 1.5.26` behavior is a case in point: lazy `call_mcp_tool` invocations fail mid-stream with `400 INVALID_ARGUMENT` on argument payloads in the `5,000-11,000`-character range, while failures under `5,000` characters are absent in the sampled runs. A planner that inlines a full specification into a launch is therefore increasing its own failure probability in exchange for a small amount of convenience.
+
+The second half of the pattern is stickiness. After auto-compaction, the same batched call shape fails at a materially higher rate (~`6%` on batched `t3-code` calls versus none on never-compacted threads, per upstream `pingdotgg/t3code#51506` and `#53720`), which means a retry loop does not merely repeat a transient error - it operates inside a degraded regime. Bare retries burn turns and often reproduce the failure; advancing with exactly one non-batched call, or rotating into a fresh session, changes the regime instead of repeating it.
+
+File-backed briefs are the structural fix rather than a size-only patch. When the detailed specification lives in `.cache/briefs/<lane>.md` and the launch carries a short pointer, payload size stops scaling with specification quality, and the planner can keep every message under the mechanical caps (`< 1,500` characters per launch, with a `<= 500`-character `/goal` pointer) without losing detail. The caps are only credible because the pointer makes the detail retrievable on disk, and the same reasoning explains why `/goal` objectives must stay under `4,000` characters for OpenCode.
+
 ## The Compounding Effect
 
 None of these failures is dramatic on its own. A hijacked thread recovers with extra work; one rotted session produces one weak milestone; one orphaned schedule costs a few unattended hours. What makes them dangerous is that they reinforce each other: rotation hides the hijack that caused the rot, the rot produces a handoff that omits the orphaned schedule, and the orphaned schedule means the next wakeup never notices. By the time a human looks closely, the visible artifacts - commits, reports, a live schedule - all suggest a functioning system.

@@ -71,7 +71,8 @@ After changing the profile, no bridge process restart is required when the serve
 - **Explicit `modelSelection` gate:** every `delegate_task`, `t3_thread_launch`, and `schedule_task` passes an explicit `modelSelection` resolved from `orchestrator_capabilities`. Never let a bulk worker inherit the orchestrator's high-tier model by omitting it, and never invent a provider/model when the catalog entry is missing.
 - **Parallel worktree floor & `25 min` stall watchdog:** multi-file waves fan out `2-4` disjoint isolated `git worktree` lanes with `<= 1` writer per worktree. Every lane carries a `25`-minute heartbeat: inspect it, steer once with a narrower instruction, and relaunch from its last clean commit when the following `25` minutes are also silent. Never wedge a wave on a silent lane and never let one run `90` minutes unnoticed.
 - **Independent high-reasoning adversarial verifier:** no worker merge lands without a separate read-only verifier (`edit: deny`) that did not write the change; milestone and release audits escalate it to a high-reasoning model that re-runs the gates and inspects `git diff` for vacuous tests.
-- **Zero-Silent-Block gate:** completion is blocked while any requirement row, `TODO.md` entry, or handoff line still carries `Blocked`, `PARTIAL`, `STUB`, or `DEFERRED`. Surface every marker in the wakeup report; never present a blocked milestone as `DONE` and never delete a marker to clear the gate.
+- **Zero-Silent-Block gate:** completion is blocked while any requirement row, `TODO.md` entry, or handoff line still carries `Blocked`, `PARTIAL`, `STUB`, or `DEFERRED`. Surface every marker through `wakeup --json` `requirementBlockAudit` and in the wakeup report; never present a blocked milestone as `DONE` and never delete a marker to clear the gate.
+- **Payload, compaction & brief caps (v1.3.3):** stage detailed specs in gitignored `.cache/briefs/<lane>.md` and send only a `<= 500`-char `/goal` pointer; keep every `t3_thread_launch`/`t3_thread_send`/`delegate_task`/`schedule_task` message `< 1,500` chars and every `/goal` objective `< 4,000` chars; emit at most `1-2` T3 MCP calls per planner step; and rotate before auto-compaction instead of bare-retrying a batched `400 INVALID_ARGUMENT` turn (Antigravity `>= 1.5.26` lazy `call_mcp_tool` fails at `5,000-11,000`-char args and turns sticky after compaction; see `pingdotgg/t3code#51506` and `#53720`).
 
 ## Tight Live Supervision Loop & Singular Inbox Watchdog
 
@@ -102,7 +103,7 @@ Write a compact (`<= 40` line) `_handoff/HANDOFF.md` (`HEAD` SHA, clean `git sta
 
 Never rotate over uncommitted work, never wait for auto-compaction to make the decision, and never hunt or kill PIDs as a rotation mechanism; that is a last-resort recovery step only after the cockpit/daemon interrupt path fails. Every rotated successor re-declares its own per-session `/goal` (native for Antigravity, structured `Session /goal` for OpenCode and other harnesses); the previous goal is evidence, not a substitute.
 
-## 7-Scenario Preemptive & Reactive Recovery Matrix
+## 8-Scenario Preemptive & Reactive Recovery Matrix
 
 | Scenario | Preemptive Guard | Reactive Action on Scheduled Wakeup |
 | --- | --- | --- |

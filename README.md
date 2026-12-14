@@ -51,7 +51,7 @@ Long coding-agent sessions fail in three predictable ways:
 | ORCHESTRATOR PLANE  (orchestrator/ - Gemini Web / Claude Web + Remote MCP)   |
 |  * Scheduled wakeups (1h min recurring on Gemini Web; 1 consolidated check)  |
 |  * External upstream doc research + adversarial git-diff & pixel verification|
-|  * 7-scenario recovery steering & ToS-clean session lifecycle orchestration  |
+|  * 8-scenario recovery steering & ToS-clean session lifecycle orchestration  |
 +-------------------+----------------------------------------+-----------------+
                     | Atomic _handoff/inbox/<slug>/PROMPT.md | Official CLI or
                     | + rclone primary / gws fallback visuals | read-only SQLite
@@ -62,7 +62,7 @@ Long coding-agent sessions fail in three predictable ways:
 |  * Subagents: 2-4 parallel read-only scouts/verifiers, 1 single-writer       |
 |  * Singular PID-locked inbox-watchdog.mjs (0 idle tokens, ~1-2s wakeup)      |
 |  * Script-first .mjs suite: query-reqs, code-outline, record-prompt, audit   |
-|  * Mechanical rotation (150 min / 800 items / 30 runs / ~200K tokens) via <= 40-line _handoff/HANDOFF.md |
+|  * Rotation: 150 min / 800 items / 30 runs / ~200K -> 40-line HANDOFF        |
 +------------------------------------------------------------------------------+
 ```
 
@@ -73,7 +73,7 @@ Long coding-agent sessions fail in three predictable ways:
 | [`bin/agent-overwatch.mjs`](bin/agent-overwatch.mjs) | CLI entrypoint (`init`, `adopt`, `upgrade`, `verify`, `audit`, `doctor`, `version`, `--version`) |
 | [`installer/`](installer/install.mjs) | Idempotent T3-first greenfield/brownfield adoption engine with managed `AGENTS.md` blocks, SHA-256 tool manifests, Git safety guards, symlink refusal, and `--force` backup protection |
 | [`orchestrator/skills/`](orchestrator/README.md) | Web AI skills (`t3-code-agent`, `pc-dev-workspace`, `opencode-agent`, `antigravity-agent`, `project-drive-sync`) |
-| [`orchestrator/workflows/`](orchestrator/README.md) | Scheduled supervision wakeup template (with T3 `schedule_task` + fresh sessions, Gemini Web 1-hour recurring default) & 7-scenario recovery playbooks |
+| [`orchestrator/workflows/`](orchestrator/README.md) | Generic skill-anchored Web Supervision Schedule prompt + Dedicated T3 Cron Supervisor arming steps (Gemini Web 1-hour recurring default) & 8-scenario recovery playbooks |
 | [`harness/tools/`](harness/README.md) | Twelve zero-dependency harness-agnostic `.mjs` CLI helpers (10 T3 core tools installed by default into `<repo>/scripts/agent/`) |
 | [`harness/agents/`](harness/README.md) | Canonical `explorer`, `implementer`, and read-only `verifier` (`edit: deny`) subagent specs |
 | [`harness/adapters/`](harness/README.md) | Optional non-T3 runtime projections for `opencode`, `antigravity`, `claude-code`, `kilo`, and `generic` |

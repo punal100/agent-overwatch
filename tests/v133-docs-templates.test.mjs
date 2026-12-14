@@ -75,6 +75,17 @@ test("v1.3.3 managed AGENTS templates keep valid managed blocks and codify every
     assert.match(text, /prompt --kind/, `${rel} must reference overwatch.mjs prompt --kind`);
     assert.match(text, /session-record/, `${rel} must reference overwatch.mjs session-record`);
   }
+
+  // The T3 greenfield scaffold sets forbiddenHarnessTerms for these vendors, so the T3 template
+  // must stay free of them while still carrying the payload/compaction evidence generically.
+  const t3Template = read("harness/templates/AGENTS.t3.md");
+  for (const term of ["opencode", "antigravity", "inbox-watchdog"]) {
+    assert.equal(
+      new RegExp(`(?<![A-Za-z0-9])${term}(?![A-Za-z0-9])`, "i").test(t3Template),
+      false,
+      `harness/templates/AGENTS.t3.md must stay free of the forbidden harness term "${term}"`,
+    );
+  }
 });
 
 test("v1.3.3 supervision docs never prescribe bindToCurrentThread + freshSession on the Main Orchestrator", () => {
@@ -112,6 +123,29 @@ test("v1.3.3 mechanical thresholds, explicit modelSelection, and the 25m watchdo
     }
   }
 
+  // All three standing Web skills plus the primary Web supervision prompt must carry both fidelity gates.
+  const GATE_SURFACES = [
+    "orchestrator/skills/pc-dev-workspace/SKILL.md",
+    "orchestrator/skills/t3-code-agent/SKILL.md",
+    "orchestrator/skills/project-drive-sync/SKILL.md",
+    "orchestrator/workflows/scheduled-wakeup.md",
+  ];
+  for (const rel of GATE_SURFACES) {
+    const text = read(rel);
+    assert.match(text, /Anti-Substitution Fidelity Gate/, `${rel} must keep the Anti-Substitution Fidelity Gate`);
+    assert.match(text, /Zero-Silent-Block/, `${rel} must keep the Zero-Silent-Block gate`);
+    assert.equal(text.includes("requirementBlockAudit"), true, `${rel} must surface markers through requirementBlockAudit`);
+    for (const marker of ["Blocked", "PARTIAL", "STUB", "DEFERRED"]) {
+      assert.equal(text.includes(marker), true, `${rel} must name the ${marker} requirement marker`);
+    }
+  }
+  for (const rel of ["orchestrator/skills/t3-code-agent/SKILL.md", "orchestrator/workflows/scheduled-wakeup.md"]) {
+    const text = read(rel);
+    for (const skill of ["pc-dev-workspace", "t3-code-agent", "project-drive-sync"]) {
+      assert.equal(text.includes(skill), true, `${rel} must explicitly name the standing skill ${skill}`);
+    }
+  }
+
   const verifierFiles = [
     "harness/agents/verifier.md",
     "harness/adapters/opencode/agents/verifier.md",
@@ -129,6 +163,45 @@ test("v1.3.3 mechanical thresholds, explicit modelSelection, and the 25m watchdo
     assert.match(text, /high-reasoning model/, `${rel} must escalate milestone/release audits to a high-reasoning model`);
     assert.match(text, /edit: deny|Never edit files|never modify files|read-only/i, `${rel} must stay read-only`);
   }
+});
+
+test("v1.3.3 payload, brief, and compaction caps are codified across templates, skills, and docs", () => {
+  const BRIEF_CAPS = [".cache/briefs/<lane>.md", "< 1,500", "<= 500"];
+  const DETAIL_CAPS = ["#51506", "#53720", "call_mcp_tool", "400 INVALID_ARGUMENT"];
+  const CALL_CAP = "1-2";
+  const GOAL_CAP = "4,000";
+
+  const DETAILED = [
+    "harness/templates/AGENTS.md",
+    "harness/templates/AGENTS.t3.md",
+    "orchestrator/skills/t3-code-agent/SKILL.md",
+    "orchestrator/skills/pc-dev-workspace/SKILL.md",
+    "orchestrator/workflows/recovery-playbooks.md",
+    "docs/how-to/t3-self-rotation-and-cron.md",
+    "docs/explanation/why-dedicated-cron-and-rotation.md",
+    "docs/reference/cli-tools.md",
+  ];
+  for (const rel of DETAILED) {
+    const text = read(rel);
+    for (const token of [...BRIEF_CAPS, ...DETAIL_CAPS, GOAL_CAP]) {
+      assert.equal(text.includes(token), true, `${rel} must document the payload/compaction token "${token}"`);
+    }
+  }
+  for (const rel of DETAILED.filter((entry) => !entry.startsWith("docs/explanation/"))) {
+    assert.equal(read(rel).includes(CALL_CAP), true, `${rel} must cap T3 MCP calls per planner step at "${CALL_CAP}"`);
+  }
+
+  const DRIVE = "orchestrator/skills/project-drive-sync/SKILL.md";
+  const driveText = read(DRIVE);
+  for (const token of [...BRIEF_CAPS, CALL_CAP]) {
+    assert.equal(driveText.includes(token), true, `${DRIVE} must document the payload token "${token}"`);
+  }
+
+  const cliDoc = read("docs/reference/cli-tools.md");
+  assert.match(cliDoc, /--brief-out <path>/, "the CLI reference must document --brief-out");
+  assert.match(cliDoc, /--pointer/, "the CLI reference must document --pointer mode");
+  assert.match(cliDoc, /### Payload, Compaction & Brief Caps \(v1\.3\.3\)/, "the CLI reference must section the payload caps");
+  assert.match(read("docs/how-to/t3-self-rotation-and-cron.md"), /## 7\. Enforce Payload & Compaction Caps/, "the cron how-to must teach the payload caps");
 });
 
 test("v1.3.3 CLI reference documents prompt --kind, session-record, sessionHealth, requirementBlockAudit, and exit code 2", () => {
@@ -159,6 +232,12 @@ test("v1.3.3 Diataxis stays strict: new docs are indexed, quadrant-pure, and lin
     assert.equal(docsIndex.includes(rel.replace(/^docs\//, "")), true, `docs/README.md must index ${rel}`);
   }
   assert.equal(docsIndex.includes("how-to/upgrade-prompts.md"), true, "docs/README.md must index the upgrade guide");
+
+  const rootReadme = read("README.md");
+  for (const rel of NEW_DOCS) {
+    assert.equal(rootReadme.includes(rel), true, `README.md must link ${rel}`);
+  }
+  assert.equal(rootReadme.includes("docs/how-to/upgrade-prompts.md"), true, "README.md must link the upgrade guide");
 
   // Explanation quadrant: conceptual prose, no imperative how-to steps.
   const explanation = read("docs/explanation/why-dedicated-cron-and-rotation.md");

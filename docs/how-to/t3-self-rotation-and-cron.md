@@ -53,6 +53,13 @@ The two procedures belong together: a schedule bound to the orchestrator dies or
 4. Confirm the `2-4` parallel worktree floor held with `<= 1` writer per worktree, and that every merge passed a read-only adversarial verifier (`edit: deny`) that did not write the change.
 5. Confirm every `delegate_task`, `t3_thread_launch`, and `schedule_task` in the run carried an explicit `modelSelection`.
 
+## 7. Enforce Payload & Compaction Caps
+
+1. Stage each detailed worker/verifier brief in `.cache/briefs/<lane>.md` and generate it with `node scripts/agent/overwatch.mjs prompt --kind <role> --brief-out .cache/briefs/<lane>.md` (or `--pointer` for the pointer alone).
+2. Send only a `<= 500`-char `/goal` pointer, and keep every `t3_thread_launch`, `t3_thread_send`, `delegate_task`, and `schedule_task` message `< 1,500` chars.
+3. Keep `/goal` objectives `< 4,000` chars (OpenCode rejects longer objectives at `itemCount: 4`) and emit at most `1-2` T3 MCP calls per planner step.
+4. Rotate before auto-compaction. If a batched `400 INVALID_ARGUMENT` arrives (Antigravity `>= 1.5.26` lazy `call_mcp_tool` fails on `5,000-11,000`-char args at ~`2%`, and turns ~`6%` sticky after auto-compaction on batched `t3-code` calls; upstream `pingdotgg/t3code#51506` and `#53720`), never bare-retry it - advance with exactly `1` single non-batched call or rotate cleanly.
+
 ## Related Guides
 
 - [Schedule Generic Web Supervision Wakeups](web-supervision-schedule.md)
