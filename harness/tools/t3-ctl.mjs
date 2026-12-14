@@ -142,22 +142,36 @@ export function defaultT3Runner({ bin, argv, timeoutMs = DEFAULT_T3_TIMEOUT_MS, 
   });
 }
 
-export function defaultGitRunner({ args, cwd = process.cwd(), timeoutMs = DEFAULT_T3_TIMEOUT_MS } = {}) {
-  const bounded = Number.isInteger(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_T3_TIMEOUT_MS;
-  const res = spawnSync("git", args, { cwd, env: cleanGitEnv(), encoding: "utf8", timeout: bounded, windowsHide: true });
+export function gitResultFromSpawn(res) {
+  const result = res && typeof res === "object" ? res : {};
+  const signal = result.signal || null;
+  const killedBySignal = result.status === null && Boolean(signal);
+  let status;
+  if (typeof result.status === "number") status = result.status;
+  else if (killedBySignal) status = 128;
+  else status = 1;
   return {
-    stdout: res.stdout || "",
-    stderr: res.stderr || "",
-    status: typeof res.status === "number" ? res.status : res.error ? 1 : 0,
-    timedOut: Boolean(res.error && res.error.code === "ETIMEDOUT"),
+    stdout: result.stdout || "",
+    stderr: result.stderr || "",
+    status,
+    signal,
+    timedOut: Boolean(result.error && result.error.code === "ETIMEDOUT") || Boolean(result.timedOut),
   };
 }
 
-function callTimedOut(result) {
+export function defaultGitRunner({ args, cwd = process.cwd(), timeoutMs = DEFAULT_T3_TIMEOUT_MS } = {}) {
+  const bounded = Number.isInteger(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_T3_TIMEOUT_MS;
+  const res = spawnSync("git", args, { cwd, env: cleanGitEnv(), encoding: "utf8", timeout: bounded, windowsHide: true });
+  return gitResultFromSpawn(res);
+}
+
+export function callTimedOut(result) {
   if (!result) return true;
-  if (result.timedOut) return true;
-  const code = result.error && result.error.code;
-  return code === "ETIMEDOUT" || code === 110;
+  if (result.timedOut === true) return true;
+  const error = result.error && typeof result.error === "object" ? result.error : null;
+  if (!error) return false;
+  if (error.code === "ETIMEDOUT") return true;
+  return error.killed === true && (error.signal === "SIGTERM" || error.signal === "SIGKILL");
 }
 
 async function invoke(runner, { bin, argv, timeoutMs, cwd }) {
@@ -240,6 +254,52 @@ export function countThreads(threads, { nowMs = Date.now(), staleMin = 180 } = {
   return { running, needsInput, stale, duplicateWriters };
 }
 
+export const THREAD_STALL_WARN_MIN = 25;
+
+export function evaluateThreadHealth(threads, {
+  nowMs = Date.now(),
+  stallMin = THREAD_STALL_WARN_MIN,
+  cronThreadId = null,
+  mainOrchestratorThreadId = null,
+} = {}) {
+  const rows = Array.isArray(threads) ? threads : [];
+  const boundedStallMin = Number.isFinite(Number(stallMin)) && Number(stallMin) >= 0 ? Number(stallMin) : THREAD_STALL_WARN_MIN;
+  const stalled = [];
+  let maxIdleMin = 0;
+  let cronThreadRole = null;
+  let cronHijackRisk = false;
+  for (const thread of rows) {
+    if (!thread || typeof thread !== "object") continue;
+    const threadId = String(thread.threadId || thread.id || "");
+    const role = String(thread.cronRole || thread.cronThreadRole || thread.role || "").toLowerCase();
+    const title = String(thread.title || thread.name || "").toLowerCase();
+    const isCronSupervisor = thread.cronSupervisor === true
+      || role === "dedicated-supervisor"
+      || role === "cron-supervisor"
+      || title.includes("cron supervisor")
+      || title.includes("cron-supervisor");
+    const isMainOrchestrator = thread.mainOrchestrator === true
+      || role === "main-orchestrator"
+      || title.includes("main orchestrator")
+      || title.includes("main-orchestrator");
+    if (isCronSupervisor) cronThreadRole = "dedicated-supervisor";
+    if (isCronSupervisor && isMainOrchestrator) cronHijackRisk = true;
+    const status = String(thread.status || "").toLowerCase();
+    if (!RUNNING_STATES.has(status)) continue;
+    const heartbeat = Date.parse(String(thread.lastActivityAt || thread.updatedAt || thread.startedAt || ""));
+    if (!Number.isFinite(heartbeat)) continue;
+    const idleMin = Math.max(0, Math.floor((nowMs - heartbeat) / 60000));
+    if (idleMin > maxIdleMin) maxIdleMin = idleMin;
+    if (idleMin >= boundedStallMin) stalled.push({ threadId: threadId || null, idleMin, status, role: role || null });
+  }
+  if (cronThreadId && mainOrchestratorThreadId && String(cronThreadId) === String(mainOrchestratorThreadId)) {
+    cronHijackRisk = true;
+    cronThreadRole = "main-orchestrator";
+  }
+  if (cronHijackRisk) cronThreadRole = "main-orchestrator";
+  return { stallMin: boundedStallMin, stalled, maxIdleMin, cronThreadRole, cronHijackRisk };
+}
+
 export function listGitWorktrees(repoRoot, { git = defaultGitRunner } = {}) {
   const res = git({ args: ["worktree", "list", "--porcelain"], cwd: repoRoot });
   if (!res || res.status !== 0) return [];
@@ -274,6 +334,8 @@ function emptyProbe(status, bin, reason) {
     reachable: false,
     projectId: null,
     threads: { running: 0, needsInput: 0, stale: 0, duplicateWriters: [] },
+    threadHealth: null,
+    cronHijackRisk: false,
     worktrees: [],
     reason,
   };
@@ -347,6 +409,10 @@ export async function probeT3({
     if (!threads) return { ...report, reason: "t3 thread list returned malformed JSON" };
 
     const counts = countThreads(threads, { nowMs, staleMin: cfg.t3StaleThreadMin });
+    const threadHealth = evaluateThreadHealth(threads, {
+      nowMs,
+      stallMin: Number.isFinite(Number(cfg.workerStallWarnMin)) ? Number(cfg.workerStallWarnMin) : THREAD_STALL_WARN_MIN,
+    });
     const worktrees = attachThreadsToWorktrees(listGitWorktrees(top, { git }), threads);
     const first = threads[0] || null;
     return {
@@ -356,6 +422,8 @@ export async function probeT3({
       reachable: true,
       projectId: first && first.projectId ? String(first.projectId) : null,
       threads: counts,
+      threadHealth,
+      cronHijackRisk: threadHealth.cronHijackRisk,
       worktrees,
       reason: null,
     };
@@ -1140,6 +1208,7 @@ export function formatT3Plan(plan) {
 export async function runT3Cli(argv = [], deps = {}) {
   const out = deps.out || ((line) => console.log(line));
   const err = deps.err || ((line) => console.error(line));
+  const wantsJson = argv.includes("--json");
   try {
     const opts = parseT3Args(argv);
     if (opts.help) {
@@ -1208,7 +1277,11 @@ export async function runT3Cli(argv = [], deps = {}) {
     const failure = nextErr instanceof T3Error
       ? nextErr
       : new T3Error("T3_ERROR", nextErr && nextErr.message ? nextErr.message : String(nextErr), { exitCode: T3_EXIT.ARGS });
-    err(`ERROR ${failure.code}: ${failure.message}`);
+    if (wantsJson) {
+      err(JSON.stringify({ status: "error", ok: false, code: failure.code, message: failure.message }, null, 2));
+    } else {
+      err(`ERROR ${failure.code}: ${failure.message}`);
+    }
     return failure.exitCode;
   }
 }
