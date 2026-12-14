@@ -1,8 +1,7 @@
 <h1 align="center">Agent Overwatch</h1>
 
 <p align="center">
-  <strong>Two-plane context engineering, autonomous supervision, and anti-context-rot tooling for Web AI orchestrators and PC coding harnesses.</strong><br>
-  Scheduled Web AI supervision (1-hour minimum recurring default on Gemini Web) alongside a 20-minute (`everyMs: 1200000`) Dedicated T3 Cron Supervisor, mechanical self-rotation (`150 min` / `800` items / `30` runs / `~200K` tokens), Thin-Coordinator subagents with a `25 min` stall watchdog, reactive inbox watchdogs, ranked spec lookups, and clean pre-compaction session rotation.
+  <strong>Safe onboarding, verification, multi-stage audits, and autonomous supervision for Web AI orchestrators and PC coding harnesses.</strong>
 </p>
 
 <p align="center">
@@ -15,6 +14,7 @@
 </p>
 
 <p align="center">
+  <a href="#quickstart">Quickstart</a> |
   <a href="#why">Why</a> |
   <a href="#architecture">Architecture</a> |
   <a href="#install">Install</a> |
@@ -26,7 +26,25 @@
 
 ---
 
+## Quickstart
+
+**What do you want to do?** Pick a task and copy one command. Commands assume `agent-overwatch` is on your PATH; from a fresh clone, substitute `node bin/agent-overwatch.mjs` for `agent-overwatch`, or run `node scripts/agent/overwatch.mjs` inside an onboarded repository.
+
+| Task | Copy-paste command |
+| --- | --- |
+| Start a new repo | `agent-overwatch init --repo . --cockpit t3` |
+| Check health & rules | `agent-overwatch verify --repo .` |
+| Coordinate T3 sessions | `node scripts/agent/overwatch.mjs wakeup --repo . --json` |
+| Sync to Drive | `node scripts/agent/overwatch.mjs sync --repo . --remote <remote>:Projects/<project>/code --dry-run` |
+| Prepare a release | `node scripts/verify-release.mjs --allow-untagged` |
+
+Run `agent-overwatch --help` for the same task-oriented index plus the full command reference, and `agent-overwatch <command> --help` (or `-h`) for focused purpose, options, examples, and exit codes. First time here? Follow the [Quickstart tutorial](docs/tutorials/quickstart.md) or preview an existing repository with `node bin/agent-overwatch.mjs adopt --repo . --cockpit t3` (add `--apply` to write). `--no-color` and `NO_COLOR` disable ANSI color; `--json` keeps stdout clean for scripts.
+
+---
+
 ## Why
+
+> **Detailed positioning:** Two-plane context engineering, autonomous supervision, and anti-context-rot tooling for Web AI orchestrators and PC coding harnesses. Scheduled Web AI supervision (1-hour minimum recurring default on Gemini Web) alongside a 20-minute (`everyMs: 1200000`) Dedicated T3 Cron Supervisor, mechanical self-rotation (`150 min` / `800` items / `30` runs / `~200K` tokens), Thin-Coordinator subagents with a `25 min` stall watchdog, reactive inbox watchdogs, ranked spec lookups, and clean pre-compaction session rotation.
 
 Long coding-agent sessions fail in three predictable ways:
 
@@ -39,6 +57,8 @@ Long coding-agent sessions fail in three predictable ways:
 - **[`orchestrator/`](orchestrator/README.md) - Web AI Supervisor Plane:** Portable `SKILL.md` manuals and recovery workflows for Web-based AI assistants (**Gemini Web**, **Claude Web**, **ChatGPT Web**) connected to a workstation via a self-hosted Remote MCP bridge and Cloud Storage (Google Drive). Ships an **ultra-minimal 3-tool Remote MCP profile** (`run_command`, `read_image`, `write_file`) with the job quartet, `read_file`, `notify_user`, `git_*`/GUI/browser/Obsidian/redundant OS tools disabled (~`95%` less tool-schema context bloat, zero `git_*` single-writer overlap); `run_command` carries batched checks, git/log reads, and every harness launch (auto-promoted into tracked background jobs with a `job_id` and log path), `read_image` covers local visual spot-checks, `write_file` avoids shell quoting hazards, and a 2-tool `run_command` + `read_image` variant is also viable. Adds a strict **0-1 call-per-turn budget** with zero-probe / no-polling discipline, initial + in-between verbatim operator-words capture, and harness-first offload. Also codifies the **OpenCode v2.5+ native `opencode api` control surface** - `/api/...` routes only, `/api/session/active` intersected with `directory`-scoped listings to prevent colliding duplicate turns, `POST /api/session/<id>/interrupt` before any PID hunting, durable-inbox `POST /api/session` + `/prompt` dispatch so long runs never block the wrapper into a timeout, `/api/experimental/session/<id>/context/usage` for live window-relative checks, and `/inbox`, `/permission`, `/form`, `/background` probes - plus a **single-flight `rclone` rule** (verify zero active processes, one sequential sync at a time, `--transfers 3 --checkers 6 --fast-list --drive-pacer-min-sleep 100ms --tpslimit=8`) so Google Drive's ~`2-3` files/sec write cap never causes `403 userRateLimitExceeded` collisions. Dispatches external research verification, adversarial `git diff`/pixel audits, and heavy repository work to the local harness; the Web AI keeps scheduled supervision wakeups (defaulting to a recurring 1-hour minimum never-expiring schedule on Gemini Web), minimal read-only telemetry/steering, `1-2` image spot-checks, and 8-scenario recovery steering.
 - **[`harness/`](harness/README.md) - Local PC Coding Harness Plane:** Twelve zero-dependency, **100% harness-agnostic Node `.mjs` CLI tools** (with a lean 10-tool T3-first default core installed when `cockpit: "t3"`), Thin-Coordinator subagent definitions, managed-block `_handoff/`/`AGENTS.md` governance templates, and optional runtime adapters for **OpenCode**, **Antigravity**, **Claude Code**, and **Kilo**, plus a generic CLI projection for **Codex CLI**, **Cursor**, **Windsurf**, **Kimi CLI**, and other harnesses. v1.3.2 adds a 4-stage adversarial audit engine (`overwatch.mjs audit` covering privacy/hygiene, `hardcodeAudit`, strict Diataxis docs, and formal invariants), zero-dependency property-based tests (`tests/properties.test.mjs`), profiled performance wins, and `clig.dev` CLI ergonomics on top of v1.3.1's T3 MCP-first managed `AGENTS.md` blocks, SHA-256 manifest-checked `init`/`adopt`/`upgrade`, Git safety guards, and composite `overwatch.mjs verify`. v1.3.3 adds a Dedicated T3 Cron Supervisor lifecycle, mechanical self-rotation (`wakeup` `sessionHealth` with `rotationDue`), canonical `prompt --kind` generation with `--brief-out` file-backed briefs, `session-record` telemetry, and `requirementBlockAudit` wired into `wakeup` and `audit` Stage 4 (`invariants`). v1.3.4 adds the `web-handoff` prompt kind plus the `web-session-handoff` skill and template for manual Web session handoff. v1.3.5 adds three deterministic `doctor` hardening detectors (`cron-governance`, `build-cache-env`, `stale-worktrees`) that emit advisory `WARN` findings by default and promote them to `FAIL` under `doctor --strict`. v1.3.6 hardens ten Drive sync edge cases (clean-tree `_DRIVE_SYNC_RECEIPT.json` receipts, atomic `_COMPLETE.json` markers, read-only `rclone dedupe --dedupe-mode list`, 3-way error classification), preserves Node 24/25 ranked failure headlines in `trimSnippet()`, guards POSIX runner shutdown from `kill(0, SIGTERM)`, and syncs sanitized multi-project Web Skills across all four bundled skills.
 - **[`examples/`](examples/README.md) - Ready-to-Use Cockpit Sets:** `theo-t3-recommended/` for a pure Theo T3 Code cockpit, `single-harness-non-t3/` for one local harness, and `combined-harness-non-t3/` for OpenCode plus Antigravity. `inbox-watchdog.mjs` wait loops and `_handoff/inbox/` polling remain optional compatibility boilerplate for non-T3 harnesses.
+
+### Release Hardening Highlights
 
 **v1.3.4 supervision invariants:** scheduled supervision now runs on a **Dedicated T3 Cron Supervisor** thread that rediscovers the live orchestrator through `t3_thread_list` (never `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator), rotates on hard mechanical cutoffs (`>= 150` minutes / `>= 800` items / `>= 30` runs / `~200K` tokens), passes an explicit `modelSelection` on every `delegate_task`/`t3_thread_launch`/`schedule_task`, enforces a `25 min` stall watchdog over the `2-4` parallel worktree floor (`<= 1` writer per worktree), and gates every merge behind an independent read-only adversarial verifier (`edit: deny`) under **Split-by-Audit-Type verifier routing** - mechanical per-slice build/test verifiers stay on the bulk tier (escalating Round-2+ math/CUDA/geometry/concurrency bugs to the high-reasoning tier), while all visual/UI audits, doc-alignment/Diataxis audits, and milestone/release code audits run on an independent Read-Only high-reasoning tier auditor - that refuses to hide `Blocked`, `PARTIAL`, `STUB`, or `DEFERRED` markers. Generate the prompts with `overwatch.mjs prompt --kind web-schedule|web-instructions|web-handoff|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier`, use the vendor-neutral [`orchestrator/workflows/web-custom-instructions.md`](orchestrator/workflows/web-custom-instructions.md) drop-in block via `overwatch.mjs prompt --kind web-instructions`, close a session with the pointer-only [`orchestrator/skills/web-session-handoff/SKILL.md`](orchestrator/skills/web-session-handoff/SKILL.md) protocol and [`web-session-handoff.md`](orchestrator/workflows/web-session-handoff.md) template via `overwatch.mjs prompt --kind web-handoff`, and record rotation telemetry with `overwatch.mjs session-record`.
 **v1.3.5 doctor hardening:** `overwatch.mjs doctor` now audits stale cron governance (`cron-governance`: positive `freshSession: true` bindings on the Main Orchestrator and `everyMs` intervals above `1200000` ms), build-cache environment pitfalls (`build-cache-env`: empty, relative, OS-drive, or missing cache directories plus missing or unquoted `RUSTC_WRAPPER`/`CMAKE_*_COMPILER_LAUNCHER` values and `sccache` without `SCCACHE_DIR`), and stale worktrees (`stale-worktrees`: prunable, removable, and dirty superseded worktrees). Findings stay advisory `WARN` (exit `0`) unless `doctor --strict` is passed, and `--redact-paths` keeps every detail line path-free. The same release codifies Option B **Split-by-Audit-Type verifier routing** across templates, skills, and prompts.
