@@ -59,3 +59,11 @@ yes do so 1.3.4 and 1.3.5
 ```text
 option b sounds good
 ```
+
+### P08 (2026-12-14 17:28 UTC) — Add 6 lean Web AI supervisor prompts (interactive, handoff, scheduled, unattended) to repo & README
+
+```text
+we now have 5 Prompts add it to example, template or what where ever necessary and update README these are pretty good
+commit them
+and one more prompt for unattended, when i cant `real human decision` so the gemini web has to take decision and hand off to peer review it to the t3 sessions
+```
