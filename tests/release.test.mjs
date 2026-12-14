@@ -85,7 +85,7 @@ function createUntaggedReleaseRepo() {
 }
 
 test("release integrity, SemVer tag parity, 100% CLI/config documentation coverage, and tracked-tree privacy pass", () => {
-  assert.equal(PACKAGE_VERSION, "1.3.4");
+  assert.equal(PACKAGE_VERSION, "1.3.5");
   const okRes = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: `v${PACKAGE_VERSION}` });
   assert.equal(okRes.ok, true, `release errors: ${okRes.errors.join("; ")}`);
   assert.equal(okRes.privacy.findings.length, 0);
@@ -97,6 +97,27 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
   assert.equal(pkg.files.includes("examples/"), true, "package files must ship the example sets");
+
+  const v135Notes = fs.readFileSync(path.join(REPO_ROOT, "docs", "releases", "v1.3.5.md"), "utf8");
+  for (const token of [
+    "cron-governance",
+    "build-cache-env",
+    "stale-worktrees",
+    "overwatch.mjs doctor",
+    "--strict",
+    "--redact-paths",
+    "tests/v135-doctor-hardening.test.mjs",
+    "tests/properties.test.mjs",
+    "DEFAULT_T3_CRON_INTERVAL_MS",
+    "SCCACHE_DIR",
+    "RUSTC_WRAPPER",
+    "CMAKE_*_COMPILER_LAUNCHER",
+    "worktreeReport",
+    "auditStaleWorktrees",
+    "operator-words.md",
+  ]) {
+    assert.equal(v135Notes.includes(token), true, `v1.3.5 release notes missing required token: ${token}`);
+  }
 
   const v134Notes = fs.readFileSync(path.join(REPO_ROOT, "docs", "releases", "v1.3.4.md"), "utf8");
   for (const token of [

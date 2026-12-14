@@ -51,6 +51,31 @@ const AGENT_SCRIPTS_TEST_CANDIDATES = [
   "test/agentScripts.test.mjs",
   "agentScripts.test.mjs",
 ];
+const CRON_AUDIT_FILES = Object.freeze([
+  "AGENTS.md",
+  "harness/templates/AGENTS.md",
+  "harness/templates/AGENTS.t3.md",
+  "_handoff/HANDOFF.md",
+  "docs/how-to/t3-self-rotation-and-cron.md",
+  "orchestrator/workflows/scheduled-wakeup.md",
+  "orchestrator/skills/t3-code-agent/SKILL.md",
+]);
+const CRON_AUDIT_LINE_WINDOW = 1;
+const CRON_NEGATIVE_FRAMING_RE = /\b(?:never|do\s+not|don't|dont|avoid|forbid(?:s|den)?|must\s+not|hijack(?:s|ed|ing)?|violation(?:s)?|anti-?pattern(?:s)?|prohibited|not\s+bound|instead\s+of|replac(?:e|ed|es|ing)|updated\s+from|legacy|deprecated)\b/i;
+const FRESH_SESSION_TRUE_RE = /freshSession[`"']?\s*[:=]\s*[`"']?true\b/i;
+const FRESH_SESSION_PAREN_TRUE_RE = /freshSession[`"']?\s*\(\s*[`"']?true[`"']?\s*\)/i;
+const BIND_CURRENT_TRUE_RE = /bindToCurrentThread[`"']?\s*[:=]\s*[`"']?true\b/i;
+const MAIN_ORCHESTRATOR_RE = /\bmain\s+orchestrator\b/i;
+const EVERY_MS_LITERAL_RE = /everyMs[`"']?\s*[:=]\s*[`"']?(\d+)/gi;
+export const BUILD_CACHE_DIR_ENV_VARS = Object.freeze(["SCCACHE_DIR", "GRADLE_USER_HOME", "CARGO_TARGET_DIR", "GOCACHE"]);
+export const BUILD_CACHE_LAUNCHER_ENV_VARS = Object.freeze([
+  "RUSTC_WRAPPER",
+  "CMAKE_C_COMPILER_LAUNCHER",
+  "CMAKE_CXX_COMPILER_LAUNCHER",
+  "CMAKE_CUDA_COMPILER_LAUNCHER",
+]);
+const CMAKE_LAUNCHER_ENV_RE = /^CMAKE_[A-Z0-9_]+_COMPILER_LAUNCHER$/;
+const CACHE_ENV_PROBE_TIMEOUT_MS = 5000;
 
 function cleanChildTestEnv(baseEnv = process.env) {
   const env = {};
@@ -276,7 +301,7 @@ export function worktreeReport(repoRoot) {
   if (baseBranch) {
     const merged = runGit(["branch", "--merged", baseBranch], repoRoot) || "";
     for (const line of merged.split(/\r?\n/)) {
-      const name = line.replace(/^\*?\s*/, "").trim();
+      const name = line.replace(/^[*+]?\s*/, "").trim();
       if (name) mergedBranches.add(name);
     }
   }
@@ -284,7 +309,18 @@ export function worktreeReport(repoRoot) {
   let current = null;
   for (const line of raw.split(/\r?\n/)) {
     if (line.startsWith("worktree ")) {
-      current = { path: line.slice(9).trim(), head: null, branch: null, detached: false, bare: false, locked: false, main: worktrees.length === 0 };
+      current = {
+        path: line.slice(9).trim(),
+        head: null,
+        branch: null,
+        detached: false,
+        bare: false,
+        locked: false,
+        prunable: false,
+        prunableReason: null,
+        missingPath: false,
+        main: worktrees.length === 0,
+      };
       worktrees.push(current);
     } else if (!current) {
       continue;
@@ -293,24 +329,45 @@ export function worktreeReport(repoRoot) {
     else if (line === "detached") current.detached = true;
     else if (line === "bare") current.bare = true;
     else if (line.startsWith("locked")) current.locked = true;
+    else if (line === "prunable" || line.startsWith("prunable ")) {
+      current.prunable = true;
+      current.prunableReason = line.slice("prunable".length).trim() || "prunable";
+    }
   }
   for (const wt of worktrees) {
-    const status = runGit(["-C", wt.path, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all"]);
-    const lines = status ? status.split(/\r?\n/).filter(Boolean) : [];
-    wt.dirtyTracked = lines.filter((line) => !line.startsWith("??")).length;
-    wt.untracked = lines.filter((line) => line.startsWith("??")).length;
+    wt.missingPath = !wt.bare && !fs.existsSync(wt.path);
     wt.merged = Boolean(wt.branch && mergedBranches.has(wt.branch));
     wt.superseded = false;
-    if (baseBranch && wt.branch && wt.branch !== baseBranch) {
-      const cherry = runGit(["cherry", baseBranch, wt.branch], wt.path);
-      if (cherry !== null) {
-        const unique = cherry.split(/\r?\n/).filter((line) => line.startsWith("+")).length;
-        wt.uniqueCommits = unique;
-        wt.superseded = unique === 0;
-        wt.evidence = wt.merged ? "ancestor" : unique === 0 ? "patch-id-equivalent" : "active";
+    if (wt.missingPath) {
+      // Never spawn `git -C <missing>` probes: a deleted worktree directory is already
+      // classified from the `prunable` porcelain entry and the filesystem check.
+      wt.dirtyTracked = 0;
+      wt.untracked = 0;
+      wt.uniqueCommits = null;
+      wt.evidence = "missing";
+    } else {
+      const status = runGit(["-C", wt.path, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all"]);
+      const lines = status ? status.split(/\r?\n/).filter(Boolean) : [];
+      wt.dirtyTracked = lines.filter((line) => !line.startsWith("??")).length;
+      wt.untracked = lines.filter((line) => line.startsWith("??")).length;
+      if (baseBranch && wt.branch && wt.branch !== baseBranch) {
+        const cherry = runGit(["cherry", baseBranch, wt.branch], wt.path);
+        if (cherry !== null) {
+          const unique = cherry.split(/\r?\n/).filter((line) => line.startsWith("+")).length;
+          wt.uniqueCommits = unique;
+          wt.superseded = unique === 0;
+          wt.evidence = wt.merged ? "ancestor" : unique === 0 ? "patch-id-equivalent" : "active";
+        }
       }
     }
-    wt.removable = !wt.main && !wt.locked && wt.dirtyTracked === 0 && wt.untracked === 0 && wt.superseded;
+    wt.removable =
+      !wt.main &&
+      !wt.locked &&
+      !wt.prunable &&
+      !wt.missingPath &&
+      wt.dirtyTracked === 0 &&
+      wt.untracked === 0 &&
+      wt.superseded;
   }
   return { baseBranch, worktrees };
 }
@@ -1128,7 +1185,7 @@ model assignments, verifier verdicts, Anti-Substitution findings, and Drive/INDE
   "cron-supervisor": `# Dedicated T3 Cron Supervisor (generic project)
 
 You are the Dedicated T3 Cron Supervisor for <project-id>.
-Run every 20 minutes (schedule_task interval everyMs: 1200000; 60000 ms minimum;
+Run every ${DEFAULT_T3_CRON_INTERVAL_MIN} minutes (schedule_task interval everyMs: ${DEFAULT_T3_CRON_INTERVAL_MS}; 60000 ms minimum;
 distinct from the 1-hour Gemini Web recurring floor) with freshSession: true on your
 OWN dedicated thread. This thread must NEVER be bound to the Main Orchestrator and
 must never inherit its working context.
@@ -1293,7 +1350,7 @@ watchdog, audit Anti-Substitution, and verify Drive freshness plus INDEX.
 
 Read the full brief at {{BRIEF}} before the cycle.
 
-Run every 20 minutes (everyMs: 1200000; distinct from 1h Web schedules) with
+Run every ${DEFAULT_T3_CRON_INTERVAL_MIN} minutes (everyMs: ${DEFAULT_T3_CRON_INTERVAL_MS}; distinct from 1h Web schedules) with
 freshSession: true on your OWN thread, never bound to the Main Orchestrator.
 Discover the active Main Orchestrator with t3_thread_list, then evaluate
 node scripts/agent/overwatch.mjs wakeup --repo . --json. Rotate at 150m / 800 items /
@@ -1847,6 +1904,311 @@ function isRegularRepoFile(repoRoot, fullPath) {
   }
 }
 
+function cronEveryMsLiteral(line) {
+  const values = [];
+  EVERY_MS_LITERAL_RE.lastIndex = 0;
+  let match;
+  while ((match = EVERY_MS_LITERAL_RE.exec(line)) !== null) {
+    values.push(Number(match[1]));
+  }
+  return values;
+}
+
+// Deterministic detector for contradictory or legacy T3 cron governance. It reads the
+// canonical supervision surfaces plus the gitignored session record, and ignores every
+// prohibition, historical migration, and Gemini Web floor sentence so a healthy repository
+// (including agent-overwatch itself) reports zero findings.
+export function auditCronGovernance(repoRoot = process.cwd()) {
+  const root = path.resolve(repoRoot);
+  const findings = [];
+  for (const rel of CRON_AUDIT_FILES) {
+    const fullPath = path.join(root, rel);
+    if (!isRegularRepoFile(root, fullPath)) continue;
+    let text;
+    try {
+      text = fs.readFileSync(fullPath, "utf8");
+    } catch {
+      continue;
+    }
+    const lines = text.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const hasFresh = FRESH_SESSION_TRUE_RE.test(line) || FRESH_SESSION_PAREN_TRUE_RE.test(line);
+      if (hasFresh && !CRON_NEGATIVE_FRAMING_RE.test(line)) {
+        const start = Math.max(0, i - CRON_AUDIT_LINE_WINDOW);
+        const end = Math.min(lines.length, i + CRON_AUDIT_LINE_WINDOW + 1);
+        let counterpart = false;
+        for (let j = start; j < end; j++) {
+          if (j === i) continue;
+          if (CRON_NEGATIVE_FRAMING_RE.test(lines[j])) continue;
+          if (BIND_CURRENT_TRUE_RE.test(lines[j]) || MAIN_ORCHESTRATOR_RE.test(lines[j])) {
+            counterpart = true;
+            break;
+          }
+        }
+        const sameLine = BIND_CURRENT_TRUE_RE.test(line) || MAIN_ORCHESTRATOR_RE.test(line);
+        if (sameLine || counterpart) {
+          findings.push({
+            code: "CRON_MAIN_FRESH_SESSION",
+            file: rel,
+            line: i + 1,
+            message: "prescribes freshSession: true bound to the Main Orchestrator instead of a Dedicated T3 Cron Supervisor",
+          });
+          continue;
+        }
+      }
+      if (CRON_NEGATIVE_FRAMING_RE.test(line)) continue;
+      const intervalValues = cronEveryMsLiteral(line);
+      if (intervalValues.length === 0) continue;
+      const migration = /\bfrom\b[^.]*\bto\b/i.test(line) && intervalValues.some((value) => value <= DEFAULT_T3_CRON_INTERVAL_MS);
+      if (migration) continue;
+      for (const value of intervalValues) {
+        if (value > DEFAULT_T3_CRON_INTERVAL_MS) {
+          findings.push({
+            code: "CRON_T3_INTERVAL_TOO_LONG",
+            file: rel,
+            line: i + 1,
+            message: `everyMs ${value} exceeds the ${DEFAULT_T3_CRON_INTERVAL_MS} ms Dedicated T3 Cron default`,
+          });
+        }
+      }
+    }
+  }
+
+  const sessionRel = SESSION_STATE_REL;
+  const sessionFull = path.join(root, sessionRel);
+  if (isRegularRepoFile(root, sessionFull)) {
+    try {
+      const raw = fs.readFileSync(sessionFull, "utf8");
+      const parsed = JSON.parse(raw.replace(/^\uFEFF/, ""));
+      if (parsed && parsed.cronThreadRole === "main-orchestrator") {
+        const lines = raw.split(/\r?\n/);
+        const idx = lines.findIndex((line) => /"cronThreadRole"\s*:\s*"main-orchestrator"/.test(line));
+        findings.push({
+          code: "CRON_MAIN_FRESH_SESSION",
+          file: sessionRel,
+          line: idx >= 0 ? idx + 1 : 1,
+          message: "session record binds the cron supervisor to the Main Orchestrator instead of a Dedicated T3 Cron Supervisor",
+        });
+      }
+    } catch {
+      // A malformed or unreadable session record is not a governance finding.
+    }
+  }
+
+  return { status: findings.length === 0 ? "PASS" : "WARN", findings };
+}
+
+function stripOuterQuotes(value) {
+  const text = String(value ?? "").trim();
+  if (text.length >= 2 && ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'")))) {
+    return text.slice(1, -1).trim();
+  }
+  return text;
+}
+
+function isFullyQuoted(value) {
+  const text = String(value ?? "").trim();
+  return text.length >= 2 && ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'")));
+}
+
+function launcherPrimaryToken(value) {
+  const text = String(value ?? "").trim();
+  if (isFullyQuoted(text)) return stripOuterQuotes(text);
+  return text.split(/\s+/)[0] || "";
+}
+
+function isAbsoluteForPlatform(value, platform) {
+  const text = String(value ?? "");
+  return platform === "win32" ? path.win32.isAbsolute(text) : path.posix.isAbsolute(text);
+}
+
+function looksLikeExplicitPath(value, platform) {
+  const text = String(value ?? "");
+  if (platform === "win32") return /[\\/]/.test(text) || path.win32.isAbsolute(text);
+  return text.includes("/") || path.posix.isAbsolute(text);
+}
+
+function osDriveForPath(value, platform, env) {
+  if (platform !== "win32") return null;
+  const text = String(value ?? "");
+  if (!path.win32.isAbsolute(text)) return null;
+  const root = path.win32.parse(text).root;
+  if (!root) return null;
+  const drive = root.replace(/[\\/]+$/, "").toUpperCase();
+  const systemDrive = String(env.SystemDrive || "C:").replace(/[\\/]+$/, "").toUpperCase();
+  return drive === systemDrive ? systemDrive : null;
+}
+
+function defaultResolveCommand(command, { platform = process.platform, env = process.env } = {}) {
+  const cmd = String(command ?? "").trim();
+  if (!cmd) return false;
+  const probe = platform === "win32" ? "where" : "which";
+  const res = spawnSync(probe, [cmd], {
+    env,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    windowsHide: true,
+    timeout: CACHE_ENV_PROBE_TIMEOUT_MS,
+  });
+  return !res.error && res.status === 0 && String(res.stdout || "").trim().length > 0;
+}
+
+// Deterministic build-cache environment audit. Every OS touchpoint is injectable so unit and
+// property tests never read the host PATH, filesystem, or platform.
+export function auditBuildCacheEnv(env = process.env, options = {}) {
+  const environment = env && typeof env === "object" ? env : {};
+  const platform = options.platform || process.platform;
+  const pathExists = typeof options.pathExists === "function" ? options.pathExists : (target) => fs.existsSync(target);
+  const resolveCommand =
+    typeof options.resolveCommand === "function"
+      ? options.resolveCommand
+      : (command) => defaultResolveCommand(command, { platform, env: environment });
+  const redactPaths = Boolean(options.redactPaths);
+  const dirVars = new Set(BUILD_CACHE_DIR_ENV_VARS);
+  const launcherVars = new Set(BUILD_CACHE_LAUNCHER_ENV_VARS);
+  for (const key of Object.keys(environment)) {
+    if (CMAKE_LAUNCHER_ENV_RE.test(key)) launcherVars.add(key);
+  }
+  const candidates = [...new Set([...dirVars, ...launcherVars])].sort();
+  const checkedVars = candidates.filter((key) => Object.prototype.hasOwnProperty.call(environment, key));
+  const findings = [];
+  const described = (value) => (redactPaths ? "<path>" : String(value));
+
+  for (const key of checkedVars) {
+    const raw = environment[key];
+    const value = String(raw ?? "");
+    const trimmed = value.trim();
+    if (trimmed === "") {
+      findings.push({
+        code: "CACHE_ENV_EMPTY",
+        envVar: key,
+        message: `${key} is set but empty; unset it or point it at a stable cache directory.`,
+      });
+      continue;
+    }
+    if (dirVars.has(key)) {
+      const osDrive = osDriveForPath(trimmed, platform, environment);
+      if (osDrive) {
+        findings.push({
+          code: "CACHE_DIR_ON_OS_DRIVE",
+          envVar: key,
+          message: `${key} points at ${redactPaths ? "the OS drive" : `the ${osDrive} OS drive (${described(trimmed)})`}; use an off-OS-drive cache directory.`,
+        });
+      }
+      if (!isAbsoluteForPlatform(trimmed, platform)) {
+        findings.push({
+          code: "CACHE_DIR_RELATIVE",
+          envVar: key,
+          message: `${key} is a relative path${redactPaths ? "" : ` (${described(trimmed)})`}; use an absolute cache directory.`,
+        });
+      } else if (!pathExists(trimmed)) {
+        findings.push({
+          code: "CACHE_DIR_MISSING",
+          envVar: key,
+          message: `${key} points at a missing directory${redactPaths ? "" : ` (${described(trimmed)})`}; create it or fix the path.`,
+        });
+      }
+      continue;
+    }
+
+    const quoted = isFullyQuoted(trimmed);
+    if (!quoted && /\s/.test(trimmed)) {
+      findings.push({
+        code: "LAUNCHER_UNQUOTED_SPACES",
+        envVar: key,
+        message: `${key} contains unquoted whitespace; quote the launcher path so command splitting works.`,
+      });
+    }
+    const target = quoted ? stripOuterQuotes(trimmed) : trimmed;
+    // A bare command may legitimately carry arguments in unquoted form (for example
+    // `ccache --foo`); resolve the first token. An explicit path is probed whole.
+    const probe = quoted || looksLikeExplicitPath(target, platform) ? target : target.split(/\s+/)[0] || target;
+    if (looksLikeExplicitPath(probe, platform)) {
+      if (!pathExists(probe)) {
+        findings.push({
+          code: "LAUNCHER_BINARY_MISSING",
+          envVar: key,
+          message: `${key} points at a missing executable${redactPaths ? "" : ` (${described(probe)})`}; install it or fix the launcher path.`,
+        });
+      }
+    } else if (!resolveCommand(probe)) {
+      findings.push({
+        code: "LAUNCHER_BINARY_MISSING",
+        envVar: key,
+        message: `${key} names a command that cannot be resolved on PATH${redactPaths ? "" : ` (${described(probe)})`}; install it or use an explicit path.`,
+      });
+    }
+
+    const base = launcherPrimaryToken(trimmed).replace(/\\/g, "/").split("/").filter(Boolean).pop() || "";
+    if (/^sccache(?:\.exe)?$/i.test(base)) {
+      const sccacheDir = environment.SCCACHE_DIR;
+      if (!Object.prototype.hasOwnProperty.call(environment, "SCCACHE_DIR") || String(sccacheDir ?? "").trim() === "") {
+        findings.push({
+          code: "SCCACHE_WRAPPER_MISSING_DIR",
+          envVar: key,
+          message: `${key} invokes sccache while SCCACHE_DIR is unset; sccache then defaults onto the OS drive.`,
+        });
+      }
+    }
+  }
+
+  return {
+    status: findings.length === 0 ? "PASS" : "WARN",
+    checkedVars,
+    findings,
+  };
+}
+
+// Pure classification used by both the doctor check and property tests. Every category is
+// restricted to non-main worktrees, and no worktree can land in more than one category.
+export function classifyStaleWorktrees(worktrees = []) {
+  const list = Array.isArray(worktrees) ? worktrees.filter((wt) => wt && typeof wt === "object") : [];
+  const isDirty = (wt) => Number(wt.dirtyTracked || 0) > 0 || Number(wt.untracked || 0) > 0;
+  const prunable = list.filter((wt) => !wt.main && Boolean(wt.prunable || wt.missingPath));
+  const removable = list.filter(
+    (wt) =>
+      !wt.main &&
+      !wt.locked &&
+      !wt.prunable &&
+      !wt.missingPath &&
+      Boolean(wt.superseded) &&
+      !isDirty(wt),
+  );
+  const dirtySuperseded = list.filter(
+    (wt) => !wt.main && !wt.prunable && !wt.missingPath && Boolean(wt.superseded) && isDirty(wt),
+  );
+  return { prunable, removable, dirtySuperseded };
+}
+
+export function auditStaleWorktrees(repoRoot = process.cwd(), options = {}) {
+  const redactPaths = Boolean(options.redactPaths);
+  const data = options.worktreeData || worktreeReport(repoRoot);
+  const worktrees = Array.isArray(data) ? data : data && Array.isArray(data.worktrees) ? data.worktrees : [];
+  const classified = classifyStaleWorktrees(worktrees);
+  const total = classified.prunable.length + classified.removable.length + classified.dirtySuperseded.length;
+  const detail = `${classified.removable.length} removable, ${classified.prunable.length} prunable, ${classified.dirtySuperseded.length} dirty-superseded${total > 0 ? " (run git worktree remove + git worktree prune)" : ""}`;
+  const sanitize = (wt) =>
+    redactPaths ? { ...wt, path: "<path>", prunableReason: wt.prunableReason ? "<reason>" : null } : wt;
+  return {
+    status: total === 0 ? "PASS" : "WARN",
+    worktreeCount: worktrees.length,
+    removable: classified.removable.map(sanitize),
+    prunable: classified.prunable.map(sanitize),
+    dirtySuperseded: classified.dirtySuperseded.map(sanitize),
+    detail,
+  };
+}
+
+function summarizeFindingCodes(findings) {
+  const counts = new Map();
+  for (const finding of findings) {
+    const label = finding.envVar ? `${finding.code}(${finding.envVar})` : finding.code;
+    counts.set(label, (counts.get(label) || 0) + 1);
+  }
+  return [...counts.entries()].map(([label, count]) => `${label} x${count}`).join(", ");
+}
+
 export async function runDoctor(opts = {}) {
   const startedAll = Date.now();
   const repoRoot = path.resolve(opts.repo || process.cwd());
@@ -2051,6 +2413,41 @@ export async function runDoctor(opts = {}) {
     0,
   );
 
+  const strictHardening = Boolean(opts.strict);
+
+  const cronStarted = Date.now();
+  const cronGovernance = auditCronGovernance(repoRoot);
+  add(
+    "cron-governance",
+    cronGovernance.findings.length === 0 ? "PASS" : strictHardening ? "FAIL" : "WARN",
+    cronGovernance.findings.length === 0
+      ? "0 findings"
+      : `${cronGovernance.findings.length} finding(s): ${summarizeFindingCodes(cronGovernance.findings)}`,
+    Date.now() - cronStarted,
+  );
+
+  const buildCacheStarted = Date.now();
+  const buildCacheEnv = opts.buildCacheEnv && typeof opts.buildCacheEnv === "object" ? opts.buildCacheEnv : process.env;
+  const buildCacheOptions = opts.buildCacheOptions && typeof opts.buildCacheOptions === "object" ? opts.buildCacheOptions : {};
+  const buildCache = auditBuildCacheEnv(buildCacheEnv, { ...buildCacheOptions, redactPaths: Boolean(opts.redactPaths) });
+  add(
+    "build-cache-env",
+    buildCache.findings.length === 0 ? "PASS" : strictHardening ? "FAIL" : "WARN",
+    buildCache.findings.length === 0
+      ? `${buildCache.checkedVars.length} cache env var(s) configured`
+      : `${buildCache.findings.length} finding(s): ${summarizeFindingCodes(buildCache.findings)}`,
+    Date.now() - buildCacheStarted,
+  );
+
+  const staleStarted = Date.now();
+  const stale = auditStaleWorktrees(repoRoot, { worktreeData: opts.worktreeData, redactPaths: Boolean(opts.redactPaths) });
+  add(
+    "stale-worktrees",
+    stale.status === "PASS" ? "PASS" : strictHardening ? "FAIL" : "WARN",
+    stale.detail,
+    Date.now() - staleStarted,
+  );
+
   const failed = checks.filter((c) => c.status === "FAIL");
   return {
     status: failed.length === 0 ? "ok" : "failed",
@@ -2059,6 +2456,7 @@ export async function runDoctor(opts = {}) {
     repo: repoRoot,
     durationMs: Date.now() - startedAll,
     checks,
+    warnings: checks.filter((c) => c.status === "WARN").map((c) => c.name),
     failed: failed.map((c) => c.name),
   };
 }
@@ -3094,6 +3492,9 @@ export const HELP = [
   "",
   "Diagnostics & Orchestration:",
   "  doctor   Environment, manifest, managed-block, Diataxis, and governance checks",
+  "           Hardening detectors: cron-governance, build-cache-env, stale-worktrees",
+  "           --strict promotes hardening WARN findings to FAIL (exit 1)",
+  "           Example: node scripts/agent/overwatch.mjs doctor --repo . --redact-paths --strict",
   "  wakeup   Full status sweep (T3 MCP-first, disk, git, worktrees, audit, Drive; legacy probes opt-in)",
   "  session-record  Merge session health into .cache/overwatch-session.json (rotation gates)",
   "  prompt   Print a privacy-clean supervision prompt (--kind web-schedule|web-instructions|web-handoff|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier; --brief-out <path> for pointer mode)",

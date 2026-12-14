@@ -13,6 +13,12 @@ Use these copy-paste prompts to upgrade adopted project repositories and Web AI 
 2. Upgrade your Web AI orchestrator instructions (and optionally dispatch Prompt 1 across multiple repositories) by pasting **Prompt 2** into your Web AI chat.
 3. Review the reported `git diff --stat`, gate results, and any flagged local conflicts before committing or pushing.
 
+## v1.3.5 Upgrade Notes
+
+v1.3.5 adds three deterministic `doctor` hardening detectors. Apply two checks after upgrading:
+1. **Run the new detectors:** `node scripts/agent/overwatch.mjs doctor --repo . --redact-paths --json` reports `cron-governance`, `build-cache-env`, and `stale-worktrees`. Findings stay advisory `WARN` with exit `0`; use `doctor --repo . --strict` when a release gate should fail on them, and keep `--redact-paths` for any pasted issue output.
+2. **Clean the findings:** remove contradictory `freshSession: true` schedules or `everyMs` values above `1200000` ms, set explicit off-OS-drive absolute `SCCACHE_DIR`/`GRADLE_USER_HOME`/`CARGO_TARGET_DIR`/`GOCACHE` directories and quoted launcher paths, then run `git worktree remove <path>` plus `git worktree prune` for every removable or prunable worktree before starting the next slice.
+
 ## v1.3.4 Upgrade Notes
 
 v1.3.4 adds a manual session handoff protocol. Apply these two checks before your next rotation:

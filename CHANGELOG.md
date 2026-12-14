@@ -5,6 +5,20 @@ All notable changes to **Agent Overwatch** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+## [1.3.5] - 2026-12-14
+Full release notes: [`docs/releases/v1.3.5.md`](docs/releases/v1.3.5.md)
+### Added
+- **Cron Governance Detector (`harness/tools/overwatch.mjs`):** Adds `auditCronGovernance()`, which scans `AGENTS.md`, both managed templates, `_handoff/HANDOFF.md`, the T3 cron how-to, the scheduled-wakeup workflow, the T3 Code agent skill, and `.cache/overwatch-session.json` for positive `freshSession: true` bindings that target the Main Orchestrator (`CRON_MAIN_FRESH_SESSION`) and for `everyMs` literals above the `1200000` ms (`20` minute) Dedicated T3 Cron default (`CRON_T3_INTERVAL_TOO_LONG`). Prohibition, historical migration, legacy, deprecated, Gemini Web 1-hour floor, and non-cron `timeoutMs` lines are ignored.
+- **Build Cache Environment Detector (`harness/tools/overwatch.mjs`):** Adds `auditBuildCacheEnv(env, options)` over `BUILD_CACHE_DIR_ENV_VARS` (`SCCACHE_DIR`, `GRADLE_USER_HOME`, `CARGO_TARGET_DIR`, `GOCACHE`) and `BUILD_CACHE_LAUNCHER_ENV_VARS` (`RUSTC_WRAPPER`, `CMAKE_*_COMPILER_LAUNCHER`) with injectable `platform`, `pathExists`, `resolveCommand`, and `redactPaths`. Reports `CACHE_ENV_EMPTY`, `CACHE_DIR_ON_OS_DRIVE`, `CACHE_DIR_RELATIVE`, `CACHE_DIR_MISSING`, `LAUNCHER_UNQUOTED_SPACES`, `LAUNCHER_BINARY_MISSING`, and `SCCACHE_WRAPPER_MISSING_DIR`.
+- **Stale Worktree Detector (`harness/tools/overwatch.mjs`):** `worktreeReport()` now parses bare and reasoned `prunable` porcelain lines and marks `missingPath` without spawning `git -C <missing>` probes. Adds pure `classifyStaleWorktrees()` and `auditStaleWorktrees()`, which partition non-main worktrees into `prunable`, `removable`, and `dirtySuperseded` and format a path-free count summary.
+- **Advisory `doctor` Hardening (`harness/tools/overwatch.mjs`):** The three new checks (`cron-governance`, `build-cache-env`, `stale-worktrees`) emit `WARN` and keep exit `0` by default; `doctor --strict` promotes exactly those hardening warnings to `FAIL` and exits `1`. `runDoctor()` keeps the `{ name, status, detail, durationMs }` check shape and adds a `warnings` summary field.
+### Changed
+- **Release Metadata & Docs (`package.json`, `README.md`, `docs/README.md`, `CHANGELOG.md`, `docs/reference/cli-tools.md`, `docs/how-to/upgrade-prompts.md`, `.agent-harness.json`, `scripts/verify-release.mjs`, `harness/templates/AGENTS*.md`, `examples/theo-t3-recommended/`):** Bumps `1.3.4` to `1.3.5`, adds `docs/releases/v1.3.5.md`, lists the new detector coverage tokens, documents `doctor --strict`, adds `## v1.3.5 Upgrade Notes`, and states the `20` minute (`everyMs: 1200000`) Dedicated T3 Cron default under `## Native Scheduling`.
+- **Single-Source Cron Intervals (`harness/tools/overwatch.mjs`):** `PROMPT_TEMPLATES["cron-supervisor"]` and `PROMPT_POINTER_TEMPLATES["cron-supervisor"]` interpolate `DEFAULT_T3_CRON_INTERVAL_MIN` and `DEFAULT_T3_CRON_INTERVAL_MS` so prompts, docs, and detectors cannot drift.
+### Tests
+- **`tests/properties.test.mjs`:** Adds seeded properties `14` (cron governance), `15` (build-cache environment), and `16` (stale-worktree partitioning) covering random positive/negative cron snippets, Windows/POSIX cache paths, launcher variants, and worktree topologies.
+- **`tests/v135-doctor-hardening.test.mjs`:** Adds unit, real temporary git worktree, `runDoctor()` `PASS`/`WARN`/`FAIL`, `--redact-paths` zero-leak, and `v1.3.5` release/docs/preservation coverage as the eleventh suite.
+
 ## [1.3.4] - 2026-12-14
 Full release notes: [`docs/releases/v1.3.4.md`](docs/releases/v1.3.4.md)
 ### Added
@@ -291,7 +305,8 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.4...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.5...HEAD
+[1.3.5]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.5
 [1.3.4]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.4
 [1.3.3]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.3
 [1.3.2]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.2

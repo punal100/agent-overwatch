@@ -387,15 +387,17 @@ test("v1.3.4 CLI help surfaces list web-handoff for both entry points", async ()
 
 test("v1.3.4 release metadata, docs index, and tests wiring stay in sync", () => {
   const pkg = JSON.parse(read("package.json"));
-  assert.equal(pkg.version, "1.3.4");
-  assert.match(pkg.scripts.test, /tests\/v134-web-handoff\.test\.mjs$/, "npm test must run the v1.3.4 suite last");
+  const shipVersion = pkg.version;
+  const [shipMajor, shipMinor] = shipVersion.split(".").map((part) => Number.parseInt(part, 10));
+  assert.equal(shipMajor > 1 || (shipMajor === 1 && shipMinor >= 3), true, `package.json must stay at v1.3.4 or newer (got ${shipVersion})`);
+  assert.equal(pkg.scripts.test.includes("tests/v134-web-handoff.test.mjs"), true, "npm test must run the v1.3.4 suite");
 
   for (const rel of [
     "harness/templates/AGENTS.md",
     "harness/templates/AGENTS.t3.md",
     "examples/theo-t3-recommended/AGENTS.md",
   ]) {
-    assert.equal(read(rel).split("\n")[0], '<!-- overwatch:managed:start version="1.3.4" -->', `${rel} line 1 must carry the v1.3.4 managed-block version`);
+    assert.equal(read(rel).split("\n")[0], `<!-- overwatch:managed:start version="${shipVersion}" -->`, `${rel} line 1 must track the shipped managed-block version`);
   }
   for (const rel of ["harness/templates/AGENTS.md", "harness/templates/AGENTS.t3.md"]) {
     assert.match(
@@ -432,14 +434,14 @@ test("v1.3.4 release metadata, docs index, and tests wiring stay in sync", () =>
   const changelog = read("CHANGELOG.md");
   assert.match(changelog, /^## \[1\.3\.4\] - 2026-12-14$/m);
   assert.equal(changelog.includes("[`docs/releases/v1.3.4.md`](docs/releases/v1.3.4.md)"), true);
-  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.4...HEAD"), true);
+  assert.equal(changelog.includes(`[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v${shipVersion}...HEAD`), true, "the Unreleased compare link must track the shipped version");
   assert.equal(changelog.includes("[1.3.4]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.4"), true);
 
   const readme = read("README.md");
-  assert.equal(readme.includes("v1.3.4"), true, "README must reference the shipped version");
-  assert.equal(readme.includes("git clone --branch v1.3.4 "), true, "README clone example must use the v1.3.4 branch");
-  assert.equal(readme.includes("verify-release.mjs --tag v1.3.4"), true, "README release gate example must use the v1.3.4 tag");
-  assert.equal(readme.includes("docs/releases/v1.3.4.md"), true, "README must link the v1.3.4 release notes");
+  assert.equal(readme.includes("v1.3.4"), true, "README must reference the shipped v1.3.4 notes");
+  assert.equal(readme.includes(`git clone --branch v${shipVersion} `), true, "README clone example must use the shipped branch");
+  assert.equal(readme.includes(`verify-release.mjs --tag v${shipVersion}`), true, "README release gate example must use the shipped tag");
+  assert.equal(readme.includes("docs/releases/v1.3.4.md"), true, "README must keep linking the v1.3.4 release notes");
   assertContainsAll("README.md", readme, ["web-session-handoff", "web-session-handoff.md", "web-handoff"]);
 
   assertContainsAll("orchestrator/README.md", read("orchestrator/README.md"), [
@@ -459,7 +461,7 @@ test("v1.3.4 release metadata, docs index, and tests wiring stay in sync", () =>
     "web-handoff",
     "`web-instructions`, `web-handoff`",
   ]);
-  assert.equal(cliDoc.includes("--tag v1.3.4"), true, "the CLI reference must document the v1.3.4 release gate");
+  assert.equal(cliDoc.includes(`--tag v${shipVersion}`), true, "the CLI reference must document the shipped release gate");
   assert.match(cliDoc, /### Payload, Compaction & Brief Caps \(v1\.3\.3\)/, "the payload caps heading is a frozen contract");
   assert.match(
     cliDoc,

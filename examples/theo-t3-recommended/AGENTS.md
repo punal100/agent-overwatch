@@ -1,4 +1,4 @@
-<!-- overwatch:managed:start version="1.3.4" -->
+<!-- overwatch:managed:start version="1.3.5" -->
 # AGENTS.md — T3 Code Cockpit
 
 Standing instructions for a repository whose coding work runs through Theo T3 Code. This is the lean T3 set: use native threads, worktrees, messaging, and schedules. Do **not** arm a blocking `inbox-watchdog.mjs --wait` loop or poll `_handoff/inbox/` in this set.
@@ -26,7 +26,7 @@ Standing instructions for a repository whose coding work runs through Theo T3 Co
 
 ## Native Scheduling
 
-- Use `schedule_task`, not host cron. Interval minimum is `60000` ms; `fixed_time`, `once`, and signed `webhook` are available.
+- Use `schedule_task`, not host cron. Interval minimum is `60000` ms; the Dedicated T3 Cron Supervisor default is `20` minutes (`everyMs: 1200000`), explicitly distinct from Gemini Web's 1-hour recurring floor. `fixed_time`, `once`, and signed `webhook` triggers are available.
 - For supervision: use a **Dedicated T3 Cron Supervisor** thread (launched with an explicit `modelSelection`). Each tick calls `t3_thread_list`, reads `_handoff/HANDOFF.md` and `docs/reference/requirements/operator-words.md`, resolves the live orchestrator, runs one-shot `node scripts/agent/overwatch.mjs wakeup --repo . --json`, then stops. Never call `schedule_task` with `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator: it hijacks the live thread and orphans the schedule after rotation.
 - Rotate mechanically at `>= 150` minutes, `>= 800` items, `>= 30` runs, or `~200K` tokens: commit, write a `<= 40`-line `_handoff/HANDOFF.md`, `t3_thread_launch` the successor with explicit `modelSelection`, and settle the predecessor.
 - Keep the `2-4` parallel worktree floor with `<= 1` writer per worktree, a `25 min` stall watchdog on every lane, and an independent read-only adversarial verifier (`edit: deny`) before every merge.
