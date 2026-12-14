@@ -11,8 +11,6 @@ Rank-1 authority for this repository (`< 15 KB` active cap; older entries auto-a
 
 ## Active Directives
 
-_No genuine operator directives recorded yet. On the first human prompt, run `node scripts/agent/record-prompt.mjs --kind operator`; never seed AI-authored text or supervisor packets here._
-
 ### P01 (2026-12-14 07:00 UTC) — v1.3.3 audit directive
 
 ```text

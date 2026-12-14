@@ -13,6 +13,10 @@ Carry a Web orchestrator session across a manual handoff without losing accepted
 - The current session is approaching its rotation cutoffs and its successor must inherit exactly the same work.
 - A project, dataset, asset, requirement, or status prompt implies that the current session is ending.
 
+### Context-Rotted Outgoing-Session Escape Hatch
+
+If the outgoing session is already heavily context-rotted (repeated loops, contradictory claims, or lost decisions), skip asking it for a handoff and paste the blank template from [`web-session-handoff.md`](../../workflows/web-session-handoff.md) directly into a fresh session with only `<Project Name>` filled in, then let the successor verify live state and recover from durable artifacts.
+
 ## Artifact 1 - Flush Durable State First (Step 1)
 
 Step 1 finishes before any handoff prompt is drafted: flush unsaved decisions first, because unsaved state, rejected dead ends, and verified research all die with the session, and inherited prose is never evidence.
@@ -70,3 +74,4 @@ Then:
 | Exceed `<= 20` pointer lines or `<= 5` constraints/dead ends with `WHY` | Long handoffs recreate the context rot they were meant to prevent |
 | Let the successor act on the handoff without a `Verified against:` header | Unverified continuation is indistinguishable from parroted memory |
 | Auto-dispatch or auto-launch the next slice from the successor | The operator owns the next prompt; a handoff is a pause, not a command |
+| Mix a recurring supervision loop (the periodic Web supervision prompt kind) into a manual `web-handoff` prompt | Recurring supervision loops have their own dedicated prompt and lifecycle; a manual handoff is a one-shot pause for the operator, and mixing the two breaks both contracts |
