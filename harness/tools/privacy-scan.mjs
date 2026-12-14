@@ -66,9 +66,31 @@ const SECRET_RULES = [
   },
 ];
 
+// Every dotted IPv4 octet must be 0..255 and the address must not be a dotted
+// software/package/TensorRT/OID version (extra dot segments or `-rc1` / `-1+cuda`
+// style suffixes). Genuine RFC 1918 hosts (`10.0.0.x`, `10.3.0.x:8080`,
+// `http://192.168.1.x/api`, `"10.20.30.x"`) still match.
+const IPV4_OCTET = "(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])";
+const IPV4_PREFIX = "(?<![0-9A-Za-z_])(?<![0-9]\\.)";
+const IP_VERSION_TAIL = "(?![0-9A-Za-z_])(?!\\.[0-9])(?!-[A-Za-z0-9+._-])";
+
 const NETWORK_RULES = [
-  { kind: "rfc1918-address", hint: ".", re: /\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b/g },
-  { kind: "cgnat-address", hint: ".", re: /\b(?:169\.254\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3})\b/g },
+  {
+    kind: "rfc1918-address",
+    hint: ".",
+    re: new RegExp(
+      `${IPV4_PREFIX}(?:10\\.${IPV4_OCTET}\\.${IPV4_OCTET}\\.${IPV4_OCTET}|192\\.168\\.${IPV4_OCTET}\\.${IPV4_OCTET}|172\\.(?:1[6-9]|2[0-9]|3[01])\\.${IPV4_OCTET}\\.${IPV4_OCTET})${IP_VERSION_TAIL}`,
+      "g",
+    ),
+  },
+  {
+    kind: "cgnat-address",
+    hint: ".",
+    re: new RegExp(
+      `${IPV4_PREFIX}(?:169\\.254\\.${IPV4_OCTET}\\.${IPV4_OCTET}|100\\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.${IPV4_OCTET}\\.${IPV4_OCTET})${IP_VERSION_TAIL}`,
+      "g",
+    ),
+  },
   { kind: "private-hostname", hint: ".", re: /\b[A-Za-z0-9][A-Za-z0-9-]{1,62}\.(?:local|lan|internal|home\.arpa|home|corp)\b/g },
   { kind: "workstation-hostname", hint: "-", re: /\b(?:DESKTOP|LAPTOP|MACBOOK|THINKPAD|SURFACE|WIN)-[A-Za-z0-9]{4,}\b/gi },
   { kind: "t3-connect-url", hintLower: "t3.codes", re: /(?:https?:\/\/|wss?:\/\/)?(?:[A-Za-z0-9-]+\.)+t3\.codes(?::\d+)?(?:\/[^\s"'`<>)]*)?/gi },
@@ -87,6 +109,24 @@ const NETWORK_RULES = [
 const WINDOWS_PATH_RE = /(?:^|[\s("'`=:[{,;>]|[Ff][Ii][Ll][Ee]:\/\/(?:[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt])?\/?)(?:(?:\\{1,4}\?\\{1,2}|\\{1,4}\.\\{1,2}|\/{1,2}\?\/|\/{1,2}\.\/))?[A-Za-z]:(?:\\[^\s"'`<>|,;)]+(?:(?: [A-Za-z0-9._-]+){1,2}(?=\\|["'])[^\s"'`<>|,;)]*| [A-Z][A-Za-z0-9._-]+(?=$|[\s.,;!?)\]"'<]))*|\/(?!\/)[^\s"'`<>|,;)]+(?:(?: [A-Za-z0-9._-]+){1,2}(?=\/|["'])[^\s"'`<>|,;)]*| [A-Z][A-Za-z0-9._-]+(?=$|[\s.,;!?)\]"'<]))*)/gm;
 const POSIX_HOME_RE = /(?:^|[\s("'`=:[{,;>]|[Ff][Ii][Ll][Ee]:\/\/(?:[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt])?)\/(?:Users|home)\/([^/\s"'`<>|,;)]+(?:(?: [A-Za-z0-9._-]+){1,2}(?=\/|["'])| [A-Z][A-Za-z0-9._-]+(?=$|[\s.,;!?)\]"'<]))?)(?:\/[^\s"'`<>|,;)]*)?/gm;
 const GENERIC_MODEL_SEGMENTS = new Set(["provider", "providerid", "model", "modelid", "your-provider", "your-model", "vendor", "name"]);
+
+// Local detector/weight/config artifacts are files, not private provider:model slugs.
+const MODEL_FILE_EXTS = new Set([
+  ".onnx", ".pt", ".pth", ".bin", ".gguf", ".safetensors", ".tflite", ".pb", ".h5", ".keras",
+  ".engine", ".trt", ".plan", ".ckpt", ".mlmodel", ".xml", ".json", ".yaml", ".yml", ".weights",
+  ".pkl", ".joblib", ".ort",
+]);
+
+function isLocalModelPath(pair) {
+  if (!pair) return false;
+  // A `#variant` suffix denotes a hosted router/model variant, never a plain local file.
+  if (pair.includes("#")) return false;
+  if (/^\.\.?[\\/]/.test(pair)) return true;
+  const base = pair.replace(/[.,;:)\]}]+$/, "").split(/[\\/]/).pop() || "";
+  const dot = base.lastIndexOf(".");
+  if (dot <= 0) return false;
+  return MODEL_FILE_EXTS.has(base.slice(dot).toLowerCase());
+}
 
 function ruleCouldMatch(line, lineLower, rule) {
   if (rule.hint && !line.includes(rule.hint)) return false;
@@ -108,56 +148,178 @@ export const HARD_ZERO_TOLERANCE_KINDS = new Set([
 ]);
 
 const RAW_MATCH = Symbol("privacyRawMatch");
+const RAW_INDEX = Symbol("privacyRawIndex");
+const RAW_LENGTH = Symbol("privacyRawLength");
 
 const EMAIL_ALLOWLIST = new Set([
   "github.com", "users.noreply.github.com", "example.com", "example.org", "example.net",
   "localhost", "invalid", "test", "email.com",
 ]);
 
+// RFC 2606 / RFC 6761 reserved names never identify a real person.
+const EMAIL_RESERVED_SUFFIXES = [
+  ".invalid", ".example", ".example.com", ".example.org", ".example.net", ".test", ".localhost", ".github.com",
+];
+
+// `icon@2x.png`, `logo@3x.svg`, `sprite@2x.webp` are retina/image asset names, not mailboxes.
+const EMAIL_ASSET_DOMAIN_RE = /^\d+x\.(?:png|jpe?g|gif|svgz?|webp|avif|ico|bmp|tiff?|woff2?|ttf|otf|eot)$/i;
+
+function isAllowlistedEmailDomain(domain) {
+  const lower = String(domain || "").toLowerCase();
+  if (!lower) return false;
+  if (EMAIL_ALLOWLIST.has(lower)) return true;
+  if (EMAIL_ASSET_DOMAIN_RE.test(lower)) return true;
+  return EMAIL_RESERVED_SUFFIXES.some((suffix) => lower.endsWith(suffix));
+}
+
+// Subresource Integrity / CSP hashes (`sha256-`, `sha384-`, `sha512-` + base64) are
+// build metadata, not Drive IDs or credentials. Only findings fully contained inside
+// such a hash span are suppressed; standalone tokens and split secrets still fail.
+const SRI_HASH_SPAN_RE = /(?<![A-Za-z0-9_])sha(?:256|384|512)-[A-Za-z0-9+/=]+/gi;
+
+function collectSriHashSpans(line) {
+  const spans = [];
+  if (!/\bsha(?:256|384|512)-/i.test(line)) return spans;
+  SRI_HASH_SPAN_RE.lastIndex = 0;
+  let m;
+  while ((m = SRI_HASH_SPAN_RE.exec(line)) !== null) {
+    spans.push([m.index, m.index + m[0].length]);
+    if (m[0].length === 0) SRI_HASH_SPAN_RE.lastIndex += 1;
+  }
+  return spans;
+}
+
 const DRIVE_URL_RE = /https?:\/\/drive\.google\.com\/[^\s)"'<>]*/gi;
 const DRIVE_DOCS_RE = /https?:\/\/docs\.google\.com\/[^\s)"'<>]*\/(?:d|folders)\/[^\s)"'<>]*/gi;
 const DRIVE_BARE_ID_RE = /(?<![A-Za-z0-9_-])(?:0[A-Za-z0-9_-]{27,32}|1[A-Za-z0-9_-]{32}|1[A-Za-z0-9_-]{42})(?![A-Za-z0-9_-])/g;
 const PRIVACY_ALLOW_COMMENT_RE = /^\s*privacy-allow(?!-)(?::|\s|$)(.*)$/i;
+const COMMENT_HASH_PREFIX_RE = /[\s;{}()[\],]/;
+const ALLOW_TOKEN_HINT_RE = /[./\\:@#=]/;
+const TOKEN_BOUNDARY_CHAR_RE = /[A-Za-z0-9._:/\\-]/;
 
-function extractInlinePrivacyAllow(line) {
+function findStringClose(text, from, quote) {
+  for (let i = from; i < text.length; i++) {
+    if (text[i] === "\\") {
+      i++;
+      continue;
+    }
+    if (text[i] === quote) return i;
+  }
+  return -1;
+}
+
+// Only treat a quote as a string delimiter when it has a closing partner and, for
+// apostrophes, when it is not the possessive/contraction apostrophe in English prose
+// ("Don't", "it's", "user's"). This keeps `"10.0.0.x // privacy-allow: 10.0.0.x"`
+// spoofing blocked without swallowing legitimate trailing comments.
+function isStringOpener(text, index) {
+  const quote = text[index];
+  const prev = index > 0 ? text[index - 1] : "";
+  if (quote === "'" && /[A-Za-z0-9]/.test(prev)) return false;
+  return findStringClose(text, index + 1, quote) !== -1;
+}
+
+function readCommentAt(text, start) {
+  if (text.startsWith("<!--", start)) {
+    const close = text.indexOf("-->", start + 4);
+    return {
+      opener: "<!--",
+      end: close === -1 ? text.length : close + 3,
+      body: text.slice(start + 4, close === -1 ? text.length : close),
+    };
+  }
+  if (text.startsWith("/*", start)) {
+    const close = text.indexOf("*/", start + 2);
+    return {
+      opener: "/*",
+      end: close === -1 ? text.length : close + 2,
+      body: text.slice(start + 2, close === -1 ? text.length : close),
+    };
+  }
+  if (text.startsWith("//", start)) {
+    return { opener: "//", end: text.length, body: text.slice(start + 2) };
+  }
+  return { opener: "#", end: text.length, body: text.slice(start + 1) };
+}
+
+function analyzeInlinePrivacyAllow(line) {
   const text = String(line || "");
-  if (!/privacy-allow/i.test(text)) return { matched: false, body: "" };
-  let quote = null;
-  for (let i = 0; i < text.length; i++) {
+  const none = { matched: false, body: "", commentStart: -1, commentEnd: -1 };
+  if (!/privacy-allow/i.test(text)) return none;
+  let i = 0;
+  while (i < text.length) {
     const ch = text[i];
-    if (quote) {
-      if (ch === "\\") {
+    if (ch === '"' || ch === "'" || ch === "`") {
+      if (isStringOpener(text, i)) {
+        i = findStringClose(text, i + 1, ch) + 1;
+      } else {
         i++;
-      } else if (ch === quote) {
-        quote = null;
       }
       continue;
     }
-    if (ch === "'" || ch === '"' || ch === "`") {
-      quote = ch;
+    let comment = null;
+    if (ch === "/" && text[i + 1] === "*") {
+      comment = readCommentAt(text, i);
+    } else if (ch === "/" && text[i + 1] === "/") {
+      const prev = i > 0 ? text[i - 1] : "";
+      // `https://...` and JS regex escapes (`\\/`) are not line comments.
+      if (prev !== ":" && prev !== "\\") comment = readCommentAt(text, i);
+    } else if (ch === "<" && text.startsWith("<!--", i)) {
+      comment = readCommentAt(text, i);
+    } else if (ch === "#") {
+      const prev = i > 0 ? text[i - 1] : "";
+      if (i === 0 || COMMENT_HASH_PREFIX_RE.test(prev)) comment = readCommentAt(text, i);
+    }
+    if (!comment) {
+      i++;
       continue;
     }
-    if (ch === "/" && text[i + 1] === "/") {
-      const m = text.slice(i + 2).match(PRIVACY_ALLOW_COMMENT_RE);
-      if (m) return { matched: true, body: (m[1] || "").trim() };
-      return { matched: false, body: "" };
+    const m = comment.body.match(PRIVACY_ALLOW_COMMENT_RE);
+    if (m) {
+      return { matched: true, body: (m[1] || "").trim(), commentStart: i, commentEnd: comment.end };
     }
-    if (ch === "<" && text.startsWith("<!--", i)) {
-      const end = text.indexOf("-->", i + 4);
-      const commentBody = end === -1 ? text.slice(i + 4) : text.slice(i + 4, end);
-      const m = commentBody.match(PRIVACY_ALLOW_COMMENT_RE);
-      if (m) return { matched: true, body: (m[1] || "").trim() };
-      if (end !== -1) i = end + 2;
-      continue;
-    }
-    if (ch === "#" && (i === 0 || /\s/.test(text[i - 1]))) {
-      const m = text.slice(i + 1).match(PRIVACY_ALLOW_COMMENT_RE);
-      if (m) return { matched: true, body: (m[1] || "").trim() };
-      return { matched: false, body: "" };
-    }
+    // A non-matching `#` (Markdown heading, CSS hex color) or `/* ... */` must not
+    // abort the line: keep scanning for a later real `privacy-allow` comment.
+    i = comment.opener === "#" ? i + 1 : Math.max(comment.end, i + 1);
   }
-  return { matched: false, body: "" };
+  return none;
 }
+
+export function extractInlinePrivacyAllow(line) {
+  const analysis = analyzeInlinePrivacyAllow(line);
+  if (!analysis.matched) return { matched: false, body: "", commentStart: -1 };
+  return { matched: true, body: analysis.body, commentStart: analysis.commentStart };
+}
+
+function splitAllowTokens(body) {
+  return String(body || "")
+    .split(/[\s,;]+/)
+    .map((token) => token.replace(/^[("'`\[{<]+/, "").replace(/[)"'`\]}>,.;]+$/, ""))
+    .filter(Boolean);
+}
+
+function normalizeAllowComparable(value) {
+  let token = String(value || "").replace(/\\+/g, "/");
+  if (/^[A-Za-z]:\//.test(token)) token = token.slice(2);
+  return token.toLowerCase();
+}
+
+function allowTokenMatches(allowToken, rawToken) {
+  const haystack = normalizeAllowComparable(rawToken);
+  const needle = normalizeAllowComparable(allowToken);
+  if (!needle || !haystack) return false;
+  let from = 0;
+  while (from <= haystack.length - needle.length) {
+    const idx = haystack.indexOf(needle, from);
+    if (idx === -1) return false;
+    const before = idx > 0 ? haystack[idx - 1] : "";
+    const after = idx + needle.length < haystack.length ? haystack[idx + needle.length] : "";
+    if ((!before || !TOKEN_BOUNDARY_CHAR_RE.test(before)) && (!after || !TOKEN_BOUNDARY_CHAR_RE.test(after))) return true;
+    from = idx + 1;
+  }
+  return false;
+}
+
 
 function normalizeName(raw) {
   return String(raw || "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -469,16 +631,20 @@ function stripPublicAllowTokens(line, tokens, compiledRes = null) {
 }
 
 export function scanTextForPrivacy(text, context = {}) {
-  const findings = [];
+  let findings = [];
   const line = String(text || "");
   if (!line) return findings;
   const lineLower = line.toLowerCase();
   const allowTokens = context.allowTokens || [];
   const identities = context.identities || [];
-  const inlineAllow = lineLower.includes("privacy-allow") ? extractInlinePrivacyAllow(line) : { matched: false, body: "" };
-  const add = (kind, detail, rawMatch = detail) => {
+  const inlineAllow = lineLower.includes("privacy-allow")
+    ? analyzeInlinePrivacyAllow(line)
+    : { matched: false, body: "", commentStart: -1, commentEnd: -1 };
+  const add = (kind, detail, rawMatch = detail, index = -1, length = 0) => {
     const entry = { kind, detail };
     Object.defineProperty(entry, RAW_MATCH, { value: String(rawMatch || ""), enumerable: false });
+    Object.defineProperty(entry, RAW_INDEX, { value: typeof index === "number" ? index : -1, enumerable: false });
+    Object.defineProperty(entry, RAW_LENGTH, { value: typeof length === "number" ? length : 0, enumerable: false });
     findings.push(entry);
   };
 
@@ -492,7 +658,7 @@ export function scanTextForPrivacy(text, context = {}) {
         .replace(/^\/+(?=[A-Za-z]:)/, "")
         .replace(/[.,;:]+$/, "");
       if (!raw || isPlaceholderPath(raw)) continue;
-      add("personal-windows-path", raw, raw);
+      add("personal-windows-path", raw, raw, m.index, m[0].length);
     }
   }
 
@@ -513,7 +679,7 @@ export function scanTextForPrivacy(text, context = {}) {
         const hasLiteralDollarSegment = trailing.some((s) => s.includes("$") && !isTemplateTokenSegment(s));
         if (!hasLiteralDollarSegment) continue;
       }
-      add("personal-home-path", raw, raw);
+      add("personal-home-path", raw, raw, m.index, m[0].length);
     }
   }
 
@@ -523,7 +689,7 @@ export function scanTextForPrivacy(text, context = {}) {
     let sm;
     while ((sm = rule.re.exec(line)) !== null) {
       if (rule.kind === "assigned-secret" && !isLikelyAssignedSecret(line, sm, rule.re.lastIndex)) continue;
-      add(rule.kind, redact(sm[0]), sm[0]);
+      add(rule.kind, redact(sm[0]), sm[0], sm.index, sm[0].length);
     }
   }
 
@@ -536,16 +702,16 @@ export function scanTextForPrivacy(text, context = {}) {
       const hit = nm[0].trim();
       if (kind === "email-address") {
         const domain = hit.split("@")[1] ? hit.split("@")[1].toLowerCase() : "";
-        if (EMAIL_ALLOWLIST.has(domain)) continue;
-        if (domain.endsWith(".github.com") || domain.endsWith(".example.com") || domain.endsWith(".example.org")) continue;
+        if (isAllowlistedEmailDomain(domain)) continue;
       }
       if (kind === "private-model-flag") {
         const cleanHit = hit.replace(/^[\s"'`([,]+/, "");
-        const pair = (cleanHit.match(/(?:-m|--model)(?:\s+|=)['"]?([^\s'"]+)/) || [])[1] || "";
+        const pair = (line.slice(nm.index).match(/(?:-m|--model)(?:\s+|=)['"]?([^\s'"\[\]<>]+)/) || [])[1] || "";
         if (/[<>]/.test(pair)) continue;
+        if (isLocalModelPath(pair)) continue;
         const segments = pair.split("/").map((s) => s.split("#")[0].toLowerCase());
         if (segments.every((s) => GENERIC_MODEL_SEGMENTS.has(s) || isPlaceholderName(s))) continue;
-        add(kind, redact(cleanHit), cleanHit);
+        add(kind, redact(cleanHit), cleanHit, nm.index, nm[0].length);
         continue;
       }
       if (kind === "private-hostname") {
@@ -561,7 +727,7 @@ export function scanTextForPrivacy(text, context = {}) {
           continue;
         }
       }
-      add(kind, kind === "email-address" ? hit : redact(hit), hit);
+      add(kind, kind === "email-address" ? hit : redact(hit), hit, nm.index, nm[0].length);
     }
   }
 
@@ -572,7 +738,7 @@ export function scanTextForPrivacy(text, context = {}) {
       while ((dm = re.exec(line)) !== null) {
         const url = dm[0];
         const idMatch = url.match(/[A-Za-z0-9_-]{20,}/);
-        if (idMatch) add("real-cloud-folder-url", redact(url), url);
+        if (idMatch) add("real-cloud-folder-url", redact(url), url, dm.index, dm[0].length);
       }
     }
   }
@@ -581,7 +747,7 @@ export function scanTextForPrivacy(text, context = {}) {
     while ((m = DRIVE_BARE_ID_RE.exec(line)) !== null) {
       const candidate = m[0];
       if (/^[0-9a-f]+$/.test(candidate) || /^[0-9A-F]+$/.test(candidate)) continue;
-      add("real-cloud-folder-id", redact(candidate), candidate);
+      add("real-cloud-folder-id", redact(candidate), candidate, m.index, m[0].length);
     }
   }
 
@@ -605,23 +771,61 @@ export function scanTextForPrivacy(text, context = {}) {
     }
   }
 
-  if (inlineAllow.matched) {
-    const softHits = findings.filter((item) => !HARD_ZERO_TOLERANCE_KINDS.has(item.kind));
-    if (softHits.length <= 1) {
-      return findings.filter((item) => HARD_ZERO_TOLERANCE_KINDS.has(item.kind));
-    }
-    const allowBody = inlineAllow.body;
-    const allowBodyLower = allowBody.toLowerCase();
-    return findings.filter((item) => {
-      if (HARD_ZERO_TOLERANCE_KINDS.has(item.kind)) return true;
-      const rawToken = typeof item[RAW_MATCH] === "string" ? item[RAW_MATCH] : String(item.detail || "");
-      if (!rawToken || !allowBody) return true;
-      const slashToken = rawToken.replace(/\\+/g, "/").toLowerCase();
-      const rawLower = rawToken.toLowerCase();
-      return !(allowBodyLower.includes(rawLower) || allowBodyLower.includes(slashToken));
+  // Integrity hashes are build metadata; drop findings fully contained in `shaNNN-` base64.
+  const sriSpans = collectSriHashSpans(line);
+  if (sriSpans.length > 0) {
+    findings = findings.filter((item) => {
+      const start = item[RAW_INDEX];
+      const length = item[RAW_LENGTH];
+      if (typeof start !== "number" || start < 0 || !length) return true;
+      const end = start + length;
+      return !sriSpans.some(([spanStart, spanEnd]) => start >= spanStart && end <= spanEnd);
     });
   }
+
+  if (inlineAllow.matched) return applyInlinePrivacyAllow(findings, inlineAllow);
   return findings;
+}
+
+// `privacy-allow` only waives soft findings that precede the trailing comment. The
+// comment body itself is never re-scanned (no duplicate hits), tokens after a
+// `<!-- privacy-allow -->` block stay reported, and explicit allow tokens must match
+// on exact boundaries (so `10.1.2.x` never waives a shorter prefix of it).
+function applyInlinePrivacyAllow(findings, inlineAllow) {
+  const commentStart = inlineAllow.commentStart;
+  const commentEnd = inlineAllow.commentEnd;
+  const explicitTokens = splitAllowTokens(inlineAllow.body).filter((token) => ALLOW_TOKEN_HINT_RE.test(token));
+  const kept = [];
+  const waivable = [];
+  for (const item of findings) {
+    if (HARD_ZERO_TOLERANCE_KINDS.has(item.kind)) {
+      kept.push(item);
+      continue;
+    }
+    const start = typeof item[RAW_INDEX] === "number" && item[RAW_INDEX] >= 0 ? item[RAW_INDEX] : 0;
+    const end = start + (item[RAW_LENGTH] || 0);
+    if (start >= commentStart && start < commentEnd) continue;
+    if (start >= commentEnd) {
+      kept.push(item);
+      continue;
+    }
+    waivable.push(item);
+  }
+  if (waivable.length === 0) return kept;
+  let waived;
+  if (explicitTokens.length > 0) {
+    waived = new Set(
+      waivable.filter((item) => {
+        const rawToken = typeof item[RAW_MATCH] === "string" ? item[RAW_MATCH] : String(item.detail || "");
+        return explicitTokens.some((token) => allowTokenMatches(token, rawToken));
+      }),
+    );
+  } else if (waivable.length <= 1) {
+    waived = new Set(waivable);
+  } else {
+    waived = new Set();
+  }
+  return kept.concat(waivable.filter((item) => !waived.has(item)));
 }
 
 export function listTrackedFiles(repoRoot) {
