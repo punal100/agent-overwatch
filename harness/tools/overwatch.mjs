@@ -1169,8 +1169,12 @@ Apply all three standing Web Skills on every tick, in this order:
 4. Parallel isolated-worktree floor: keep at least 2-4 independent lanes active when the
    backlog is open. Every delegate_task and t3_thread_launch must carry an explicit
    modelSelection (<provider>/<model>#<variant>). Run a 25m (25-minute) stall watchdog on
-   every lane and reassign stalled work. Staff an independent adversarial verifier stack;
-   use a high-reasoning model for release and milestone gates.
+   every lane and reassign stalled work. Staff an independent adversarial verifier stack
+   with Split-by-Audit-Type routing: mechanical per-slice build/test verifiers stay on
+   the bulk tier (escalating Round-2+ math/CUDA/geometry/concurrency bugs to the
+   high-reasoning tier), while all visual/UI audits, doc-alignment/Diataxis audits, and
+   milestone/release code audits MUST run on an independent Read-Only high-reasoning tier
+   auditor.
 5. Anti-Substitution and silent-block audit: reject work that substitutes a cheaper
    deliverable, and surface every Blocked, PARTIAL, or STUB marker explicitly. A silent
    partial result is a failed tick.
@@ -1233,7 +1237,12 @@ slice yourself.
 4. proactive self-rotation: when age >= 150m, itemCount >= 800, or runCount >= 30,
    write _handoff/HANDOFF.md and hand the goal to a fresh orchestrator before context
    degrades. Rotation is routine, not an emergency.
-5. 4-stage audit before every merge: privacy, invariants, hardcodes, and Diataxis.
+5. 4-stage audit before every merge: privacy, invariants, hardcodes, and Diataxis. Route
+   audits by Split-by-Audit-Type: mechanical per-slice build/test verifiers stay on the
+   bulk tier (escalating Round-2+ math/CUDA/geometry/concurrency bugs to the
+   high-reasoning tier), while all visual/UI audits, doc-alignment/Diataxis audits, and
+   milestone/release code audits MUST run on an independent Read-Only high-reasoning tier
+   auditor.
 6. 3-stage performance gate: measure, compare against the recorded baseline, and refuse
    unexplained regressions.
 7. UI/UX proof: attach real screenshots, recordings, or DOM evidence for any interface
@@ -1273,6 +1282,12 @@ Implement exactly one slice for <project-id>: <slice-name>.
 
 You are an independent adversarial verifier for <project-id>. You are read-only:
 edit: deny. Do not modify, format, or delete any file.
+
+## Tier routing (Split-by-Audit-Type)
+- Mechanical per-slice build/test checks stay on the bulk tier, escalating Round-2+
+  math/CUDA/geometry/concurrency bugs to the high-reasoning tier.
+- All visual/UI audits, doc-alignment/Diataxis audits, and milestone/release code audits
+  MUST run on an independent Read-Only high-reasoning tier auditor.
 
 ## Verification protocol
 1. Inspect the real git diff (including staged and untracked files). Ignore summaries;

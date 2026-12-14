@@ -562,8 +562,51 @@ test("v1.3.5 templates, examples, and cron prompts keep the 20-minute default an
   assert.equal(read("examples/theo-t3-recommended/SKILLS.md").includes("web-session-handoff"), true);
 
   const operatorWords = read("docs/reference/requirements/operator-words.md");
-  for (const marker of ["P01", "P02", "P03", "P04", "P05", "P06"]) {
+  for (const marker of ["P01", "P02", "P03", "P04", "P05", "P06", "P07"]) {
     assert.equal(operatorWords.includes(marker), true, `operator-words.md must preserve ${marker}`);
   }
+  assert.equal(operatorWords.includes("option b sounds good"), true, "operator-words.md must preserve verbatim P07 text");
   assert.equal(operatorWords.includes("\r"), false, "operator-words.md must keep LF line endings");
+
+  // P07 Option B: Split-by-Audit-Type verifier routing across templates, skills, prompts, release notes, and changelog.
+  for (const rel of [
+    "harness/templates/AGENTS.t3.md",
+    "orchestrator/skills/t3-code-agent/SKILL.md",
+    "orchestrator/skills/pc-dev-workspace/SKILL.md",
+    "docs/releases/v1.3.5.md",
+    "CHANGELOG.md",
+  ]) {
+    const text = read(rel);
+    for (const token of [
+      "Split-by-Audit-Type",
+      "bulk tier",
+      "Round-2+",
+      "geometry",
+      "visual/UI audits",
+      "doc-alignment/Diataxis audits",
+      "milestone/release code audits",
+      "Read-Only high-reasoning tier auditor",
+    ]) {
+      assert.equal(text.includes(token), true, `${rel} must cover Option B token "${token}"`);
+    }
+  }
+  for (const kind of ["web-schedule", "orchestrator-goal", "adversarial-verifier"]) {
+    const text = generatePrompt(kind);
+    for (const token of [
+      "Split-by-Audit-Type",
+      "bulk tier",
+      "Round-2+",
+      "math/CUDA/geometry/concurrency",
+      "visual/UI audits",
+      "doc-alignment/Diataxis audits",
+      "milestone/release code audits",
+      "Read-Only high-reasoning tier",
+    ]) {
+      assert.equal(text.includes(token), true, `generatePrompt("${kind}") must cover Option B token "${token}"`);
+    }
+  }
+  const agentsT3 = read("harness/templates/AGENTS.t3.md").toLowerCase();
+  for (const forbidden of ["opencode", "antigravity", "inbox-watchdog"]) {
+    assert.equal(agentsT3.includes(forbidden), false, `AGENTS.t3.md must stay free of "${forbidden}"`);
+  }
 });
