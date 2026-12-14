@@ -7,14 +7,118 @@
 // ABSENT telemetry instead of crashing read-only wakeup sweeps.
 import fs from "node:fs";
 import path from "node:path";
-import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { isMainModule, launchLease, loadHarnessConfig, cleanGitEnv } from "./harness-config.mjs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { isMainModule, launchLease, loadHarnessConfig, cleanGitEnv as harnessCleanGitEnv } from "./harness-config.mjs";
 import { acquireSyncLock, releaseSyncLock } from "./drive-code-sync.mjs";
+
+// Prefer the shared fs/git safety module; fall back gracefully when an older installed
+// scripts/agent copy does not yet ship it alongside this tool.
+let fsSafety = null;
+try {
+  fsSafety = await import("./fs-git-safety.mjs");
+} catch {
+  fsSafety = null;
+}
 
 export const DEFAULT_T3_TIMEOUT_MS = 5000;
 export const DEFAULT_T3_WAIT_MS = 60000;
 export const T3_WAIT_POLL_MS = 1000;
 export const T3_BIN_ENV = "AGENT_OVERWATCH_T3_BIN";
+
+const T3_MAX_BUFFER = 8 * 1024 * 1024;
+const T3_GIT_MAX_BUFFER = 16 * 1024 * 1024;
+const T3_KILL_GRACE_MS = 200;
+const TASKKILL_TIMEOUT_MS = 5000;
+const MAX_VALID_PID = 0x7fffffff;
+const GIT_GLOBAL_VALUE_FLAGS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"]);
+
+const safetyCleanGitEnv = typeof fsSafety?.cleanGitEnv === "function" ? fsSafety.cleanGitEnv : harnessCleanGitEnv;
+
+function hasQuotepathArg(args) {
+  for (let index = 0; index < args.length; index++) {
+    const arg = String(args[index]);
+    if (arg === "--" || !arg.startsWith("-")) break;
+    if (/^-ccore\.quotepath=/i.test(arg)) return true;
+    if (arg === "-c" && index + 1 < args.length) {
+      if (/^core\.quotepath=/i.test(String(args[index + 1]))) return true;
+      index += 1;
+      continue;
+    }
+    if (GIT_GLOBAL_VALUE_FLAGS.has(arg)) index += 1;
+  }
+  return false;
+}
+
+function fallbackRunGitSync(args, opts = {}) {
+  const options = opts && typeof opts === "object" ? opts : {};
+  const rawArgs = Array.isArray(args) ? args.map(String) : [];
+  const finalArgs = hasQuotepathArg(rawArgs) || options.quotePath === true
+    ? rawArgs
+    : ["-c", "core.quotepath=false", ...rawArgs];
+  const baseEnv = options.env && typeof options.env === "object" ? { ...process.env, ...options.env } : process.env;
+  try {
+    return spawnSync("git", finalArgs, {
+      cwd: options.cwd || process.cwd(),
+      env: safetyCleanGitEnv(baseEnv),
+      encoding: options.encoding || "utf8",
+      timeout: options.timeout,
+      maxBuffer: T3_GIT_MAX_BUFFER,
+      windowsHide: true,
+      shell: false,
+    });
+  } catch (error) {
+    return { status: null, signal: null, stdout: "", stderr: "", error };
+  }
+}
+
+const safetyRunGitSync = typeof fsSafety?.runGitSync === "function" ? fsSafety.runGitSync : fallbackRunGitSync;
+
+function fallbackKillProcessTree(pid, opts = {}) {
+  if (!Number.isInteger(pid) || pid <= 0 || pid > MAX_VALID_PID) return { ok: false, reason: "INVALID_PID" };
+  const options = opts && typeof opts === "object" ? opts : {};
+  const platform = options._platform || process.platform;
+  const signal = typeof options.signal === "string" && options.signal ? options.signal : "SIGTERM";
+  const spawnFn = typeof options._spawnSync === "function" ? options._spawnSync : spawnSync;
+  const killFn = typeof options._kill === "function" ? options._kill : (target, sig) => process.kill(target, sig);
+  if (platform === "win32") {
+    let res = null;
+    try {
+      res = spawnFn("taskkill", ["/T", "/F", "/PID", String(pid)], {
+        shell: false,
+        windowsHide: true,
+        timeout: TASKKILL_TIMEOUT_MS,
+        stdio: "ignore",
+      });
+    } catch (error) {
+      res = { error };
+    }
+    if (res && !res.error && (res.status === 0 || res.status === undefined)) return { ok: true, pid, method: "taskkill" };
+    try {
+      killFn(pid, signal);
+      return { ok: true, pid, method: "kill", signal };
+    } catch (error) {
+      return { ok: false, pid, reason: error && error.code ? String(error.code) : "KILL_FAILED" };
+    }
+  }
+  try {
+    killFn(-pid, signal);
+    return { ok: true, pid, method: "process-group", signal };
+  } catch (error) {
+    if (!error || error.code !== "ESRCH") {
+      return { ok: false, pid, reason: error && error.code ? String(error.code) : "KILL_FAILED" };
+    }
+  }
+  try {
+    killFn(pid, signal);
+    return { ok: true, pid, method: "pid", signal };
+  } catch (error) {
+    return { ok: false, pid, reason: error && error.code ? String(error.code) : "KILL_FAILED" };
+  }
+}
+
+const safetyKillProcessTree = typeof fsSafety?.killProcessTree === "function"
+  ? fsSafety.killProcessTree
+  : fallbackKillProcessTree;
 
 export const T3_STATUS = {
   OK: "OK",
@@ -122,23 +226,95 @@ export function resolveT3Bin({
 export function defaultT3Runner({ bin, argv, timeoutMs = DEFAULT_T3_TIMEOUT_MS, cwd = process.cwd(), env = process.env } = {}) {
   const bounded = Number.isInteger(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_T3_TIMEOUT_MS;
   return new Promise((resolve) => {
-    execFile(
-      bin,
-      argv,
-      { cwd, encoding: "utf8", timeout: bounded, windowsHide: true, maxBuffer: 8 * 1024 * 1024, env },
-      (error, stdout, stderr) => {
-        const timedOut = Boolean(error && (error.killed || error.code === "ETIMEDOUT" || String(error.code || "").includes("ETIMEDOUT")));
-        let status = 0;
-        if (error) status = typeof error.code === "number" ? error.code : 1;
-        resolve({
-          stdout: stdout || "",
-          stderr: stderr || "",
-          status,
-          timedOut,
-          error: error ? { code: error.code === undefined ? null : error.code, message: error.message } : null,
-        });
-      },
-    );
+    let settled = false;
+    let timedOut = false;
+    let overflowed = false;
+    let child = null;
+    let timer = null;
+    let killTimer = null;
+    const outChunks = [];
+    const errChunks = [];
+    let totalBytes = 0;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
+      resolve(result);
+    };
+    const buildResult = ({ status = 1, error = null }) => ({
+      stdout: Buffer.concat(outChunks).toString("utf8"),
+      stderr: Buffer.concat(errChunks).toString("utf8"),
+      status,
+      timedOut,
+      error,
+    });
+    const killTree = (signal = "SIGTERM") => {
+      if (child && Number.isInteger(child.pid) && child.pid > 0) {
+        try {
+          safetyKillProcessTree(child.pid, { signal });
+        } catch {}
+      }
+    };
+    try {
+      child = spawn(bin, Array.isArray(argv) ? argv.map(String) : [], {
+        cwd,
+        env,
+        windowsHide: true,
+        shell: false,
+        detached: process.platform !== "win32",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (error) {
+      finish(buildResult({
+        status: 1,
+        error: { code: error && error.code !== undefined ? error.code : null, message: error && error.message ? error.message : String(error) },
+      }));
+      return;
+    }
+    const collect = (chunk, chunks) => {
+      if (overflowed) return;
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
+      if (totalBytes + buffer.length > T3_MAX_BUFFER) {
+        overflowed = true;
+        killTree("SIGKILL");
+        return;
+      }
+      chunks.push(buffer);
+      totalBytes += buffer.length;
+    };
+    child.stdout.on("data", (chunk) => collect(chunk, outChunks));
+    child.stderr.on("data", (chunk) => collect(chunk, errChunks));
+    child.on("error", (error) => {
+      finish(buildResult({
+        status: typeof error.code === "number" ? error.code : 1,
+        error: { code: error.code === undefined ? null : error.code, message: error.message },
+      }));
+    });
+    child.on("close", (code, signal) => {
+      let error = null;
+      if (timedOut) {
+        error = { code: "ETIMEDOUT", killed: true, signal: "SIGTERM", message: `t3 command timed out after ${bounded}ms` };
+      } else if (overflowed) {
+        error = { code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER", message: `t3 stdout/stderr exceeded ${T3_MAX_BUFFER} bytes` };
+      } else if (signal) {
+        error = { code: signal, killed: true, signal, message: `t3 command terminated by signal ${signal}` };
+      }
+      const status = timedOut || overflowed ? 1 : (typeof code === "number" ? code : 1);
+      finish(buildResult({ status, error }));
+    });
+    timer = setTimeout(() => {
+      timedOut = true;
+      killTree("SIGTERM");
+      killTimer = setTimeout(() => {
+        killTree("SIGKILL");
+        finish(buildResult({
+          status: 1,
+          error: { code: "ETIMEDOUT", killed: true, signal: "SIGTERM", message: `t3 command timed out after ${bounded}ms` },
+        }));
+      }, T3_KILL_GRACE_MS);
+      if (typeof killTimer.unref === "function") killTimer.unref();
+    }, bounded);
   });
 }
 
@@ -160,7 +336,13 @@ export function gitResultFromSpawn(res) {
 
 export function defaultGitRunner({ args, cwd = process.cwd(), timeoutMs = DEFAULT_T3_TIMEOUT_MS } = {}) {
   const bounded = Number.isInteger(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_T3_TIMEOUT_MS;
-  const res = spawnSync("git", args, { cwd, env: cleanGitEnv(), encoding: "utf8", timeout: bounded, windowsHide: true });
+  const res = safetyRunGitSync(args, {
+    cwd,
+    env: safetyCleanGitEnv(),
+    encoding: "utf8",
+    timeout: bounded,
+    maxBuffer: T3_GIT_MAX_BUFFER,
+  });
   return gitResultFromSpawn(res);
 }
 

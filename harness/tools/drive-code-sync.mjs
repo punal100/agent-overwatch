@@ -9,9 +9,117 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { isMainModule, loadHarnessConfig, cleanGitEnv } from "./harness-config.mjs";
+import { isMainModule, loadHarnessConfig, cleanGitEnv as harnessCleanGitEnv } from "./harness-config.mjs";
+
+// Prefer the shared fs/git safety module; fall back gracefully when an older installed
+// scripts/agent copy does not yet ship it alongside this tool.
+let fsSafety = null;
+try {
+  fsSafety = await import("./fs-git-safety.mjs");
+} catch {
+  fsSafety = null;
+}
+
+const DRIVE_SYNC_GIT_MAX_BUFFER = 64 * 1024 * 1024;
+const PROCESS_PROBE_MAX_BUFFER = 4 * 1024 * 1024;
+const RCLONE_PROBE_MAX_BUFFER = 4 * 1024 * 1024;
+
+const safeCleanGitEnv = typeof fsSafety?.cleanGitEnv === "function" ? fsSafety.cleanGitEnv : harnessCleanGitEnv;
+
+const GIT_GLOBAL_VALUE_FLAGS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"]);
+
+function hasQuotepathArg(args) {
+  for (let index = 0; index < args.length; index++) {
+    const arg = String(args[index]);
+    if (arg === "--" || !arg.startsWith("-")) break;
+    if (/^-ccore\.quotepath=/i.test(arg)) return true;
+    if (arg === "-c" && index + 1 < args.length) {
+      if (/^core\.quotepath=/i.test(String(args[index + 1]))) return true;
+      index += 1;
+      continue;
+    }
+    if (GIT_GLOBAL_VALUE_FLAGS.has(arg)) index += 1;
+  }
+  return false;
+}
+
+function fallbackRunGitSync(args, opts = {}) {
+  const options = opts && typeof opts === "object" ? opts : {};
+  const rawArgs = Array.isArray(args) ? args.map(String) : [];
+  const finalArgs = hasQuotepathArg(rawArgs) || options.quotePath === true
+    ? rawArgs
+    : ["-c", "core.quotepath=false", ...rawArgs];
+  const baseEnv = options.env && typeof options.env === "object" ? { ...process.env, ...options.env } : process.env;
+  try {
+    return spawnSync("git", finalArgs, {
+      cwd: options.cwd || process.cwd(),
+      env: safeCleanGitEnv(baseEnv),
+      encoding: options.encoding || "utf8",
+      timeout: options.timeout,
+      maxBuffer: Number.isFinite(options.maxBuffer) && options.maxBuffer > 0 ? options.maxBuffer : DRIVE_SYNC_GIT_MAX_BUFFER,
+      windowsHide: true,
+      shell: false,
+    });
+  } catch (error) {
+    return { status: null, signal: null, stdout: "", stderr: "", error };
+  }
+}
+
+const safeRunGitSync = typeof fsSafety?.runGitSync === "function" ? fsSafety.runGitSync : fallbackRunGitSync;
+
+function fallbackValidateSafeRelativePath(relPath) {
+  if (typeof relPath !== "string" || !relPath) return { ok: false, reason: "INVALID_PATH", value: null };
+  if (relPath.includes("\0") || /[\x00-\x1f\x7f]/.test(relPath)) return { ok: false, reason: "CONTROL_CHAR", value: null };
+  if (relPath.includes(":") || path.posix.isAbsolute(relPath) || path.win32.isAbsolute(relPath) || /^[\\/]/.test(relPath)) {
+    return { ok: false, reason: "ABSOLUTE_PATH", value: null };
+  }
+  const normalized = relPath.replace(/\\/g, "/");
+  for (const segment of normalized.split("/")) {
+    if (!segment || segment === "." || segment === ".." || /[. ]$/.test(segment)) {
+      return { ok: false, reason: "UNSAFE_SEGMENT", value: null };
+    }
+    const base = segment.split(".")[0].trimEnd().toUpperCase();
+    if (/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(base)) {
+      return { ok: false, reason: "RESERVED_DEVICE_NAME", value: null };
+    }
+  }
+  return { ok: true, reason: null, value: normalized };
+}
+
+const safeValidateSafeRelativePath = typeof fsSafety?.validateSafeRelativePath === "function"
+  ? fsSafety.validateSafeRelativePath
+  : fallbackValidateSafeRelativePath;
+
+function fallbackWriteFileAtomicSync(targetPath, content, opts = {}) {
+  const options = typeof opts === "string"
+    ? { encoding: opts }
+    : (opts && typeof opts === "object" ? opts : {});
+  const target = path.resolve(targetPath);
+  const dir = path.dirname(target);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = path.join(dir, `.${path.basename(target)}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`);
+  const writeOpts = { encoding: options.encoding === undefined ? "utf8" : options.encoding };
+  if (options.mode !== undefined) writeOpts.mode = options.mode;
+  let renamed = false;
+  try {
+    fs.writeFileSync(tmp, content, writeOpts);
+    fs.renameSync(tmp, target);
+    renamed = true;
+    return target;
+  } finally {
+    if (!renamed) {
+      try {
+        fs.unlinkSync(tmp);
+      } catch {}
+    }
+  }
+}
+
+const safeWriteFileAtomicSync = typeof fsSafety?.writeFileAtomicSync === "function"
+  ? fsSafety.writeFileAtomicSync
+  : fallbackWriteFileAtomicSync;
 
 export const LOCK_FILE_NAME = "agent-overwatch-drive-sync.lock";
 export const DEFAULT_MAX_MIB = 250;
@@ -130,13 +238,11 @@ export function classifyTrackedFile(relPath) {
 
 function defaultGitRunner(args, cwd) {
   try {
-    return execFileSync("git", args, {
+    return safeRunGitSync(args, {
       cwd,
-      env: cleanGitEnv(),
+      env: safeCleanGitEnv(),
       encoding: "utf8",
-      maxBuffer: 64 * 1024 * 1024,
-      stdio: ["ignore", "pipe", "ignore"],
-      windowsHide: true,
+      maxBuffer: DRIVE_SYNC_GIT_MAX_BUFFER,
     });
   } catch {
     return null;
@@ -165,10 +271,15 @@ function invokeGitRunner(run, args, cwd) {
   return null;
 }
 
+function gitArgsWithQuotepath(args) {
+  const list = Array.isArray(args) ? args.map(String) : [];
+  return hasQuotepathArg(list) ? list : ["-c", "core.quotepath=false", ...list];
+}
+
 export function inspectGitSyncState(repoRoot, { gitRunner } = {}) {
   const root = path.resolve(repoRoot);
   const run = typeof gitRunner === "function" ? gitRunner : defaultGitRunner;
-  const call = (args) => invokeGitRunner(run, args, root);
+  const call = (args) => invokeGitRunner(run, gitArgsWithQuotepath(args), root);
   const headRaw = gitOutputText(call(["rev-parse", "--short", "HEAD"]));
   const branchRaw = gitOutputText(call(["rev-parse", "--abbrev-ref", "HEAD"]));
   const statusRaw = gitOutputText(call(["status", "--porcelain", "--untracked-files=no"]));
@@ -243,14 +354,17 @@ export function collectWhitelist(repoRoot, { excludeRegexes = [], forceInclude =
   const root = path.resolve(repoRoot);
   let raw;
   try {
-    raw = execFileSync("git", ["ls-files", "--stage", "-z"], {
+    const result = safeRunGitSync(["ls-files", "--stage", "-z"], {
       cwd: root,
-      env: cleanGitEnv(),
+      env: safeCleanGitEnv(),
       encoding: "buffer",
-      stdio: ["ignore", "pipe", "ignore"],
-      maxBuffer: 64 * 1024 * 1024,
-      windowsHide: true,
+      maxBuffer: DRIVE_SYNC_GIT_MAX_BUFFER,
     });
+    if (!result || result.error || result.status !== 0) {
+      const detail = result && result.error ? result.error.message : `exit ${result ? result.status : "unknown"}`;
+      throw new Error(detail);
+    }
+    raw = Buffer.isBuffer(result.stdout) ? result.stdout : Buffer.from(String(result.stdout || ""), "utf8");
   } catch (err) {
     throw new Error(`git ls-files failed in "${root}": ${err && err.message ? err.message : String(err)}`);
   }
@@ -266,7 +380,7 @@ export function collectWhitelist(repoRoot, { excludeRegexes = [], forceInclude =
     const match = entry.match(/^(\d{6}) ([0-9a-fA-F]+) ([0-3])\t([\s\S]*)$/);
     const mode = match ? match[1] : null;
     const rel = (match ? match[4] : entry).replace(/\\/g, "/");
-    if (!rel || rel.includes("\n") || rel.includes("\r") || rel.includes("\u0000")) {
+    if (!rel || !safeValidateSafeRelativePath(rel).ok) {
       skipped.push({ path: rel, reason: "unsafe-filename" });
       continue;
     }
@@ -360,6 +474,10 @@ export function buildSyncReceipt({
   syncedAt = null,
 } = {}) {
   const paths = normalizePathList(files).sort(compareCodePoint);
+  for (const relPath of paths) {
+    const verdict = safeValidateSafeRelativePath(relPath);
+    if (!verdict.ok) throw new Error(`Unsafe relative path "${relPath}" (${verdict.reason}).`);
+  }
   const reasons = {};
   if (skippedByReason && typeof skippedByReason === "object") {
     for (const key of Object.keys(skippedByReason).sort(compareCodePoint)) {
@@ -387,18 +505,8 @@ export function buildSyncReceipt({
 export function writeLocalSyncReceipt(repoRoot, receipt) {
   const root = path.resolve(repoRoot);
   const target = path.join(root, LOCAL_SYNC_RECEIPT_REL);
-  const dir = path.dirname(target);
-  fs.mkdirSync(dir, { recursive: true });
-  const tmp = `${target}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}`;
-  try {
-    fs.writeFileSync(tmp, `${asciiJsonStringify(receipt, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-    fs.renameSync(tmp, target);
-    return target;
-  } finally {
-    try {
-      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
-    } catch {}
-  }
+  safeWriteFileAtomicSync(target, `${asciiJsonStringify(receipt, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  return target;
 }
 
 export function readLocalSyncReceipt(repoRoot) {
@@ -440,6 +548,8 @@ export function buildBundleCompletePayload(bundleDir, { head = null, createdAt =
       if (!entry.isFile()) continue;
       const fileStat = fs.statSync(full);
       const rel = path.relative(root, full).split(path.sep).join("/");
+      const verdict = safeValidateSafeRelativePath(rel);
+      if (!verdict.ok) throw new Error(`Unsafe bundle relative path "${rel}" (${verdict.reason}).`);
       const content = fs.readFileSync(full);
       files.push({
         path: rel,
@@ -467,16 +577,8 @@ export function writeBundleCompleteMarker(bundleDir, opts = {}) {
   const root = path.resolve(bundleDir);
   const payload = buildBundleCompletePayload(root, opts);
   const target = path.join(root, COMPLETE_MARKER_FILE);
-  const tmp = path.join(root, `.${COMPLETE_MARKER_FILE}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}`);
-  try {
-    fs.writeFileSync(tmp, `${asciiJsonStringify(payload, 2)}\n`, { encoding: "utf8", mode: 0o644 });
-    fs.renameSync(tmp, target);
-    return payload;
-  } finally {
-    try {
-      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
-    } catch {}
-  }
+  safeWriteFileAtomicSync(target, `${asciiJsonStringify(payload, 2)}\n`, { encoding: "utf8", mode: 0o644 });
+  return payload;
 }
 
 export function buildDedupeCheckArgs({ remote, configPath = null } = {}) {
@@ -547,6 +649,11 @@ export function parseDedupeOutput(output) {
 }
 
 export function writeFileList(files, { dir = os.tmpdir(), name } = {}) {
+  for (const file of files) {
+    const relPath = file && typeof file === "object" ? file.path : file;
+    const verdict = safeValidateSafeRelativePath(relPath);
+    if (!verdict.ok) throw new Error(`Unsafe relative path "${relPath}" (${verdict.reason}).`);
+  }
   fs.mkdirSync(dir, { recursive: true });
   const fileName = name || `agent-overwatch-files-${process.pid}-${Date.now()}.txt`;
   const target = path.join(dir, fileName);
@@ -728,7 +835,12 @@ function normalizeActiveRcloneCount(value) {
 export function detectActiveRcloneProcesses({ platform = process.platform, runner } = {}) {
   const run = typeof runner === "function"
     ? runner
-    : (bin, args) => spawnSync(bin, args, { encoding: "utf8", timeout: 4000, windowsHide: true });
+    : (bin, args) => spawnSync(bin, args, {
+      encoding: "utf8",
+      timeout: 4000,
+      windowsHide: true,
+      maxBuffer: PROCESS_PROBE_MAX_BUFFER,
+    });
   const invoke = (bin, args) => {
     try {
       const result = run(bin, args);
@@ -1094,7 +1206,7 @@ function readSyncState(statePath) {
 
 function writeSyncState(statePath, payload) {
   try {
-    fs.writeFileSync(statePath, JSON.stringify(payload), "utf8");
+    safeWriteFileAtomicSync(statePath, JSON.stringify(payload), { encoding: "utf8" });
   } catch {}
 }
 
@@ -1224,7 +1336,11 @@ function runWriteComplete(opts) {
       return 3;
     }
     const childEnv = buildChildEnv();
-    const version = spawnRcloneSync(opts.rclone, ["version"], { encoding: "utf8", env: childEnv });
+    const version = spawnRcloneSync(opts.rclone, ["version"], {
+      encoding: "utf8",
+      env: childEnv,
+      maxBuffer: RCLONE_PROBE_MAX_BUFFER,
+    });
     if (version.error || version.status !== 0) {
       const unsupportedShim = Boolean(version.error && version.error.code === "UNSUPPORTED_SHIM");
       const message = unsupportedShim ? version.error.message : `rclone is not runnable ("${opts.rclone}"). Install rclone or pass --rclone <path>.`;
@@ -1325,7 +1441,9 @@ export function runSync(opts) {
   });
   const statePath = syncStatePath(root, remote);
   const previous = readSyncState(statePath);
-  const previousPaths = previous && Array.isArray(previous.paths) ? previous.paths : [];
+  const previousPaths = previous && Array.isArray(previous.paths)
+    ? previous.paths.filter((relPath) => typeof relPath === "string" && safeValidateSafeRelativePath(relPath).ok)
+    : [];
   const currentPaths = whitelist.files.map((f) => f.path);
   const caseRenameDrift = detectCaseRenameDrift(currentPaths, previousPaths);
   const guard = evaluateGuards({
@@ -1454,7 +1572,11 @@ export function runSync(opts) {
     }
 
     const childEnv = buildChildEnv();
-    const version = spawnRcloneSync(opts.rclone, ["version"], { encoding: "utf8", env: childEnv });
+    const version = spawnRcloneSync(opts.rclone, ["version"], {
+      encoding: "utf8",
+      env: childEnv,
+      maxBuffer: RCLONE_PROBE_MAX_BUFFER,
+    });
     if (version.error || version.status !== 0) {
       const unsupportedShim = Boolean(version.error && version.error.code === "UNSUPPORTED_SHIM");
       const message = unsupportedShim ? version.error.message : `rclone is not runnable ("${opts.rclone}"). Install rclone or pass --rclone <path>.`;
