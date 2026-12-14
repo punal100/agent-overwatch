@@ -36,13 +36,14 @@ Save this as the only scheduled prompt you reuse. Replace the angle-bracket plac
 ## Arming the Schedule: Dedicated T3 Cron Supervisor
 
 1. Launch one long-lived **Dedicated T3 Cron Supervisor** thread with `t3_thread_launch` and an explicit `modelSelection` from `orchestrator_capabilities`.
-2. Create the schedule on that cron thread - `schedule_task` with `{ type: "interval", everyMs: 3600000 }` (`60000` ms minimum) and the prompt from `overwatch.mjs prompt --kind cron-supervisor`.
+2. Create the schedule on that cron thread - `schedule_task` with `{ type: "interval", everyMs: 1200000 }` (20-minute Dedicated T3 Cron Supervisor default, distinct from Gemini Web's 1-hour recurring floor; `60000` ms minimum) and the prompt from `overwatch.mjs prompt --kind cron-supervisor`.
 3. Never bind the schedule with `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator: it injects a blank session into the live working thread (Thread Hijack), creates an Idle Trap, and orphans the schedule after rotation. The cron discovers the active orchestrator on each tick through `t3_thread_list` and `Active Sessions & Harness Topology`.
 4. Record both the cron thread id and the scheduled task id in `_handoff/HANDOFF.md`.
 5. When the milestone finishes or a human blocker is reached, `delete_scheduled_task` (or pause with `enabled: false`) and surface the blocker in the wakeup reply.
 
 ### Scheduling cadence by host
 
+- **Dedicated T3 Cron Supervisor (default inside T3 Code):** run `schedule_task` with `{ type: "interval", everyMs: 1200000 }` (**20-minute** check cadence, distinct from Gemini Web's 1-hour floor; `60000` ms minimum) on its own long-lived cron thread.
 - **Gemini Web (default):** use a **recurring 1-hour (minimum interval), never-expiring schedule**. Gemini Web does not allow self-chaining schedulers from inside a scheduled run - it only offers either a single one-time schedule or a never-expiring recurring schedule with a 1-hour minimum. Leave it active for the milestone and pause or disable it cleanly once done or blocked.
 - **Other Web AI hosts / external cron runners:** use the shortest reliable recurring interval the platform supports, and stop chaining once the milestone finishes or hits a blocker.
 

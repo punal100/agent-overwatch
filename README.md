@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>Two-plane context engineering, autonomous supervision, and anti-context-rot tooling for Web AI orchestrators and PC coding harnesses.</strong><br>
-  Scheduled Web AI supervision (1-hour minimum recurring default on Gemini Web) from a Dedicated T3 Cron Supervisor, mechanical self-rotation (`150 min` / `800` items / `30` runs / `~200K` tokens), Thin-Coordinator subagents with a `25 min` stall watchdog, reactive inbox watchdogs, ranked spec lookups, and clean pre-compaction session rotation.
+  Scheduled Web AI supervision (1-hour minimum recurring default on Gemini Web) alongside a 20-minute (`everyMs: 1200000`) Dedicated T3 Cron Supervisor, mechanical self-rotation (`150 min` / `800` items / `30` runs / `~200K` tokens), Thin-Coordinator subagents with a `25 min` stall watchdog, reactive inbox watchdogs, ranked spec lookups, and clean pre-compaction session rotation.
 </p>
 
 <p align="center">
@@ -150,7 +150,7 @@ Use [`examples/theo-t3-recommended/`](examples/theo-t3-recommended/README.md) wh
 
 1. **Launch one scoped thread per task** with `projectId` (or `scratch: true`), a self-contained `message`, `clientRequestId`, and a pinned `modelSelection` from `orchestrator_capabilities`. Use `workspaceStrategy: { type: "worktree", baseRef, branch, startFromOrigin }` for implementation slices and commit first: T3 does not copy uncommitted edits.
 2. **Keep one writer per worktree.** Read-only scouts report findings; the verifier runs with `edit: deny`. `t3_thread_send` steers or queues follow-ups, `t3_thread_read` reads only new work, and a timed-out `t3_thread_wait` with `next` ends the turn instead of polling.
-3. **Schedule supervision from a Dedicated T3 Cron Supervisor thread** - never call `schedule_task` with `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator. The cron thread carries an explicit `modelSelection`, discovers the live orchestrator through `t3_thread_list` plus `_handoff/HANDOFF.md`, runs one-shot `overwatch.mjs wakeup --repo . --json`, then stops. Generate both prompts with `overwatch.mjs prompt --kind web-schedule|cron-supervisor`, and use `web-instructions` for the vendor-neutral custom instructions block. Arm `watch_pull_request` for PR-gated work and end the turn.
+3. **Schedule supervision from a Dedicated T3 Cron Supervisor thread** - run `schedule_task` at the **20-minute (`everyMs: 1200000`) default** (distinct from Gemini Web's 1-hour floor), and never call `schedule_task` with `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator. The cron thread carries an explicit `modelSelection`, discovers the live orchestrator through `t3_thread_list` plus `_handoff/HANDOFF.md`, runs one-shot `overwatch.mjs wakeup --repo . --json`, then stops. Generate both prompts with `overwatch.mjs prompt --kind web-schedule|cron-supervisor`, and use `web-instructions` for the vendor-neutral custom instructions block. Arm `watch_pull_request` for PR-gated work and end the turn.
 4. **Do not arm the inbox loop.** `inbox-watchdog.mjs --wait` and `_handoff/inbox/` polling are optional compatibility for non-T3 sets; a pure T3 cockpit uses native messaging and schedules.
 5. **Fall back cleanly:** when T3 MCP is not declared, run host-local `t3-ctl.mjs launch --plan` first, then launch. The CLI is host-local, cannot bind an existing worktree, and cannot reach a linked machine; those cases stay on MCP.
 
