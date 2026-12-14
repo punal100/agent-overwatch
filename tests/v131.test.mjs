@@ -36,6 +36,7 @@ import {
   formatVerify,
   resolveHookInvocation,
   redactValue,
+  trimSnippet,
   runCli as runOverwatchCli,
 } from "../harness/tools/overwatch.mjs";
 import { T3_STATUS, cmdStatus as cmdT3Status, cmdEnv as cmdT3Env } from "../harness/tools/t3-ctl.mjs";
@@ -1538,5 +1539,183 @@ test("ship blockers: scripts/agent junction fails closed, assigned-secret precis
   } finally {
     fs.rmSync(tmpRepo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     fs.rmSync(outsideTools, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test("v1.3.6 trimSnippet keeps ranked diagnostic headlines alongside tail context without weakening verify assertions (Bug #1)", () => {
+  assert.equal(trimSnippet("", "", 8), "");
+  assert.equal(trimSnippet("  \r\n\t ", "   ", 8), "");
+  assert.equal(trimSnippet(undefined, null, 8), "");
+
+  assert.equal(trimSnippet("alpha\r\nbeta\r\ngamma", "", 8), "alpha\nbeta\ngamma");
+  assert.equal(trimSnippet("alpha\r\nbeta", "gamma", 8), "alpha\nbeta\ngamma");
+  assert.equal(trimSnippet("only", "", 1), "only");
+
+  const node22Tap = [
+    "TAP version 13",
+    "# Subtest: agentScripts.test.mjs",
+    "not ok 1 - core tool hash matches manifest",
+    "  ---",
+    "  duration_ms: 12.34",
+    "  type: 'test'",
+    "  location: 'scripts/agent/agentScripts.test.mjs:42:3'",
+    "  failureType: 'testCodeFailure'",
+    "  error: |-",
+    "    Hash mismatch for scripts/agent/code-outline.mjs",
+    "  code: 'ERR_ASSERTION'",
+    "  ...",
+    "# tests 1",
+    "# suites 0",
+    "# pass 0",
+    "# fail 1",
+    "# cancelled 0",
+    "# skipped 0",
+    "# todo 0",
+    "# duration_ms 123.45",
+  ];
+  const node22Snippet = trimSnippet(node22Tap.join("\n"), "", 8);
+  const node22Lines = node22Snippet.split("\n");
+  assert.equal(node22Lines.length, 8);
+  assert.ok(node22Lines.includes("not ok 1 - core tool hash matches manifest"));
+  assert.ok(node22Lines.includes("# fail 1"));
+  assert.ok(node22Lines.includes("# duration_ms 123.45"));
+  assert.ok(node22Snippet.includes("not ok 1 - core tool hash matches manifest"));
+
+  const node24Output = [
+    "\u25B6 scripts/agent/agentScripts.test.mjs",
+    "\u2139 tests 1",
+    "\u2139 suites 0",
+    "\u2139 pass 0",
+    "\u2139 fail 1",
+    "\u2139 cancelled 0",
+    "\u2139 skipped 0",
+    "\u2139 todo 0",
+    "\u2139 duration_ms 123.45",
+    "",
+    "\u2716 failing tests:",
+    "",
+    "test at scripts/agent/agentScripts.test.mjs:42:3",
+    "\u2716 hash mismatch check (3.21ms)",
+    "  AssertionError [ERR_ASSERTION]: Hash mismatch for scripts/agent/code-outline.mjs",
+    "      at TestContext.<anonymous> (scripts/agent/agentScripts.test.mjs:42:3)",
+    "      at Test.runInAsyncScope (node:internal/test_runner/test:1113:25)",
+    "      at Test.processPendingSubtests (node:internal/test_runner/test:788:12)",
+    "      at node:internal/test_runner/runner:123:4",
+    "  {",
+    "    generatedMessage: false,",
+    "    code: 'ERR_ASSERTION',",
+    "    actual: 'bbb',",
+    "    expected: 'aaa',",
+    "    operator: 'strictEqual',",
+    "    diff: 'simple'",
+    "  }",
+  ].join("\n");
+  const node24Snippet = trimSnippet(node24Output, "", 8);
+  const node24Lines = node24Snippet.split("\n");
+  assert.equal(node24Lines.length, 8);
+  assert.ok(node24Lines.includes("  AssertionError [ERR_ASSERTION]: Hash mismatch for scripts/agent/code-outline.mjs"));
+  assert.ok(node24Lines.includes("\u2139 fail 1"));
+  assert.ok(node24Lines.includes("\u2716 failing tests:"));
+  assert.ok(node24Lines.includes("\u2716 hash mismatch check (3.21ms)"));
+  assert.ok(node24Lines.includes("  }"));
+  assert.equal(node24Snippet.includes("    generatedMessage: false,"), false);
+  assert.equal(node24Snippet.includes("      at TestContext.<anonymous>"), false);
+  const node24WideLines = trimSnippet(node24Output, "", 10).split("\n");
+  assert.equal(node24WideLines.length, 10);
+  assert.ok(node24WideLines.includes("test at scripts/agent/agentScripts.test.mjs:42:3"));
+  assert.ok(node24WideLines.includes("  AssertionError [ERR_ASSERTION]: Hash mismatch for scripts/agent/code-outline.mjs"));
+  assert.ok(node24WideLines.includes("\u2139 fail 1"));
+
+  const plainLines = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`);
+  const plain = plainLines.join("\n");
+  assert.equal(trimSnippet(plain, "", 0), "line 12");
+  assert.equal(trimSnippet(plain, "", 1), "line 12");
+  assert.equal(trimSnippet(plain, "", 2), "line 11\nline 12");
+  assert.equal(trimSnippet(plain, "", 8), plainLines.slice(-8).join("\n"));
+  assert.equal(trimSnippet(plain, "", 3.9), plainLines.slice(-3).join("\n"));
+  assert.equal(trimSnippet(plain, "", NaN), plainLines.slice(-8).join("\n"));
+  assert.equal(trimSnippet(plain, "", -4), "line 12");
+
+  const mixed = [
+    "header",
+    "Error: boom",
+    "noise 1",
+    "noise 2",
+    "noise 3",
+    "noise 4",
+    "noise 5",
+    "noise 6",
+    "noise 7",
+    "tail a",
+    "tail b",
+    "tail c",
+    "tail d",
+  ];
+  assert.equal(
+    trimSnippet(mixed.join("\n"), "", 8),
+    ["Error: boom", "noise 5", "noise 6", "noise 7", "tail a", "tail b", "tail c", "tail d"].join("\n"),
+  );
+});
+
+test("v1.3.6 runVerify hook output preserves Node 24 multi-line failure headline and tail context (Bug #1)", async () => {
+  const repo = createTempGitRepo("overwatch-v136-trimsnippet-");
+  try {
+    initRepo({ targetDir: repo, cockpit: "t3" });
+    const cfgPath = path.join(repo, ".agent-harness.json");
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+    cfg.minSystemFreeGiB = 0.01;
+    const failureLines = [
+      "\u25B6 scripts/agent/agentScripts.test.mjs",
+      "\u2139 tests 1",
+      "\u2139 suites 0",
+      "\u2139 pass 0",
+      "\u2139 fail 1",
+      "\u2139 cancelled 0",
+      "\u2139 skipped 0",
+      "\u2139 todo 0",
+      "\u2139 duration_ms 123.45",
+      "",
+      "\u2716 failing tests:",
+      "",
+      "test at scripts/agent/agentScripts.test.mjs:42:3",
+      "\u2716 hash mismatch check (3.21ms)",
+      "  AssertionError [ERR_ASSERTION]: Hash mismatch for scripts/agent/code-outline.mjs",
+      "      at TestContext.<anonymous> (scripts/agent/agentScripts.test.mjs:42:3)",
+      "      at Test.runInAsyncScope (node:internal/test_runner/test:1113:25)",
+      "      at Test.processPendingSubtests (node:internal/test_runner/test:788:12)",
+      "      at node:internal/test_runner/runner:123:4",
+      "  {",
+      "    generatedMessage: false,",
+      "    code: 'ERR_ASSERTION',",
+      "    actual: 'bbb',",
+      "    expected: 'aaa',",
+      "    operator: 'strictEqual',",
+      "    diff: 'simple'",
+      "  }",
+    ];
+    const asciiJsString = (value) =>
+      JSON.stringify(value).replace(/[\u0080-\uffff]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`);
+    const script = `process.stderr.write(${asciiJsString(`${failureLines.join("\n")}\n`)}); process.exit(1);`;
+    cfg.verifyHooks = [{ name: "node24-failure", command: "node", args: ["-e", script], required: true }];
+    fs.writeFileSync(cfgPath, `${JSON.stringify(cfg, null, 2)}\n`, "utf8");
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-m", "chore: add node24 failure hook"]);
+
+    const res = await runVerify({ repo, minSystemFreeGiB: 0.01 });
+    assert.equal(res.ok, false);
+    const hookCheck = res.checks.find((c) => c.name === "hook:node24-failure");
+    assert.ok(hookCheck);
+    assert.equal(hookCheck.status, "FAIL");
+    const outputLines = hookCheck.output.split("\n");
+    assert.ok(outputLines.length <= 8, `expected <=8 output lines, got ${outputLines.length}`);
+    assert.ok(hookCheck.output.includes("  AssertionError [ERR_ASSERTION]: Hash mismatch for scripts/agent/code-outline.mjs"));
+    assert.ok(hookCheck.output.includes("\u2139 fail 1"));
+    assert.ok(hookCheck.output.includes("\u2716 failing tests:"));
+    assert.ok(hookCheck.output.includes("  }"));
+    const formatted = formatVerify(res);
+    assert.match(formatted, /Verify: FAILED/);
+    assert.ok(formatted.includes("  AssertionError [ERR_ASSERTION]: Hash mismatch for scripts/agent/code-outline.mjs"));
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
