@@ -207,7 +207,7 @@ test("v1.3.3 payload, brief, and compaction caps are codified across templates, 
 
 test("v1.3.3 CLI reference documents prompt --kind, session-record, sessionHealth, requirementBlockAudit, and exit codes", () => {
   const cliDoc = read("docs/reference/cli-tools.md");
-  assert.match(cliDoc, /overwatch\.mjs prompt --kind <web-schedule\|web-instructions\|cron-supervisor\|orchestrator-goal\|worker-slice\|adversarial-verifier>/);
+  assert.match(cliDoc, /overwatch\.mjs prompt --kind <web-schedule\|web-instructions\|web-handoff\|cron-supervisor\|orchestrator-goal\|worker-slice\|adversarial-verifier>/);
   assert.match(cliDoc, /overwatch\.mjs session-record/);
   assert.match(cliDoc, /agent-overwatch prompt/);
   assert.match(cliDoc, /agent-overwatch session-record/);

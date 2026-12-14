@@ -545,6 +545,7 @@ test("v1.3.3 prompt generator covers all six kinds with privacy-clean generic co
   assert.deepEqual([...VALID_PROMPT_KINDS], [
     "web-schedule",
     "web-instructions",
+    "web-handoff",
     "cron-supervisor",
     "orchestrator-goal",
     "worker-slice",
@@ -697,7 +698,7 @@ test("v1.3.3 prompt --brief-out writes full briefs and emits strictly capped poi
     for (const kind of VALID_PROMPT_KINDS) {
       const relativePath = `.cache/briefs/${kind}.md`;
       const expectedPath = path.join(repo, ".cache", "briefs", `${kind}.md`);
-      const cap = ["web-instructions", "orchestrator-goal", "worker-slice", "adversarial-verifier"].includes(kind) ? 500 : 1500;
+      const cap = ["web-instructions", "web-handoff", "orchestrator-goal", "worker-slice", "adversarial-verifier"].includes(kind) ? 500 : 1500;
       const cli = captureCli();
       const code = await runCli([
         "prompt", "--kind", kind, "--repo", repo, "--brief-out", relativePath, "--json",

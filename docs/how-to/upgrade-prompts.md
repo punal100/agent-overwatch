@@ -13,6 +13,13 @@ Use these copy-paste prompts to upgrade adopted project repositories and Web AI 
 2. Upgrade your Web AI orchestrator instructions (and optionally dispatch Prompt 1 across multiple repositories) by pasting **Prompt 2** into your Web AI chat.
 3. Review the reported `git diff --stat`, gate results, and any flagged local conflicts before committing or pushing.
 
+## v1.3.4 Upgrade Notes
+
+v1.3.4 adds a manual session handoff protocol. Apply these two checks before your next rotation:
+
+1. **Adopt the handoff skill:** save `orchestrator/skills/web-session-handoff/SKILL.md` alongside the three standing Web skills, so a wrap-up, handoff, continuation, context-rollover, or fresh-session prompt flushes unsaved decisions, rejected dead ends, and verified research into durable repository or Drive artifacts first, then emits a pointer-only handoff instead of a prose recap.
+2. **Replace hand-written handoffs with the generated prompt:** use `node scripts/agent/overwatch.mjs prompt --kind web-handoff`, or add `--brief-out .cache/briefs/web-handoff.md` to emit a `< 500`-char pointer only. The `<= 20` pointer lines, `<= 5` constraints or rejected dead ends with `WHY`, `KNOWN GAP:` lines, Stranger Test, and the `Verified against:` first reply then stay identical across sessions; see [`web-session-handoff.md`](../../orchestrator/workflows/web-session-handoff.md).
+
 ## v1.3.3 Upgrade Notes
 
 v1.3.3 changes supervision defaults. Apply these three checks while upgrading, before you resume a schedule:
@@ -80,11 +87,13 @@ Upgrade my Web AI orchestrator skills to match the latest `agent-overwatch` rele
    - (Include `orchestrator/skills/opencode-agent/SKILL.md` and `orchestrator/skills/antigravity-agent/SKILL.md` only if I use those non-T3 harnesses.)
    - `orchestrator/workflows/scheduled-wakeup.md` (Primary Web Supervision Schedule prompt + Dedicated T3 Cron Supervisor arming steps + legacy checklist)
    - `orchestrator/workflows/web-custom-instructions.md` (Drop-in vendor-neutral 3-rule Web AI custom instructions block)
+   - `orchestrator/skills/web-session-handoff/SKILL.md` (Two-artifact manual session handoff: flush durable state first, then a `<= 20`-line pointer-only continuation prompt with Stranger Test and incoming live verification)
+   - `orchestrator/workflows/web-session-handoff.md` (Drop-in handoff template matching `overwatch.mjs prompt --kind web-handoff`)
    - `orchestrator/workflows/recovery-playbooks.md` (including the missed-rotation / hijacked-thread / orphaned-schedule scenario)
    - `docs/how-to/web-supervision-schedule.md` and `docs/how-to/t3-self-rotation-and-cron.md`
 
 2. Diff and update my saved Web AI skills / instructions (Web AI Skills, Claude Projects, Custom GPT Instructions, or Gems):
-   - Compare the upstream templates against my currently saved skill instructions and highlight what changed (new commands such as `overwatch.mjs audit --stage all`, updated safety/invariants/performance/UI-UX/Diataxis rules, or deprecations). For v1.3.3 specifically, call out the Dedicated T3 Cron Supervisor that replaces every `bindToCurrentThread: true` + `freshSession: true` schedule on the Main Orchestrator, the mechanical rotation cutoffs (`>= 150` minutes / `>= 800` items / `>= 30` runs / `~200K` tokens), the explicit `modelSelection` gate, the `25 min` stall watchdog, the `2-4` parallel worktree floor, the independent high-reasoning adversarial verifier stack, and the generic `overwatch.mjs prompt --kind <web-schedule|web-instructions|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier>` surface.
+   - Compare the upstream templates against my currently saved skill instructions and highlight what changed (new commands such as `overwatch.mjs audit --stage all`, updated safety/invariants/performance/UI-UX/Diataxis rules, or deprecations). For v1.3.3 specifically, call out the Dedicated T3 Cron Supervisor that replaces every `bindToCurrentThread: true` + `freshSession: true` schedule on the Main Orchestrator, the mechanical rotation cutoffs (`>= 150` minutes / `>= 800` items / `>= 30` runs / `~200K` tokens), the explicit `modelSelection` gate, the `25 min` stall watchdog, the `2-4` parallel worktree floor, the independent high-reasoning adversarial verifier stack, and the generic `overwatch.mjs prompt --kind <web-schedule|web-instructions|web-handoff|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier>` surface. For v1.3.4 specifically, call out the pointer-only `web-handoff` manual session handoff prompt: flush durable state before drafting, keep the continuation at `<= 20` pointer lines with `<= 5` constraints or rejected dead ends and `WHY`, state `KNOWN GAP:` lines explicitly, and have the incoming session verify live evidence and open with `Verified against:` before it stops.
    - Produce (or directly apply, if this platform allows editing saved skills) the updated skill files while STRICTLY preserving my private local settings:
      * Local workstation paths and checkout directories
      * Personal model/provider routing preferences

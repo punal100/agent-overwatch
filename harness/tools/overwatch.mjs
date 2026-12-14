@@ -1041,6 +1041,7 @@ export const PROMPT_VERSION = "1.0.0";
 export const VALID_PROMPT_KINDS = Object.freeze([
   "web-schedule",
   "web-instructions",
+  "web-handoff",
   "cron-supervisor",
   "orchestrator-goal",
   "worker-slice",
@@ -1051,6 +1052,35 @@ const PROMPT_TEMPLATES = Object.freeze({
   "web-instructions": `1. **Zero-Parrot / Verify-First:** Never repeat or extrapolate project status, datasets, assets, code, or requirements from prior conversation memory; verify against live repository, Drive, or tool evidence first, and begin every substantive project reply with a 1-line \`Verified against:\` header naming the live source checked (or \`Verified against: none (unverified)\` if no live check ran). Never say features are "complete" without checking \`TODO.md\` + active roadmaps for unwired, deferred, or blocked items, and always inspect live T3 threads including child subagents (\`t3_thread_list(includeSubagents=true)\`) before claiming idle or recommending a rotation.
 2. **Always Load Project Skills:** Load the standing Web orchestrator skills (\`pc-dev-workspace\`, \`t3-code-agent\`, \`project-drive-sync\`) even on casual, leading, or observational project, dataset, asset, requirement, or status prompts without explicit mentions -- including \`"should we / shouldn't we"\`, \`"could we / can we / can't we"\`, \`"is it / is X"\`, \`"i assume..."\`, \`"wait so..."\`, \`"did you..."\`, \`"why is..."\`, \`"which is better"\`, \`"seems like / looks idle / i noticed"\`, \`"question..."\`, and \`"..., yes?"\` -- not only on formal supervision ticks.
 3. **Superseded Terms & Hard Violations:** When older docs, templates, or summaries conflict with newer operator directives, the newest entry in \`docs/reference/requirements/operator-words.md\` always wins; flag hard governance violations (such as \`freshSession: true\` on the Main Orchestrator, skipping read-only adversarial verification, or hiding \`Blocked\`/\`PARTIAL\`/\`STUB\` work) directly as \`VIOLATION\`.
+`,
+  "web-handoff": `# Web Session Handoff (generic project)
+
+You are closing a Web orchestrator session for <project-id>. Produce a handoff a
+stranger can execute, not a narrative of what happened.
+
+## Step 1 - Flush durable state first
+Before drafting anything, write every unsaved decision, rejected dead end, and
+verified research finding into durable artifacts: docs/, research/, and the Drive
+INDEX. Never seed AI prose into
+docs/reference/requirements/operator-words.md; that file is human-only Rank-1
+authority holding verbatim operator words.
+
+## Step 2 - Emit a pointer-only handoff prompt (<= 20 lines)
+- Pointers only: <project-id>, repository paths, the Drive INDEX path, and active
+  doc locations. No pasted logs, no code dumps, no cached status prose.
+- <= 5 standing constraints or rejected dead ends, each with an explicit WHY.
+- One KNOWN GAP: line per unverified, blocked, or open item.
+- Stranger Test: a fresh session with zero prior memory must orient from these
+  pointers plus live tools alone, without trusting any stale claim.
+
+## Step 3 - Incoming session protocol
+Verify live state directly: t3_thread_list(includeSubagents=true), the Drive INDEX,
+docs/reference/requirements/operator-words.md, and TODO.md plus active roadmaps.
+Open the first reply with a 1-line \`Verified against: ...\` header, then STOP so the
+operator decides the next prompt. Never auto-dispatch, never auto-launch a worker,
+and never act unasked.
+
+Generate this prompt with: node scripts/agent/overwatch.mjs prompt --kind web-handoff
 `,
   "web-schedule": `# Web Supervision Schedule (generic project)
 
@@ -1209,7 +1239,7 @@ Never approve on partial evidence and never edit to make the patch pass.
 
 export const PROMPT_POINTER_MAX_CHARS = 1500;
 export const PROMPT_COMPACT_POINTER_MAX_CHARS = 500;
-const PROMPT_COMPACT_POINTER_KINDS = new Set(["web-instructions", "orchestrator-goal", "worker-slice", "adversarial-verifier"]);
+const PROMPT_COMPACT_POINTER_KINDS = new Set(["web-instructions", "web-handoff", "orchestrator-goal", "worker-slice", "adversarial-verifier"]);
 
 const PROMPT_PAYLOAD_GUARDRAILS = `
 ## Payload & compaction caps
@@ -1233,6 +1263,16 @@ Read the full custom instructions at {{BRIEF}} before answering any project ques
 Verify live evidence, begin with a 1-line Verified against: header, load pc-dev-workspace,
 t3-code-agent, and project-drive-sync on casual project prompts, and treat the newest
 docs/reference/requirements/operator-words.md entry as authoritative.
+`,
+  "web-handoff": `# Web Handoff pointer
+
+Brief: {{BRIEF}}
+
+Flush decisions, dead ends, research into docs/, research/, or the Drive INDEX first
+(never operator-words.md). Emit a <= 20-line pointer-only handoff: <project-id>,
+repo/INDEX pointers, <= 5 constraints or dead ends with WHY, KNOWN GAP:, Stranger Test.
+Incoming verifies t3_thread_list(includeSubagents=true), Drive INDEX, operator-words.md,
+TODO.md, open with \`Verified against:\`, then STOP.
 `,
   "web-schedule": `# Web Supervision Schedule pointer
 
@@ -1368,6 +1408,7 @@ export const PROMPT_HELP = [
   "Kinds:",
   "  web-schedule          Standing Web Supervision Schedule tick checklist",
   "  web-instructions      Vendor-neutral Web AI custom instructions (3 rules)",
+  "  web-handoff           Pointer-only manual session handoff prompt (<= 20 lines)",
   "  cron-supervisor       Dedicated T3 Cron Supervisor thread prompt",
   "  orchestrator-goal     Thin Main Orchestrator goal prompt",
   "  worker-slice          Single-writer isolated worktree slice prompt",
@@ -3050,7 +3091,7 @@ export const HELP = [
   "  doctor   Environment, manifest, managed-block, Diataxis, and governance checks",
   "  wakeup   Full status sweep (T3 MCP-first, disk, git, worktrees, audit, Drive; legacy probes opt-in)",
   "  session-record  Merge session health into .cache/overwatch-session.json (rotation gates)",
-  "  prompt   Print a privacy-clean supervision prompt (--kind web-schedule|web-instructions|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier; --brief-out <path> for pointer mode)",
+  "  prompt   Print a privacy-clean supervision prompt (--kind web-schedule|web-instructions|web-handoff|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier; --brief-out <path> for pointer mode)",
   "  t3       Delegate to t3-ctl.mjs (pass flags after `t3`)",
   "  sync     Delegate to drive-code-sync.mjs (pass flags after `sync`)",
   "  oc       Delegate to opencode-ctl.mjs when installed (pass flags after `oc`)",

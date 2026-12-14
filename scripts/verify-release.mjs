@@ -166,6 +166,7 @@ export function verifyReleaseIntegrity({
       "overwatch.mjs audit",
       "overwatch.mjs prompt",
       "web-instructions",
+      "web-handoff",
       "overwatch.mjs session-record",
       "overwatch.mjs init",
       "overwatch.mjs adopt",
