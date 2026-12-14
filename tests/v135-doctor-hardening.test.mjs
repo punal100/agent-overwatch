@@ -134,9 +134,34 @@ test("v1.3.5 auditCronGovernance flags positive prescriptions and ignores prohib
     assert.equal(result.findings.filter((finding) => finding.code === "CRON_T3_INTERVAL_TOO_LONG").length, 1);
     assert.equal(result.findings.every((finding) => finding.file === docRel && Number.isInteger(finding.line) && finding.line > 0), true);
 
-    // A standalone prohibition-only file is clean.
-    fs.writeFileSync(docPath, "Never call schedule_task with bindToCurrentThread: true + freshSession: true on the Main Orchestrator.\n", "utf8");
+    // A standalone prohibition-only file is clean, including wrapped prose, HANDOFF topology tables, and adjacent bullets.
+    fs.writeFileSync(docPath, [
+      "Never call schedule_task with",
+      "bindToCurrentThread: true + freshSession: true on the Main Orchestrator.",
+      "",
+      "| Role | Thread | Mode |",
+      "| --- | --- | --- |",
+      "| Main Orchestrator | thread-1 | active |",
+      "| Dedicated T3 Cron Supervisor | thread-2 | freshSession: true |",
+      "",
+      "- Main Orchestrator coordinates slices.",
+      "- Dedicated T3 Cron Supervisor runs with freshSession: true.",
+      "",
+    ].join("\n"), "utf8");
     assert.deepEqual(auditCronGovernance(repo), { status: "PASS", findings: [] });
+
+    // A single line combining both violations must report BOTH codes, and upward migrations are flagged.
+    fs.writeFileSync(docPath, [
+      "schedule_task({ bindToCurrentThread: true, freshSession: true, everyMs: 3600000 })",
+      "Changed from everyMs: 1200000 to everyMs: 3600000.",
+      "",
+    ].join("\n"), "utf8");
+    const combined = auditCronGovernance(repo);
+    assert.equal(combined.status, "WARN");
+    assert.deepEqual(
+      combined.findings.map((finding) => `${finding.code}@${finding.line}`),
+      ["CRON_MAIN_FRESH_SESSION@1", "CRON_T3_INTERVAL_TOO_LONG@1", "CRON_T3_INTERVAL_TOO_LONG@2"],
+    );
 
     // A missing or non-regular governance file is ignored without throwing.
     fs.rmSync(docPath);
@@ -255,6 +280,36 @@ test("v1.3.5 auditBuildCacheEnv reports exact finding codes for Windows and POSI
   assert.deepEqual(findingPairs(wrapper), ["SCCACHE_WRAPPER_MISSING_DIR:RUSTC_WRAPPER"]);
   assert.equal(wrapper.findings[0].message.includes("OS drive"), true);
 
+  // Unquoted Windows explicit path with spaces pointing to sccache.exe must report BOTH spaces and missing SCCACHE_DIR.
+  const spacedSccache = "C:" + WIN_SEP + "Program Files" + WIN_SEP + "sccache" + WIN_SEP + "sccache.exe";
+  const spacedWrapper = auditBuildCacheEnv({ RUSTC_WRAPPER: spacedSccache }, {
+    platform: "win32",
+    pathExists: (target) => target === spacedSccache,
+    resolveCommand: () => false,
+  });
+  assert.deepEqual(findingPairs(spacedWrapper), [
+    "LAUNCHER_UNQUOTED_SPACES:RUSTC_WRAPPER",
+    "SCCACHE_WRAPPER_MISSING_DIR:RUSTC_WRAPPER",
+  ]);
+
+  // Multi-token quoted launcher and quoted empty values are flagged accurately.
+  const quotedEdge = auditBuildCacheEnv(
+    {
+      RUSTC_WRAPPER: '""',
+      CMAKE_CXX_COMPILER_LAUNCHER: '"' + goodLauncher + '" "--flag"',
+    },
+    {
+      platform: "win32",
+      pathExists: () => false,
+      resolveCommand: () => false,
+    },
+  );
+  assert.deepEqual(findingPairs(quotedEdge), [
+    "CACHE_ENV_EMPTY:RUSTC_WRAPPER",
+    "LAUNCHER_BINARY_MISSING:CMAKE_CXX_COMPILER_LAUNCHER",
+    "LAUNCHER_UNQUOTED_SPACES:CMAKE_CXX_COMPILER_LAUNCHER",
+  ]);
+
   // Redaction removes every configured path from findings and messages.
   const redacted = auditBuildCacheEnv(env, {
     platform: "win32",
@@ -282,6 +337,7 @@ test("v1.3.5 classifyStaleWorktrees partitions non-main worktrees disjointly and
     { path: "removable", main: false, locked: false, prunable: false, missingPath: false, superseded: true, dirtyTracked: 0, untracked: 0 },
     { path: "prunable", main: false, locked: false, prunable: true, missingPath: false, superseded: true, dirtyTracked: 0, untracked: 0 },
     { path: "missing", main: false, locked: false, prunable: false, missingPath: true, superseded: true, dirtyTracked: 0, untracked: 0 },
+    { path: "locked-missing", main: false, locked: true, prunable: false, missingPath: true, superseded: true, dirtyTracked: 0, untracked: 0 },
   ];
   const classified = classifyStaleWorktrees(worktrees);
   assert.deepEqual(classified.prunable.map((wt) => wt.path).sort(), ["missing", "prunable"]);

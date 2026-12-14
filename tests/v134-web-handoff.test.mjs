@@ -388,8 +388,10 @@ test("v1.3.4 CLI help surfaces list web-handoff for both entry points", async ()
 test("v1.3.4 release metadata, docs index, and tests wiring stay in sync", () => {
   const pkg = JSON.parse(read("package.json"));
   const shipVersion = pkg.version;
-  const [shipMajor, shipMinor] = shipVersion.split(".").map((part) => Number.parseInt(part, 10));
-  assert.equal(shipMajor > 1 || (shipMajor === 1 && shipMinor >= 3), true, `package.json must stay at v1.3.4 or newer (got ${shipVersion})`);
+  const [shipMajor, shipMinor, shipPatch] = shipVersion.split(".").map((part) => Number.parseInt(part, 10));
+  const atLeastV134 =
+    shipMajor > 1 || (shipMajor === 1 && (shipMinor > 3 || (shipMinor === 3 && shipPatch >= 4)));
+  assert.equal(atLeastV134, true, `package.json must stay at v1.3.4 or newer (got ${shipVersion})`);
   assert.equal(pkg.scripts.test.includes("tests/v134-web-handoff.test.mjs"), true, "npm test must run the v1.3.4 suite");
 
   for (const rel of [

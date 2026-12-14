@@ -1929,6 +1929,31 @@ function cronEveryMsLiteral(line) {
   return values;
 }
 
+function isCronStructuralBoundary(line) {
+  const trimmed = String(line ?? "").trim();
+  return trimmed === "" || /^\s*(?:\||#|(?:[-*+]|\d+\.)\s)/.test(line);
+}
+
+function isDedicatedCronLine(line) {
+  return /\bdedicated\s+(?:t3\s+)?cron\b/i.test(line) || /\bcron-supervisor\b/i.test(line);
+}
+
+function hasNegativeCronFraming(lines, index) {
+  const line = lines[index];
+  if (CRON_NEGATIVE_FRAMING_RE.test(line)) return true;
+  // Inherit negative framing across wrapped continuation lines in the same paragraph/bullet.
+  if (isCronStructuralBoundary(line)) return false;
+  const floor = Math.max(0, index - CRON_AUDIT_LINE_WINDOW);
+  for (let j = index - 1; j >= floor; j--) {
+    const prev = lines[j];
+    const prevTrimmed = prev.trim();
+    if (prevTrimmed === "" || /^\s*(?:\||#)/.test(prev) || /[.!?;:]$/.test(prevTrimmed)) break;
+    if (CRON_NEGATIVE_FRAMING_RE.test(prev)) return true;
+    if (isCronStructuralBoundary(prev)) break;
+  }
+  return false;
+}
+
 // Deterministic detector for contradictory or legacy T3 cron governance. It reads the
 // canonical supervision surfaces plus the gitignored session record, and ignores every
 // prohibition, historical migration, and Gemini Web floor sentence so a healthy repository
@@ -1948,20 +1973,35 @@ export function auditCronGovernance(repoRoot = process.cwd()) {
     const lines = text.split(/\r?\n/);
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
+      if (hasNegativeCronFraming(lines, i)) continue;
       const hasFresh = FRESH_SESSION_TRUE_RE.test(line) || FRESH_SESSION_PAREN_TRUE_RE.test(line);
-      if (hasFresh && !CRON_NEGATIVE_FRAMING_RE.test(line)) {
-        const start = Math.max(0, i - CRON_AUDIT_LINE_WINDOW);
-        const end = Math.min(lines.length, i + CRON_AUDIT_LINE_WINDOW + 1);
+      if (hasFresh) {
+        const dedicated = isDedicatedCronLine(line);
+        const sameLine = BIND_CURRENT_TRUE_RE.test(line) || (!dedicated && MAIN_ORCHESTRATOR_RE.test(line));
         let counterpart = false;
-        for (let j = start; j < end; j++) {
-          if (j === i) continue;
-          if (CRON_NEGATIVE_FRAMING_RE.test(lines[j])) continue;
-          if (BIND_CURRENT_TRUE_RE.test(lines[j]) || MAIN_ORCHESTRATOR_RE.test(lines[j])) {
-            counterpart = true;
-            break;
+        if (!sameLine) {
+          const backFloor = Math.max(0, i - CRON_AUDIT_LINE_WINDOW);
+          for (let j = i - 1; j >= backFloor; j--) {
+            if (isCronStructuralBoundary(lines[j + 1])) break;
+            if (lines[j].trim() === "" || /^\s*(?:\||#)/.test(lines[j])) break;
+            if (hasNegativeCronFraming(lines, j)) continue;
+            if (BIND_CURRENT_TRUE_RE.test(lines[j]) || (!dedicated && MAIN_ORCHESTRATOR_RE.test(lines[j]))) {
+              counterpart = true;
+              break;
+            }
+          }
+          if (!counterpart && !/^\s*(?:\||#)/.test(line)) {
+            const fwdCeil = Math.min(lines.length - 1, i + CRON_AUDIT_LINE_WINDOW);
+            for (let j = i + 1; j <= fwdCeil; j++) {
+              if (isCronStructuralBoundary(lines[j])) break;
+              if (hasNegativeCronFraming(lines, j)) continue;
+              if (BIND_CURRENT_TRUE_RE.test(lines[j]) || (!dedicated && MAIN_ORCHESTRATOR_RE.test(lines[j]))) {
+                counterpart = true;
+                break;
+              }
+            }
           }
         }
-        const sameLine = BIND_CURRENT_TRUE_RE.test(line) || MAIN_ORCHESTRATOR_RE.test(line);
         if (sameLine || counterpart) {
           findings.push({
             code: "CRON_MAIN_FRESH_SESSION",
@@ -1969,13 +2009,16 @@ export function auditCronGovernance(repoRoot = process.cwd()) {
             line: i + 1,
             message: "prescribes freshSession: true bound to the Main Orchestrator instead of a Dedicated T3 Cron Supervisor",
           });
-          continue;
         }
       }
-      if (CRON_NEGATIVE_FRAMING_RE.test(line)) continue;
       const intervalValues = cronEveryMsLiteral(line);
       if (intervalValues.length === 0) continue;
-      const migration = /\bfrom\b[^.]*\bto\b/i.test(line) && intervalValues.some((value) => value <= DEFAULT_T3_CRON_INTERVAL_MS);
+      const migrationMatch = /\bfrom\b[^.]*\bto\b([\s\S]*)$/i.exec(line);
+      const migrationTargets = migrationMatch ? cronEveryMsLiteral(migrationMatch[1]) : [];
+      const migration =
+        Boolean(migrationMatch) &&
+        ((migrationTargets.length > 0 && migrationTargets.every((value) => value <= DEFAULT_T3_CRON_INTERVAL_MS)) ||
+          (migrationTargets.length === 0 && /\b(?:20\s*-?\s*min(?:ute)?s?|1200000)\b/i.test(migrationMatch[1])));
       if (migration) continue;
       for (const value of intervalValues) {
         if (value > DEFAULT_T3_CRON_INTERVAL_MS) {
@@ -2024,13 +2067,10 @@ function stripOuterQuotes(value) {
 
 function isFullyQuoted(value) {
   const text = String(value ?? "").trim();
-  return text.length >= 2 && ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'")));
-}
-
-function launcherPrimaryToken(value) {
-  const text = String(value ?? "").trim();
-  if (isFullyQuoted(text)) return stripOuterQuotes(text);
-  return text.split(/\s+/)[0] || "";
+  if (text.length < 2) return false;
+  const quote = text[0];
+  if ((quote !== '"' && quote !== "'") || !text.endsWith(quote)) return false;
+  return !text.slice(1, -1).includes(quote);
 }
 
 function isAbsoluteForPlatform(value, platform) {
@@ -2088,13 +2128,14 @@ export function auditBuildCacheEnv(env = process.env, options = {}) {
   const candidates = [...new Set([...dirVars, ...launcherVars])].sort();
   const checkedVars = candidates.filter((key) => Object.prototype.hasOwnProperty.call(environment, key));
   const findings = [];
-  const described = (value) => (redactPaths ? "<path>" : String(value));
 
   for (const key of checkedVars) {
     const raw = environment[key];
     const value = String(raw ?? "");
     const trimmed = value.trim();
-    if (trimmed === "") {
+    const quoted = isFullyQuoted(trimmed);
+    const unquoted = quoted ? stripOuterQuotes(trimmed) : trimmed;
+    if (trimmed === "" || unquoted === "") {
       findings.push({
         code: "CACHE_ENV_EMPTY",
         envVar: key,
@@ -2108,26 +2149,25 @@ export function auditBuildCacheEnv(env = process.env, options = {}) {
         findings.push({
           code: "CACHE_DIR_ON_OS_DRIVE",
           envVar: key,
-          message: `${key} points at ${redactPaths ? "the OS drive" : `the ${osDrive} OS drive (${described(trimmed)})`}; use an off-OS-drive cache directory.`,
+          message: `${key} points at ${redactPaths ? "the OS drive" : `the ${osDrive} OS drive (${trimmed})`}; use an off-OS-drive cache directory.`,
         });
       }
       if (!isAbsoluteForPlatform(trimmed, platform)) {
         findings.push({
           code: "CACHE_DIR_RELATIVE",
           envVar: key,
-          message: `${key} is a relative path${redactPaths ? "" : ` (${described(trimmed)})`}; use an absolute cache directory.`,
+          message: `${key} is a relative path${redactPaths ? "" : ` (${trimmed})`}; use an absolute cache directory.`,
         });
       } else if (!pathExists(trimmed)) {
         findings.push({
           code: "CACHE_DIR_MISSING",
           envVar: key,
-          message: `${key} points at a missing directory${redactPaths ? "" : ` (${described(trimmed)})`}; create it or fix the path.`,
+          message: `${key} points at a missing directory${redactPaths ? "" : ` (${trimmed})`}; create it or fix the path.`,
         });
       }
       continue;
     }
 
-    const quoted = isFullyQuoted(trimmed);
     if (!quoted && /\s/.test(trimmed)) {
       findings.push({
         code: "LAUNCHER_UNQUOTED_SPACES",
@@ -2135,7 +2175,7 @@ export function auditBuildCacheEnv(env = process.env, options = {}) {
         message: `${key} contains unquoted whitespace; quote the launcher path so command splitting works.`,
       });
     }
-    const target = quoted ? stripOuterQuotes(trimmed) : trimmed;
+    const target = unquoted;
     // A bare command may legitimately carry arguments in unquoted form (for example
     // `ccache --foo`); resolve the first token. An explicit path is probed whole.
     const probe = quoted || looksLikeExplicitPath(target, platform) ? target : target.split(/\s+/)[0] || target;
@@ -2144,18 +2184,18 @@ export function auditBuildCacheEnv(env = process.env, options = {}) {
         findings.push({
           code: "LAUNCHER_BINARY_MISSING",
           envVar: key,
-          message: `${key} points at a missing executable${redactPaths ? "" : ` (${described(probe)})`}; install it or fix the launcher path.`,
+          message: `${key} points at a missing executable${redactPaths ? "" : ` (${probe})`}; install it or fix the launcher path.`,
         });
       }
     } else if (!resolveCommand(probe)) {
       findings.push({
         code: "LAUNCHER_BINARY_MISSING",
         envVar: key,
-        message: `${key} names a command that cannot be resolved on PATH${redactPaths ? "" : ` (${described(probe)})`}; install it or use an explicit path.`,
+        message: `${key} names a command that cannot be resolved on PATH${redactPaths ? "" : ` (${probe})`}; install it or use an explicit path.`,
       });
     }
 
-    const base = launcherPrimaryToken(trimmed).replace(/\\/g, "/").split("/").filter(Boolean).pop() || "";
+    const base = probe.replace(/\\/g, "/").split("/").filter(Boolean).pop() || "";
     if (/^sccache(?:\.exe)?$/i.test(base)) {
       const sccacheDir = environment.SCCACHE_DIR;
       if (!Object.prototype.hasOwnProperty.call(environment, "SCCACHE_DIR") || String(sccacheDir ?? "").trim() === "") {
@@ -2180,7 +2220,7 @@ export function auditBuildCacheEnv(env = process.env, options = {}) {
 export function classifyStaleWorktrees(worktrees = []) {
   const list = Array.isArray(worktrees) ? worktrees.filter((wt) => wt && typeof wt === "object") : [];
   const isDirty = (wt) => Number(wt.dirtyTracked || 0) > 0 || Number(wt.untracked || 0) > 0;
-  const prunable = list.filter((wt) => !wt.main && Boolean(wt.prunable || wt.missingPath));
+  const prunable = list.filter((wt) => !wt.main && Boolean(wt.prunable || (!wt.locked && wt.missingPath)));
   const removable = list.filter(
     (wt) =>
       !wt.main &&
