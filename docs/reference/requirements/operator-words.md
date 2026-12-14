@@ -30,3 +30,12 @@ Add anti-parroting with a MANDATORY PRE-RESPONSE GATE (ZERO-PARROT) and a 1-line
 ```text
 Add a vendor-neutral manual Web session handoff skill (`orchestrator/skills/web-session-handoff/SKILL.md`), workflow copy-paste template (`orchestrator/workflows/web-session-handoff.md`), and CLI prompt kind (`overwatch.mjs prompt --kind web-handoff`, with `< 500`-char `--pointer` + `--brief-out` support) for `agent-overwatch` v1.3.4. Enforce strict mode-neutral, wakeup/schedule/cron-free, zero-hardcoded-status rules: Two-Artifact Split (flush unsaved decisions, rejected dead ends, and verified research into durable repo/Drive artifacts first, never seeding AI prose into `operator-words.md`; then emit a `<= 20`-line pointer-only handoff prompt containing generic `<project-id>` and repo/Drive `INDEX` pointers, `<= 5` standing constraints or rejected dead ends with WHY, explicit `KNOWN GAP:` line(s), and passing the Stranger Test). On receiving the handoff, the incoming session must verify live state directly (`t3_thread_list(includeSubagents=true)`, Drive `INDEX`, `docs/reference/requirements/operator-words.md`, `TODO.md` + active roadmaps), open with `Verified against: ...`, and STOP so the user decides the next prompt. Include the compact Line-1 `MANDATORY PRE-RESPONSE GATE (ZERO-PARROT)` in the skill, byte-for-byte parity between the workflow template and `generatePrompt("web-handoff")`, version bump to `1.3.4`, release notes (`docs/releases/v1.3.4.md`), docs, and full test/release verification.
 ```
+
+### P04 (2026-12-14) — v1.3.4 T3 Code shared MCP configuration directive
+
+```text
+ok so far context7 was not used?
+i have configured context7 in both antigravity and opencode with the API
+this is a major issue,
+the agent-overwatch should state in readme that T3 Should have mcp configured as well because opencode and atnigravity mcp cant be used form t3 relaibely
+```
