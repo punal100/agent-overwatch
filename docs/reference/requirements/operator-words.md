@@ -46,3 +46,10 @@ the agent-overwatch should state in readme that T3 Should have mcp configured as
 44 tools for `tinyfish` seems a bit too much, just need free stuff only
 option 2 then 1
 ```
+
+### P06 (2026-12-14) — v1.3.4 / v1.3.5 20m Dedicated T3 Cron interval directive
+
+```text
+`T3 Cron Supervisors` starts every 1 hour? it is supposed to check every 20 minutes, 1 hour is for web
+yes do so 1.3.4 and 1.3.5
+```
