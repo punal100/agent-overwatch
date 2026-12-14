@@ -5,6 +5,16 @@ All notable changes to **Agent Overwatch** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+## [1.3.4] - 2026-12-14
+Full release notes: [`docs/releases/v1.3.4.md`](docs/releases/v1.3.4.md)
+### Added
+- **Web Session Handoff Skill & Template (`orchestrator/skills/web-session-handoff/SKILL.md`, `orchestrator/workflows/web-session-handoff.md`):** Adds the fourth bundled Web skill and its vendor-neutral copy-paste template. The two-artifact split flushes unsaved decisions, rejected dead ends, and verified research into durable repository or Drive artifacts, then emits a `<= 20`-line pointer-only handoff prompt (`<project-id>`, repository and Drive `INDEX` pointers, `<= 5` constraints or dead ends with `WHY`, `KNOWN GAP:` lines, Stranger Test). The Incoming Session Protocol verifies `t3_thread_list(includeSubagents=true)`, the Drive `INDEX`, `docs/reference/requirements/operator-words.md`, and `TODO.md` plus active roadmaps, opens with a 1-line `Verified against:` header, then stops for the operator.
+- **`web-handoff` Prompt Kind (`harness/tools/overwatch.mjs`, `installer/cli.mjs`):** `VALID_PROMPT_KINDS` grows to seven kinds, `web-handoff` joins the compact `< 500`-char pointer kinds, and `PROMPT_TEMPLATES`/`PROMPT_POINTER_TEMPLATES` carry the new handoff brief and pointer. `PROMPT_HELP`, `HELP`, and `agent-overwatch` `HELP_TEXT` list the kind; the workflow template block and `generatePrompt("web-handoff")` stay byte-for-byte identical.
+### Changed
+- **Handoff Documentation & Release Bump `v1.3.4`:** Updates `package.json` (version plus the tenth test suite), managed-block template versions (`1.3.4`), `README.md`, `docs/README.md`, `orchestrator/README.md`, `docs/reference/cli-tools.md`, `docs/how-to/upgrade-prompts.md`, `.agent-harness.json`, `docs/releases/v1.3.4.md`, and `scripts/verify-release.mjs` (`web-handoff` coverage token).
+### Tests
+- **`tests/v134-web-handoff.test.mjs`:** Adds non-vacuous coverage for the skill frontmatter and Line-1 zero-parrot gate, the mode-neutral vocabulary and ASCII/LF hygiene of both new orchestrator files, the single fenced `text` block parity with `generatePrompt("web-handoff")`, the seven prompt kinds, the `< 500`-char pointer, end-to-end `overwatch.mjs` and `installer/cli.mjs` runs, and the release/docs indexing invariants.
+
 ## [1.3.3] - 2026-12-14
 Full release notes: [`docs/releases/v1.3.3.md`](docs/releases/v1.3.3.md)
 ### Added
@@ -278,7 +288,8 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.3...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.4...HEAD
+[1.3.4]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.4
 [1.3.3]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.3
 [1.3.2]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.2
 [1.3.1]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.1

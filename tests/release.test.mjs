@@ -85,7 +85,7 @@ function createUntaggedReleaseRepo() {
 }
 
 test("release integrity, SemVer tag parity, 100% CLI/config documentation coverage, and tracked-tree privacy pass", () => {
-  assert.equal(PACKAGE_VERSION, "1.3.3");
+  assert.equal(PACKAGE_VERSION, "1.3.4");
   const okRes = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: `v${PACKAGE_VERSION}` });
   assert.equal(okRes.ok, true, `release errors: ${okRes.errors.join("; ")}`);
   assert.equal(okRes.privacy.findings.length, 0);
@@ -97,6 +97,20 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
   assert.equal(pkg.files.includes("examples/"), true, "package files must ship the example sets");
+
+  const v134Notes = fs.readFileSync(path.join(REPO_ROOT, "docs", "releases", "v1.3.4.md"), "utf8");
+  for (const token of [
+    "overwatch.mjs prompt",
+    "web-handoff",
+    "web-session-handoff",
+    "web-session-handoff.md",
+    "tests/v134-web-handoff.test.mjs",
+    "--brief-out",
+    "< 500",
+    "operator-words.md",
+  ]) {
+    assert.equal(v134Notes.includes(token), true, `v1.3.4 release notes missing required token: ${token}`);
+  }
 
   const v133Notes = fs.readFileSync(path.join(REPO_ROOT, "docs", "releases", "v1.3.3.md"), "utf8");
   for (const token of [
