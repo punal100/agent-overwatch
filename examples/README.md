@@ -33,3 +33,4 @@ They are **not** a requirement of `agent-overwatch`, and a pure T3 workflow shou
 - Keep Antigravity interactive and single-user; never route automated batch/swarm lanes to it.
 - Run `node scripts/agent/overwatch.mjs doctor` after installing the helpers, and the repository gates before every handoff.
 - The examples are starting points, not an installer. See [`../docs/tutorials/quickstart.md`](../docs/tutorials/quickstart.md) and the skills under [`../orchestrator/skills/`](../orchestrator/README.md).
+- For ready-to-paste Web AI supervision prompts (interactive checks, handoffs, operator-gated schedules, and unattended runs with T3 peer review), see [`../orchestrator/workflows/web-supervisor-prompts.md`](../orchestrator/workflows/web-supervisor-prompts.md) and [`../docs/how-to/web-supervisor-prompts.md`](../docs/how-to/web-supervisor-prompts.md).

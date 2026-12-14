@@ -79,3 +79,11 @@ some updates were done to the Web Skills not sue if it s necessary check it, if 
 yes,
 Strip the Project specific things, because i got 2 Projects right now later i will have more
 ```
+
+### P11 (2026-12-14 17:28 UTC) — Add 6 lean Web AI supervisor prompts (interactive, handoff, scheduled, unattended) to repo & README
+
+```text
+we now have 5 Prompts add it to example, template or what where ever necessary and update README these are pretty good
+commit them
+and one more prompt for unattended, when i cant `real human decision` so the gemini web has to take decision and hand off to peer review it to the t3 sessions
+```
