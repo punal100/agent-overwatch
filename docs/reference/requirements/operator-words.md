@@ -118,3 +118,13 @@ Audit both my projects on old agent-harness, they are real world usage. one main
 ```text
 shouldnt new template prompts be created for web? similar to the prompts i created `20698f42571d6ffdd5e3ba0ff803534f623e16a2`? Option A is clean
 ```
+
+### P16 (2026-12-15 14:42 UTC) — v1.3.8 P16 prompt engineering, generic Skills, agent-harness gates, supervisor-workflows skill, anti-bloat docs directive
+
+```text
+Many issues regarding the prompt engineering for agent-harness, so update v1.3.8
+1. when i wrote the operator prompts, i mentioned web skills for reference, why is it called web skills here? it is just skills
+2. for some unknown reason magic number`v1.3.7` gates is hardcoded into prompts, and i assume same hardcode is done for the internal toos, it should be called `agent-harness` gates
+3. There are 8 web prompts, ideally there should be skill equivalent as well, so a user does not need to copy paste and rot the web context with same repeated copy of prompts, instead they can just reference the skill
+4. the docs that get updated are bloated on every turn instead of having smaller dedicated docs and subfolders in gdrive
+```
