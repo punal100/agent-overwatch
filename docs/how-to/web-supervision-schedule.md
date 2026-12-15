@@ -20,9 +20,9 @@ node scripts/agent/overwatch.mjs prompt --kind web-schedule --repo . --json
 ## 2. Choose the Host and Cadence
 
 1. **Gemini Web:** create a recurring 1-hour (minimum interval), never-expiring schedule. Gemini Web cannot self-chain from inside a scheduled run.
-2. **Other Web AI hosts:** use the shortest reliable recurring interval the platform supports, and stop chaining once the milestone finishes or blocks.
+2. **Other Web AI hosts:** run at most `1x hourly max` (never 4x staggered slots that collide within 1-6 minutes), and stop chaining once the milestone finishes or blocks.
 3. **T3 Code cockpit:** arm the schedule on a Dedicated T3 Cron Supervisor thread at the **20-minute (`everyMs: 1200000`) default** (distinct from Gemini Web's 1-hour floor) instead of the orchestrator; follow [`t3-self-rotation-and-cron.md`](t3-self-rotation-and-cron.md).
-4. **Cadence ceiling and thread rotation (v1.3.7):** run at most `1x hourly max` (never 4x staggered slots that collide within 1-6 minutes). Rotate the Web supervision thread every 12-15 wakeups via `web-handoff` (`node scripts/agent/overwatch.mjs prompt --kind web-handoff`) so the standing prompt never ossifies into template inertia; record the successor thread id and handoff pointer in `_handoff/HANDOFF.md`.
+4. **Cadence ceiling and thread rotation (v1.3.7):** run scheduled Web supervision at most `1x hourly max` (never 4x staggered slots that collide within 1-6 minutes), reserving sub-hourly 20-minute checks for the Dedicated T3 Cron Supervisor (`everyMs: 1200000`). Rotate the Web supervision thread every 12-15 wakeups via `web-handoff` (`node scripts/agent/overwatch.mjs prompt --kind web-handoff`) so the standing prompt never ossifies into template inertia; record the successor thread id and handoff pointer in `_handoff/HANDOFF.md`.
 
 ## 3. Paste the Prompt Into the Schedule
 
