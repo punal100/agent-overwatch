@@ -559,33 +559,343 @@ export function auditHardcodedValues(repoRoot = REPO_ROOT, { cfg = null, files =
 }
 
 // Anti-substitution & silent-block audit. Scans requirement/status prose for explicit
-// requirement-status markers used as labels (table cells, brackets, status prefixes, emphasis)
-// while ignoring fenced code, inline code spans, negative assertions, and raw verbatim operator
-// prose. Advisory by default: `ok` only fails when `failOnFindings` is on or `strict: true` is
-// passed explicitly.
-const REQUIREMENT_STATUS_LABEL_RE = /(?:^|(?<![A-Za-z0-9_]))(?:__)?(?:status|state|result|verdict|todo|phase|gate|requirement|req(?:\s+status)?)(?:\*\*|__)?\s*[:=]\s*(?:\*\*|__|\[)?\s*$/i;
+// requirement-status markers used in structured contexts (status fields, line-leading badges,
+// bracketed badges, table status columns/exact cells, shields/HTML badges) while ignoring
+// fenced code, inline code spans, negative assertions, and raw verbatim operator prose. Advisory
+// by default: `ok` only fails when `failOnFindings` is on or `strict: true` is passed explicitly.
+const REQUIREMENT_STATUS_LABELS = new Set([
+  "status",
+  "state",
+  "result",
+  "verdict",
+  "todo",
+  "phase",
+  "gate",
+  "requirement",
+  "req",
+  "req status",
+  "requirement status",
+  "progress",
+]);
+const REQUIREMENT_STATUS_KEY_ALT = "requirement[ \\t]+status|req[ \\t]+status|requirement|req|status|state|result|verdict|todo|phase|gate|progress";
+const REQUIREMENT_LINE_PREFIX_SRC = "^[ \\t]*(?:(?:>[ \\t]*)|(?:[-*+][ \\t]+)|(?:#{1,6}[ \\t]+))*";
+const REQUIREMENT_LINE_PREFIX_RE = new RegExp(REQUIREMENT_LINE_PREFIX_SRC);
+const REQUIREMENT_STATUS_FIELD_RE = new RegExp(
+  `${REQUIREMENT_LINE_PREFIX_SRC}(?:\\*\\*|__)?(?:${REQUIREMENT_STATUS_KEY_ALT})(?:\\*\\*|__)?[ \\t]*[:=](?:\\*\\*|__)?`,
+  "i",
+);
 const REQUIREMENT_NEGATION_RE = /(?:\b(?:no|zero|none|not|never|without|anti)\b|(?<![A-Za-z0-9])0)[\s\-_/]*$/i;
 // CommonMark emphasis-aware marker boundaries: `__BLOCKED__` is a bold status label while
 // `my_blocked_var` is an identifier join. `__` emphasis is allowed on either side; a single `_`
 // that joins an identifier stays rejected.
-const REQUIREMENT_MARKER_START = "(?<![A-Za-z0-9-]|(?<!_)_)";
-const REQUIREMENT_MARKER_END = "(?![A-Za-z0-9-]|_(?!_))";
+const REQUIREMENT_MARKER_START = "(?<![A-Za-z0-9-]|(?<!_)_)(?<![A-Za-z0-9_-]__)";
+const REQUIREMENT_MARKER_END = "(?![A-Za-z0-9-]|_(?!_)|__[A-Za-z0-9_-])";
+const REQUIREMENT_SHIELDS_URL_RE = /https?:\/\/(?:img\.)?shields\.io\/badge\/[^\s)\]"'<>]+/gi;
+const REQUIREMENT_BRACKET_BADGE_RE = /!?\[([^\]\n]{1,80})\]/g;
+const REQUIREMENT_MD_IMAGE_RE = /!\[([^\]\n]*)\]\([^)\n]*\)/g;
+const REQUIREMENT_HTML_TAG_RE = /<([a-zA-Z][A-Za-z0-9-]*)\b([^<>]*?)>/g;
+const REQUIREMENT_HTML_BADGE_CLASS_RE = /badge|status|pill|label|tag|chip/i;
 
-function requirementMarkerHit(text, index, markerLength) {
-  const before = text.slice(Math.max(0, index - 40), index);
-  const after = text.slice(index + markerLength, index + markerLength + 4);
-  if (REQUIREMENT_NEGATION_RE.test(before)) return false;
-  const beforeTrim = before.replace(/[ \t]+$/, "");
-  const afterTrim = after.replace(/^[ \t]+/, "");
-  const last = beforeTrim[beforeTrim.length - 1] || "";
-  const lastTwo = beforeTrim.slice(-2);
-  const firstAfter = afterTrim[0] || "";
-  const bracketed =
-    (last === "[" && firstAfter === "]") ||
-    (last === "|" && firstAfter === "|") ||
-    (lastTwo === "**" && afterTrim.startsWith("**")) ||
-    (lastTwo === "__" && afterTrim.startsWith("__"));
-  return bracketed || firstAfter === ":" || REQUIREMENT_STATUS_LABEL_RE.test(before);
+function requirementNegated(text, hitStart) {
+  let before = text.slice(Math.max(0, hitStart - 48), hitStart);
+  before = before.replace(/[*_!\[(]+$/g, "");
+  return REQUIREMENT_NEGATION_RE.test(before);
+}
+
+function markerMatchAt(text, index, markerRes) {
+  for (const entry of markerRes) {
+    entry.re.lastIndex = index;
+    const m = entry.re.exec(text);
+    if (m && m.index === index) return entry;
+  }
+  return null;
+}
+
+function isConfiguredOrUpperToken(token, marker) {
+  return token === marker || token === marker.toUpperCase();
+}
+
+function normalizeExactMarkerText(text) {
+  let value = String(text || "").trim();
+  for (let guard = 0; guard < 4; guard++) {
+    const before = value;
+    if (value.startsWith("**") && value.endsWith("**") && value.length >= 4) value = value.slice(2, -2).trim();
+    else if (value.startsWith("__") && value.endsWith("__") && value.length >= 4) value = value.slice(2, -2).trim();
+    else if (value.startsWith("![") && value.endsWith("]") && value.length >= 3) value = value.slice(2, -1).trim();
+    else if (value.startsWith("[") && value.endsWith("]") && value.length >= 2) value = value.slice(1, -1).trim();
+    if (value === before) break;
+  }
+  return value;
+}
+
+function exactMarkerEntry(text, markerRes, { caseInsensitive = true } = {}) {
+  const normalized = normalizeExactMarkerText(text);
+  if (!normalized) return null;
+  const lower = normalized.toLowerCase();
+  for (const entry of markerRes) {
+    if (caseInsensitive) {
+      if (lower === entry.marker.toLowerCase()) return entry;
+    } else if (isConfiguredOrUpperToken(normalized, entry.marker)) {
+      return entry;
+    }
+  }
+  return null;
+}
+
+function requirementStatusFieldHit(text, markerRes) {
+  const match = REQUIREMENT_STATUS_FIELD_RE.exec(text);
+  if (!match) return null;
+  let pos = match[0].length;
+  while (pos < text.length && (text[pos] === " " || text[pos] === "\t")) pos++;
+  for (let guard = 0; guard < 4; guard++) {
+    if (text.startsWith("**", pos) || text.startsWith("__", pos)) {
+      pos += 2;
+      continue;
+    }
+    if (text.startsWith("![", pos)) {
+      pos += 2;
+      continue;
+    }
+    if (text[pos] === "[") {
+      pos += 1;
+      continue;
+    }
+    if (text[pos] === "!") {
+      pos += 1;
+      continue;
+    }
+    break;
+  }
+  const entry = markerMatchAt(text, pos, markerRes);
+  if (!entry) return null;
+  if (requirementNegated(text, pos)) return null;
+  return entry;
+}
+
+function requirementLineLeadingBadgeHits(line, markerRes) {
+  const hits = [];
+  const prefix = REQUIREMENT_LINE_PREFIX_RE.exec(line);
+  const prefixLength = prefix ? prefix[0].length : 0;
+  const content = line.slice(prefixLength);
+  if (!content) return hits;
+  if (content.startsWith("[") || content.startsWith("![")) return hits;
+  if (content.startsWith("**") || content.startsWith("__")) {
+    const marker = content.startsWith("**") ? "**" : "__";
+    const close = content.indexOf(marker, 2);
+    if (close === -1) return hits;
+    let inner = content.slice(2, close).trim();
+    if (inner.endsWith(":")) inner = inner.slice(0, -1).trim();
+    const entry = exactMarkerEntry(inner, markerRes, { caseInsensitive: false });
+    if (!entry) return hits;
+    if (requirementNegated(line, prefixLength + 2)) return hits;
+    hits.push(entry);
+    return hits;
+  }
+  const entry = markerMatchAt(content, 0, markerRes);
+  if (!entry) return hits;
+  const token = content.slice(0, entry.marker.length);
+  if (!isConfiguredOrUpperToken(token, entry.marker)) return hits;
+  if (!/^[ \t]*:/.test(content.slice(token.length))) return hits;
+  if (requirementNegated(line, prefixLength)) return hits;
+  hits.push(entry);
+  return hits;
+}
+
+function requirementBracketBadgeHits(text, markerRes) {
+  const hits = [];
+  REQUIREMENT_BRACKET_BADGE_RE.lastIndex = 0;
+  let match;
+  while ((match = REQUIREMENT_BRACKET_BADGE_RE.exec(text)) !== null) {
+    const entry = exactMarkerEntry(match[1], markerRes, { caseInsensitive: false });
+    if (!entry) continue;
+    if (requirementNegated(text, match.index)) continue;
+    hits.push(entry);
+  }
+  return hits;
+}
+
+function splitTableRow(rawLine) {
+  const line = String(rawLine || "").replace(/^[ \t]*(?:>[ \t]*)+/, "");
+  const cells = [];
+  let cur = "";
+  let hasPipe = false;
+  let trailingPipe = false;
+  let i = 0;
+  while (i < line.length) {
+    const ch = line[i];
+    if (ch === "\\" && i + 1 < line.length) {
+      cur += ch + line[i + 1];
+      i += 2;
+      continue;
+    }
+    if (ch === "`") {
+      let run = 0;
+      while (i + run < line.length && line[i + run] === "`") run++;
+      let search = i + run;
+      let closeAt = -1;
+      while (search < line.length) {
+        if (line[search] === "`") {
+          let closeRun = 0;
+          while (search + closeRun < line.length && line[search + closeRun] === "`") closeRun++;
+          if (closeRun === run) {
+            closeAt = search;
+            break;
+          }
+          search += closeRun;
+        } else {
+          search++;
+        }
+      }
+      if (closeAt !== -1) {
+        cur += line.slice(i, closeAt + run);
+        i = closeAt + run;
+        continue;
+      }
+      cur += line.slice(i, i + run);
+      i += run;
+      continue;
+    }
+    if (ch === "|") {
+      hasPipe = true;
+      cells.push(cur);
+      cur = "";
+      if (line.slice(i + 1).trim() === "") trailingPipe = true;
+      i++;
+      continue;
+    }
+    cur += ch;
+    i++;
+  }
+  if (!hasPipe) return null;
+  cells.push(cur);
+  if (cells.length > 0 && cells[0].trim() === "") cells.shift();
+  if (trailingPipe && cells.length > 0 && cells[cells.length - 1].trim() === "") cells.pop();
+  return cells.map((cell) => cell.trim());
+}
+
+function isTableSeparatorRow(cells, expectedCount) {
+  if (!Array.isArray(cells) || cells.length === 0) return false;
+  if (expectedCount && cells.length !== expectedCount) return false;
+  return cells.every((cell) => /^:?-+:?$/.test(String(cell).trim()));
+}
+
+function normalizeTableHeaderLabel(cell) {
+  return String(cell || "")
+    .replace(/`/g, "")
+    .replace(/[*_]/g, "")
+    .replace(/^\[|\]$/g, "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+}
+
+function requirementTableFindings(records, headerIndex, headerCells, markerRes, addFinding) {
+  const statusColumns = new Set();
+  for (let c = 0; c < headerCells.length; c++) {
+    if (REQUIREMENT_STATUS_LABELS.has(normalizeTableHeaderLabel(headerCells[c]))) statusColumns.add(c);
+  }
+  for (let j = headerIndex + 2; j < records.length; j++) {
+    const rec = records[j];
+    if (rec.skipped) break;
+    const cells = splitTableRow(rec.raw);
+    if (!cells || cells.length === 0) break;
+    for (let c = 0; c < cells.length; c++) {
+      const cellText = cells[c].includes("`") ? stripInlineCodeSpans(cells[c]) : cells[c];
+      const exact = exactMarkerEntry(cellText, markerRes, { caseInsensitive: true });
+      if (exact) addFinding(rec.lineNumber, exact.marker, rec.prose);
+      if (!statusColumns.has(c)) continue;
+      for (const entry of markerRes) {
+        entry.re.lastIndex = 0;
+        let match;
+        while ((match = entry.re.exec(cellText)) !== null) {
+          if (requirementNegated(cellText, match.index)) continue;
+          addFinding(rec.lineNumber, entry.marker, rec.prose);
+        }
+      }
+    }
+  }
+}
+
+function requirementShieldsBadgeHits(text, markerRes) {
+  const hits = [];
+  REQUIREMENT_SHIELDS_URL_RE.lastIndex = 0;
+  let match;
+  while ((match = REQUIREMENT_SHIELDS_URL_RE.exec(text)) !== null) {
+    if (requirementNegated(text, match.index)) continue;
+    let decoded = match[0];
+    try {
+      decoded = decodeURIComponent(match[0]);
+    } catch {
+      decoded = match[0];
+    }
+    const badgePath = decoded.replace(/^https?:\/\/(?:img\.)?shields\.io\/badge\//i, "").split(/[?#]/)[0];
+    const segments = badgePath.split(/[\s\-_+/|:,]+/).filter(Boolean).map((segment) => segment.toLowerCase());
+    if (!segments.some((segment) => REQUIREMENT_STATUS_LABELS.has(segment))) continue;
+    for (const entry of markerRes) {
+      if (segments.includes(entry.marker.toLowerCase())) hits.push(entry);
+    }
+  }
+  return hits;
+}
+
+function htmlAttrValue(attrs, name) {
+  const re = new RegExp(`(?:^|\\s)${escapeRegex(name)}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>]+))`, "i");
+  const match = re.exec(attrs);
+  if (!match) return null;
+  if (match[1] !== undefined) return match[1];
+  if (match[2] !== undefined) return match[2];
+  return match[3] !== undefined ? match[3] : "";
+}
+
+function requirementBadgeTextHits(value, markerRes, allowLowerExact) {
+  const trimmed = String(value || "").trim();
+  if (!trimmed) return [];
+  const fieldEntry = requirementStatusFieldHit(trimmed, markerRes);
+  if (fieldEntry) return [fieldEntry];
+  const exact = exactMarkerEntry(trimmed, markerRes, { caseInsensitive: allowLowerExact });
+  return exact ? [exact] : [];
+}
+
+function requirementHtmlBadgeHits(text, markerRes) {
+  const hits = [];
+  REQUIREMENT_MD_IMAGE_RE.lastIndex = 0;
+  let match;
+  while ((match = REQUIREMENT_MD_IMAGE_RE.exec(text)) !== null) {
+    if (requirementNegated(text, match.index)) continue;
+    for (const entry of requirementBadgeTextHits(match[1], markerRes, false)) hits.push(entry);
+  }
+  REQUIREMENT_HTML_TAG_RE.lastIndex = 0;
+  while ((match = REQUIREMENT_HTML_TAG_RE.exec(text)) !== null) {
+    const tagName = match[1].toLowerCase();
+    const attrs = match[2] || "";
+    const innerStart = REQUIREMENT_HTML_TAG_RE.lastIndex;
+    const classValue = `${htmlAttrValue(attrs, "class") || ""} ${htmlAttrValue(attrs, "className") || ""} ${htmlAttrValue(attrs, "role") || ""}`;
+    const badgeClass =
+      tagName === "badge" ||
+      REQUIREMENT_HTML_BADGE_CLASS_RE.test(tagName) ||
+      REQUIREMENT_HTML_BADGE_CLASS_RE.test(classValue);
+    if (tagName === "img") {
+      if (!requirementNegated(text, match.index)) {
+        const alt = htmlAttrValue(attrs, "alt");
+        for (const entry of requirementBadgeTextHits(alt, markerRes, badgeClass)) hits.push(entry);
+      }
+      continue;
+    }
+    if (!badgeClass) continue;
+    if (!requirementNegated(text, match.index)) {
+      const alt = htmlAttrValue(attrs, "alt");
+      for (const entry of requirementBadgeTextHits(alt, markerRes, true)) hits.push(entry);
+    }
+    const closeRe = new RegExp(`</${escapeRegex(tagName)}\\s*>`, "i");
+    const tail = text.slice(innerStart);
+    const closeMatch = closeRe.exec(tail);
+    if (!closeMatch) continue;
+    const inner = tail.slice(0, closeMatch.index);
+    const visible = inner.replace(/<[^>]*>/g, " ").trim();
+    if (!visible || requirementNegated(text, match.index)) continue;
+    for (const entry of requirementBadgeTextHits(visible, markerRes, true)) hits.push(entry);
+  }
+  return hits;
 }
 
 function compileRequirementIgnoreRegexes(reqCfg) {
@@ -692,20 +1002,55 @@ export function auditRequirementBlocks(repoRoot = REPO_ROOT, { cfg = null, stric
     result.filesScanned++;
     const rel = path.relative(root, full).replace(/\\/g, "/");
     const lines = text.split(/\r?\n/);
+    const records = [];
     let fence = null;
     for (let i = 0; i < lines.length; i++) {
-      const rawLine = lines[i];
-      const stepped = stepFenceState(rawLine, fence);
+      const raw = lines[i];
+      const stepped = stepFenceState(raw, fence);
       fence = stepped.fence;
-      if (stepped.isDelimiter || fence) continue;
-      const prose = rawLine.includes("`") ? stripInlineCodeSpans(rawLine) : rawLine;
-      for (const { marker, re } of markerRes) {
-        re.lastIndex = 0;
-        let m;
-        while ((m = re.exec(prose)) !== null) {
-          if (!requirementMarkerHit(prose, m.index, m[0].length)) continue;
-          const snippet = prose.trim().slice(0, SNIPPET_MAX_CHARS);
-          findings.push({ file: rel, line: i + 1, marker, snippet });
+      const skipped = stepped.isDelimiter || Boolean(fence);
+      records.push({
+        lineNumber: i + 1,
+        raw,
+        prose: skipped ? "" : (raw.includes("`") ? stripInlineCodeSpans(raw) : raw),
+        skipped,
+      });
+    }
+    const seen = new Set();
+    const addFinding = (lineNumber, marker, snippetSource) => {
+      const key = `${lineNumber}\u0000${marker}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      findings.push({
+        file: rel,
+        line: lineNumber,
+        marker,
+        snippet: String(snippetSource || "").trim().slice(0, SNIPPET_MAX_CHARS),
+      });
+    };
+    for (let i = 0; i < records.length; i++) {
+      const rec = records[i];
+      if (rec.skipped) continue;
+      const prose = rec.prose;
+      const fieldHit = requirementStatusFieldHit(prose, markerRes);
+      if (fieldHit) addFinding(rec.lineNumber, fieldHit.marker, prose);
+      for (const entry of requirementLineLeadingBadgeHits(prose, markerRes)) {
+        addFinding(rec.lineNumber, entry.marker, prose);
+      }
+      for (const entry of requirementBracketBadgeHits(prose, markerRes)) {
+        addFinding(rec.lineNumber, entry.marker, prose);
+      }
+      for (const entry of requirementShieldsBadgeHits(prose, markerRes)) {
+        addFinding(rec.lineNumber, entry.marker, prose);
+      }
+      for (const entry of requirementHtmlBadgeHits(prose, markerRes)) {
+        addFinding(rec.lineNumber, entry.marker, prose);
+      }
+      const headerCells = splitTableRow(rec.raw);
+      if (headerCells && i + 1 < records.length && !records[i + 1].skipped) {
+        const separatorCells = splitTableRow(records[i + 1].raw);
+        if (isTableSeparatorRow(separatorCells, headerCells.length)) {
+          requirementTableFindings(records, i, headerCells, markerRes, addFinding);
         }
       }
     }
