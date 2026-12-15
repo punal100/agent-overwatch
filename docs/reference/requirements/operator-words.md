@@ -111,3 +111,9 @@ patch first
 ```text
 Audit both my projects on old agent-harness, they are real world usage. one maing thing i noticed is that schedule task instruction is smply glossed over when compared to non secheudle task, because sechedule tasks useses lower hydrogen model, when i manually send the prompt with neon model its good. T = task(formally spark), C = Chat. and i am not even sure of teh parallel sessions did work as per AGENTS.md or not, not sure if it did all the multi stage audit, checking web search etc. first do 1.3.7 then we can update both repos
 ```
+
+### P15 (2026-12-15 08:14 UTC) — v1.3.7 Option A 8 lean Web AI supervisor prompts directive
+
+```text
+shouldnt new template prompts be created for web? similar to the prompts i created `20698f42571d6ffdd5e3ba0ff803534f623e16a2`? Option A is clean
+```
