@@ -91,6 +91,9 @@ Session & Prompt Recording:
 
 Diagnostics & Utility Commands:
   agent-overwatch doctor [--repo|--target <dir>] [--min-free-gib <N>] [--redact-paths] [--json]
+  agent-overwatch status [--repo|--target <dir>] [--min-free-gib <N>] [--redact-paths] [--json]  (alias for doctor)
+  agent-overwatch help [cmd]
+      Print global help or focused help for a command (example: agent-overwatch help doctor)
   agent-overwatch version [--json]
   agent-overwatch --version | -v [--json]
   agent-overwatch --help | -h
@@ -265,10 +268,12 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
   const rawDashIdx = rawArgv.indexOf("--");
   const rawBeforeDash = rawDashIdx === -1 ? rawArgv : rawArgv.slice(0, rawDashIdx);
   const rawAfterDash = rawDashIdx === -1 ? [] : rawArgv.slice(rawDashIdx);
+  const trailingAfterDash = rawDashIdx === -1 ? [] : rawArgv.slice(rawDashIdx + 1);
   const argsBeforeDash = rawBeforeDash.filter((item) => item !== "--no-color");
   const args = [...argsBeforeDash, ...rawAfterDash];
   const colorEnabled = isColorEnabled({ argv: rawArgv, env: process.env, stream, json: argsBeforeDash.includes("--json") });
   const isHelpToken = (token) => token === "-h" || token === "--help";
+  const unexpectedPositionalMessage = (token) => `Unexpected positional argument "${token}". Run \`agent-overwatch --help\` for usage.`;
   const printGlobalHelp = () => {
     log(colorizeHelp(HELP_TEXT.trim(), colorEnabled));
     return 0;
@@ -299,11 +304,43 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
 
   if (args.length === 0) return printGlobalHelp();
   if (args[0] === "help") {
-    if (!argsBeforeDash[1] || isHelpToken(argsBeforeDash[1])) return printGlobalHelp();
-    return printSubcommandHelp(argsBeforeDash[1]);
+    if (trailingAfterDash.length > 0) {
+      throw new Error(unexpectedPositionalMessage(trailingAfterDash[0]));
+    }
+    const helpArgs = argsBeforeDash.slice(1);
+    if (helpArgs.length === 0) return printGlobalHelp();
+    if (isHelpToken(helpArgs[0])) {
+      const extra = helpArgs.slice(1).find((token) => !isHelpToken(token));
+      if (extra) {
+        throw new Error(formatUnknownFlagError(extra, COMMON_FLAG_SUGGESTIONS, {
+          command: "help",
+          binName: "agent-overwatch",
+        }));
+      }
+      return printGlobalHelp();
+    }
+    if (helpArgs[0].startsWith("-")) {
+      throw new Error(formatUnknownFlagError(helpArgs[0], COMMON_FLAG_SUGGESTIONS, {
+        command: "help",
+        binName: "agent-overwatch",
+      }));
+    }
+    const extra = helpArgs.slice(1).find((token) => !isHelpToken(token));
+    if (extra) {
+      throw new Error(formatUnknownFlagError(extra, COMMON_FLAG_SUGGESTIONS, {
+        command: "help",
+        binName: "agent-overwatch",
+      }));
+    }
+    if (helpArgs[0] === "help") return printGlobalHelp();
+    return printSubcommandHelp(helpArgs[0]);
   }
-  if (isHelpToken(argsBeforeDash[0])) return printGlobalHelp();
+  if (isHelpToken(argsBeforeDash[0])) {
+    if (trailingAfterDash.length > 0) throw new Error(unexpectedPositionalMessage(trailingAfterDash[0]));
+    return printGlobalHelp();
+  }
   if (argsBeforeDash.slice(1).some(isHelpToken)) {
+    if (trailingAfterDash.length > 0) throw new Error(unexpectedPositionalMessage(trailingAfterDash[0]));
     if (argsBeforeDash[0].startsWith("-")) return printGlobalHelp();
     return printSubcommandHelp(argsBeforeDash[0]);
   }
@@ -311,6 +348,11 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
   if (args[0] === "-v" || args[0] === "--version") {
     let asJson = false;
     for (let i = 1; i < args.length; i++) {
+      if (args[i] === "--") {
+        const trailing = args.slice(i + 1);
+        if (trailing.length > 0) throw new Error(unexpectedPositionalMessage(trailing[0]));
+        break;
+      }
       if (args[i] === "--json") asJson = true;
       else {
         throw new Error(formatUnknownFlagError(args[i], VALID_FLAGS.version, { command: args[0], binName: "agent-overwatch" }));
@@ -324,6 +366,11 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
   if (sub === "version") {
     let asJson = false;
     for (let i = 1; i < args.length; i++) {
+      if (args[i] === "--") {
+        const trailing = args.slice(i + 1);
+        if (trailing.length > 0) throw new Error(unexpectedPositionalMessage(trailing[0]));
+        break;
+      }
       if (args[i] === "--json") asJson = true;
       else {
         throw new Error(formatUnknownFlagError(args[i], VALID_FLAGS.version, { command: "version", binName: "agent-overwatch" }));
@@ -383,6 +430,11 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
 
   for (let i = 1; i < args.length; i++) {
     const a = args[i];
+    if (a === "--") {
+      const trailing = args.slice(i + 1);
+      if (trailing.length > 0) throw new Error(unexpectedPositionalMessage(trailing[0]));
+      break;
+    }
     if (a === "--target" || a === "--repo") {
       targetDir = requireFlagValue(args, i++, a);
     } else if (a === "--json" && ["init", "adopt", "upgrade", "verify", "audit", "doctor", "status"].includes(sub)) {
