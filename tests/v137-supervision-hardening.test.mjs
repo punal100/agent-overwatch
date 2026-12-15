@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import {
   SESSION_STATE_REL,
   SessionRecordError,
@@ -21,7 +22,10 @@ import {
   writePromptBrief,
 } from "../harness/tools/overwatch.mjs";
 import { SUBCOMMAND_HELP, getSubcommandHelp } from "../harness/tools/cli-ux.mjs";
+import { HELP_TEXT } from "../installer/cli.mjs";
 
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const BIN_PATH = path.join(REPO_ROOT, "bin", "agent-overwatch.mjs");
 const NOW_MS = Date.parse("2026-06-15T12:00:00.000Z");
 const RM_OPTS = { recursive: true, force: true, maxRetries: 5, retryDelay: 50 };
 const TEMP_CONFIG_JSON = `${JSON.stringify({ cockpit: "t3", t3: { mode: "mcp" }, minSystemFreeGiB: 0.001 }, null, 2)}\n`;
@@ -141,6 +145,278 @@ function assertPromptHygiene(label, text) {
     assert.equal(lower.includes(token.toLowerCase()), false, `${label} leaked forbidden token ${token}`);
   }
 }
+
+function readRepoFile(rel) {
+  return fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+}
+
+function assertContainsAll(rel, text, tokens) {
+  for (const token of tokens) {
+    assert.equal(text.includes(token), true, `${rel} must cover "${token}"`);
+  }
+}
+
+const CHECKLIST_TOKENS = [
+  "QUEUE_CLEANUP",
+  "DRIVE_RECEIPT",
+  "ORCHESTRATOR_GATE",
+  "STALL_&_PARALLEL",
+  "EXTERNAL_SEARCH",
+];
+const VERIFIER_GATE_TOKENS = [
+  "Omission Audit",
+  "Wiring & Default-Path Check",
+  "Fresh-Artifact Check",
+];
+const TELEMETRY_TOKENS = [
+  "--compacted <true|false>",
+  "--queued-stale <n>",
+  "compacted",
+  "queuedStaleCount",
+  "SESSION_COMPACTED",
+  "STALE_QUEUE_CALLBACKS",
+];
+const SYNCED_V137_FILES = {
+  "AGENTS.md": [
+    ...VERIFIER_GATE_TOKENS,
+    "SESSION_COMPACTED",
+    "STALE_QUEUE_CALLBACKS",
+    "RESEARCH_EVIDENCE",
+    "RESEARCH_NEEDED:",
+    "Provider-Blip Hysteresis",
+    "orchestrator_capabilities",
+    "bulk tier",
+    "high-reasoning tier",
+    "_handoff/HANDOFF.md",
+    "Strict Thin-Coordinator",
+  ],
+  "harness/templates/AGENTS.md": [
+    ...CHECKLIST_TOKENS,
+    ...VERIFIER_GATE_TOKENS,
+    ...TELEMETRY_TOKENS,
+    "RESEARCH_EVIDENCE",
+    "RESEARCH_NEEDED:",
+    "Provider-Blip Hysteresis",
+    "orchestrator_capabilities",
+    "NO_NEW_WAVE_DELTA",
+    "1x hourly max",
+    "12-15",
+    "DRIVE_CODE_STALE_HEAD",
+    "DRIVE_CODE_RECEIPT_STALE",
+  ],
+  "harness/templates/AGENTS.t3.md": [
+    ...CHECKLIST_TOKENS,
+    ...VERIFIER_GATE_TOKENS,
+    ...TELEMETRY_TOKENS,
+    "RESEARCH_EVIDENCE",
+    "RESEARCH_NEEDED:",
+    "Provider-Blip Hysteresis",
+    "orchestrator_capabilities",
+    "NO_NEW_WAVE_DELTA",
+    "1x hourly max",
+    "12-15",
+    "DRIVE_CODE_STALE_HEAD",
+    "DRIVE_CODE_RECEIPT_STALE",
+  ],
+  "examples/theo-t3-recommended/AGENTS.md": [
+    ...CHECKLIST_TOKENS,
+    ...VERIFIER_GATE_TOKENS,
+    "SESSION_COMPACTED",
+    "STALE_QUEUE_CALLBACKS",
+    "--compacted",
+    "RESEARCH_EVIDENCE",
+    "RESEARCH_NEEDED:",
+    "Provider-Blip Hysteresis",
+    "orchestrator_capabilities",
+    "NO_NEW_WAVE_DELTA",
+    "1x hourly max",
+    "12-15",
+    "DRIVE_CODE_STALE_HEAD",
+    "DRIVE_CODE_RECEIPT_STALE",
+  ],
+  "orchestrator/workflows/scheduled-wakeup.md": [
+    ...CHECKLIST_TOKENS,
+    "SESSION_COMPACTED",
+    "STALE_QUEUE_CALLBACKS",
+    "compacted",
+    "queuedStaleCount",
+    "Provider-Blip Hysteresis",
+    "orchestrator_capabilities",
+    "NO_NEW_WAVE_DELTA",
+    "1x hourly max",
+    "12-15",
+    "web-handoff",
+    "high-reasoning tier",
+    "bulk tier",
+    "DRIVE_CODE_STALE_HEAD",
+    "DRIVE_CODE_RECEIPT_STALE",
+  ],
+  "orchestrator/workflows/recovery-playbooks.md": [
+    "## Scenario 9",
+    "## Scenario 10",
+    "## Scenario 11",
+    "SESSION_COMPACTED",
+    "STALE_QUEUE_CALLBACKS",
+    "queuedStaleCount",
+    "Provider-Blip Hysteresis",
+    "orchestrator_capabilities",
+    "high-reasoning tier",
+    "bulk tier",
+  ],
+  "orchestrator/workflows/web-supervisor-prompts.md": [
+    ...CHECKLIST_TOKENS,
+    "SESSION_COMPACTED",
+    "STALE_QUEUE_CALLBACKS",
+    "queuedStaleCount",
+    "NO_NEW_WAVE_DELTA",
+    "1x hourly max",
+    "12-15",
+    "web-handoff",
+    "high-reasoning tier",
+    "bulk tier",
+    "DRIVE_CODE_STALE_HEAD",
+    "DRIVE_CODE_RECEIPT_STALE",
+  ],
+  "orchestrator/skills/t3-code-agent/SKILL.md": [
+    ...CHECKLIST_TOKENS,
+    ...VERIFIER_GATE_TOKENS,
+    ...TELEMETRY_TOKENS,
+    "RESEARCH_EVIDENCE",
+    "RESEARCH_NEEDED:",
+    "Provider-Blip Hysteresis",
+    "NO_NEW_WAVE_DELTA",
+    "1x hourly max",
+    "12-15",
+    "web-handoff",
+    "DRIVE_CODE_STALE_HEAD",
+    "DRIVE_CODE_RECEIPT_STALE",
+  ],
+  "orchestrator/skills/pc-dev-workspace/SKILL.md": [
+    ...CHECKLIST_TOKENS,
+    ...VERIFIER_GATE_TOKENS,
+    "SESSION_COMPACTED",
+    "STALE_QUEUE_CALLBACKS",
+    "--compacted true",
+    "--queued-stale <n>",
+    "RESEARCH_EVIDENCE",
+    "RESEARCH_NEEDED:",
+    "Provider-Blip Hysteresis",
+    "orchestrator_capabilities",
+    "NO_NEW_WAVE_DELTA",
+    "1x hourly max",
+    "12-15",
+    "web-handoff",
+    "DRIVE_CODE_STALE_HEAD",
+    "DRIVE_CODE_RECEIPT_STALE",
+  ],
+  "orchestrator/skills/project-drive-sync/SKILL.md": [
+    "DRIVE_RECEIPT",
+    "DRIVE_CODE_STALE_HEAD",
+    "DRIVE_CODE_RECEIPT_STALE",
+    "DRIVE_CODE_DIRTY_SYNC",
+    "_DRIVE_SYNC_RECEIPT.json",
+    "v1.3.7",
+  ],
+  "docs/how-to/web-supervision-schedule.md": [
+    ...CHECKLIST_TOKENS,
+    ...VERIFIER_GATE_TOKENS,
+    "SESSION_COMPACTED",
+    "STALE_QUEUE_CALLBACKS",
+    "compacted",
+    "queuedStaleCount",
+    "NO_NEW_WAVE_DELTA",
+    "1x hourly max",
+    "12-15",
+    "web-handoff",
+    "Provider-Blip Hysteresis",
+    "orchestrator_capabilities",
+    "DRIVE_CODE_STALE_HEAD",
+    "DRIVE_CODE_RECEIPT_STALE",
+  ],
+  "docs/how-to/t3-self-rotation-and-cron.md": [
+    ...TELEMETRY_TOKENS,
+    "Provider-Blip Hysteresis",
+    "orchestrator_capabilities",
+    "high-reasoning tier",
+    "bulk tier",
+    "DRIVE_CODE_STALE_HEAD",
+    "DRIVE_CODE_RECEIPT_STALE",
+    "DRIVE_CODE_DIRTY_SYNC",
+  ],
+  "docs/how-to/rotate-sessions-safely.md": [
+    ...VERIFIER_GATE_TOKENS,
+    "SESSION_COMPACTED",
+    "STALE_QUEUE_CALLBACKS",
+    "queuedStaleCount",
+    "Provider-Blip Hysteresis",
+    "orchestrator_capabilities",
+    "DRIVE_CODE_STALE_HEAD",
+    "DRIVE_CODE_RECEIPT_STALE",
+  ],
+  "docs/how-to/supervise-from-web-ai.md": [
+    ...CHECKLIST_TOKENS,
+    "NO_NEW_WAVE_DELTA",
+    "1x hourly max",
+    "12-15",
+    "web-handoff",
+    "STALE_QUEUE_CALLBACKS",
+    "queuedStaleCount",
+    "SESSION_COMPACTED",
+    "DRIVE_CODE_STALE_HEAD",
+    "DRIVE_CODE_RECEIPT_STALE",
+  ],
+  "docs/how-to/upgrade-prompts.md": [
+    ...CHECKLIST_TOKENS,
+    ...VERIFIER_GATE_TOKENS,
+    ...TELEMETRY_TOKENS,
+    "## v1.3.7 Upgrade Notes",
+    "Provider-Blip Hysteresis",
+    "orchestrator_capabilities",
+    "RESEARCH_EVIDENCE",
+    "RESEARCH_NEEDED:",
+    "NO_NEW_WAVE_DELTA",
+    "1x hourly max",
+    "12-15",
+    "web-handoff",
+  ],
+  "docs/reference/cli-tools.md": [
+    ...TELEMETRY_TOKENS,
+    "--tag v1.3.7",
+  ],
+  "docs/explanation/why-dedicated-cron-and-rotation.md": [
+    ...CHECKLIST_TOKENS,
+    "SESSION_COMPACTED",
+    "STALE_QUEUE_CALLBACKS",
+    "queuedStaleCount",
+    "session-record --compacted true",
+    "NO_NEW_WAVE_DELTA",
+    "1x hourly max",
+    "12-15",
+    "web-handoff",
+    "Provider-Blip Hysteresis",
+    "orchestrator_capabilities",
+    "high-reasoning tier",
+    "bulk tier",
+    "_handoff/HANDOFF.md",
+  ],
+  "docs/explanation/multi-stage-audit-and-invariants.md": [
+    ...VERIFIER_GATE_TOKENS,
+    "RESEARCH_EVIDENCE",
+    "RESEARCH_NEEDED:",
+    "operator-words.md",
+    "default-OFF",
+  ],
+  "docs/explanation/context-engineering.md": [
+    "sessionHealth.compacted",
+    "SESSION_COMPACTED",
+    "1x hourly max",
+    "12-15",
+    "web-handoff",
+    "STALE_QUEUE_CALLBACKS",
+    "scheduled/fast tier",
+    "settle",
+  ],
+};
 
 test("v1.3.7 legacy session state defaults compacted false and queuedStaleCount 0 and merges cleanly", async () => {
   const repo = tempGitRepo();
@@ -953,4 +1229,171 @@ test("v1.3.7 prompt CLI and writePromptBrief write real temp-repo briefs with ca
   } finally {
     cleanupRepo(repo);
   }
+});
+
+test("v1.3.7 malformed hand-edited session numbers fall back to 0 in health evaluation and merge", () => {
+  const repo = tempGitRepo();
+  try {
+    const target = sessionStatePath(repo);
+    const numericFields = ["runCount", "itemCount", "activeWorkers", "activeVerifiers", "queuedStaleCount"];
+    const malformedValues = [true, false, [3], { value: 3 }, 2.9, 1e20, "4", "-1", null];
+    for (const field of numericFields) {
+      for (const bad of malformedValues) {
+        const health = evaluateSessionHealth(
+          stateFixture({
+            startedAt: isoMinutesAgo(5, NOW_MS),
+            updatedAt: isoMinutesAgo(1, NOW_MS),
+            compacted: false,
+            [field]: bad,
+          }),
+          { nowMs: NOW_MS },
+        );
+        const label = `${field}=${JSON.stringify(bad)}`;
+        assert.equal(health[field], 0, `${label} must fall back to 0`);
+        assert.equal(health.rotationRequired, false, `${label} must not trigger rotation`);
+        assert.deepEqual(health.rotationReasons, [], `${label} must not add rotation reasons`);
+        assert.equal(health.warnings.includes("SESSION_ROTATION_REQUIRED"), false, `${label} must not warn rotation`);
+        assert.equal(health.warnings.includes("STALE_QUEUE_CALLBACKS"), false, `${label} must not emit false STALE_QUEUE_CALLBACKS`);
+      }
+    }
+
+    const malformedOnDisk = {
+      startedAt: isoMinutesAgo(5, NOW_MS),
+      updatedAt: isoMinutesAgo(1, NOW_MS),
+      runCount: true,
+      itemCount: [3],
+      activeWorkers: 2.9,
+      activeVerifiers: 1e20,
+      queuedStaleCount: "4",
+      workerIdleMin: {},
+      backlogOpen: false,
+      compacted: false,
+      lastResearchAt: isoMinutesAgo(5, NOW_MS),
+      lastRotationAt: null,
+      cronThreadRole: "dedicated-supervisor",
+    };
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, `${JSON.stringify(malformedOnDisk, null, 2)}\n`, "utf8");
+
+    const loaded = readSessionState(repo);
+    assert.equal(loaded.present, true);
+    assert.equal(loaded.parseError, null);
+    const health = evaluateSessionHealth(loaded.state, { nowMs: NOW_MS });
+    for (const field of numericFields) {
+      assert.equal(health[field], 0, `loaded ${field} must fall back to 0`);
+    }
+    assert.equal(health.rotationRequired, false);
+    assert.deepEqual(health.rotationReasons, []);
+    assert.deepEqual(health.warnings, []);
+    assert.equal(health.warnings.includes("STALE_QUEUE_CALLBACKS"), false);
+
+    const merged = recordSessionState({ repo, session: {} });
+    assert.equal(merged.ok, true);
+    for (const field of numericFields) {
+      assert.equal(merged.state[field], 0, `merged ${field} must be normalized to 0`);
+    }
+    assert.equal(merged.state.compacted, false);
+    assert.equal(merged.state.cronThreadRole, "dedicated-supervisor");
+    assert.equal(merged.state.startedAt, malformedOnDisk.startedAt);
+    const persisted = JSON.parse(fs.readFileSync(target, "utf8"));
+    assert.deepEqual(persisted, merged.state);
+    for (const field of numericFields) {
+      assert.equal(persisted[field], 0, `persisted ${field} must stay normalized 0`);
+    }
+    assert.equal(evaluateSessionHealth(persisted, { nowMs: NOW_MS }).warnings.includes("STALE_QUEUE_CALLBACKS"), false);
+  } finally {
+    cleanupRepo(repo);
+  }
+});
+
+test("v1.3.7 agent-overwatch --help and HELP_TEXT document session-record compacted and queued-stale parity", () => {
+  const expectedLine =
+    "agent-overwatch session-record [--repo|--target <dir>] [--started-at <iso>] [--run-count <n>] [--item-count <n>] [--cron-role <role>] [--compacted <true|false>] [--queued-stale <n>] [--reset] [--json]";
+  assert.equal(HELP_TEXT.includes(expectedLine), true, "HELP_TEXT must document session-record --compacted and --queued-stale");
+  for (const token of ["--compacted <true|false>", "--queued-stale <n>"]) {
+    assert.equal(HELP_TEXT.includes(token), true, `HELP_TEXT missing ${token}`);
+  }
+  const res = spawnSync(process.execPath, [BIN_PATH, "--help"], { encoding: "utf8", windowsHide: true });
+  assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+  assert.equal(res.stdout.includes(expectedLine), true, "agent-overwatch --help must include the session-record telemetry flags");
+  for (const token of ["--compacted <true|false>", "--queued-stale <n>"]) {
+    assert.equal(res.stdout.includes(token), true, `agent-overwatch --help missing ${token}`);
+  }
+});
+
+test("v1.3.7 templates, workflows, skills, and Diataxis docs stay synced and vendor-neutral", () => {
+  const forbiddenSlugs = ["neon", "hydrogen", "deepseek", "gemini-4"];
+  for (const [rel, tokens] of Object.entries(SYNCED_V137_FILES)) {
+    const text = readRepoFile(rel);
+    assert.equal(text.includes("\r"), false, `${rel} must use LF line endings only`);
+    assert.equal(text.endsWith("\n"), true, `${rel} must be newline-terminated`);
+    assert.equal(/[ \t]+\n/.test(text), false, `${rel} must not carry trailing whitespace`);
+    assert.equal(text.trim().length > 0, true, `${rel} must stay non-empty`);
+    assertContainsAll(rel, text, tokens);
+    const lower = text.toLowerCase();
+    for (const slug of forbiddenSlugs) {
+      assert.equal(lower.includes(slug), false, `${rel} must not contain vendor/model slug ${slug}`);
+    }
+  }
+});
+
+test("v1.3.7 release metadata, managed templates, docs index, CHANGELOG, and P14 operator words stay in sync", () => {
+  const pkg = JSON.parse(readRepoFile("package.json"));
+  const shipVersion = pkg.version;
+  const [shipMajor, shipMinor, shipPatch] = shipVersion.split(".").map((part) => Number.parseInt(part, 10));
+  const atLeastV137 =
+    shipMajor > 1 || (shipMajor === 1 && (shipMinor > 3 || (shipMinor === 3 && shipPatch >= 7)));
+  assert.equal(atLeastV137, true, `package.json must stay at v1.3.7 or newer (got ${shipVersion})`);
+  assert.equal(pkg.scripts.test.includes("tests/v137-supervision-hardening.test.mjs"), true, "npm test must run the v1.3.7 suite");
+
+  for (const rel of [
+    "harness/templates/AGENTS.md",
+    "harness/templates/AGENTS.t3.md",
+    "examples/theo-t3-recommended/AGENTS.md",
+  ]) {
+    assert.equal(
+      readRepoFile(rel).split("\n")[0],
+      `<!-- overwatch:managed:start version="${shipVersion}" -->`,
+      `${rel} line 1 must carry the shipped managed-block version`,
+    );
+  }
+
+  const harnessCfg = JSON.parse(readRepoFile(".agent-harness.json"));
+  const releaseRel = "docs/releases/v1.3.7.md";
+  assert.equal(harnessCfg.standingPureDocs.includes(releaseRel), true, ".agent-harness.json must list v1.3.7 release notes");
+  const v137Index = harnessCfg.standingPureDocs.indexOf(releaseRel);
+  const v136Index = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.3.6.md");
+  assert.equal(v136Index >= 0, true, ".agent-harness.json must keep the v1.3.6 release notes");
+  assert.equal(v137Index, v136Index - 1, "v1.3.7 release notes must sit directly before v1.3.6");
+
+  const docsIndex = readRepoFile("docs/README.md");
+  assert.equal(docsIndex.includes("- [Agent Overwatch v1.3.7 Release Notes](releases/v1.3.7.md)"), true);
+  assert.equal(docsIndex.indexOf("releases/v1.3.7.md") < docsIndex.indexOf("releases/v1.3.6.md"), true);
+
+  const changelog = readRepoFile("CHANGELOG.md");
+  assert.equal(changelog.includes("## [1.3.7]"), true, "CHANGELOG.md must include the v1.3.7 section");
+  assert.equal(changelog.includes("docs/releases/v1.3.7.md"), true, "CHANGELOG.md must link the v1.3.7 release notes");
+
+  const release = readRepoFile(releaseRel);
+  assert.equal(release.startsWith("# Agent Overwatch v1.3.7 Release Notes\n"), true);
+  const releaseLines = release.split("\n");
+  for (const heading of [
+    "## Release Highlights",
+    "## Install & Quickstart",
+    "## Architecture & Subsystem Notes",
+    "## Safety, Governance & Invariants",
+    "## Compatibility & Verification Matrix",
+  ]) {
+    assert.equal(releaseLines.includes(heading), true, `${releaseRel} missing mandatory heading ${heading}`);
+  }
+
+  const operatorWords = readRepoFile("docs/reference/requirements/operator-words.md");
+  const operatorLines = operatorWords.split("\n");
+  assert.equal(
+    operatorLines.some((line) => line.startsWith("### P14 (2026-12-15 06:45 UTC)") && line.includes("v1.3.7 supervision hardening audit directive")),
+    true,
+    "operator-words.md must preserve P14 verbatim",
+  );
+  assert.equal(operatorWords.includes("Audit both my projects on old agent-harness"), true, "P14 directive body must stay verbatim");
+  assert.equal(operatorWords.includes("T = task(formally spark), C = Chat."), true, "P14 directive body must stay verbatim");
 });
