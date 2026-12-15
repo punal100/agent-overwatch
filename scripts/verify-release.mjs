@@ -188,6 +188,8 @@ export function verifyReleaseIntegrity({
       "--checkpoint-sha",
       "--state-signature",
       "--head-sha",
+      "--compacted",
+      "--queued-stale",
       "cron-governance",
       "build-cache-env",
       "stale-worktrees",

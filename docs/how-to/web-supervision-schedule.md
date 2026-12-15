@@ -20,8 +20,9 @@ node scripts/agent/overwatch.mjs prompt --kind web-schedule --repo . --json
 ## 2. Choose the Host and Cadence
 
 1. **Gemini Web:** create a recurring 1-hour (minimum interval), never-expiring schedule. Gemini Web cannot self-chain from inside a scheduled run.
-2. **Other Web AI hosts:** use the shortest reliable recurring interval the platform supports, and stop chaining once the milestone finishes or blocks.
+2. **Other Web AI hosts:** run at most `1x hourly max` (never 4x staggered slots that collide within 1-6 minutes), and stop chaining once the milestone finishes or blocks.
 3. **T3 Code cockpit:** arm the schedule on a Dedicated T3 Cron Supervisor thread at the **20-minute (`everyMs: 1200000`) default** (distinct from Gemini Web's 1-hour floor) instead of the orchestrator; follow [`t3-self-rotation-and-cron.md`](t3-self-rotation-and-cron.md).
+4. **Cadence ceiling and thread rotation (v1.3.7):** run scheduled Web supervision at most `1x hourly max` (never 4x staggered slots that collide within 1-6 minutes), reserving sub-hourly 20-minute checks for the Dedicated T3 Cron Supervisor (`everyMs: 1200000`). Rotate the Web supervision thread every 12-15 wakeups via `web-handoff` (`node scripts/agent/overwatch.mjs prompt --kind web-handoff`) so the standing prompt never ossifies into template inertia; record the successor thread id and handoff pointer in `_handoff/HANDOFF.md`.
 
 ## 3. Paste the Prompt Into the Schedule
 
@@ -34,14 +35,16 @@ node scripts/agent/overwatch.mjs prompt --kind web-schedule --repo . --json
 
 - **First wakeup:** confirm it read `operator-words.md`, `GOAL.md`, `TODO.md`, and `HANDOFF.md` before acting, then made exactly one control-plane call.
 - **Second wakeup:** confirm it still names all three skills. A wakeup that skips one is defective - stop the schedule and re-arm with the generated prompt.
+- **Forced 5-field checklist (v1.3.7):** confirm every wakeup, especially on `scheduled/fast tier` models, emits all five fields non-empty: `QUEUE_CLEANUP` (stale `t3_queue` callbacks drained before `settle`, `STALE_QUEUE_CALLBACKS` / `queuedStaleCount`), `DRIVE_RECEIPT` (live `code/_DRIVE_SYNC_RECEIPT.json` SHA verified against local `HEAD`, not just `INDEX`; `DRIVE_CODE_STALE_HEAD` / `DRIVE_CODE_RECEIPT_STALE`), `ORCHESTRATOR_GATE` (single-plane telemetry, rotation cutoffs including `SESSION_COMPACTED` early auto-compaction, healthy Dedicated T3 Cron Supervisor, `NEVER run` cron on the Main Orchestrator), `STALL_&_PARALLEL` (`2-4` lanes, explicit `modelSelection`, `25 min` stall watchdog, Split-by-Audit-Type verifier routing, Anti-Substitution), and `EXTERNAL_SEARCH` (one cited query and source, hourly cadence, stale `>= 90m`) or `NO_NEW_WAVE_DELTA` only when `HEAD` and all lanes are unchanged since the prior tick. A missing field is a failed wakeup.
 - **Dispatch safety:** confirm any dispatched harness job returned a `job_id` and log path instead of a blocking wait.
 - **Research cadence:** confirm a blocker older than `>= 90` minutes (`researchStale`) received one bounded research action with a cited finding.
-- **Gate report:** confirm the wakeup reported `sessionHealth` and `requirementBlockAudit` rather than a free-form "looks good".
+- **Gate report:** confirm the wakeup reported `sessionHealth` (including `compacted` and `queuedStaleCount`) and `requirementBlockAudit` rather than a free-form "looks good".
+- **Rotation counter:** confirm the supervision thread rotates every 12-15 wakeups via `web-handoff`, the new thread id is recorded, and the schedule uses at most `1x hourly max` cadence with no 4x staggered slots.
 
 ## 5. Keep the Invariants Visible
 
-- Rotation cutoffs (`>= 150` minutes, `>= 800` items, `>= 30` runs, `~200K` tokens) belong in the scheduled prompt, not only in the handoff.
-- The `2-4` parallel worktree floor with `<= 1` writer per worktree, the `25 min` stall watchdog, explicit `modelSelection` on every launch, and the independent read-only adversarial verifier (`edit: deny`) are part of the prompt contract.
+- Rotation cutoffs (`>= 150` minutes, `>= 800` items, `>= 30` runs, `~200K` tokens, or early `SESSION_COMPACTED` auto-compaction) belong in the scheduled prompt, not only in the handoff.
+- The `2-4` parallel worktree floor with `<= 1` writer per worktree, the `25 min` stall watchdog, explicit `modelSelection` on every launch, strict Thin-Coordinator delegation (no solo-coding), Provider-Blip Hysteresis (verify `orchestrator_capabilities` + 1 clean retry before bulk-to-high-reasoning failover; never write unverified transient outages to `_handoff/HANDOFF.md`), and the independent read-only adversarial verifier (`edit: deny`, applying Omission Audit, Wiring & Default-Path Check, and Fresh-Artifact Check) are part of the prompt contract.
 - Any `Blocked`, `PARTIAL`, `STUB`, or `DEFERRED` marker keeps completion blocked; the wakeup must surface it instead of reporting `DONE`.
 
 ## 6. Stop Cleanly

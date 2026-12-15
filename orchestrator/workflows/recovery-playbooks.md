@@ -1,4 +1,4 @@
-# 8-Scenario Preemptive & Reactive Recovery Playbooks
+# 11-Scenario Preemptive & Reactive Recovery Playbooks
 
 Concrete steering templates for the Web AI Orchestrator when a scheduled supervision wakeup detects trouble.
 
@@ -99,6 +99,36 @@ Stay strictly within `<target files>`, close the remaining criterion via a singl
 4. If the schedule survived a rotation, re-point it: the cron rediscovers the successor via `t3_thread_list` plus `Active Sessions & Harness Topology`; record the new orchestrator id and cron task id in the handoff.
 5. Re-check the `25 min` stall watchdog on every lane: inspect, steer once, relaunch from the last clean commit. Never leave a silent lane wedged for the rest of the wave.
 6. Only after the successor is live, the schedule is re-pointed, and the verifier reports `PASS` may you resume normal supervision.
+```
+
+## Scenario 9 - Early Auto-Compaction (`SESSION_COMPACTED`, v1.3.7)
+
+```text
+- Symptom: `wakeup --json` reports `sessionHealth.compacted: true` (`SESSION_COMPACTED`) or `rotationReasons[]` contains `compaction` even while age < 150m, items < 800, and runs < 30.
+1. Treat `SESSION_COMPACTED` as an immediate hard stop, not a warning to defer: `wakeup --strict` exits `1` while the session is compacted.
+2. Stop dispatching new lanes, commit the current atomic write cleanly with all gates green, and record the incident with `node scripts/agent/overwatch.mjs session-record --repo . --compacted true --queued-stale <n>`.
+3. Write a `<= 40`-line `_handoff/HANDOFF.md`, launch the successor with `t3_thread_launch` and an explicit `modelSelection` from `orchestrator_capabilities`, settle the predecessor, and start the successor telemetry fresh (`session-record --repo . --reset` or `--compacted false --queued-stale 0`).
+4. Never continue a compacted thread, never bare-retry a failed batched `400` turn, and never wait for the mechanical age/items/runs cutoffs to expire before rotating.
+```
+
+## Scenario 10 - Stale `t3_queue` Callbacks Before `settle` (`STALE_QUEUE_CALLBACKS`, v1.3.7)
+
+```text
+- Symptom: `wakeup --json` reports `sessionHealth.queuedStaleCount > 0` (`STALE_QUEUE_CALLBACKS` warning) or `t3_queue` still holds queued callbacks aimed at a finishing or rotating worker thread.
+1. Call `t3_queue` before `settle` or archiving any thread and list queued messages for the target run.
+2. Cancel stale queued callbacks targeting a settling or rotated thread, or promote/re-target still-needed work onto the live successor before `settle`; never settle a thread while stale callbacks remain queued to it.
+3. After genuinely draining the queue, re-run `node scripts/agent/overwatch.mjs wakeup --repo . --json` and clear the count with `node scripts/agent/overwatch.mjs session-record --repo . --queued-stale 0` only when the queue is empty.
+4. Record which queued follow-ups were cancelled versus promoted in `_handoff/HANDOFF.md` so the successor does not re-dispatch duplicates.
+```
+
+## Scenario 11 - Provider-Blip Hysteresis (v1.3.7)
+
+```text
+- Symptom: a bulk-tier provider call fails transiently, times out, or returns a capability mismatch during a wave.
+1. Verify `orchestrator_capabilities` first to confirm the pinned provider/model is still listed; never invent a provider/model or silently switch on a single error.
+2. Spend 1 clean retry on the same `bulk tier` lane with the verified `modelSelection` before considering any failover.
+3. Only if that clean retry also fails, fail the lane over from the `bulk tier` to the `high-reasoning tier` with an explicit `modelSelection` and record the evidence.
+4. Never write unverified transient outage claims into `_handoff/HANDOFF.md` and never reroute the whole fleet after one blip; keep hysteresis between the blip and any durable routing change.
 ```
 
 ## Cross-Cutting Pre-Rotation Gates
