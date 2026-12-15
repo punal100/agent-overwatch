@@ -165,3 +165,11 @@ before that check webearch, forums and promt engineering community for best prat
 ```text
 what is this run 2,3,5 magic numbers? Absolute worst form of prompt engineering, this is anti pattern as well
 ```
+
+### P21 (2026-12-15 16:45 UTC) — v1.3.9 P21 boilerplate contradiction and living-doc bloat elimination directive
+
+```text
+now check for more token heavy redudant contradicting boilerplates
+yes you got my word,
+before that check webearch, forums and promt engineering community for best pratices
+```
