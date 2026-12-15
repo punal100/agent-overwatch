@@ -515,6 +515,28 @@ export const SUBCOMMAND_HELP = {
       { code: "1", meaning: "MODEL_TIER_UNRESOLVED, MODEL_TIER_BLOCKED, MODEL_TIER_MISMATCH, or invalid arguments." },
     ],
   },
+  skills: {
+    purpose: "Opt-in sync and listing for the five canonical global overwatch-* T3 role skills (real files only, zero symlinks, dry-run default).",
+    usage: "sync [--dry-run] [--apply] [--dir <path>] [--source <path>] [--force] [--redact-paths] [--json] | list [--source <path>] [--json]",
+    options: [
+      { flag: "--dry-run", description: "Preview planned skill changes without writing (default for sync)." },
+      { flag: "--apply", description: "Write skill files and update .overwatch-skills-manifest.json inside the target directory." },
+      { flag: "--dir <path>", description: "Target skills directory (default: ~/.agents/skills or OVERWATCH_SKILLS_DIR)." },
+      { flag: "--source <path>", description: "Bundled skills source directory (default: package harness/skills)." },
+      { flag: "--force", description: "Overwrite locally modified managed files (default: preserve with warning)." },
+      { flag: "--redact-paths", description: "Replace source, target, and home paths with placeholders in sync output." },
+      { flag: "--json", description: "Machine-readable JSON output." },
+    ],
+    examples: [
+      "agent-overwatch skills sync --dir <tmp>/skills --json",
+      "agent-overwatch skills sync --apply --json",
+      "agent-overwatch skills list --json",
+    ],
+    exitCodes: [
+      { code: "0", meaning: "Sync plan, apply, or list succeeded." },
+      { code: "1", meaning: "Invalid arguments, missing source, invalid manifest, or symlink/path refusal." },
+    ],
+  },
   sync: {
     commandPrefix: "node scripts/agent/overwatch.mjs",
     purpose: "Safely sync git-tracked files to a Google Drive remote with rclone (dry-run plan by default; anti-wipe guards).",

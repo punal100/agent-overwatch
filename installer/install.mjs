@@ -912,6 +912,24 @@ function executeLifecyclePlan({
     }
   }
 
+  // 4b. Plan per-project <repo>/.agents/skills/ starter scaffolds (preserve existing files on upgrade).
+  const projectSkillEntries = [
+    ["repo-guardrails", ".agents/skills/repo-guardrails/SKILL.md"],
+    ["repo-ui-audit", ".agents/skills/repo-ui-audit/SKILL.md"],
+  ];
+  for (const [skillName, rel] of projectSkillEntries) {
+    const dst = path.join(targetRoot, rel);
+    const exists = assertNoSymlinkRegularFile(targetRoot, dst);
+    if (exists) {
+      if (mode === "upgrade") recordAction(rel, "preserved", "existing project skill preserved");
+      else recordAction(rel, "skip", "existing project skill preserved");
+    } else {
+      const src = path.join(harnessRoot, "templates", "project-skills", skillName, "SKILL.md");
+      writes.push({ rel, dst, content: normalizeLf(fs.readFileSync(src, "utf8")), backup: false, kind: "create" });
+      recordAction(rel, "create", "project skill scaffold");
+    }
+  }
+
   // 5. Plan tests/agentScripts.test.mjs (create only if missing).
   if (withTests && (mode === "init" || mode === "adopt")) {
     const testRel = "tests/agentScripts.test.mjs";
@@ -1021,6 +1039,7 @@ function executeLifecyclePlan({
   const injected = actions.filter((a) => a.action === "inject-managed-block").map((a) => a.path);
   const skipped = actions.filter((a) => a.action === "skip").map((a) => a.path);
   const unchanged = actions.filter((a) => a.action === "unchanged").map((a) => a.path);
+  const preserved = actions.filter((a) => a.action === "preserved").map((a) => a.path);
 
   const status = dryRun
     ? (conflicts.length > 0 || !gitSafety.ok ? "dry-run-warnings" : "dry-run")
@@ -1068,6 +1087,7 @@ function executeLifecyclePlan({
     injected,
     skipped,
     unchanged,
+    preserved,
     conflicts,
     backedUp,
     upstreamShaParity,
@@ -1220,7 +1240,7 @@ export function formatLifecycleResult(result) {
     }
   } else {
     lines.push(
-      `Summary: created=${result.created.length} updated=${result.updated.length} injected=${result.injected.length} unchanged=${result.unchanged.length} skipped=${result.skipped.length} conflicts=${result.conflicts.length}`,
+      `Summary: created=${result.created.length} updated=${result.updated.length} injected=${result.injected.length} unchanged=${result.unchanged.length} skipped=${result.skipped.length} preserved=${(result.preserved || []).length} conflicts=${result.conflicts.length}`,
     );
   }
   return lines.join("\n");
@@ -1390,6 +1410,45 @@ export function runSessionRecordSubprocess(args = [], options = {}) {
 
 export function runModelsSubprocess(args = [], options = {}) {
   return runOverwatchPassthrough("models", args, options);
+}
+
+export function runSkillsSubprocess(args = [], options = {}) {
+  const overwatchBin = path.join(HARNESS_ROOT, "tools", "overwatch.mjs");
+  const forwarded = (Array.isArray(args) ? args : [args]).map((arg) => String(arg));
+  const argv = [overwatchBin, "skills", ...forwarded];
+  let spawnCwd = process.cwd();
+  try {
+    if (options.targetDir) {
+      const targetRoot = path.resolve(options.targetDir);
+      if (fs.existsSync(targetRoot) && fs.statSync(targetRoot).isDirectory()) spawnCwd = targetRoot;
+    }
+  } catch {}
+  const res = spawnSync(process.execPath, argv, {
+    cwd: spawnCwd,
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+    windowsHide: true,
+  });
+  const stdout = String(res.stdout || "").trim();
+  const stderr = String(res.stderr || "").trim();
+  const exitCode = typeof res.status === "number" ? res.status : 1;
+  if (stdout) {
+    try {
+      const parsed = JSON.parse(stdout);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return { ...parsed, command: "skills", exitCode, stdout, stderr };
+      }
+    } catch {}
+  }
+  return {
+    ok: exitCode === 0,
+    status: exitCode === 0 ? "ok" : "failed",
+    command: "skills",
+    exitCode,
+    stdout,
+    stderr,
+    error: res.error ? res.error.message : (stderr || null),
+  };
 }
 
 export function doctorOverwatch({ targetDir = process.cwd(), minSystemFreeGiB, redactPaths = false } = {}) {
