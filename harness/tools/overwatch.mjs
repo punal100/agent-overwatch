@@ -4119,7 +4119,7 @@ function parseArgs(argv) {
               binName: "node scripts/agent/overwatch.mjs",
             }));
           }
-          if (seenHelpFlag || opts.helpTarget) {
+          if (seenHelpFlag || opts.helpTarget !== undefined) {
             throw new Error(formatUnknownFlagError(tok, HELP_VALID_FLAGS, {
               command: "help",
               binName: "node scripts/agent/overwatch.mjs",
@@ -4296,7 +4296,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
       return false;
     };
     if (opts.command === "help") {
-      if (!opts.helpTarget || opts.helpTarget === "help") { out(HELP); return 0; }
+      if (opts.helpTarget === undefined || opts.helpTarget === "help") { out(HELP); return 0; }
       if (!emitHelpFor(opts.helpTarget)) {
         throw new Error(formatUnknownCommandError(opts.helpTarget, OVERWATCH_COMMANDS, { binName: "node scripts/agent/overwatch.mjs" }));
       }
