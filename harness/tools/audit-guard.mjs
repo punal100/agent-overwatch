@@ -1124,13 +1124,646 @@ export function auditLivingDocs(repoRoot = REPO_ROOT, { cfg = null, strict = fal
     const realRelative = path.relative(rootReal, realFull);
     if (!realRelative || realRelative.startsWith("..") || path.isAbsolute(realRelative)) continue;
     filesScanned += 1;
-    if (st.size > maxBytes) findings.push({ file: rel, bytes: st.size, maxBytes });
+    if (st.size > maxBytes) {
+      const remediation = `node scripts/agent/overwatch.mjs archive --file ${rel} --apply`;
+      const finding = { file: rel, bytes: st.size, maxBytes };
+      // Keep the v1.3.8 enumerable shape ({ file, bytes, maxBytes }) for deepEqual
+      // compatibility while exposing structured code/remediation properties and JSON fields.
+      Object.defineProperty(finding, "code", { value: "LIVING_DOC_BLOAT", enumerable: false });
+      Object.defineProperty(finding, "remediation", { value: remediation, enumerable: false });
+      Object.defineProperty(finding, "message", {
+        value: `LIVING_DOC_BLOAT: ${rel} (${st.size}B > ${maxBytes}B); run \`${remediation}\``,
+        enumerable: false,
+      });
+      Object.defineProperty(finding, "toJSON", {
+        enumerable: false,
+        value() {
+          return {
+            code: "LIVING_DOC_BLOAT",
+            file: this.file,
+            bytes: this.bytes,
+            maxBytes: this.maxBytes,
+            message: this.message,
+            remediation: this.remediation,
+          };
+        },
+      });
+      findings.push(finding);
+    }
   }
   findings.sort((a, b) => a.file.localeCompare(b.file));
   return {
     enabled: true,
     ok: findings.length === 0 || !strict,
     maxBytes,
+    filesScanned,
+    findings,
+    durationMs: Date.now() - started,
+  };
+}
+
+const LEGACY_SKILL_DIRS = [".opencode/skills", ".gemini/skills", ".claude/skills", ".codex/skills"];
+const DEFAULT_MAX_AGENTS_MD_BYTES = 6144;
+const DEFAULT_MAX_SKILL_LINES = 150;
+const DEFAULT_MAX_SKILL_BYTES = 6144;
+const ORCHESTRATOR_MAX_SKILL_LINES = 180;
+const ORCHESTRATOR_MAX_SKILL_BYTES = 9728;
+const MAX_SKILL_DESCRIPTION_CHARS = 260;
+const SKILL_SCAN_ROOTS = [
+  { rel: ".agents/skills", orchestratorCaps: false },
+  { rel: "harness/skills", orchestratorCaps: false },
+  { rel: "orchestrator/skills", orchestratorCaps: true },
+];
+const AGENTS_MD_FOSSIL_TOPICS = [
+  { name: "Thin-Coordinator", re: /thin[\s-]*coordinator/i },
+  { name: "Session Rotation", re: /session\s+rotation|rotation\s+(?:rules|policy|cutoff)/i },
+  { name: "Recovery", re: /\brecovery\b/i },
+  { name: "Model-Tier", re: /model[\s-]*(?:tier|selection|routing)/i },
+  { name: "Supervision", re: /\bsupervision\b/i },
+  { name: "Hard Rules", re: /\bhard\s+rules\b/i },
+  { name: "Agent Harness", re: /agent[\s-]*harness/i },
+  { name: "Overwatch Managed", re: /overwatch[\s-]*managed/i },
+];
+const AGENTS_WATCHDOG_NEGATION_RE = /\b(?:ban(?:s|ned|ning)?|never|do\s+not|don't|dont|must\s+not|should\s+not|shouldn't|cannot|can't|avoid|deprecated|legacy|prohibited|forbid(?:s|den)?|not\s+(?:use|run|required|recommended)|instead\s+of|no\s+longer|removed|disabled)\b/i;
+const STALE_ROTATION_RES = [
+  /1\.5\s*[-\u2013\u2014]\s*3\s*h(?:ours?)?\b/i,
+  /\b90\s*[-\u2013\u2014]\s*180\s*min(?:utes?)?\b/i,
+];
+const CANONICAL_ROTATION_RE = /\b150\s*min(?:utes?)?\b|\b150m\b/i;
+const STALE_RECOVERY_RE = /\b(?:7|seven)[\s-]*scenarios?\b/i;
+const CANONICAL_RECOVERY_RE = /\b11[\s-]*scenarios?\b/i;
+const POSITIONAL_MAGIC_RE = /\b(?:runs?|steps?|phases?|workflows?)\s+\d+(?:\s*(?:,|and|&|\/)\s*\d+)+\b/i;
+const FORBIDDEN_WEB_SKILLS_RE = /web\s+skills?/i;
+const VERSION_GATE_TAG_RE = /v1\.\d+\.\d+\s+gates?/i;
+const MARKDOWN_LINK_RE = /(!?)\[([^\]]*)\]\(\s*(<[^>]*>|[^)\s]+)(?:\s+["'][^)]*["'])?\s*\)/g;
+
+function normalizeGuardOptions(repoRoot, input) {
+  let cfg = null;
+  let strict = false;
+  if (input && typeof input === "object" && !Array.isArray(input)) {
+    if (input.cfg && typeof input.cfg === "object") {
+      cfg = input.cfg;
+      strict = Boolean(input.strict);
+    } else if (input.config && typeof input.config === "object") {
+      cfg = input.config;
+      strict = Boolean(input.strict);
+    } else if (Object.prototype.hasOwnProperty.call(input, "audit") || Object.prototype.hasOwnProperty.call(input, "cockpit")) {
+      cfg = input;
+      strict = Boolean(input.strict);
+    } else if (
+      Object.prototype.hasOwnProperty.call(input, "maxAgentsMdBytes")
+      || Object.prototype.hasOwnProperty.call(input, "maxLivingDocBytes")
+      || Object.prototype.hasOwnProperty.call(input, "maxSkillLines")
+      || Object.prototype.hasOwnProperty.call(input, "maxSkillBytes")
+      || Object.prototype.hasOwnProperty.call(input, "livingDocs")
+      || Object.prototype.hasOwnProperty.call(input, "customChecks")
+    ) {
+      const { strict: strictInput, ...auditInput } = input;
+      cfg = { cockpit: "t3", audit: auditInput };
+      strict = Boolean(strictInput);
+    } else {
+      strict = Boolean(input.strict);
+    }
+  }
+  if (!cfg) cfg = loadHarnessConfig(path.resolve(repoRoot || REPO_ROOT));
+  const auditCfg = cfg && cfg.audit && typeof cfg.audit === "object" && !Array.isArray(cfg.audit) ? cfg.audit : {};
+  const mergedAudit = { ...DEFAULT_HARNESS_CONFIG.audit, ...auditCfg };
+  return { cfg, strict, mergedAudit };
+}
+
+function assertPositiveAuditInt(value, key, { nullable = false } = {}) {
+  if (nullable && value === null) return;
+  if (!Number.isInteger(value) || value < 1) {
+    throw new HarnessConfigError(
+      "INVALID_HARNESS_CONFIG",
+      `audit.${key} must be ${nullable ? "null or " : ""}a positive integer.`,
+    );
+  }
+}
+
+export function auditDuplicateSkillDirs(repoRoot = REPO_ROOT, options = {}) {
+  const started = Date.now();
+  const root = path.resolve(repoRoot);
+  const strict = Boolean(options && typeof options === "object" && options.strict);
+  const findings = [];
+  for (const rel of LEGACY_SKILL_DIRS) {
+    const full = path.resolve(root, ...rel.split("/"));
+    let st;
+    try {
+      st = fs.lstatSync(full);
+    } catch {
+      continue;
+    }
+    const kind = st.isSymbolicLink() ? "symlink" : st.isDirectory() ? "directory" : "non-directory";
+    if (kind === "non-directory") continue;
+    findings.push({
+      code: "DUPLICATE_SKILL_DIRS",
+      file: rel,
+      dir: rel,
+      kind,
+      message: `DUPLICATE_SKILL_DIRS: ${rel} is a legacy/provider-specific project skill ${kind}; consolidate into canonical .agents/skills/ with zero symlinks`,
+      remediation: `Move project skills into .agents/skills/ and remove ${rel} (real files only, zero symlinks).`,
+    });
+  }
+  return {
+    enabled: true,
+    ok: findings.length === 0 || !strict,
+    strict,
+    findings,
+    durationMs: Date.now() - started,
+  };
+}
+
+export function auditAgentsMdHygiene(repoRoot = REPO_ROOT, configOrOptions = {}) {
+  const started = Date.now();
+  const root = path.resolve(repoRoot);
+  const { cfg, strict, mergedAudit } = normalizeGuardOptions(root, configOrOptions);
+  const maxBytes = mergedAudit.maxAgentsMdBytes;
+  assertPositiveAuditInt(maxBytes, "maxAgentsMdBytes", { nullable: true });
+  const cockpit = (cfg && cfg.cockpit) || "t3";
+  const agentsPath = path.join(root, "AGENTS.md");
+  const base = {
+    enabled: true,
+    strict,
+    file: "AGENTS.md",
+    exists: false,
+    bytes: 0,
+    maxBytes,
+    findings: [],
+  };
+  let st;
+  let raw = "";
+  try {
+    st = fs.lstatSync(agentsPath);
+  } catch (err) {
+    if (err && err.code === "ENOENT") {
+      return { ...base, ok: true, durationMs: Date.now() - started };
+    }
+    throw err;
+  }
+  if (st.isSymbolicLink() || !st.isFile()) {
+    return { ...base, ok: true, skipped: "unsafe-or-non-file", durationMs: Date.now() - started };
+  }
+  let rootReal = root;
+  try {
+    rootReal = fs.realpathSync(root);
+  } catch {}
+  try {
+    const realAgents = fs.realpathSync(agentsPath);
+    const relReal = path.relative(rootReal, realAgents);
+    if (!relReal || relReal.startsWith("..") || path.isAbsolute(relReal)) {
+      return { ...base, ok: true, skipped: "escapes-repo", durationMs: Date.now() - started };
+    }
+  } catch {
+    return { ...base, ok: true, skipped: "unreadable", durationMs: Date.now() - started };
+  }
+  raw = fs.readFileSync(agentsPath, "utf8");
+  const bytes = Buffer.byteLength(raw, "utf8");
+  const lines = raw.replace(/\r\n/g, "\n").replace(/\r/g, "").split("\n");
+  const findings = [...base.findings];
+  if (maxBytes !== null && bytes > maxBytes) {
+    findings.push({
+      code: "AGENTS_MD_BLOAT",
+      file: "AGENTS.md",
+      bytes,
+      maxBytes,
+      message: `AGENTS_MD_BLOAT: AGENTS.md is ${bytes}B (> ${maxBytes}B cap); keep root AGENTS.md ultra-lean and move role procedures into Skills`,
+      remediation: "Trim AGENTS.md to non-discoverable invariants and annotated 1-hop skill pointers.",
+    });
+  }
+  const managedEndIndex = lines.findIndex((line) => /<!--\s*overwatch:managed:end\s*-->/.test(line));
+  if (managedEndIndex !== -1) {
+    for (let i = managedEndIndex + 1; i < lines.length; i++) {
+      const heading = lines[i].match(/^#{1,6}\s+(.+?)\s*#*\s*$/);
+      if (!heading) continue;
+      const title = heading[1].trim();
+      const topic = AGENTS_MD_FOSSIL_TOPICS.find((entry) => entry.re.test(title));
+      if (!topic) continue;
+      findings.push({
+        code: "AGENTS_MD_FOSSILIZED",
+        file: "AGENTS.md",
+        line: i + 1,
+        heading: title,
+        topic: topic.name,
+        message: `AGENTS_MD_FOSSILIZED: duplicate governance heading "${title}" (${topic.name}) below <!-- overwatch:managed:end -->; prune stale legacy sections`,
+        remediation: "Delete stale legacy governance sections below the managed block; keep one managed SSOT.",
+      });
+    }
+  }
+  const canonicalRotation = CANONICAL_ROTATION_RE.test(raw);
+  const canonicalRecovery = CANONICAL_RECOVERY_RE.test(raw);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    for (const staleRe of STALE_ROTATION_RES) {
+      const match = line.match(staleRe);
+      if (!match) continue;
+      findings.push({
+        code: "AGENTS_MD_CONFLICT",
+        kind: "rotation-cutoff",
+        file: "AGENTS.md",
+        line: i + 1,
+        token: match[0],
+        snippet: line.trim().slice(0, SNIPPET_MAX_CHARS),
+        message: `AGENTS_MD_CONFLICT: stale rotation cutoff "${match[0]}"${canonicalRotation ? " conflicts with canonical 150 min (2.5h)" : ""}; use 150 min (2.5h)`,
+        remediation: "Replace stale rotation cutoffs with 150 min (2.5h).",
+      });
+    }
+    const recoveryMatch = line.match(STALE_RECOVERY_RE);
+    if (recoveryMatch) {
+      findings.push({
+        code: "AGENTS_MD_CONFLICT",
+        kind: "recovery-matrix",
+        file: "AGENTS.md",
+        line: i + 1,
+        token: recoveryMatch[0],
+        snippet: line.trim().slice(0, SNIPPET_MAX_CHARS),
+        message: `AGENTS_MD_CONFLICT: stale recovery matrix "${recoveryMatch[0]}"${canonicalRecovery ? " conflicts with canonical 11-scenario" : ""}; use 11-scenario`,
+        remediation: "Replace stale 7-scenario references with 11-scenario.",
+      });
+    }
+    if (cockpit === "t3" && /inbox-watchdog/i.test(line) && /--wait\b/i.test(line) && !AGENTS_WATCHDOG_NEGATION_RE.test(line)) {
+      findings.push({
+        code: "AGENTS_MD_CONFLICT",
+        kind: "watchdog-wait",
+        file: "AGENTS.md",
+        line: i + 1,
+        token: "inbox-watchdog --wait",
+        snippet: line.trim().slice(0, SNIPPET_MAX_CHARS),
+        message: "AGENTS_MD_CONFLICT: active inbox-watchdog --wait directive conflicts with cockpit \"t3\" (legacy --wait is banned in T3); use the Dedicated T3 Cron Supervisor",
+        remediation: "Remove inbox-watchdog --wait playbooks under cockpit t3 or label them explicitly as banned legacy.",
+      });
+    }
+  }
+  return {
+    ...base,
+    exists: true,
+    bytes,
+    findings,
+    ok: findings.length === 0 || !strict,
+    durationMs: Date.now() - started,
+  };
+}
+
+function parseSkillFrontmatter(frontmatterText) {
+  const result = {};
+  const lines = frontmatterText.replace(/\r\n/g, "\n").split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const match = lines[i].match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
+    if (!match) continue;
+    const key = match[1];
+    let value = match[2].trim();
+    if (value === "" || value === ">" || value === "|" || value === ">-" || value === "|-") {
+      const folded = value === ">" || value === ">-";
+      const parts = [];
+      let j = i + 1;
+      while (j < lines.length && (/^\s+/.test(lines[j]) || lines[j].trim() === "")) {
+        if (lines[j].trim().length > 0) parts.push(lines[j].trim());
+        j += 1;
+      }
+      value = parts.join(folded ? " " : "\n");
+      i = j - 1;
+    } else if ((value.startsWith("\"") && value.endsWith("\"")) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    }
+    result[key] = value;
+  }
+  return result;
+}
+
+function countSkillLines(raw) {
+  const normalized = raw.replace(/\r\n/g, "\n").replace(/\r/g, "");
+  const parts = normalized.split("\n");
+  if (parts.length > 0 && parts[parts.length - 1] === "") parts.pop();
+  return parts.length;
+}
+
+function extractMarkdownLinksFromLine(line) {
+  const links = [];
+  MARKDOWN_LINK_RE.lastIndex = 0;
+  let match;
+  while ((match = MARKDOWN_LINK_RE.exec(line)) !== null) {
+    const rawTarget = String(match[3] || "").trim();
+    const target = rawTarget.startsWith("<") && rawTarget.endsWith(">") ? rawTarget.slice(1, -1).trim() : rawTarget;
+    links.push({ label: match[2], target, full: match[0] });
+  }
+  return links;
+}
+
+function isExternalLinkTarget(target) {
+  return !target || target.startsWith("#") || /^(?:https?|mailto|tel|data):/i.test(target);
+}
+
+function stripLinkTarget(target) {
+  return String(target || "").split("#")[0].split("?")[0].trim();
+}
+
+function lineHasAnnotation(line) {
+  const withoutLinks = line.replace(MARKDOWN_LINK_RE, " ");
+  const cleaned = withoutLinks
+    .replace(/[`*_~>[\]()|:;,.!?\-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return (cleaned.match(/[A-Za-z0-9]/g) || []).length >= 3;
+}
+
+function collectMarkdownFilesRecursive(dir) {
+  const out = [];
+  if (!fs.existsSync(dir)) return out;
+  const walk = (current) => {
+    let entries;
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const full = path.join(current, entry.name);
+      let st;
+      try {
+        st = fs.lstatSync(full);
+      } catch {
+        continue;
+      }
+      if (st.isSymbolicLink()) continue;
+      if (st.isDirectory()) walk(full);
+      else if (st.isFile() && entry.name.toLowerCase().endsWith(".md")) out.push(full);
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+function collectSkillFilesUnderRoot(rootDir) {
+  const out = [];
+  const walk = (current) => {
+    let entries;
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const full = path.join(current, entry.name);
+      let st;
+      try {
+        st = fs.lstatSync(full);
+      } catch {
+        continue;
+      }
+      if (st.isSymbolicLink()) continue;
+      if (st.isDirectory()) walk(full);
+      else if (st.isFile() && entry.name === "SKILL.md") out.push(full);
+    }
+  };
+  walk(rootDir);
+  return out;
+}
+
+function isPathInsideDir(parentDir, childPath) {
+  const rel = path.relative(path.resolve(parentDir), path.resolve(childPath));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+export function auditSkillSpecs(repoRoot = REPO_ROOT, configOrOptions = {}) {
+  const started = Date.now();
+  const root = path.resolve(repoRoot);
+  const { strict, mergedAudit } = normalizeGuardOptions(root, configOrOptions);
+  const maxSkillLines = mergedAudit.maxSkillLines;
+  const maxSkillBytes = mergedAudit.maxSkillBytes;
+  assertPositiveAuditInt(maxSkillLines, "maxSkillLines");
+  assertPositiveAuditInt(maxSkillBytes, "maxSkillBytes");
+  let rootReal = root;
+  try {
+    rootReal = fs.realpathSync(root);
+  } catch {}
+  const findings = [];
+  let skillsScanned = 0;
+  let filesScanned = 0;
+  const seenSkillFiles = new Set();
+
+  for (const rootSpec of SKILL_SCAN_ROOTS) {
+    const scanRoot = path.resolve(root, ...rootSpec.rel.split("/"));
+    let rootStat;
+    try {
+      rootStat = fs.lstatSync(scanRoot);
+    } catch {
+      continue;
+    }
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) continue;
+    try {
+      const realScanRoot = fs.realpathSync(scanRoot);
+      if (!isPathInsideDir(rootReal, realScanRoot)) continue;
+    } catch {
+      continue;
+    }
+    const skillFiles = collectSkillFilesUnderRoot(scanRoot);
+    for (const skillFileAbs of skillFiles) {
+      const skillFileRel = path.relative(root, skillFileAbs).replace(/\\/g, "/");
+      if (seenSkillFiles.has(skillFileRel)) continue;
+      seenSkillFiles.add(skillFileRel);
+      skillsScanned += 1;
+      filesScanned += 1;
+      const raw = fs.readFileSync(skillFileAbs, "utf8");
+      const normalizedRaw = raw.replace(/\r\n/g, "\n").replace(/\r/g, "");
+      const lines = normalizedRaw.split("\n");
+      if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+      const skillDir = path.dirname(skillFileAbs);
+      const skillName = path.basename(skillDir);
+      const capLines = rootSpec.orchestratorCaps ? ORCHESTRATOR_MAX_SKILL_LINES : maxSkillLines;
+      const capBytes = rootSpec.orchestratorCaps ? ORCHESTRATOR_MAX_SKILL_BYTES : maxSkillBytes;
+      const addFinding = (rule, message, extra = {}) => {
+        findings.push({
+          code: "SKILL_SPEC_HYGIENE",
+          rule,
+          skill: skillName,
+          file: skillFileRel,
+          message: `SKILL_SPEC_HYGIENE: ${skillFileRel}: ${message}`,
+          ...extra,
+        });
+      };
+
+      // YAML frontmatter, name parity, and lean description checks.
+      const fmMatch = normalizedRaw.match(/^---\n([\s\S]*?)\n---(?:\n|$)/);
+      if (!fmMatch) {
+        addFinding("frontmatter", "missing YAML frontmatter block");
+      } else {
+        const fm = parseSkillFrontmatter(fmMatch[1]);
+        if (!fm.name) {
+          addFinding("frontmatter-name", "frontmatter is missing a non-empty name");
+        } else if (fm.name !== skillName) {
+          addFinding("frontmatter-name", `frontmatter name "${fm.name}" must match directory name "${skillName}"`);
+        }
+        const description = typeof fm.description === "string" ? fm.description.trim() : "";
+        if (!description) {
+          addFinding("frontmatter-description", "frontmatter is missing a non-empty description");
+        } else {
+          if (description.length >= MAX_SKILL_DESCRIPTION_CHARS) {
+            addFinding(
+              "frontmatter-description",
+              `description must be < ${MAX_SKILL_DESCRIPTION_CHARS} chars (${description.length})`,
+            );
+          }
+          if (/\b(?:you|your|yours|yourself|we|our|ours|us|i|my|me|let's|lets)\b/i.test(description)) {
+            addFinding("frontmatter-description", "description must be third-person (no first/second-person pronouns)");
+          }
+          const sentenceSource = description.replace(/\b(?:e\.g|i\.e|etc|vs)\./gi, "X");
+          const sentences = sentenceSource.split(/[.!?]+(?:\s+|$)/).map((part) => part.trim()).filter(Boolean);
+          if (sentences.length > 1) {
+            addFinding("frontmatter-description", "description must be a single sentence");
+          }
+        }
+      }
+
+      if (lines.length > capLines) {
+        addFinding("size-lines", `${lines.length} lines exceeds cap of ${capLines} lines`);
+      }
+      const bytes = Buffer.byteLength(raw, "utf8");
+      if (bytes > capBytes) {
+        addFinding("size-bytes", `${bytes} bytes exceeds cap of ${capBytes} bytes`);
+      }
+
+      // Markdown link hygiene for SKILL.md.
+      const linkedReferenceRels = new Set();
+      const skillLineAnnotations = new Map();
+      for (let i = 0; i < lines.length; i++) {
+        skillLineAnnotations.set(i, lineHasAnnotation(lines[i]));
+      }
+      for (let i = 0; i < lines.length; i++) {
+        const links = extractMarkdownLinksFromLine(lines[i]);
+        for (const link of links) {
+          if (isExternalLinkTarget(link.target)) continue;
+          const clean = stripLinkTarget(link.target);
+          if (!clean) continue;
+          if (!/\.md$/i.test(clean)) continue;
+          const normalizedTarget = clean.replace(/\\/g, "/");
+          const resolved = path.resolve(skillDir, ...normalizedTarget.split("/"));
+          const relResolved = path.relative(root, resolved).replace(/\\/g, "/");
+          if (relResolved.startsWith("..") || path.isAbsolute(relResolved)) {
+            addFinding("broken-link", `relative link escapes repository: ${link.target}`, { line: i + 1 });
+            continue;
+          }
+          if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+            addFinding("broken-link", `relative link target is missing: ${link.target}`, { line: i + 1 });
+            continue;
+          }
+          const skillRelDir = path.relative(root, skillDir).replace(/\\/g, "/");
+          const refPrefix = `${skillRelDir}/references/`;
+          const normalizedRel = path.posix.normalize(normalizedTarget);
+          if (normalizedRel === "references" || normalizedRel.startsWith("references/")) {
+            const refRel = normalizedRel;
+            linkedReferenceRels.add(path.posix.normalize(`${skillRelDir}/${refRel}`));
+            if (normalizedRel.split("/").length > 2) {
+              addFinding("multi-hop", `reference link must stay 1-level-deep (references/*.md): ${link.target}`, { line: i + 1 });
+            }
+            if (!skillLineAnnotations.get(i)) {
+              addFinding(
+                "blind-reference",
+                `reference link is unannotated (add what it contains and when to load it): ${link.target}`,
+                { line: i + 1 },
+              );
+            }
+          } else if (relResolved.startsWith(refPrefix) && relResolved.endsWith(".md")) {
+            linkedReferenceRels.add(relResolved);
+          }
+        }
+      }
+
+      // Orphan references + multi-hop/broken links inside reference files.
+      const refsDir = path.join(skillDir, "references");
+      const refFiles = collectMarkdownFilesRecursive(refsDir);
+      const skillRelDir = path.relative(root, skillDir).replace(/\\/g, "/");
+      for (const refAbs of refFiles) {
+        const refRel = path.relative(root, refAbs).replace(/\\/g, "/");
+        filesScanned += 1;
+        const refSkillRel = path.relative(skillDir, refAbs).replace(/\\/g, "/");
+        if (!linkedReferenceRels.has(refRel) && !linkedReferenceRels.has(refSkillRel)) {
+          addFinding("orphan-reference", `orphan reference file not linked from SKILL.md: ${refSkillRel}`, { file: refRel });
+        }
+        const refRaw = fs.readFileSync(refAbs, "utf8");
+        const refLines = refRaw.replace(/\r\n/g, "\n").replace(/\r/g, "").split("\n");
+        for (let i = 0; i < refLines.length; i++) {
+          const links = extractMarkdownLinksFromLine(refLines[i]);
+          for (const link of links) {
+            if (isExternalLinkTarget(link.target)) continue;
+            const clean = stripLinkTarget(link.target);
+            if (!clean) continue;
+            if (!/\.md$/i.test(clean)) continue;
+            const normalizedTarget = clean.replace(/\\/g, "/");
+            let resolved = path.resolve(path.dirname(refAbs), ...normalizedTarget.split("/"));
+            let relResolved = path.relative(root, resolved).replace(/\\/g, "/");
+            let targetMissing = !fs.existsSync(resolved) || !fs.statSync(resolved).isFile();
+            if (targetMissing || /(?:^|\/)references\/[^/]+\.md$/i.test(normalizedTarget)) {
+              // Tolerate skill-root-relative reference links so they are reported as
+              // multi-hop chains rather than merely missing files.
+              const skillRelativeResolved = path.resolve(skillDir, ...normalizedTarget.split("/"));
+              const skillRelativeOk = fs.existsSync(skillRelativeResolved) && fs.statSync(skillRelativeResolved).isFile();
+              if (skillRelativeOk && isPathInsideDir(refsDir, skillRelativeResolved)) {
+                addFinding(
+                  "multi-hop",
+                  `reference file links another reference/deeper file (2nd-hop chain): ${link.target}`,
+                  { file: refRel, line: i + 1 },
+                );
+                continue;
+              }
+            }
+            if (relResolved.startsWith("..") || path.isAbsolute(relResolved)) {
+              addFinding("broken-link", `relative link escapes repository in ${refSkillRel}: ${link.target}`, { file: refRel, line: i + 1 });
+              continue;
+            }
+            if (/(?:^|\/)references\/[^/]+\.md$/i.test(normalizedTarget)) {
+              addFinding(
+                "multi-hop",
+                `reference file links another reference/deeper file (2nd-hop chain): ${link.target}`,
+                { file: refRel, line: i + 1 },
+              );
+              continue;
+            }
+            if (targetMissing) {
+              addFinding("broken-link", `relative link target is missing in ${refSkillRel}: ${link.target}`, { file: refRel, line: i + 1 });
+              continue;
+            }
+            const insideOwnRefs = isPathInsideDir(refsDir, resolved);
+            const targetIsReferenceMd = /(?:^|\/)references\/[^/]+\.md$/i.test(relResolved) || insideOwnRefs;
+            if (targetIsReferenceMd) {
+              addFinding(
+                "multi-hop",
+                `reference file links another reference/deeper file (2nd-hop chain): ${link.target}`,
+                { file: refRel, line: i + 1 },
+              );
+            }
+          }
+        }
+      }
+
+      // Content smell scan across SKILL.md and references/*.md.
+      const contentFiles = [{ rel: skillFileRel, abs: skillFileAbs, lines }, ...refFiles.map((abs) => {
+        const rel = path.relative(root, abs).replace(/\\/g, "/");
+        const lines = fs.readFileSync(abs, "utf8").replace(/\r\n/g, "\n").replace(/\r/g, "").split("\n");
+        return { rel, abs, lines };
+      })];
+      for (const contentFile of contentFiles) {
+        for (let i = 0; i < contentFile.lines.length; i++) {
+          const line = contentFile.lines[i];
+          if (POSITIONAL_MAGIC_RE.test(line)) {
+            addFinding("positional-magic", `positional workflow magic numbers in ${contentFile.rel}`, { file: contentFile.rel, line: i + 1 });
+          }
+          if (FORBIDDEN_WEB_SKILLS_RE.test(line)) {
+            addFinding("forbidden-term", `forbidden "Web Skills" phrasing in ${contentFile.rel}`, { file: contentFile.rel, line: i + 1 });
+          }
+          if (VERSION_GATE_TAG_RE.test(line)) {
+            addFinding("version-gate", `hardcoded version gate tag in ${contentFile.rel}`, { file: contentFile.rel, line: i + 1 });
+          }
+        }
+      }
+    }
+  }
+  return {
+    enabled: true,
+    ok: findings.length === 0 || !strict,
+    strict,
+    skillsScanned,
     filesScanned,
     findings,
     durationMs: Date.now() - started,

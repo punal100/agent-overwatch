@@ -11,11 +11,16 @@
   },
   "audit": {
     "customChecks": [],
-    "maxLivingDocBytes": 12288,
+    "maxAgentsMdBytes": 6144,
+    "maxLivingDocBytes": 15360,
     "livingDocs": [
-      "_handoff/HANDOFF.md",
-      "docs/progress/TODO.md"
-    ]
+      "TODO.md",
+      "GOAL.md",
+      "docs/progress/TODO.md",
+      "docs/progress/GOAL.md"
+    ],
+    "maxSkillLines": 150,
+    "maxSkillBytes": 6144
   },
   "forbiddenHarnessTerms": [],
   "hardcodeAudit": {

@@ -43,7 +43,7 @@ See [`examples/README.md`](../examples/README.md) for the comparison. `inbox-wat
 
 - **Drive `INDEX` is a strict `<=1-page pointer map`:** current identity, active branch/HEAD, active session topology, and links only - NEVER append per-turn/per-release narrative logs.
 - **Split into small single-purpose docs:** route growing history into `docs/releases/`, `docs/decisions/`, `research/<topic>/`, and `results/YYYY-MM-DD-<label>/` instead of rewriting one monolithic doc.
-- **Configurable repo guard:** `audit.maxLivingDocBytes` (default `12288`; `null` disables) and `audit.livingDocs` (default `["_handoff/HANDOFF.md", "docs/progress/TODO.md"]`) run as the `living-docs` check inside `overwatch.mjs audit --stage invariants` (advisory WARN normally, FAIL under `--strict`). The modular `supervisor-workflows/SKILL.md` + `references/` layout is the concrete model.
+- **Configurable repo guard:** `audit.maxLivingDocBytes` (default `15360`; `null` disables) and `audit.livingDocs` (default `["TODO.md", "GOAL.md", "docs/progress/TODO.md", "docs/progress/GOAL.md"]`) run as the `living-docs`/`living-doc-bloat` check inside `overwatch.mjs audit --stage invariants` (advisory WARN normally, FAIL under `--strict`), with `overwatch.mjs archive --file <path> --apply` archiving completed sections into `docs/progress/archive/`. Anti-smell guards `duplicate-skill-dirs`, `agents-md-hygiene`, and `skill-spec-hygiene` enforce canonical `.agents/skills/`, lean `AGENTS.md` (`audit.maxAgentsMdBytes` default `6144`), and lean skills (`audit.maxSkillLines`/`audit.maxSkillBytes` defaults `150`/`6144`). The modular `supervisor-workflows/SKILL.md` + `references/` layout is the concrete model.
 
 ## Upgrading Existing Skills & Adopted Projects
 

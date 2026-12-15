@@ -6,15 +6,15 @@ This page is the annotated index. Each domain has a focused reference; open only
 
 | Domain | Reference | What it contains | When to open it |
 | --- | --- | --- | --- |
-| Installer, lifecycle & shared modules | [`installer-and-lifecycle.md`](cli/installer-and-lifecycle.md) | `agent-overwatch init/adopt/upgrade/verify/audit/doctor/prompt/session-record/version`, `skills sync`/`list`, flags, exit codes, shared runtime modules, release gate, scale benchmark | Onboarding, upgrading, syncing global skills, or debugging exit codes |
-| Overwatch CLI, models & repo helpers | [`overwatch-and-models.md`](cli/overwatch-and-models.md) | `overwatch.mjs wakeup`, `doctor`, `status`, `verify`, `audit`, `models` (`--tier`, `--all`, `--verify`, `--redact`, `--local-config`, `--t3-settings`), `session-record`, `prompt`, `skills`, payload caps | Running verification, audits, deterministic tier resolution, or prompt generation |
+| Installer, lifecycle & shared modules | [`installer-and-lifecycle.md`](cli/installer-and-lifecycle.md) | `agent-overwatch init/adopt/upgrade/verify/audit/doctor/prompt/session-record/archive/version`, `skills sync`/`list`, flags, exit codes, shared runtime modules, release gate, scale benchmark | Onboarding, upgrading, syncing global skills, archiving living docs, or debugging exit codes |
+| Overwatch CLI, models & repo helpers | [`overwatch-and-models.md`](cli/overwatch-and-models.md) | `overwatch.mjs wakeup`, `doctor`, `status`, `verify`, `audit`, `models` (`--tier`, `--all`, `--verify`, `--redact`, `--local-config`, `--t3-settings`), `session-record`, `prompt`, `skills`, `archive`, payload caps | Running verification, audits, deterministic tier resolution, archiving living docs, or prompt generation |
 | T3 cockpit & swarm planner | [`t3-and-swarm.md`](cli/t3-and-swarm.md) | `t3-ctl.mjs` host-local control (`status`, `threads`, `launch`, `send`, `wait`, `read`, `interrupt`, `worktrees`, `env`) and `swarm-plan.mjs` dry-run roster planning | Driving the host-local T3 fallback or planning an opt-in swarm |
 | Drive sync, privacy & helpers | [`drive-sync-and-privacy.md`](cli/drive-sync-and-privacy.md) | `drive-code-sync.mjs`, `privacy-scan.mjs`, `audit-guard.mjs`, `record-prompt.mjs`, `query-reqs.mjs`, `code-outline.mjs` | Syncing a clean tree to Drive, scanning privacy/link hygiene, recording directives, or querying requirements |
 | Legacy non-T3 tools | [`legacy-tools.md`](cli/legacy-tools.md) | `inbox-watchdog.mjs` and `opencode-ctl.mjs` (**LEGACY - Non-T3 Only; banned inside T3 Code**) | Maintaining an explicitly opted-in non-T3 legacy harness only |
 
 ## Repository Fit
 
-- The harness ships **17** zero-dependency tools; `cockpit: "t3"` installs the **15** T3 core tools by default and omits the two legacy non-T3 helpers.
+- The harness ships **18** zero-dependency tools; `cockpit: "t3"` installs the **16** T3 core tools by default and omits the two legacy non-T3 helpers.
 - T3 Code supervision uses the Dedicated T3 Cron Supervisor, native `t3_thread_*` control, and the five global T3 role skills synced to `~/.agents/skills/` via `agent-overwatch skills sync --apply` (plus per-project `<repo>/.agents/skills/`).
 - Prompt generation covers all seven skill-anchored kinds (`web-schedule`, `web-instructions`, `web-handoff`, `cron-supervisor`, `orchestrator-goal`, `worker-slice`, `adversarial-verifier`); `web-instructions` and `web-handoff` keep byte-for-byte parity with `orchestrator/workflows/web-custom-instructions.md` and `orchestrator/workflows/web-session-handoff.md`.
 - Deterministic model-tier resolution (`overwatch.mjs models`) reads untracked local sources and fails closed with `MODEL_TIER_UNRESOLVED`; it never asks users to disable OpenCode providers.

@@ -31,6 +31,7 @@ export const TOOL_FILES = [
   "code-outline.mjs",
   "record-prompt.mjs",
   "audit-guard.mjs",
+  "living-doc-archive.mjs",
   "opencode-ctl.mjs",
   "t3-ctl.mjs",
   "model-resolver.mjs",
@@ -52,6 +53,7 @@ export const T3_CORE_TOOL_FILES = [
   "code-outline.mjs",
   "record-prompt.mjs",
   "audit-guard.mjs",
+  "living-doc-archive.mjs",
   "t3-ctl.mjs",
   "model-resolver.mjs",
   "skills-sync.mjs",
@@ -632,8 +634,11 @@ export const DEFAULT_HARNESS_CONFIG = {
   },
   audit: {
     customChecks: [],
-    maxLivingDocBytes: 12288,
-    livingDocs: ["_handoff/HANDOFF.md", "docs/progress/TODO.md"],
+    maxAgentsMdBytes: 6144,
+    maxLivingDocBytes: 15360,
+    livingDocs: ["TODO.md", "GOAL.md", "docs/progress/TODO.md", "docs/progress/GOAL.md"],
+    maxSkillLines: 150,
+    maxSkillBytes: 6144,
   },
   forbiddenHarnessTerms: [],
   hardcodeAudit: {
@@ -897,6 +902,19 @@ function validateCommandHookList(hooks, label) {
 }
 
 function validateAuditLivingDocs(auditCfg) {
+  if (Object.prototype.hasOwnProperty.call(auditCfg, "maxAgentsMdBytes")) {
+    const maxAgentsBytes = auditCfg.maxAgentsMdBytes;
+    if (maxAgentsBytes !== null && (!Number.isInteger(maxAgentsBytes) || maxAgentsBytes < 1)) {
+      configError("INVALID_HARNESS_CONFIG", "audit.maxAgentsMdBytes must be null or a positive integer.");
+    }
+  }
+  for (const key of ["maxSkillLines", "maxSkillBytes"]) {
+    if (!Object.prototype.hasOwnProperty.call(auditCfg, key)) continue;
+    const value = auditCfg[key];
+    if (!Number.isInteger(value) || value < 1) {
+      configError("INVALID_HARNESS_CONFIG", `audit.${key} must be a positive integer.`);
+    }
+  }
   if (Object.prototype.hasOwnProperty.call(auditCfg, "maxLivingDocBytes")) {
     const maxBytes = auditCfg.maxLivingDocBytes;
     if (maxBytes !== null && (!Number.isInteger(maxBytes) || maxBytes < 1)) {
