@@ -1026,8 +1026,7 @@ export function sessionHealthThresholds(cfg = {}) {
 }
 
 function sessionNumber(value, fallback = 0) {
-  const number = Number(value);
-  return Number.isFinite(number) && number >= 0 ? Math.floor(number) : fallback;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : fallback;
 }
 
 function sessionIso(value) {
