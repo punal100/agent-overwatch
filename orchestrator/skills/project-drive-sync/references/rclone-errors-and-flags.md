@@ -11,6 +11,17 @@ Owned by `project-drive-sync`. Apply with the standing `Skills` and `agent-harne
 - **Read-only duplicate preflight:** `--check-dedupe` lists duplicates with `rclone dedupe --dedupe-mode list` and aborts with `DRIVE_DUPLICATES_DETECTED` before any upload or mutation. Never run bare `rclone dedupe`; a mutating mode requires `--dry-run` review and explicit operator confirmation.
 - **Flag allowlist:** only pass documented flags; `drive-code-sync.mjs` rejects unknown flags and traversal outside the repo.
 
+## Whitelist & Config Guards
+
+- **Guard the whitelist:** the tool aborts on an empty list (`EMPTY_LIST_ABORT`, never forceable), fewer than `--min-files 10`, a `>50%` shrink versus the previous run, or payloads above `--max-mib 250`. `--prune-remote` is opt-in and only proceeds after a dry-run `Deleted:` preflight within `--max-delete-pct 5`.
+- **Resolve the config explicitly:** `--config <path>` wins; otherwise the tool passes the first discovered `rclone.conf` (`%APPDATA%` on Windows, then `%XDG_CONFIG_HOME%`, then `~/.config`, then `~/.rclone.conf`) and aborts on ambiguity. Never print, cat, or commit that file or its OAuth tokens. Recommend a dedicated Google Drive client ID because rclone's shared client ID is rate-limited and being retired.
+- **`gws` CLI fallback only:** use `gws` solely when `rclone` or the configured remote is unavailable/unconfigured, or for Drive/Docs API metadata operations (`gws drive files list`, sharing/permission metadata). Fallback upload example from the local artifact directory (`cwd` must contain the file for `gws` path-containment checks):
+  ```bash
+  gws drive +upload ./<artifact.png> --parent <RESULTS_SUBFOLDER_ID> [--name <target_filename>]
+  ```
+  Use `--page-all --page-limit <N>` for NDJSON pagination on `gws drive files list`, `--dry-run` to validate destructive calls, and never print raw OAuth tokens/secrets.
+- **Windows `gws` troubleshooting:** if `@googleworkspace/cli` auto-install fails with `gws.exe ENOENT` (PowerShell `Expand-Archive` can roll back on antivirus locks while still writing `bin/.version`), extract the release archive directly into `bin/` using `tar.exe -xf`.
+
 ## Tuned Flags
 
 Use these for Google Drive uploads unless the environment documents a different pacer:

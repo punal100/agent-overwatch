@@ -34,13 +34,14 @@ Gemini Web does not allow self-chaining schedules: only a single one-time schedu
 ## Operator Words Capture
 
 - Record the initial operator prompt AND every substantive in-between follow-up, correction, `/btw` note, and refinement verbatim via `node scripts/agent/record-prompt.mjs --kind operator` into `docs/reference/requirements/operator-words.md`; commit as `docs(requirements): record P<NN> verbatim operator directive` before code edits (or as the turn/milestone's first commit).
-- Keep that file strictly human-only (`15 KiB` ceiling): no AI `/goal` walls or supervisor packets. When the active file nears the cap, move older completed/superseded entries verbatim into `operator-words-archive/` shards; never trim, summarize, or delete operator wording.
+- Keep that file strictly human-only (`15 KiB` ceiling): no AI `/goal` walls or supervisor packets. When the active file nears the cap, move older completed/superseded entries verbatim into `operator-words-archive/` shards; never trim, summarize, or delete operator wording. If `operator-words.md` is missing, stop and scaffold it before any work.
 - The newest operator-words entry outranks code, comments, and older docs; flag conflicts directly as `VIOLATION`.
 
 ## Anti-Context-Rot Mechanical Rotation
 
 Rotate before the model's context rots; hard mechanical anchors are authoritative:
 
+- A focused goal or milestone batch (`3-5` focused commits) completes cleanly;
 - Session age `>= 150` minutes (or platform-native clock);
 - Context items `>= 800`;
 - Supervisor runs/wakeups `>= 30`;

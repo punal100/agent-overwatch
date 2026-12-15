@@ -24,7 +24,7 @@ Do **not** import `opencode-agent` or `antigravity-agent` as control planes for 
 
 Replace the angle-bracket placeholders and keep live IDs out of tracked files.
 
-For the Invoke the [`supervisor-workflows`](../../orchestrator/skills/supervisor-workflows/SKILL.md) skill by semantic intent as the primary path (session handoffs route directly to [`web-session-handoff`](../../orchestrator/skills/web-session-handoff/SKILL.md)); runtimes without skill loading can fall back to the 8 lean Web AI supervisor prompts (interactive checks, handoffs, operator-gated schedules, unattended runs with T3 peer review, high-reasoning deep compliance & omission audit, and zero-interference `chore/overwatch-v<ver>` harness upgrades), see [`orchestrator/workflows/web-supervisor-prompts.md`](../../orchestrator/workflows/web-supervisor-prompts.md).
+Invoke the [`supervisor-workflows`](../../orchestrator/skills/supervisor-workflows/SKILL.md) skill by semantic intent as the primary path (session handoffs route directly to [`web-session-handoff`](../../orchestrator/skills/web-session-handoff/SKILL.md)); runtimes without skill loading can fall back to the 8 lean Web AI supervisor prompts (interactive checks, handoffs, operator-gated schedules, unattended runs with T3 peer review, high-reasoning deep compliance & omission audit, and zero-interference `chore/overwatch-v<ver>` harness upgrades), see [`orchestrator/workflows/web-supervisor-prompts.md`](../../orchestrator/workflows/web-supervisor-prompts.md).
 
 ```text
 Per-session /goal (mandatory)

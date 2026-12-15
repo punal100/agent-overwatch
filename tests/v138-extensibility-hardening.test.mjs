@@ -2599,6 +2599,52 @@ test("v1.3.8 P17: every skill bundle stays lean, ASCII/LF, and fully cross-linke
   }
 });
 
+test("v1.3.8 P17: progressive-disclosure refactor preserves concrete ownership-bundle rules without loss", () => {
+  const drive = v138SkillBundle("project-drive-sync");
+  for (const token of [
+    "EMPTY_LIST_ABORT",
+    "--min-files 10",
+    "--max-mib 250",
+    "--max-delete-pct 5",
+    "--config <path>",
+    "%APPDATA%",
+    "%XDG_CONFIG_HOME%",
+    "~/.config",
+    "~/.rclone.conf",
+    "gws drive +upload",
+    "--page-all --page-limit <N>",
+    "gws.exe ENOENT",
+    "Expand-Archive",
+    "tar.exe -xf",
+  ]) {
+    assert.equal(drive.includes(token), true, `project-drive-sync skill bundle lost rule token "${token}"`);
+  }
+  assert.equal((drive.match(/`syncedAt`/g) || []).length >= 1, true, "project-drive-sync bundle must keep `syncedAt` receipt schema field");
+  assert.equal(drive.includes("`syncedAt`, and `head`") || drive.includes("`schemaVersion`, `syncedAt`"), true, "project-drive-sync bundle must keep canonical receipt schema fields");
+
+  const pc = v138SkillBundle("pc-dev-workspace");
+  for (const token of [
+    ".cache/inbox-watchdog.lock",
+    "minPacketAgeSec: 30",
+    "stalePacketWarnSec: 300",
+    "_handoff/inbox/_staging/",
+    "--draft <slug>",
+    "--send <slug>",
+    "--recall <slug>",
+    "--immediate",
+    "watcher.alive",
+    "staleReady",
+    "< 2%",
+    "`2` consecutive rounds",
+    "`< 2 min` fast-subset preflight",
+    "`> 10 min` full sweep",
+    "`3-5` focused commits",
+    "If `operator-words.md` is missing, stop and scaffold it before any work.",
+  ]) {
+    assert.equal(pc.includes(token), true, `pc-dev-workspace skill bundle lost rule token "${token}"`);
+  }
+});
+
 test("v1.3.8 P20: supervisor-workflows uses only semantic reference slugs and explicitly routes handoffs", () => {
   const skillDir = path.join(V138_SKILLS_DIR, "supervisor-workflows");
   const refsDir = path.join(skillDir, "references");
