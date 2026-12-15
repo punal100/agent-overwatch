@@ -31,7 +31,23 @@ import { nextPromptId, recordPrompt } from "../harness/tools/record-prompt.mjs";
 import { queryRequirements } from "../harness/tools/query-reqs.mjs";
 import { detectUnknownConfigKeys } from "../harness/tools/control-plane.mjs";
 import { adoptRepo } from "../installer/install.mjs";
-import { buildPromptPointer, generatePrompt, runAudit, VALID_PROMPT_KINDS } from "../harness/tools/overwatch.mjs";
+import { buildPromptPointer, collectWakeup, formatWakeup, generatePrompt, runAudit, VALID_PROMPT_KINDS } from "../harness/tools/overwatch.mjs";
+import {
+  SYNC_RECEIPT_SCHEMA_VERSION,
+  LOCAL_SYNC_RECEIPT_REL,
+  buildDedupeCheckArgs,
+  isReadOnlyDedupeArgs,
+  assertReadOnlyDedupeArgs,
+  parseDedupeOutput,
+  buildSyncReceipt,
+  normalizeSyncReceipt,
+  inspectLocalSyncReceipt,
+  writeLocalSyncReceipt,
+  readLocalSyncReceipt,
+  migrateLocalSyncReceipt,
+  parseSyncArgs,
+  runSync,
+} from "../harness/tools/drive-code-sync.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OVERWATCH_BIN = path.join(REPO_ROOT, "harness", "tools", "overwatch.mjs");
@@ -1585,5 +1601,586 @@ test("v1.3.8 supervisor templates, skills, scheduled-wakeup, recovery Scenario 1
       false,
       `harness/templates/AGENTS.t3.md must stay free of the forbidden harness term "${term}"`,
     );
+  }
+});
+
+const V138_REMOTE = "remote:Projects/App/code";
+const V138_RECEIPT_KEYS = [
+  "schemaVersion",
+  "syncedAt",
+  "head",
+  "branch",
+  "dirty",
+  "mode",
+  "remote",
+  "files",
+  "bytes",
+  "skipped",
+  "skippedByReason",
+  "manifestSha256",
+];
+
+const V138_MOCK_RCLONE_LINES = [
+  'import fs from "node:fs";',
+  'import path from "node:path";',
+  'import { fileURLToPath } from "node:url";',
+  'const here = path.dirname(fileURLToPath(import.meta.url));',
+  'const logPath = path.join(here, "mock-rclone-calls.json");',
+  'const statePath = path.join(here, "mock-rclone-state.json");',
+  'const args = process.argv.slice(2);',
+  'let log = [];',
+  'try { log = JSON.parse(fs.readFileSync(logPath, "utf8")); } catch {}',
+  'log.push(args);',
+  'fs.writeFileSync(logPath, JSON.stringify(log, null, 2), "utf8");',
+  'let state = {};',
+  'try { state = JSON.parse(fs.readFileSync(statePath, "utf8")); } catch {}',
+  'if (args[0] === "version") {',
+  '  process.stdout.write("rclone v1.99.0-mock\\n");',
+  '  process.exit(0);',
+  '}',
+  'if (args[0] === "dedupe" && state && state.dedupe) {',
+  '  if (state.dedupe.stdout) process.stdout.write(String(state.dedupe.stdout));',
+  '  if (state.dedupe.stderr) process.stderr.write(String(state.dedupe.stderr));',
+  '  process.exit(Number.isInteger(state.dedupe.exit) ? state.dedupe.exit : 0);',
+  '}',
+  'process.exit(0);',
+  '',
+].join("\n");
+
+function v138CreateMockRclone(workDir) {
+  writeFile(workDir, "mock-rclone.mjs", V138_MOCK_RCLONE_LINES);
+  const script = path.join(workDir, "mock-rclone.mjs");
+  const logPath = path.join(workDir, "mock-rclone-calls.json");
+  const statePath = path.join(workDir, "mock-rclone-state.json");
+  return {
+    bin: [process.execPath, script],
+    setDedupe(dedupe) {
+      fs.writeFileSync(statePath, JSON.stringify({ dedupe }), "utf8");
+    },
+    calls() {
+      try {
+        return JSON.parse(fs.readFileSync(logPath, "utf8"));
+      } catch {
+        return [];
+      }
+    },
+    clearCalls() {
+      try { fs.rmSync(logPath, { force: true }); } catch {}
+    },
+  };
+}
+
+function v138RunSyncCaptured(opts) {
+  const out = [];
+  const err = [];
+  const oldLog = console.log;
+  const oldErr = console.error;
+  const oldOut = process.stdout.write;
+  const oldErrWrite = process.stderr.write;
+  console.log = (...args) => out.push(args.map(String).join(" "));
+  console.error = (...args) => err.push(args.map(String).join(" "));
+  process.stdout.write = (chunk) => {
+    out.push(String(chunk));
+    return true;
+  };
+  process.stderr.write = (chunk) => {
+    err.push(String(chunk));
+    return true;
+  };
+  try {
+    const code = runSync(opts);
+    let json = null;
+    if (out.length > 0) {
+      try { json = JSON.parse(out.join("\n")); } catch { json = null; }
+    }
+    return { code, out, err, json };
+  } finally {
+    console.log = oldLog;
+    console.error = oldErr;
+    process.stdout.write = oldOut;
+    process.stderr.write = oldErrWrite;
+  }
+}
+
+function v138WriteLocalReceipt(repo, value) {
+  const full = path.join(repo, ...LOCAL_SYNC_RECEIPT_REL.split("/"));
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  fs.writeFileSync(full, typeof value === "string" ? value : JSON.stringify(value, null, 2), "utf8");
+  return full;
+}
+
+function v138CreateRng(seed) {
+  let state = seed >>> 0;
+  return {
+    next() {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return state / 4294967296;
+    },
+    int(min, max) {
+      return min + Math.floor(this.next() * (max - min + 1));
+    },
+    bool(prob = 0.5) {
+      return this.next() < prob;
+    },
+    pick(items) {
+      return items[this.int(0, items.length - 1)];
+    },
+    token(len, alphabet = "abcdefghijklmnopqrstuvwxyz0123456789") {
+      let out = "";
+      for (let i = 0; i < len; i++) out += alphabet[this.int(0, alphabet.length - 1)];
+      return out;
+    },
+  };
+}
+
+test("v1.3.8 Slice 4: --check-dedupe args are exact immutable read-only and abort paths fail closed", () => {
+  assert.deepEqual(buildDedupeCheckArgs({ remote: V138_REMOTE, configPath: "/tmp/rclone.conf" }), [
+    "dedupe", "--dedupe-mode", "list", "--dry-run", V138_REMOTE, "--config", "/tmp/rclone.conf",
+  ]);
+  assert.deepEqual(buildDedupeCheckArgs({ remote: V138_REMOTE }), [
+    "dedupe", "--dedupe-mode", "list", "--dry-run", V138_REMOTE,
+  ]);
+  const frozenArgs = buildDedupeCheckArgs({ remote: V138_REMOTE });
+  assert.equal(Object.isFrozen(frozenArgs), true, "dedupe check args must be immutable");
+  assert.throws(() => { frozenArgs.push("--apply"); }, TypeError);
+  assert.equal(isReadOnlyDedupeArgs(["dedupe", "--dedupe-mode", "list", "--dry-run", V138_REMOTE]), true);
+  assert.equal(assertReadOnlyDedupeArgs(["dedupe", "--dedupe-mode", "list", "--dry-run", V138_REMOTE])[0], "dedupe");
+  for (const mode of ["rename", "newest", "oldest", "largest", "smallest", "first", "path"]) {
+    const bad = ["dedupe", "--dedupe-mode", mode, "--dry-run", V138_REMOTE];
+    assert.equal(isReadOnlyDedupeArgs(bad), false, `mutating mode ${mode} must be rejected`);
+    assert.throws(() => assertReadOnlyDedupeArgs(bad), (err) => err && err.code === "DEDUPE_ARGS_NOT_READ_ONLY");
+    const badEquals = ["dedupe", `--dedupe-mode=${mode}`, "--dry-run", V138_REMOTE];
+    assert.equal(isReadOnlyDedupeArgs(badEquals), false, `mutating mode=${mode} must be rejected`);
+  }
+  for (const bad of [
+    ["dedupe", "--dedupe-mode", "list", "--dry-run", V138_REMOTE, "--apply"],
+    ["dedupe", "--apply", "--dedupe-mode", "list", "--dry-run", V138_REMOTE],
+    ["dedupe", "--dedupe-mode", "list", V138_REMOTE],
+  ]) {
+    assert.equal(isReadOnlyDedupeArgs(bad), false);
+    assert.throws(() => assertReadOnlyDedupeArgs(bad), (err) => err && err.code === "DEDUPE_ARGS_NOT_READ_ONLY");
+  }
+  const dupOut = "2 files with duplicate names:\n   1) dir/dup.txt (10 Bytes)\n   2) dir/dup.txt (20 Bytes)\n";
+  const parsed = parseDedupeOutput(dupOut);
+  assert.equal(parsed.hasDuplicates, true);
+  assert.equal(parsed.duplicateCount, 2);
+  assert.deepEqual(parsed.samples, ["dir/dup.txt", "dir/dup.txt"]);
+  assert.deepEqual(parseDedupeOutput(""), { hasDuplicates: false, duplicateCount: 0, samples: [] });
+  assert.deepEqual(parseDedupeOutput("0 files with duplicate names:\n"), { hasDuplicates: false, duplicateCount: 0, samples: [] });
+
+  const repo = initTempGitRepo("overwatch-v138-dedupe-repo-");
+  const workDir = makeTempDir("overwatch-v138-dedupe-work-");
+  try {
+    const configPath = path.join(workDir, "rclone.conf");
+    fs.writeFileSync(configPath, "[remote]\ntype = drive\n", "utf8");
+    const lockPath = path.join(workDir, "sync.lock");
+    const mock = v138CreateMockRclone(workDir);
+    const expectedDedupeArgs = ["dedupe", "--dedupe-mode", "list", "--dry-run", V138_REMOTE, "--config", configPath];
+    const buildOpts = (extra = []) => ({
+      ...parseSyncArgs(["--repo", repo, "--remote", V138_REMOTE, "--config", configPath, "--min-files", "1", ...extra, "--json"]),
+      rclone: mock.bin,
+      lockPath,
+      rcloneDetector: () => 0,
+    });
+    const mutating = ["copy", "copyto", "sync", "delete", "deletefile", "move", "purge"];
+
+    const plan = v138RunSyncCaptured(buildOpts(["--check-dedupe"]));
+    assert.equal(plan.code, 0);
+    assert.deepEqual(plan.json.dedupeCommand, ["rclone", ...expectedDedupeArgs]);
+    assert.equal(plan.json.dedupeCommand.some((arg) => mutating.includes(arg) || arg === "--apply"), false);
+
+    mock.clearCalls();
+    mock.setDedupe({ exit: 0, stdout: dupOut, stderr: "" });
+    const blocked = v138RunSyncCaptured(buildOpts(["--apply", "--check-dedupe"]));
+    assert.equal(blocked.code, 2);
+    assert.equal(blocked.json.code, "DRIVE_DUPLICATES_DETECTED");
+    assert.equal(blocked.json.duplicateCount, 2);
+    const dedupeCalls = mock.calls().filter((args) => args[0] === "dedupe");
+    assert.equal(dedupeCalls.length, 1);
+    assert.deepEqual(dedupeCalls[0], expectedDedupeArgs);
+    assert.equal(dedupeCalls[0].includes("--apply"), false);
+    assert.equal(dedupeCalls[0].some((arg) => ["rename", "newest", "oldest", "largest", "smallest", "first", "path"].includes(arg)), false);
+    assert.equal(mock.calls().some((args) => mutating.includes(args[0])), false, "abort must not invoke copy/delete");
+
+    mock.clearCalls();
+    mock.setDedupe({ exit: 1, stdout: "", stderr: "dedupe backend exploded\n" });
+    const failed = v138RunSyncCaptured(buildOpts(["--apply", "--check-dedupe"]));
+    assert.equal(failed.code, 4);
+    assert.equal(failed.json.code, "DRIVE_DEDUPE_CHECK_FAILED");
+    assert.deepEqual(mock.calls().filter((args) => args[0] === "dedupe")[0], expectedDedupeArgs);
+    assert.equal(mock.calls().some((args) => mutating.includes(args[0])), false, "dedupe failure must not invoke copy/delete");
+
+    mock.clearCalls();
+    mock.setDedupe({ exit: 0, stdout: "", stderr: "" });
+    const clean = v138RunSyncCaptured(buildOpts(["--apply", "--check-dedupe"]));
+    assert.equal(clean.code, 0);
+    assert.equal(clean.json.status, "synced");
+    assert.deepEqual(mock.calls().filter((args) => args[0] === "dedupe")[0], expectedDedupeArgs);
+    assert.equal(mock.calls().some((args) => args[0] === "copy"), true);
+    const receipt = readLocalSyncReceipt(repo);
+    assert.equal(receipt.schemaVersion, 1);
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+    fs.rmSync(workDir, RM_OPTS);
+  }
+});
+
+test("v1.3.8 Slice 4: legacy sync receipts normalize to schema v1, migrate atomically, and wakeup warns safely", async () => {
+  assert.equal(SYNC_RECEIPT_SCHEMA_VERSION, 1);
+  const legacyRaw = {
+    sha: "abc1234",
+    branch: "main",
+    dirty: false,
+    mode: "copy",
+    remote: V138_REMOTE,
+    files: ["a.txt", "b.txt"],
+    bytes: 42,
+    skippedByReason: { binary: 1, secret: 2 },
+    timestamp: "2026-12-14T11:00:00.000Z",
+    manifest_sha256: "a".repeat(64),
+  };
+  const meta = normalizeSyncReceipt(legacyRaw);
+  assert.equal(meta.supported, true);
+  assert.equal(meta.legacy, true);
+  assert.equal(meta.schemaVersion, 1);
+  assert.equal(meta.originalSchemaVersion, null);
+  assert.equal(meta.migratedFrom, null);
+  assert.deepEqual(Object.keys(meta.receipt), V138_RECEIPT_KEYS);
+  assert.deepEqual(meta.receipt, {
+    schemaVersion: 1,
+    syncedAt: "2026-12-14T11:00:00.000Z",
+    head: "abc1234",
+    branch: "main",
+    dirty: false,
+    mode: "copy",
+    remote: V138_REMOTE,
+    files: 2,
+    bytes: 42,
+    skipped: 3,
+    skippedByReason: { binary: 1, secret: 2 },
+    manifestSha256: "a".repeat(64),
+  });
+  for (const schema of [0, "0"]) {
+    const zero = normalizeSyncReceipt({
+      schemaVersion: schema,
+      commit: "deadbee",
+      updatedAt: "2026-12-14T10:00:00.000Z",
+      fileCount: 4,
+      totalBytes: 9,
+    });
+    assert.equal(zero.legacy, true);
+    assert.equal(zero.migratedFrom, 0);
+    assert.equal(zero.originalSchemaVersion, 0);
+    assert.equal(zero.receipt.schemaVersion, 1);
+    assert.equal(zero.receipt.head, "deadbee");
+    assert.equal(zero.receipt.syncedAt, "2026-12-14T10:00:00.000Z");
+    assert.equal(zero.receipt.files, 4);
+    assert.equal(zero.receipt.bytes, 9);
+  }
+  const v1Receipt = buildSyncReceipt({
+    head: "abc1234",
+    branch: "main",
+    dirty: false,
+    mode: "copy",
+    remote: V138_REMOTE,
+    files: ["a.txt"],
+    bytes: 10,
+    skipped: 0,
+    skippedByReason: {},
+    syncedAt: "2026-12-14T11:00:00.000Z",
+  });
+  const v1Meta = normalizeSyncReceipt(v1Receipt);
+  assert.equal(v1Meta.supported, true);
+  assert.equal(v1Meta.legacy, false);
+  assert.equal(v1Meta.originalSchemaVersion, 1);
+  assert.equal(v1Meta.migratedFrom, null);
+  assert.deepEqual(v1Meta.receipt, v1Receipt);
+  for (const future of [2, "2", 1.5, "1.5", "future"]) {
+    const unsupported = normalizeSyncReceipt({ schemaVersion: future, head: "abc1234" });
+    assert.equal(unsupported.supported, false, `schemaVersion ${JSON.stringify(future)} must be unsupported`);
+    assert.equal(unsupported.receipt, null);
+    assert.equal(unsupported.error, "unsupported-schema");
+    assert.equal(unsupported.code, "DRIVE_CODE_RECEIPT_SCHEMA_UNSUPPORTED");
+  }
+  assert.equal(normalizeSyncReceipt(null).supported, false);
+  assert.equal(normalizeSyncReceipt([]).supported, false);
+  assert.equal(normalizeSyncReceipt("not-an-object").error, "malformed");
+
+  const repo = initTempGitRepo("overwatch-v138-receipt-repo-");
+  try {
+    const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8", windowsHide: true }).trim();
+    const fixedNow = new Date("2026-12-14T12:00:00.000Z").getTime();
+    const missingInsp = inspectLocalSyncReceipt(repo);
+    assert.equal(missingInsp.present, false);
+    assert.equal(missingInsp.readable, false);
+    assert.equal(missingInsp.receipt, null);
+    assert.equal(missingInsp.error, null);
+    assert.equal(readLocalSyncReceipt(repo), null);
+    const missingMigrate = migrateLocalSyncReceipt(repo);
+    assert.equal(missingMigrate.migrated, false);
+    assert.equal(missingMigrate.present, false);
+    assert.equal(fs.existsSync(path.join(repo, ...LOCAL_SYNC_RECEIPT_REL.split("/"))), false);
+
+    const receiptPath = v138WriteLocalReceipt(repo, {
+      sha: head,
+      branch: "main",
+      dirty: false,
+      mode: "copy",
+      remote: V138_REMOTE,
+      files: ["a.txt", "b.txt"],
+      bytes: 20,
+      timestamp: "2026-12-14T11:00:00.000Z",
+    });
+    const legacyInspect = inspectLocalSyncReceipt(repo);
+    assert.equal(legacyInspect.present, true);
+    assert.equal(legacyInspect.readable, true);
+    assert.equal(legacyInspect.legacy, true);
+    assert.equal(legacyInspect.schemaVersion, 1);
+    assert.equal(legacyInspect.originalSchemaVersion, null);
+    assert.equal(legacyInspect.migratedFrom, null);
+    assert.equal(legacyInspect.error, null);
+    assert.equal(legacyInspect.warning, "DRIVE_CODE_RECEIPT_LEGACY_SCHEMA");
+    assert.equal(legacyInspect.receipt.schemaVersion, 1);
+    assert.equal(legacyInspect.receipt.head, head);
+    assert.equal(legacyInspect.receipt.files, 2);
+    assert.deepEqual(readLocalSyncReceipt(repo), legacyInspect.receipt);
+    const freshWake = await collectWakeup({ repo, minSystemFreeGiB: 0.001 }, { nowMs: fixedNow });
+    assert.equal(freshWake.drive.receipt.present, true);
+    assert.equal(freshWake.drive.receipt.schemaVersion, 1);
+    assert.equal(freshWake.drive.receipt.legacySchema, true);
+    assert.equal(freshWake.drive.receipt.head, head);
+    assert.equal(freshWake.drive.receipt.files, 2);
+    assert.equal(freshWake.drive.receipt.stale, false);
+    assert.equal(freshWake.warnings.includes("DRIVE_CODE_RECEIPT_LEGACY_SCHEMA"), true);
+    assert.equal(freshWake.warnings.includes("DRIVE_CODE_STALE_HEAD"), false);
+    assert.equal(formatWakeup(freshWake).includes("DRIVE_CODE_RECEIPT_LEGACY_SCHEMA"), true);
+
+    v138WriteLocalReceipt(repo, {
+      sha: "0000000",
+      branch: "main",
+      dirty: true,
+      mode: "copy",
+      remote: V138_REMOTE,
+      files: 1,
+      bytes: 10,
+      timestamp: "2026-12-10T00:00:00.000Z",
+    });
+    const staleWake = await collectWakeup({ repo, minSystemFreeGiB: 0.001 }, { nowMs: fixedNow });
+    assert.equal(staleWake.drive.receipt.schemaVersion, 1);
+    assert.equal(staleWake.drive.receipt.legacySchema, true);
+    assert.equal(staleWake.drive.receipt.head, "0000000");
+    assert.equal(staleWake.drive.receipt.stale, true);
+    assert.match(staleWake.drive.receipt.reason, /head-mismatch/);
+    assert.match(staleWake.drive.receipt.reason, /receipt-age/);
+    for (const code of ["DRIVE_CODE_RECEIPT_LEGACY_SCHEMA", "DRIVE_CODE_STALE_HEAD", "DRIVE_CODE_RECEIPT_STALE", "DRIVE_CODE_DIRTY_SYNC"]) {
+      assert.equal(staleWake.warnings.includes(code), true, `${code} must be reported for legacy receipt`);
+    }
+
+    const legacyContent = JSON.stringify({
+      sha: head,
+      timestamp: "2026-12-14T11:00:00.000Z",
+      files: ["a.txt", "b.txt"],
+      bytes: 20,
+    });
+    fs.writeFileSync(receiptPath, legacyContent, "utf8");
+    const migrated = migrateLocalSyncReceipt(repo);
+    assert.equal(migrated.migrated, true);
+    assert.equal(migrated.legacy, true);
+    assert.equal(migrated.readable, true);
+    assert.equal(migrated.receipt.schemaVersion, 1);
+    assert.equal(migrated.receipt.head, head);
+    assert.equal(migrated.receipt.files, 2);
+    assert.equal(migrated.migratedFrom, null);
+    const migratedRaw = fs.readFileSync(receiptPath, "utf8");
+    assert.notEqual(migratedRaw, legacyContent);
+    assert.equal(/[^\x00-\x7F]/.test(migratedRaw), false, "migrated local receipt must stay pure ASCII");
+    const migratedParsed = JSON.parse(migratedRaw);
+    assert.deepEqual(Object.keys(migratedParsed), V138_RECEIPT_KEYS);
+    assert.equal(migratedParsed.schemaVersion, 1);
+    assert.equal(migratedParsed.head, head);
+    assert.equal("sha" in migratedParsed, false);
+    assert.equal("timestamp" in migratedParsed, false);
+    const afterMigrate = inspectLocalSyncReceipt(repo);
+    assert.equal(afterMigrate.legacy, false);
+    assert.equal(afterMigrate.schemaVersion, 1);
+    assert.equal(afterMigrate.originalSchemaVersion, 1);
+    assert.equal(afterMigrate.migratedFrom, null);
+    assert.equal(afterMigrate.warning, null);
+    const secondMigrate = migrateLocalSyncReceipt(repo);
+    assert.equal(secondMigrate.migrated, false);
+    assert.equal(secondMigrate.legacy, false);
+    assert.equal(fs.readFileSync(receiptPath, "utf8"), migratedRaw, "migration must be idempotent");
+
+    const writtenTarget = writeLocalSyncReceipt(repo, {
+      sha: head,
+      timestamp: "2026-12-14T11:00:00.000Z",
+      files: ["x.txt", "y.txt", "z.txt"],
+      totalBytes: 33,
+      dirty: "true",
+      branch: "main",
+      mode: "copy",
+      remote: V138_REMOTE,
+    });
+    assert.equal(writtenTarget, receiptPath);
+    const writtenParsed = JSON.parse(fs.readFileSync(receiptPath, "utf8"));
+    assert.deepEqual(Object.keys(writtenParsed), V138_RECEIPT_KEYS);
+    assert.equal(writtenParsed.schemaVersion, 1);
+    assert.equal(writtenParsed.head, head);
+    assert.equal(writtenParsed.files, 3);
+    assert.equal(writtenParsed.bytes, 33);
+    assert.equal(writtenParsed.dirty, true);
+    assert.equal("sha" in writtenParsed, false);
+    assert.equal(inspectLocalSyncReceipt(repo).legacy, false);
+
+    const unsupportedRaw = JSON.stringify({ schemaVersion: 2, syncedAt: "2026-12-14T11:00:00.000Z", head, files: 1 });
+    fs.writeFileSync(receiptPath, unsupportedRaw, "utf8");
+    const unsupportedInspect = inspectLocalSyncReceipt(repo);
+    assert.equal(unsupportedInspect.present, true);
+    assert.equal(unsupportedInspect.readable, false);
+    assert.equal(unsupportedInspect.receipt, null);
+    assert.equal(unsupportedInspect.legacy, false);
+    assert.equal(unsupportedInspect.schemaVersion, null);
+    assert.equal(unsupportedInspect.originalSchemaVersion, 2);
+    assert.equal(unsupportedInspect.migratedFrom, null);
+    assert.equal(unsupportedInspect.error, "unsupported-schema");
+    assert.equal(unsupportedInspect.warning, "DRIVE_CODE_RECEIPT_SCHEMA_UNSUPPORTED");
+    assert.equal(readLocalSyncReceipt(repo), null);
+    const unsupportedMigrate = migrateLocalSyncReceipt(repo);
+    assert.equal(unsupportedMigrate.migrated, false);
+    assert.equal(unsupportedMigrate.error, "unsupported-schema");
+    assert.equal(fs.readFileSync(receiptPath, "utf8"), unsupportedRaw, "unsupported future receipt must not be rewritten");
+    assert.throws(
+      () => writeLocalSyncReceipt(repo, { schemaVersion: 2 }),
+      (err) => err && err.code === "DRIVE_CODE_RECEIPT_SCHEMA_UNSUPPORTED",
+    );
+    const unsupportedWake = await collectWakeup({ repo, minSystemFreeGiB: 0.001 }, { nowMs: fixedNow });
+    assert.equal(unsupportedWake.drive.receipt.present, true);
+    assert.equal(unsupportedWake.drive.receipt.stale, true);
+    assert.equal(unsupportedWake.drive.receipt.reason, "unsupported-schema");
+    assert.equal(unsupportedWake.drive.receipt.schemaVersion, null);
+    assert.equal(unsupportedWake.drive.receipt.legacySchema, false);
+    assert.equal(unsupportedWake.warnings.includes("DRIVE_CODE_RECEIPT_SCHEMA_UNSUPPORTED"), true);
+
+    fs.writeFileSync(receiptPath, "{broken", "utf8");
+    const brokenInspect = inspectLocalSyncReceipt(repo);
+    assert.equal(brokenInspect.present, true);
+    assert.equal(brokenInspect.readable, false);
+    assert.equal(brokenInspect.receipt, null);
+    assert.equal(brokenInspect.error, "unreadable");
+    assert.equal(brokenInspect.warning, null);
+    assert.equal(readLocalSyncReceipt(repo), null);
+    const brokenMigrate = migrateLocalSyncReceipt(repo);
+    assert.equal(brokenMigrate.migrated, false);
+    assert.equal(brokenMigrate.error, "unreadable");
+    assert.equal(fs.readFileSync(receiptPath, "utf8"), "{broken");
+    const brokenWake = await collectWakeup({ repo, minSystemFreeGiB: 0.001 }, { nowMs: fixedNow });
+    assert.equal(brokenWake.drive.receipt.present, false);
+    assert.equal(brokenWake.drive.receipt.reason, "unreadable");
+    assert.equal(brokenWake.warnings.some((w) => w.startsWith("DRIVE_CODE_")), false);
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
+});
+
+test("v1.3.8 Slice 4 property: seeded legacy receipt alias combinations normalize deterministically to ASCII schema v1", () => {
+  const rng = v138CreateRng(0x5eed138);
+  for (let trial = 0; trial < 80; trial++) {
+    const raw = {};
+    const schemaKind = rng.pick(["absent", "0-number", "0-string"]);
+    if (schemaKind === "0-number") raw.schemaVersion = 0;
+    if (schemaKind === "0-string") raw.schemaVersion = "0";
+
+    const headAlias = rng.pick(["head", "sha", "commit", "headSha"]);
+    const expectedHead = `h${rng.token(8)}`;
+    raw[headAlias] = expectedHead;
+
+    const syncedAlias = rng.pick(["syncedAt", "timestamp", "at", "updatedAt"]);
+    const expectedSyncedAt = `2026-12-14T11:${String(rng.int(0, 59)).padStart(2, "0")}:00.000Z`;
+    raw[syncedAlias] = expectedSyncedAt;
+
+    const manifestAlias = rng.pick(["manifestSha256", "manifest_sha256"]);
+    const expectedManifest = rng.token(64);
+    raw[manifestAlias] = expectedManifest;
+
+    const filesMode = rng.pick(["array", "number", "fileCount", "count"]);
+    let expectedFiles;
+    if (filesMode === "array") {
+      const count = rng.int(0, 5);
+      const files = [];
+      for (let i = 0; i < count; i++) files.push(`f${i}-${rng.token(4)}.txt`);
+      raw.files = files;
+      expectedFiles = count;
+    } else if (filesMode === "number") {
+      expectedFiles = rng.int(0, 99);
+      raw.files = expectedFiles;
+    } else {
+      expectedFiles = rng.int(0, 99);
+      raw[filesMode] = expectedFiles;
+    }
+
+    const bytesAlias = rng.pick(["bytes", "totalBytes"]);
+    const expectedBytes = rng.int(0, 100000);
+    raw[bytesAlias] = expectedBytes;
+
+    let expectedBranch = null;
+    if (rng.bool()) {
+      expectedBranch = `main-${rng.token(3)}`;
+      raw.branch = expectedBranch;
+    }
+    const expectedDirty = rng.bool();
+    raw.dirty = expectedDirty ? rng.pick([true, "true", 1]) : rng.pick([false, "false", 0]);
+    const expectedMode = rng.pick(["copy", "sync"]);
+    raw.mode = expectedMode;
+    const expectedRemote = `remote:Projects/${rng.token(5)}/code`;
+    raw.remote = expectedRemote;
+
+    const expectedReasons = {};
+    const reasonCount = rng.int(0, 3);
+    for (let i = 0; i < reasonCount; i++) {
+      const key = `reason${i}_${rng.token(2)}`;
+      expectedReasons[key] = rng.int(0, 20);
+    }
+    const expectedReasonsSorted = {};
+    for (const key of Object.keys(expectedReasons).sort()) expectedReasonsSorted[key] = expectedReasons[key];
+    raw.skippedByReason = expectedReasons;
+
+    let expectedSkipped;
+    if (rng.bool()) {
+      expectedSkipped = rng.int(0, 100);
+      raw.skipped = expectedSkipped;
+    } else {
+      expectedSkipped = Object.values(expectedReasonsSorted).reduce((sum, value) => sum + value, 0);
+    }
+    raw.extraUnknownField = `ignored-${rng.token(4)}`;
+
+    const first = normalizeSyncReceipt(structuredClone(raw));
+    const second = normalizeSyncReceipt(structuredClone(raw));
+    assert.equal(first.supported, true, `trial ${trial}: legacy receipt must be supported`);
+    assert.equal(first.legacy, true, `trial ${trial}: legacy flag must be true`);
+    assert.equal(first.schemaVersion, 1, `trial ${trial}: schemaVersion must be 1`);
+    assert.equal(first.originalSchemaVersion, schemaKind === "absent" ? null : 0);
+    assert.equal(first.migratedFrom, schemaKind === "absent" ? null : 0);
+    assert.deepEqual(first, second, `trial ${trial}: normalization must be deterministic`);
+    assert.deepEqual(Object.keys(first.receipt), V138_RECEIPT_KEYS, `trial ${trial}: canonical keys only`);
+    assert.equal(first.receipt.schemaVersion, 1);
+    assert.equal(first.receipt.head, expectedHead);
+    assert.equal(first.receipt.syncedAt, expectedSyncedAt);
+    assert.equal(first.receipt.manifestSha256, expectedManifest);
+    assert.equal(first.receipt.files, expectedFiles);
+    assert.equal(first.receipt.bytes, expectedBytes);
+    assert.equal(first.receipt.branch, expectedBranch);
+    assert.equal(first.receipt.dirty, expectedDirty);
+    assert.equal(first.receipt.mode, expectedMode);
+    assert.equal(first.receipt.remote, expectedRemote);
+    assert.equal(first.receipt.skipped, expectedSkipped);
+    assert.deepEqual(first.receipt.skippedByReason, expectedReasonsSorted);
+    const serialized = JSON.stringify(first.receipt);
+    assert.equal(/[^\x00-\x7F]/.test(serialized), false, `trial ${trial}: normalized receipt must stay ASCII`);
+    assert.equal("extraUnknownField" in first.receipt, false);
+    const canonicalAgain = normalizeSyncReceipt(first.receipt);
+    assert.equal(canonicalAgain.supported, true);
+    assert.equal(canonicalAgain.legacy, false);
+    assert.equal(canonicalAgain.originalSchemaVersion, 1);
+    assert.deepEqual(canonicalAgain.receipt, first.receipt, `trial ${trial}: canonical receipt must be idempotent`);
   }
 });

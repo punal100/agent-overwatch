@@ -130,6 +130,9 @@ export const DEFAULT_LOCK_MAX_AGE_MS = 6 * 3600 * 1000;
 export const DEFAULT_LOCK_HEARTBEAT_MS = 30000;
 export const DRIVE_SYNC_RECEIPT_FILE = "_DRIVE_SYNC_RECEIPT.json";
 export const LOCAL_SYNC_RECEIPT_REL = ".cache/drive-sync-receipt.json";
+export const SYNC_RECEIPT_SCHEMA_VERSION = 1;
+export const SYNC_RECEIPT_LEGACY_SCHEMA_CODE = "DRIVE_CODE_RECEIPT_LEGACY_SCHEMA";
+export const SYNC_RECEIPT_SCHEMA_UNSUPPORTED_CODE = "DRIVE_CODE_RECEIPT_SCHEMA_UNSUPPORTED";
 export const COMPLETE_MARKER_FILE = "_COMPLETE.json";
 const LOCK_POLL_INTERVAL_MS = 1000;
 
@@ -487,7 +490,7 @@ export function buildSyncReceipt({
   }
   const skippedCount = Array.isArray(skipped) ? skipped.length : (Number.isFinite(Number(skipped)) ? Math.max(0, Math.floor(Number(skipped))) : 0);
   return {
-    schemaVersion: 1,
+    schemaVersion: SYNC_RECEIPT_SCHEMA_VERSION,
     syncedAt: syncedAt || new Date().toISOString(),
     head: head ? String(head) : null,
     branch: branch ? String(branch) : null,
@@ -502,25 +505,253 @@ export function buildSyncReceipt({
   };
 }
 
-export function writeLocalSyncReceipt(repoRoot, receipt) {
+function receiptHasOwn(raw, key) {
+  return Boolean(raw && typeof raw === "object" && Object.prototype.hasOwnProperty.call(raw, key));
+}
+
+function pickReceiptString(raw, keys) {
+  for (const key of keys) {
+    if (!receiptHasOwn(raw, key)) continue;
+    const value = raw[key];
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      if (trimmed) return trimmed;
+    } else if (typeof value === "number" && Number.isFinite(value)) {
+      return String(value);
+    }
+  }
+  return null;
+}
+
+function receiptCountFrom(value) {
+  if (Array.isArray(value)) return value.length;
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) return Math.floor(value);
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value.trim());
+    if (Number.isFinite(parsed) && parsed >= 0) return Math.floor(parsed);
+  }
+  return null;
+}
+
+function normalizeReceiptFiles(raw) {
+  if (receiptHasOwn(raw, "files")) {
+    const value = raw.files;
+    if (Array.isArray(value)) return value.length;
+    if (typeof value === "number") {
+      return Number.isFinite(value) && value >= 0 ? Math.floor(value) : null;
+    }
+    if (typeof value === "string" && value.trim()) {
+      const parsed = Number(value.trim());
+      return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : null;
+    }
+    return null;
+  }
+  for (const key of ["fileCount", "count"]) {
+    if (!receiptHasOwn(raw, key)) continue;
+    const count = receiptCountFrom(raw[key]);
+    if (count !== null) return count;
+  }
+  return 0;
+}
+
+function normalizeReceiptSkippedByReason(value) {
+  const reasons = {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) return reasons;
+  for (const key of Object.keys(value).sort(compareCodePoint)) {
+    const count = receiptCountFrom(value[key]);
+    if (count !== null) reasons[key] = count;
+  }
+  return reasons;
+}
+
+function normalizeReceiptDirty(value) {
+  if (value === true) return true;
+  if (value === false) return false;
+  if (typeof value === "number") return value === 1;
+  if (typeof value === "string") {
+    const lowered = value.trim().toLowerCase();
+    return lowered === "true" || lowered === "1" || lowered === "yes";
+  }
+  return false;
+}
+
+function parseReceiptSchemaVersion(raw) {
+  if (!receiptHasOwn(raw, "schemaVersion") || raw.schemaVersion === undefined || raw.schemaVersion === null) {
+    return { kind: "legacy", original: null, migratedFrom: null };
+  }
+  const value = raw.schemaVersion;
+  if (typeof value === "string" && value.trim() === "") {
+    return { kind: "legacy", original: null, migratedFrom: null };
+  }
+  if (typeof value === "number") {
+    if (Number.isInteger(value) && value === 0) return { kind: "legacy", original: 0, migratedFrom: 0 };
+    if (Number.isInteger(value) && value === 1) return { kind: "v1", original: 1, migratedFrom: null };
+    return { kind: "unsupported", original: value, migratedFrom: null };
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed === "0") return { kind: "legacy", original: 0, migratedFrom: 0 };
+    if (trimmed === "1") return { kind: "v1", original: 1, migratedFrom: null };
+    if (/^-?\d+$/.test(trimmed)) return { kind: "unsupported", original: Number(trimmed), migratedFrom: null };
+    return { kind: "unsupported", original: trimmed, migratedFrom: null };
+  }
+  return { kind: "unsupported", original: null, migratedFrom: null };
+}
+
+// Canonical receipt normalizer/migrator: accepts canonical v1 receipts plus legacy
+// receipts (missing schemaVersion, 0, or "0") with historical field aliases:
+// head|sha|commit|headSha, syncedAt|timestamp|at|updatedAt,
+// manifestSha256|manifest_sha256, bytes|totalBytes, files|fileCount|count.
+// Returns metadata separately so only canonical fields are ever written on disk.
+export function normalizeSyncReceipt(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return {
+      receipt: null,
+      legacy: false,
+      supported: false,
+      schemaVersion: null,
+      originalSchemaVersion: null,
+      migratedFrom: null,
+      error: "malformed",
+      code: null,
+    };
+  }
+  const parsed = parseReceiptSchemaVersion(raw);
+  if (parsed.kind === "unsupported") {
+    return {
+      receipt: null,
+      legacy: false,
+      supported: false,
+      schemaVersion: null,
+      originalSchemaVersion: parsed.original,
+      migratedFrom: null,
+      error: "unsupported-schema",
+      code: SYNC_RECEIPT_SCHEMA_UNSUPPORTED_CODE,
+    };
+  }
+  const legacy = parsed.kind === "legacy";
+  const skippedByReason = normalizeReceiptSkippedByReason(receiptHasOwn(raw, "skippedByReason") ? raw.skippedByReason : null);
+  const rawFiles = normalizeReceiptFiles(raw);
+  const bytes = receiptCountFrom(receiptHasOwn(raw, "bytes") ? raw.bytes : null)
+    ?? receiptCountFrom(receiptHasOwn(raw, "totalBytes") ? raw.totalBytes : null)
+    ?? 0;
+  let skipped = receiptHasOwn(raw, "skipped") ? receiptCountFrom(raw.skipped) : null;
+  if (skipped === null && !receiptHasOwn(raw, "skipped")) {
+    skipped = Object.values(skippedByReason).reduce((sum, count) => sum + count, 0);
+  }
+  if (skipped === null) skipped = 0;
+  const receipt = {
+    schemaVersion: SYNC_RECEIPT_SCHEMA_VERSION,
+    syncedAt: pickReceiptString(raw, ["syncedAt", "timestamp", "at", "updatedAt"]),
+    head: pickReceiptString(raw, ["head", "sha", "commit", "headSha"]),
+    branch: pickReceiptString(raw, ["branch"]),
+    dirty: normalizeReceiptDirty(raw.dirty),
+    mode: pickReceiptString(raw, ["mode"]) || "copy",
+    remote: pickReceiptString(raw, ["remote"]),
+    files: rawFiles,
+    bytes,
+    skipped,
+    skippedByReason,
+    manifestSha256: pickReceiptString(raw, ["manifestSha256", "manifest_sha256"]),
+  };
+  return {
+    receipt,
+    legacy,
+    supported: true,
+    schemaVersion: SYNC_RECEIPT_SCHEMA_VERSION,
+    originalSchemaVersion: parsed.original,
+    migratedFrom: parsed.migratedFrom,
+    error: null,
+    code: legacy ? SYNC_RECEIPT_LEGACY_SCHEMA_CODE : null,
+  };
+}
+
+export function inspectLocalSyncReceipt(repoRoot) {
   const root = path.resolve(repoRoot);
   const target = path.join(root, LOCAL_SYNC_RECEIPT_REL);
-  safeWriteFileAtomicSync(target, `${asciiJsonStringify(receipt, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  const base = {
+    present: false,
+    readable: false,
+    receipt: null,
+    legacy: false,
+    schemaVersion: null,
+    originalSchemaVersion: null,
+    migratedFrom: null,
+    error: null,
+    warning: null,
+  };
+  let stat;
+  try {
+    stat = fs.lstatSync(target);
+  } catch {
+    return base;
+  }
+  if (!stat.isFile() || stat.isSymbolicLink()) {
+    return { ...base, present: true, error: "unreadable" };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(target, "utf8").replace(/^\uFEFF/, ""));
+  } catch {
+    return { ...base, present: true, error: "unreadable" };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { ...base, present: true, error: "unreadable" };
+  }
+  const normalized = normalizeSyncReceipt(parsed);
+  if (!normalized.supported || !normalized.receipt) {
+    const unsupported = normalized.error === "unsupported-schema";
+    return {
+      ...base,
+      present: true,
+      readable: false,
+      schemaVersion: null,
+      originalSchemaVersion: normalized.originalSchemaVersion,
+      migratedFrom: null,
+      error: unsupported ? "unsupported-schema" : "unreadable",
+      warning: unsupported ? SYNC_RECEIPT_SCHEMA_UNSUPPORTED_CODE : null,
+    };
+  }
+  return {
+    present: true,
+    readable: true,
+    receipt: normalized.receipt,
+    legacy: normalized.legacy,
+    schemaVersion: SYNC_RECEIPT_SCHEMA_VERSION,
+    originalSchemaVersion: normalized.originalSchemaVersion,
+    migratedFrom: normalized.migratedFrom,
+    error: null,
+    warning: normalized.legacy ? SYNC_RECEIPT_LEGACY_SCHEMA_CODE : null,
+  };
+}
+
+export function writeLocalSyncReceipt(repoRoot, receipt) {
+  const normalized = normalizeSyncReceipt(receipt);
+  if (!normalized.supported || !normalized.receipt) {
+    const unsupported = normalized.error === "unsupported-schema";
+    const error = new Error(unsupported
+      ? `Refusing to write unsupported sync receipt schemaVersion "${String(normalized.originalSchemaVersion)}".`
+      : "Refusing to write malformed sync receipt.");
+    error.code = unsupported ? SYNC_RECEIPT_SCHEMA_UNSUPPORTED_CODE : "INVALID_SYNC_RECEIPT";
+    throw error;
+  }
+  const root = path.resolve(repoRoot);
+  const target = path.join(root, LOCAL_SYNC_RECEIPT_REL);
+  safeWriteFileAtomicSync(target, `${asciiJsonStringify(normalized.receipt, 2)}\n`, { encoding: "utf8", mode: 0o600 });
   return target;
 }
 
 export function readLocalSyncReceipt(repoRoot) {
-  const root = path.resolve(repoRoot);
-  const target = path.join(root, LOCAL_SYNC_RECEIPT_REL);
-  try {
-    const stat = fs.lstatSync(target);
-    if (!stat.isFile() || stat.isSymbolicLink()) return null;
-    const parsed = JSON.parse(fs.readFileSync(target, "utf8").replace(/^\uFEFF/, ""));
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    return parsed;
-  } catch {
-    return null;
+  return inspectLocalSyncReceipt(repoRoot).receipt;
+}
+
+export function migrateLocalSyncReceipt(repoRoot) {
+  const inspected = inspectLocalSyncReceipt(repoRoot);
+  if (!inspected.present || !inspected.readable || !inspected.receipt || !inspected.legacy) {
+    return { migrated: false, ...inspected };
   }
+  const target = writeLocalSyncReceipt(repoRoot, inspected.receipt);
+  return { migrated: true, ...inspected, target };
 }
 
 function isTempOrDotFile(name) {
@@ -581,10 +812,55 @@ export function writeBundleCompleteMarker(bundleDir, opts = {}) {
   return payload;
 }
 
+const MUTATING_DEDUPE_MODES = new Set(["rename", "newest", "oldest", "largest", "smallest", "first", "path"]);
+
+export function isReadOnlyDedupeArgs(args) {
+  if (!Array.isArray(args) || args.length < 5) return false;
+  const list = args.map(String);
+  if (list[0] !== "dedupe") return false;
+  let modeCount = 0;
+  let mode = null;
+  let dryRunCount = 0;
+  for (let i = 1; i < list.length; i++) {
+    const arg = list[i];
+    const lower = arg.toLowerCase();
+    if (arg === "--apply" || arg.startsWith("--apply=")) return false;
+    if (MUTATING_DEDUPE_MODES.has(lower)) return false;
+    if (arg === "--dry-run") {
+      dryRunCount += 1;
+      continue;
+    }
+    if (arg === "--dedupe-mode") {
+      const value = list[i + 1];
+      if (value === undefined) return false;
+      modeCount += 1;
+      mode = String(value).toLowerCase();
+      if (mode !== "list" || MUTATING_DEDUPE_MODES.has(mode)) return false;
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith("--dedupe-mode=")) {
+      modeCount += 1;
+      mode = arg.slice("--dedupe-mode=".length).toLowerCase();
+      if (mode !== "list" || MUTATING_DEDUPE_MODES.has(mode)) return false;
+    }
+  }
+  return modeCount === 1 && mode === "list" && dryRunCount > 0;
+}
+
+export function assertReadOnlyDedupeArgs(args) {
+  if (!isReadOnlyDedupeArgs(args)) {
+    const error = new Error("Refusing non-read-only rclone dedupe arguments: dedupe checks must use --dedupe-mode list --dry-run and never --apply or a mutating dedupe mode.");
+    error.code = "DEDUPE_ARGS_NOT_READ_ONLY";
+    throw error;
+  }
+  return Array.isArray(args) ? args : [];
+}
+
 export function buildDedupeCheckArgs({ remote, configPath = null } = {}) {
   const args = ["dedupe", "--dedupe-mode", "list", "--dry-run", String(remote || "")];
   if (configPath) args.push("--config", String(configPath));
-  return args;
+  return Object.freeze(args);
 }
 
 export function parseDedupeOutput(output) {
@@ -1187,7 +1463,7 @@ export const SYNC_HELP = [
   "  --skip-rclone-check     Skip the active-rclone process pre-flight check",
   "  --drive-stop-on-upload-limit    Include --drive-stop-on-upload-limit (default)",
   "  --no-stop-on-upload-limit       Omit --drive-stop-on-upload-limit from rclone args",
-  "  --check-dedupe          Run read-only `rclone dedupe --dry-run` before --apply (fail-closed)",
+  "  --check-dedupe          Run read-only `rclone dedupe --dedupe-mode list --dry-run` before --apply (fail-closed)",
   "  --json                  Machine-readable summary",
 ].join("\n");
 
@@ -1595,7 +1871,16 @@ export function runSync(opts) {
     const configPath = resolved.configPath;
 
     if (opts.checkDedupe) {
-      const dedupeArgs = buildDedupeCheckArgs({ remote, configPath });
+      let dedupeArgs;
+      try {
+        dedupeArgs = assertReadOnlyDedupeArgs(buildDedupeCheckArgs({ remote, configPath }));
+      } catch (err) {
+        const message = err && err.message ? err.message : String(err);
+        const failure = { status: "error", code: "DEDUPE_ARGS_NOT_READ_ONLY", message, ...base };
+        if (opts.json) console.log(JSON.stringify(failure, null, 2));
+        else console.error(`Error (${failure.code}): ${message}`);
+        return 4;
+      }
       const dedupe = spawnRcloneSync(opts.rclone, dedupeArgs, { encoding: "utf8", env: childEnv, maxBuffer: 16 * 1024 * 1024 });
       const dedupeOutput = `${dedupe.stdout || ""}\n${dedupe.stderr || ""}`;
       const parsed = parseDedupeOutput(dedupeOutput);

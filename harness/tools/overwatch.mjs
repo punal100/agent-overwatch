@@ -39,7 +39,14 @@ import {
   collectIdentityPatterns,
   HARD_ZERO_TOLERANCE_KINDS,
 } from "./privacy-scan.mjs";
-import { inspectSyncLock, resolveRcloneConfig, readLocalSyncReceipt, LOCAL_SYNC_RECEIPT_REL } from "./drive-code-sync.mjs";
+import {
+  inspectSyncLock,
+  resolveRcloneConfig,
+  inspectLocalSyncReceipt,
+  SYNC_RECEIPT_SCHEMA_VERSION,
+  SYNC_RECEIPT_LEGACY_SCHEMA_CODE,
+  SYNC_RECEIPT_SCHEMA_UNSUPPORTED_CODE,
+} from "./drive-code-sync.mjs";
 import { probeT3, compareT3Versions, T3_STATUS } from "./t3-ctl.mjs";
 import {
   writeFileAtomicSync,
@@ -836,6 +843,8 @@ function buildDriveReceiptReport(repoRoot, { git = null, maxAgeHours = DEFAULT_D
     present: false,
     stale: null,
     reason: null,
+    schemaVersion: null,
+    legacySchema: false,
     head: null,
     syncedAt: null,
     ageHours: null,
@@ -844,16 +853,28 @@ function buildDriveReceiptReport(repoRoot, { git = null, maxAgeHours = DEFAULT_D
     files: null,
     manifestSha256: null,
   };
-  const raw = readLocalSyncReceipt(repoRoot);
-  if (!raw) {
-    const exists = fs.existsSync(path.join(path.resolve(repoRoot), LOCAL_SYNC_RECEIPT_REL));
-    return { report: { ...empty, reason: exists ? "unreadable" : "missing" }, warnings: [] };
+  const inspected = inspectLocalSyncReceipt(repoRoot);
+  if (!inspected.present) {
+    return { report: { ...empty, reason: "missing" }, warnings: [] };
   }
+  if (!inspected.readable || !inspected.receipt) {
+    if (inspected.error === "unsupported-schema") {
+      return {
+        report: { ...empty, present: true, stale: true, reason: "unsupported-schema" },
+        warnings: [SYNC_RECEIPT_SCHEMA_UNSUPPORTED_CODE],
+      };
+    }
+    return { report: { ...empty, reason: "unreadable" }, warnings: [] };
+  }
+  const raw = inspected.receipt;
   const syncedAt = typeof raw.syncedAt === "string" ? raw.syncedAt : null;
   const parsedMs = syncedAt ? Date.parse(syncedAt) : NaN;
   const ageHours = Number.isFinite(parsedMs) ? Number(((nowMs - parsedMs) / MS_PER_HOUR).toFixed(2)) : null;
   const reasons = [];
   const warnings = [];
+  if (inspected.legacy === true) {
+    warnings.push(SYNC_RECEIPT_LEGACY_SCHEMA_CODE);
+  }
   if (git && git.head && raw.head && !sameHexSha(raw.head, git.head)) {
     reasons.push("head-mismatch");
     warnings.push("DRIVE_CODE_STALE_HEAD");
@@ -869,6 +890,8 @@ function buildDriveReceiptReport(repoRoot, { git = null, maxAgeHours = DEFAULT_D
     present: true,
     stale: reasons.length > 0,
     reason: reasons.length > 0 ? reasons.join("+") : null,
+    schemaVersion: SYNC_RECEIPT_SCHEMA_VERSION,
+    legacySchema: inspected.legacy === true,
     head: raw.head ? String(raw.head) : null,
     syncedAt,
     ageHours,
