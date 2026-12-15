@@ -99,3 +99,9 @@ Spin up parallel sessions and swarms under the main session (isolated worktrees,
 
 Sync/reconcile `TODO.md`, `HANDOFF.md`, and docs locally and on Drive, zero drift from operator words, verify assumptions, features, prior audit findings, and catch any silently ignored/deferred requests.
 ```
+
+### P13 (2026-12-15 02:49 UTC) — v1.3.6 — patch 5 R2 non-blocking P2 items before merging PR #1
+
+```text
+patch first
+```
