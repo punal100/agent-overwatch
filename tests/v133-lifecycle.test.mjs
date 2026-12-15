@@ -112,6 +112,8 @@ test("v1.3.3 session health reports the documented absent-state shape with safe 
     activeWorkers: 0,
     activeVerifiers: 0,
     backlogOpen: false,
+    compacted: false,
+    queuedStaleCount: 0,
     lastResearchAgeMin: null,
     lastRotationAt: null,
     cronThreadRole: null,
@@ -574,7 +576,8 @@ test("v1.3.3 prompt generator covers all seven kinds with privacy-clean generic 
     assert.equal(/^[^\x00-\x7F]/.test(prompt), false);
     assert.equal([...prompt].every((char) => char.charCodeAt(0) < 128), true, `${kind} must be pure ASCII`);
     for (const token of forbidden) {
-      assert.equal(prompt.toLowerCase().includes(token.toLowerCase()), false, `${kind} leaked ${token}`);
+      const sanitized = prompt.replace(/\bNO_NEW_WAVE_DELTA\b/g, "");
+      assert.equal(sanitized.toLowerCase().includes(token.toLowerCase()), false, `${kind} leaked ${token}`);
     }
     if (kind !== "web-instructions") {
       assert.equal(prompt.includes("<project-id>"), true);

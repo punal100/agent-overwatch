@@ -4,6 +4,7 @@ Documentation follows the four-quadrant layout: **tutorials** walk through setup
 
 ## Releases
 
+- [Agent Overwatch v1.3.7 Release Notes](releases/v1.3.7.md)
 - [Agent Overwatch v1.3.6 Release Notes](releases/v1.3.6.md)
 - [Agent Overwatch v1.3.5 Release Notes](releases/v1.3.5.md)
 - [Agent Overwatch v1.3.4 Release Notes](releases/v1.3.4.md)
@@ -35,7 +36,7 @@ Documentation follows the four-quadrant layout: **tutorials** walk through setup
 
 ## How-To Guides
 
-- [Use Lean Web AI Supervisor Prompts (6 Copy-Paste Prompts)](how-to/web-supervisor-prompts.md)
+- [Use Lean Web AI Supervisor Prompts (8 Copy-Paste Prompts)](how-to/web-supervisor-prompts.md)
 - [Schedule Generic Web Supervision Wakeups](how-to/web-supervision-schedule.md)
 - [Set Up a Dedicated T3 Cron Supervisor and Mechanical Self-Rotation](how-to/t3-self-rotation-and-cron.md)
 - [Drop-In Auto-Upgrade Prompts (Projects & Web AI Orchestrators)](how-to/upgrade-prompts.md)

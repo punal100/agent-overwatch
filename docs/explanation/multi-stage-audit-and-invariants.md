@@ -49,6 +49,12 @@ Human-facing tools follow [`clig.dev`](https://clig.dev/) conventions and empiri
 - **Actionable refusals:** Every error explains *what happened* and gives the *exact next command* to resolve or inspect it (for example, `init --dry-run` instructs `Re-run without --dry-run` rather than an invalid `--apply` hint; `verify` failures point directly to `overwatch.mjs audit --repo .`).
 - **Dual-audience output:** Consistent human-readable summaries by default with deterministic `--json` output for scripts, CI pipelines, and Web AI orchestrators.
 
+## Three-Gate Verifier Discipline and Research Evidence
+
+Independent verification is only as strong as the questions the verifier remembers to ask. Three gates turn adversarial review into a repeatable protocol. The **Omission Audit** cross-checks the changed area against `docs/reference/requirements/operator-words.md` and pinned version or prerequisite manifests for missing items, not just against the lines in the diff. The **Wiring & Default-Path Check** confirms live production wiring with no unmounted or tree-shaken dead code, and requires at least one non-mocked E2E enablement test for opt-in default-OFF guards, because a feature can pass unit tests while never reaching the default execution path. The **Fresh-Artifact Check** verifies that tested binaries and artifacts were built after the latest patch commit, eliminating stale-build false confidence.
+
+Research evidence complements those gates on the worker side. A worker slice returns a `RESEARCH_EVIDENCE` block citing primary docs, Context7, or search results for unfamiliar APIs and Round-2+ fixes, or emits an explicit `RESEARCH_NEEDED:` block when a subagent lacks research tools; silent fallback to parametric memory is an anti-pattern because stale model memory is the most common source of confidently wrong fixes. The verifier can then treat missing or uncited evidence as a finding rather than an assumption.
+
 ## Strict Diataxis Documentation Compass
 
 Keeping documentation separated into four purpose-built quadrants prevents reference tables from bloating quickstart tutorials and prevents conceptual architecture rationale from getting buried inside CLI flag lists:

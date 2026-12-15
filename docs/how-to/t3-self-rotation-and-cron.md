@@ -31,8 +31,8 @@ The two procedures belong together: a schedule bound to the orchestrator dies or
 
 ## 4. Run the Mechanical Self-Rotation
 
-1. Watch for any cutoff: `>= 150` minutes, `>= 800` context items, `>= 30` supervisor runs, or `~200K` active tokens (monitored via harness context usage before forced compaction). Any one of them is a hard stop.
-2. Refresh the telemetry record with `node scripts/agent/overwatch.mjs session-record --repo .` (merging `ageMin`/`itemCount`/`runCount`, workers, research/rotation timestamps, and cron role into `.cache/overwatch-session.json`) and confirm `node scripts/agent/overwatch.mjs wakeup --repo . --json` reports `sessionHealth.rotationDue` with the reasons that fired for the mechanical age/items/runs cutoffs.
+1. Watch for any cutoff: `>= 150` minutes, `>= 800` context items, `>= 30` supervisor runs, `~200K` active tokens (monitored via harness context usage before forced compaction), or early auto-compaction (`SESSION_COMPACTED` from `session-record --compacted true`). Any one of them is a hard stop; `SESSION_COMPACTED` triggers immediate rotation even when age, items, and runs are below their cutoffs and fails `wakeup --strict`.
+2. Refresh the telemetry record with `node scripts/agent/overwatch.mjs session-record --repo . --compacted <true|false> --queued-stale <n>` (merging `ageMin`/`itemCount`/`runCount`, `compacted`, `queuedStaleCount`, workers, research/rotation timestamps, and cron role into `.cache/overwatch-session.json`) and confirm `node scripts/agent/overwatch.mjs wakeup --repo . --json` reports `sessionHealth.rotationDue` with the reasons that fired for the mechanical age/items/runs cutoffs (plus `compaction` when compacted), `SESSION_COMPACTED`, `STALE_QUEUE_CALLBACKS`, and `drive.receipt` (`present`, `stale`, `reason`, `head`, `syncedAt`, `dirty` with `DRIVE_CODE_STALE_HEAD` / `DRIVE_CODE_RECEIPT_STALE` when the live `code/_DRIVE_SYNC_RECEIPT.json` SHA disagrees with local `HEAD` or is aged).
 3. Finish the current atomic write, commit cleanly, and exit `0` on `node scripts/agent/overwatch.mjs verify --repo .` plus `node scripts/agent/overwatch.mjs audit --repo .`.
 4. Write a `<= 40`-line `_handoff/HANDOFF.md` covering `HEAD`, landed commits, open metrics, the exact next task, verification commands, the cron thread id, and the current `Active Sessions & Harness Topology`.
 5. `t3_thread_launch` the successor with an explicit `modelSelection` and a message pointing at the handoff; use a fresh `workspaceStrategy` worktree when the tree is shared.
@@ -59,6 +59,20 @@ The two procedures belong together: a schedule bound to the orchestrator dies or
 2. Send only a `<= 500`-char `/goal` pointer, and keep every `t3_thread_launch`, `t3_thread_send`, `delegate_task`, and `schedule_task` message `< 1,500` chars.
 3. Keep `/goal` objectives `< 4,000` chars (OpenCode rejects longer objectives at `itemCount: 4`) and emit at most `1-2` T3 MCP calls per planner step.
 4. Rotate before auto-compaction. If a batched `400 INVALID_ARGUMENT` arrives (Antigravity `>= 1.5.26` lazy `call_mcp_tool` fails on `5,000-11,000`-char args at ~`2%`, and turns ~`6%` sticky after auto-compaction on batched `t3-code` calls; upstream `pingdotgg/t3code#51506` and `#53720`), never bare-retry it - advance with exactly `1` single non-batched call or rotate cleanly.
+
+## 8. Drain Stale Queue Callbacks & Verify the Drive Receipt
+
+1. Run `node scripts/agent/overwatch.mjs wakeup --repo . --json` and read `sessionHealth.compacted`, `sessionHealth.queuedStaleCount`, `sessionHealth.warnings` (`SESSION_COMPACTED`, `STALE_QUEUE_CALLBACKS`), and `report.drive.receipt` (`DRIVE_CODE_STALE_HEAD`, `DRIVE_CODE_RECEIPT_STALE`, `DRIVE_CODE_DIRTY_SYNC`).
+2. **Early compaction rotation:** `SESSION_COMPACTED` (from `session-record --repo . --compacted true`) is a critical finding that fails `wakeup --strict` and must trigger immediate rotation via `_handoff/HANDOFF.md` even when `ageMin < 150`, `itemCount < 800`, and `runCount < 30`; never continue a compacted thread.
+3. **Stale `t3_queue` cleanup before `settle`:** call `t3_queue` before settling or archiving any thread, cancel stale queued callbacks aimed at a finishing or rotated thread, and promote still-needed follow-ups to the live successor. Only after a genuine queue drain, record `session-record --repo . --queued-stale 0`; never call `settle` while `STALE_QUEUE_CALLBACKS` / `queuedStaleCount > 0` remains.
+4. **`drive.receipt` check:** verify the live `code/_DRIVE_SYNC_RECEIPT.json` SHA (`head`) against local `git rev-parse HEAD`, not just the `INDEX` age. A present receipt with a mismatched head emits `DRIVE_CODE_STALE_HEAD`; an aged or otherwise stale receipt emits `DRIVE_CODE_RECEIPT_STALE`; a dirty receipt emits `DRIVE_CODE_DIRTY_SYNC`. Dispatch a one-way `drive-code-sync.mjs` refresh before dispatch or rotation when any warning fires.
+
+## 9. Apply Provider-Blip Hysteresis
+
+1. On a transient `bulk tier` provider error, timeout, or capability mismatch, run `orchestrator_capabilities` to confirm the pinned provider/model is still listed; never invent a provider/model or fall back to a hidden default.
+2. Spend 1 clean retry on the same `bulk tier` lane with the verified `modelSelection` before any failover.
+3. Only if that clean retry also fails, fail the lane over from the `bulk tier` to the `high-reasoning tier` with an explicit `modelSelection` and record the evidence.
+4. Never write unverified transient outage claims into `_handoff/HANDOFF.md` and never reroute the whole fleet after a single provider blip.
 
 ## Related Guides
 
