@@ -830,3 +830,480 @@ test("v1.3.8 seeded property: ignorePathRegexes, privacy.allowRules, and custom 
     assertInvalidConfig({ audit: { customChecks: mutated } }, expectedRe, `trial ${trial}: mutation ${mutation} must fail closed`);
   }
 });
+
+const REQUIREMENT_TEST_MARKERS = ["BLOCKED", "PARTIAL", "STUB", "DEFERRED", "SUBSTITUTED"];
+
+function auditRequirementText(text, { markers = REQUIREMENT_TEST_MARKERS } = {}) {
+  const repo = makeTempDir("overwatch-v138-reqparse-");
+  try {
+    const rel = "docs/progress/TODO.md";
+    writeFile(repo, rel, text.endsWith("\n") ? text : `${text}\n`);
+    const cfg = {
+      requirementBlockAudit: {
+        enabled: true,
+        failOnFindings: false,
+        scanPaths: [rel],
+        markers,
+      },
+    };
+    return auditRequirementBlocks(repo, { cfg });
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
+}
+
+function requirementFindingsByLine(result) {
+  const byLine = new Map();
+  for (const finding of result.findings) {
+    if (!byLine.has(finding.line)) byLine.set(finding.line, new Set());
+    byLine.get(finding.line).add(finding.marker);
+  }
+  return byLine;
+}
+
+test("v1.3.8 requirementBlockAudit keeps v1.3.3 fixture detections and skips prose, negations, and code", () => {
+  const lines = [
+    "# TODO",
+    "",
+    "| Requirement | Status |",
+    "| --- | --- |",
+    "| Auth flow | BLOCKED |",
+    "- [PARTIAL] telemetry",
+    "Status: DEFERRED",
+    "**STUB** placeholder",
+    "TODO: SUBSTITUTED proxy",
+    "BLOCKED: awaiting operator sign-off",
+    "",
+    "No deferred requirements remain.",
+    "zero stubs are allowed",
+    "0 Blocked items",
+    "anti-substitution guard is active",
+    "",
+    "```",
+    "| ignored | BLOCKED |",
+    "Status: DEFERRED",
+    "```",
+    "",
+    "Inline `| BLOCKED |` span stays clean",
+    "PARTIAL prose without a label stays clean",
+    "",
+    "__BLOCKED__ item",
+    "Status: __STUB__",
+    "__SUBSTITUTED__ backend",
+    "my_blocked_var stays clean",
+    "my_stub_value stays clean",
+    "prefix_substituted_suffix stays clean",
+    "__blocked_lower__ stays clean",
+    "**Status:** BLOCKED",
+    "**Status**: PARTIAL",
+    "__Status:__ STUB",
+    "__Status__: DEFERRED",
+  ].join("\n");
+  const result = auditRequirementText(lines);
+  assert.equal(result.enabled, true);
+  assert.equal(result.failOnFindings, false);
+  assert.equal(result.ok, true);
+  assert.equal(result.filesScanned, 1);
+  assert.deepEqual(Object.keys(result).sort(), ["durationMs", "enabled", "failOnFindings", "filesScanned", "findings", "ok"]);
+  const byLine = requirementFindingsByLine(result);
+  const expected = new Map([
+    [5, ["BLOCKED"]],
+    [6, ["PARTIAL"]],
+    [7, ["DEFERRED"]],
+    [8, ["STUB"]],
+    [9, ["SUBSTITUTED"]],
+    [10, ["BLOCKED"]],
+    [25, ["BLOCKED"]],
+    [26, ["STUB"]],
+    [27, ["SUBSTITUTED"]],
+    [32, ["BLOCKED"]],
+    [33, ["PARTIAL"]],
+    [34, ["STUB"]],
+    [35, ["DEFERRED"]],
+  ]);
+  assert.equal(result.findings.length, 13, JSON.stringify(result.findings, null, 2));
+  for (const [line, markers] of expected) {
+    assert.deepEqual([...byLine.get(line)].sort(), [...markers].sort(), `line ${line}: ${lines.split("\n")[line - 1]}`);
+  }
+  for (const cleanLine of [12, 13, 14, 15, 18, 19, 22, 23, 28, 29, 30, 31]) {
+    assert.equal(byLine.has(cleanLine), false, `line ${cleanLine} must stay clean: ${lines.split("\n")[cleanLine - 1]}`);
+  }
+  for (const finding of result.findings) {
+    assert.equal(REQUIREMENT_TEST_MARKERS.includes(finding.marker), true);
+    assert.equal(finding.marker, finding.marker.toUpperCase(), "findings must report configured marker case");
+    assert.equal(typeof finding.snippet, "string");
+    assert.equal(finding.file, "docs/progress/TODO.md");
+  }
+});
+
+test("v1.3.8 requirementBlockAudit parses structured status fields/badges and rejects prose false positives", () => {
+  const lines = [
+    "Status: DEFERRED",
+    "- **Status:** BLOCKED",
+    "* **Status**: PARTIAL",
+    "+ __Status__: DEFERRED",
+    "> Status: __STUB__",
+    "## TODO: SUBSTITUTED",
+    "__Status:__ STUB",
+    "status: partial",
+    "result = blocked",
+    "Requirement Status: deferred",
+    "Req Status: blocked",
+    "progress: partial",
+    "verdict: substituted",
+    "state: stub",
+    "phase: deferred",
+    "gate: blocked",
+    "requirement: partial",
+    "req: blocked",
+    "  status: blocked",
+    "Status: DEFERRED and [PARTIAL]",
+    "**Status:** BLOCKED [BLOCKED]",
+    "- [PARTIAL] [PARTIAL] telemetry",
+    "**Status:** not blocked",
+    "Status: No DEFERRED",
+    "Status: **No** BLOCKED",
+    "Status: **PARTIAL**",
+    "Status: __SUBSTITUTED__",
+    "Status: [STUB]",
+    "**Status**: **DEFERRED**",
+    "## Status: partial",
+    "> - **Progress:** partial",
+    "__Status__ = blocked",
+    "Status: partial results remain",
+    "[PARTIAL] telemetry",
+    "![PARTIAL] image label",
+    "**PARTIAL:** badge",
+    "**STUB** placeholder",
+    "__BLOCKED__ item",
+    "__SUBSTITUTED__ backend",
+    "BLOCKED: awaiting operator sign-off",
+    "> **DEFERRED** item",
+    "## __STUB__ heading",
+    "* **PARTIAL**: spaced",
+    "See [PARTIAL] anywhere and ![BLOCKED](https://example.com/x.png)",
+    "No [PARTIAL] marker",
+    "zero [BLOCKED] badges",
+    "ordinary partial: text",
+    "blocked: lowercase prose",
+    "The **partial** results were published.",
+    "The **PARTIAL** results were published.",
+    "This is a **stub** proxy and a **blocked** route.",
+    "A __deferred__ item and __substituted__ backend are described.",
+    "The status of partial results is unknown.",
+    "Please note the status: this work is partial and may be blocked.",
+    "regular https://example.com/docs/partial?status=blocked now",
+    "[partial](https://example.com/partial)",
+    "![partial](https://example.com/partial.png)",
+    "ordinary partial prose mentions partial blocked stub deferred substituted",
+    "In use `Status: PARTIAL` and `[BLOCKED]` remain clean",
+    "[partial] lowercase bracket badge stays clean",
+    "prefix **BLOCKED** suffix",
+    "prefix __STUB__ suffix",
+    "Statuses: partial notes are not a status field",
+    "The result = partial is not a field mid-sentence",
+    "text with __blocked_lower__, my_blocked_var, and my__blocked__var stays clean",
+  ];
+  const result = auditRequirementText(lines.join("\n"));
+  const byLine = requirementFindingsByLine(result);
+  const expected = new Map([
+    [1, ["DEFERRED"]],
+    [2, ["BLOCKED"]],
+    [3, ["PARTIAL"]],
+    [4, ["DEFERRED"]],
+    [5, ["STUB"]],
+    [6, ["SUBSTITUTED"]],
+    [7, ["STUB"]],
+    [8, ["PARTIAL"]],
+    [9, ["BLOCKED"]],
+    [10, ["DEFERRED"]],
+    [11, ["BLOCKED"]],
+    [12, ["PARTIAL"]],
+    [13, ["SUBSTITUTED"]],
+    [14, ["STUB"]],
+    [15, ["DEFERRED"]],
+    [16, ["BLOCKED"]],
+    [17, ["PARTIAL"]],
+    [18, ["BLOCKED"]],
+    [19, ["BLOCKED"]],
+    [20, ["DEFERRED", "PARTIAL"]],
+    [21, ["BLOCKED"]],
+    [22, ["PARTIAL"]],
+    [26, ["PARTIAL"]],
+    [27, ["SUBSTITUTED"]],
+    [28, ["STUB"]],
+    [29, ["DEFERRED"]],
+    [30, ["PARTIAL"]],
+    [31, ["PARTIAL"]],
+    [32, ["BLOCKED"]],
+    [33, ["PARTIAL"]],
+    [34, ["PARTIAL"]],
+    [35, ["PARTIAL"]],
+    [36, ["PARTIAL"]],
+    [37, ["STUB"]],
+    [38, ["BLOCKED"]],
+    [39, ["SUBSTITUTED"]],
+    [40, ["BLOCKED"]],
+    [41, ["DEFERRED"]],
+    [42, ["STUB"]],
+    [43, ["PARTIAL"]],
+    [44, ["PARTIAL", "BLOCKED"]],
+  ]);
+  for (const [line, markers] of expected) {
+    assert.deepEqual([...byLine.get(line)].sort(), [...markers].sort(), `line ${line} must flag ${markers.join(",")}: ${lines[line - 1]}`);
+  }
+  for (const cleanLine of [23, 24, 25, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66]) {
+    assert.equal(byLine.has(cleanLine), false, `line ${cleanLine} must stay clean: ${lines[cleanLine - 1]}`);
+  }
+  for (const finding of result.findings) {
+    assert.equal(finding.marker, finding.marker.toUpperCase(), "lowercase matched text must report the configured marker");
+  }
+  assert.equal(result.findings.filter((finding) => finding.line === 20).length, 2, "multiple markers on one line are each reported once");
+  assert.equal(result.findings.filter((finding) => finding.line === 21).length, 1, "duplicate field/bracket hits dedupe per line/marker");
+  assert.equal(result.findings.filter((finding) => finding.line === 22).length, 1, "duplicate bracket hits dedupe per line/marker");
+});
+
+test("v1.3.8 requirementBlockAudit parses markdown tables with status columns and exact marker cells", () => {
+  const lines = [
+    "| Requirement | Status |",
+    "| --- | --- |",
+    "| Auth flow | BLOCKED |",
+    "| Cache | partial |",
+    "| Queue | No BLOCKED |",
+    "| Sync | zero STUB |",
+    "| Retry | not partial |",
+    "| Store | my_blocked_var |",
+    "| Code | `BLOCKED` |",
+    "",
+    "| Requirement | **Status** |",
+    "| --- | :---: |",
+    "| Auth flow | deferred |",
+    "| Billing | [STUB] |",
+    "",
+    "| Item | `Status` |",
+    "| --- | --- |",
+    "| X | substituted |",
+    "",
+    "| Item | Notes |",
+    "| --- | --- |",
+    "| A | BLOCKED |",
+    "| B | **partial** |",
+    "| C | [STUB] |",
+    "| D | deferred work |",
+    "| E | partial results |",
+    "| F | escaped \\| PARTIAL |",
+    "",
+    "Item | Status",
+    "--- | ---",
+    "No outer | DEFERRED",
+    "",
+    "| Task | Notes | Status |",
+    "| --- | --- | --- |",
+    "| T1 | deferred work | BLOCKED |",
+    "| T2 | partial results | No PARTIAL and zero STUB |",
+    "| T3 | zero [STUB] | not DEFERRED |",
+    "| T4 | notes | BLOCKED but no DEFERRED |",
+  ];
+  const result = auditRequirementText(lines.join("\n"));
+  const byLine = requirementFindingsByLine(result);
+  const expected = new Map([
+    [3, ["BLOCKED"]],
+    [4, ["PARTIAL"]],
+    [13, ["DEFERRED"]],
+    [14, ["STUB"]],
+    [18, ["SUBSTITUTED"]],
+    [22, ["BLOCKED"]],
+    [23, ["PARTIAL"]],
+    [24, ["STUB"]],
+    [31, ["DEFERRED"]],
+    [35, ["BLOCKED"]],
+    [38, ["BLOCKED"]],
+  ]);
+  for (const [line, markers] of expected) {
+    assert.deepEqual([...byLine.get(line)].sort(), [...markers].sort(), `table line ${line} must flag ${markers.join(",")}: ${lines[line - 1]}`);
+  }
+  for (const cleanLine of [5, 6, 7, 8, 9, 25, 26, 27, 36, 37]) {
+    assert.equal(byLine.has(cleanLine), false, `table line ${cleanLine} must stay clean: ${lines[cleanLine - 1]}`);
+  }
+  assert.equal(result.findings.filter((finding) => finding.line === 14).length, 1, "status-cell + bracket badge hits dedupe per line/marker");
+});
+
+test("v1.3.8 requirementBlockAudit detects shields/HTML badges and ignores ordinary URLs/prose", () => {
+  const lines = [
+    "![build](https://img.shields.io/badge/status-PARTIAL-red)",
+    "![badge](https://img.shields.io/badge/status%3A%20BLOCKED-red)",
+    "![badge](https://img.shields.io/badge/status_deferred-yellow)",
+    "![badge](https://img.shields.io/badge/status--substituted-blue)",
+    "![badge](https://img.shields.io/badge/status-STUB-lightgrey?style=flat-square)",
+    "![badge](https://img.shields.io/badge/state-partial-green)",
+    "![badge](https://img.shields.io/badge/req_status-blocked-orange)",
+    "<span class=\"badge\">PARTIAL</span>",
+    "<span class=\"status-badge badge-warning\">DEFERRED</span>",
+    "<span class=\"badge\">partial</span>",
+    "<img alt=\"status: partial\" src=\"badge.png\">",
+    "<img alt=\"BLOCKED\" src=\"x.png\">",
+    "<span class=\"badge\">Status: BLOCKED</span>",
+    "<span class=\"badge\">**STUB**</span>",
+    "![status: partial](chart.png)",
+    "![PARTIAL](chart.png)",
+    "<img class=\"badge\" alt=\"partial\" src=\"x.png\">",
+    "<span class=\"label\">STUB</span>",
+    "<span class=\"badge\" alt=\"status: blocked\"></span>",
+    "<status>DEFERRED</status>",
+    "<span class=\"badge\">Status: not blocked</span>",
+    "<span class=\"badge\">No DEFERRED</span>",
+    "![coverage](https://img.shields.io/badge/coverage-partial-green)",
+    "![partial](https://img.shields.io/badge/partial-red)",
+    "![status](https://example.com/partial)",
+    "See https://example.com/badge/status-PARTIAL-red for details",
+    "[partial](https://example.com/partial)",
+    "https://example.com/partial?status=blocked",
+    "<span class=\"muted\">partial results</span>",
+    "<img alt=\"partial results\" src=\"x.png\">",
+    "<a href=\"https://example.com/status/partial\">partial</a>",
+    "<img alt=\"partial\" src=\"x.png\">",
+    "<span class=\"note\">Status: PARTIAL</span>",
+    "![status](https://img.shields.io/badge/status-active-red)",
+  ];
+  const result = auditRequirementText(lines.join("\n"));
+  const byLine = requirementFindingsByLine(result);
+  const expected = new Map([
+    [1, ["PARTIAL"]],
+    [2, ["BLOCKED"]],
+    [3, ["DEFERRED"]],
+    [4, ["SUBSTITUTED"]],
+    [5, ["STUB"]],
+    [6, ["PARTIAL"]],
+    [7, ["BLOCKED"]],
+    [8, ["PARTIAL"]],
+    [9, ["DEFERRED"]],
+    [10, ["PARTIAL"]],
+    [11, ["PARTIAL"]],
+    [12, ["BLOCKED"]],
+    [13, ["BLOCKED"]],
+    [14, ["STUB"]],
+    [15, ["PARTIAL"]],
+    [16, ["PARTIAL"]],
+    [17, ["PARTIAL"]],
+    [18, ["STUB"]],
+    [19, ["BLOCKED"]],
+    [20, ["DEFERRED"]],
+  ]);
+  for (const [line, markers] of expected) {
+    assert.deepEqual([...byLine.get(line)].sort(), [...markers].sort(), `badge line ${line} must flag ${markers.join(",")}: ${lines[line - 1]}`);
+  }
+  for (const cleanLine of [21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34]) {
+    assert.equal(byLine.has(cleanLine), false, `badge line ${cleanLine} must stay clean: ${lines[cleanLine - 1]}`);
+  }
+});
+
+test("v1.3.8 requirementBlockAudit seeded property: prose marker words stay clean and structured contexts always flag (80 iterations)", () => {
+  let seed = 0x51ce2a88;
+  const rnd = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const pick = (items) => items[Math.floor(rnd() * items.length)];
+  const randCase = (value) => [...value].map((ch) => (rnd() < 0.5 ? ch.toLowerCase() : ch.toUpperCase())).join("");
+  const keys = ["status", "state", "result", "verdict", "todo", "phase", "gate", "requirement", "req", "req status", "requirement status", "progress"];
+  const repo = makeTempDir("overwatch-v138-reqprop-");
+  const rel = "docs/progress/TODO.md";
+  const cfg = {
+    requirementBlockAudit: {
+      enabled: true,
+      failOnFindings: false,
+      scanPaths: [rel],
+      markers: REQUIREMENT_TEST_MARKERS,
+    },
+  };
+  try {
+    writeFile(repo, rel, "# TODO\n");
+    for (let trial = 0; trial < 80; trial++) {
+      const marker = pick(REQUIREMENT_TEST_MARKERS);
+      const word = marker.toLowerCase();
+      const cleanText = [
+        "# Clean",
+        "",
+        `The **${word}** results from trial ${trial} are summarized in the notes.`,
+        `A ${randCase(word)} word appears in ordinary prose with status mentioned but no field syntax.`,
+        `The status of ${word} work remains documented in prose trial ${trial}.`,
+        `${word}: ordinary lowercase line-leading prose token ${trial}`,
+        `my_${word}_var and prefix_${word}_suffix plus __${word}_lower__ stay clean ${trial}`,
+        `See https://example.com/${word}?state=${word}&trial=${trial} for details.`,
+        `No ${word} items remain; zero ${word} markers and 0 ${marker} entries.`,
+        `Inline \`Status: ${marker}\` and \`[${marker}]\` stay clean.`,
+        "",
+        "```",
+        `Status: ${marker}`,
+        `| x | ${marker} |`,
+        `${marker}: fenced`,
+        "```",
+        "",
+      ].join("\n");
+      writeFile(repo, rel, cleanText);
+      const cleanResult = auditRequirementBlocks(repo, { cfg });
+      assert.equal(cleanResult.findings.length, 0, `trial ${trial}: prose marker ${word} must produce 0 findings: ${JSON.stringify(cleanResult.findings)}`);
+
+      const kind = trial % 4;
+      let structuredText;
+      if (kind === 0) {
+        const key = pick(keys);
+        const keyForm = pick([key, `**${key}**`, `__${key}__`, `**${key}:**`, `__${key}:__`]);
+        const value = randCase(marker);
+        const wrapper = pick([value, `**${value}**`, `__${value}__`, `[${value}]`]);
+        const prefix = pick(["", "- ", "* ", "> ", "## ", "  "]);
+        let line;
+        if (keyForm.endsWith(":**") || keyForm.endsWith(":__")) line = `${prefix}${keyForm} ${wrapper}`;
+        else if (keyForm.endsWith("__") || keyForm.endsWith("**")) line = `${prefix}${keyForm}${pick([":", "="])} ${wrapper}`;
+        else line = `${prefix}${keyForm}${pick([":", " ="])} ${wrapper}`;
+        structuredText = ["# Fields", "", line, ""].join("\n");
+      } else if (kind === 1) {
+        const line = pick([
+          `[${marker}] random badge ${trial}`,
+          `![${marker}] random image badge ${trial}`,
+          `**${marker}** random bold ${trial}`,
+          `__${marker}__ random underscore ${trial}`,
+          `**${marker}:** random colon bold ${trial}`,
+          `${marker}: random label ${trial}`,
+          `- [${marker}] random list ${trial}`,
+          `See mid-line [${marker}] badge ${trial}`,
+          `See mid-line ![${marker}](https://example.com/${trial}.png) badge`,
+        ]);
+        structuredText = ["# Badges", "", line, ""].join("\n");
+      } else if (kind === 2) {
+        const header = pick(["Status", "State", "Result", "**Status**", "`Status`", "Req Status", "__State__"]);
+        const value = randCase(marker);
+        structuredText = ["# Table", "", `| Item | ${header} |`, "| --- | --- |", `| Item ${trial} | ${value} |`, ""].join("\n");
+      } else {
+        const form = trial % 8;
+        if (form === 0 || form === 1) {
+          const sep = pick(["-", "_", "%2D", "%20"]);
+          const statusSeg = pick(["status", "state", "phase", "req_status"]);
+          const value = randCase(marker);
+          structuredText = ["# Shields", "", `![badge](https://img.shields.io/badge/${statusSeg}${sep}${value}-red)`, ""].join("\n");
+        } else if (form === 2 || form === 3) {
+          const tag = pick(["span", "div"]);
+          const cls = pick(["badge", "status-badge", "badge badge-warning"]);
+          const text = pick([marker, marker.toLowerCase(), `status: ${marker.toLowerCase()}`, `**${marker}**`]);
+          structuredText = ["# Html", "", `<${tag} class="${cls}">${text}</${tag}>`, ""].join("\n");
+        } else if (form === 4) {
+          structuredText = ["# Img", "", `<img alt="status: ${marker.toLowerCase()}" src="badge-${trial}.png">`, ""].join("\n");
+        } else if (form === 5) {
+          structuredText = ["# Img", "", `<img alt="${marker}" src="badge-${trial}.png">`, ""].join("\n");
+        } else if (form === 6) {
+          structuredText = ["# MdAlt", "", `![status: ${marker.toLowerCase()}](chart-${trial}.png)`, ""].join("\n");
+        } else {
+          const wrapped = pick([marker, marker.toLowerCase(), `**${marker}**`, `__${marker.toLowerCase()}__`, `[${marker}]`]);
+          structuredText = ["# Exact", "", "| Item | Notes |", "| --- | --- |", `| X | ${wrapped} |`, ""].join("\n");
+        }
+      }
+      writeFile(repo, rel, structuredText);
+      const structuredResult = auditRequirementBlocks(repo, { cfg });
+      const got = new Set(structuredResult.findings.map((finding) => finding.marker));
+      assert.equal(got.has(marker), true, `trial ${trial} kind ${kind}: expected ${marker} in ${JSON.stringify(structuredResult.findings)}\n${structuredText}`);
+      assert.equal(structuredResult.findings.every((finding) => finding.marker === marker), true, `trial ${trial}: only configured marker ${marker} expected`);
+    }
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
+});
