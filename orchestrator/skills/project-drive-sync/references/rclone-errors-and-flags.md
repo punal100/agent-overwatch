@@ -1,0 +1,51 @@
+# Rclone Transport, Flags & Error Classification
+
+Owned by `project-drive-sync`. Apply with the standing `Skills` and `agent-harness` gates loaded.
+
+## Single-Flight Transport
+
+- **Remote discovery (read-only):** run `rclone listremotes`; never print, cat, or commit `rclone.conf` or OAuth tokens.
+- **Single-flight lock:** `drive-code-sync.mjs` takes a machine-wide lock in the OS temp directory keyed by the canonical remote path, writes its PID/start time, and treats a live owner as `ACTIVE_RCLONE_RUNNING`. Never bypass the lock with a second manual `rclone` call.
+- **Pre-flight process check:** assert zero active `rclone` processes before starting; one repo at a time, sequentially - never parallel uploads. On multiple workstations or nodes, route every write through ONE designated sync host and disable Drive writes on the others.
+- **Skip and stop controls:** `--skip-rclone-check` is only for offline fixtures/tests and must never be used in production. `--drive-stop-on-upload-limit` (the default for one-way code sync) stops at the first upload-limit response instead of grinding. `--no-stop-on-upload-limit` is an explicit opt-out for small bounded uploads.
+- **Read-only duplicate preflight:** `--check-dedupe` lists duplicates with `rclone dedupe --dedupe-mode list` and aborts with `DRIVE_DUPLICATES_DETECTED` before any upload or mutation. Never run bare `rclone dedupe`; a mutating mode requires `--dry-run` review and explicit operator confirmation.
+- **Flag allowlist:** only pass documented flags; `drive-code-sync.mjs` rejects unknown flags and traversal outside the repo.
+
+## Tuned Flags
+
+Use these for Google Drive uploads unless the environment documents a different pacer:
+
+```text
+--transfers 3 --checkers 6 --fast-list --drive-pacer-min-sleep 100ms --tpslimit=8 --drive-stop-on-upload-limit
+```
+
+- `--transfers 3 --checkers 6` keep request concurrency under Drive's practical ceiling.
+- `--fast-list` avoids repeated directory listings on large trees.
+- `--drive-pacer-min-sleep 100ms` spaces writes so the Drive API does not reject bursts.
+- `--tpslimit=8` caps API transactions.
+- `--drive-stop-on-upload-limit` stops immediately at the per-user upload cap instead of retrying forever.
+
+## Case, Submodule & Manifest Safety
+
+- `CASE_COLLISION_ABORT` and `CASE_RENAME_DRIFT` protect case-insensitive filesystems; normalize and verify paths before copying.
+- `submodule` entries in the git whitelist are expanded or skipped explicitly; never follow a nested repository silently.
+- `skippedByReason` records every skipped file (secrets, untracked, ignored, oversized) so drift is visible.
+- Build the upload manifest from `git ls-files` (whitelist), write it as validated UTF-8 without a BOM, and pass it with `rclone copy --files-from-raw`.
+- `--prune-remote` is opt-in and preflight-guarded; never let an empty or shrinking list delete remote content.
+
+## 3-Way Error Classification
+
+Never treat all Drive failures as one class:
+
+| Class | Signal | Action |
+| --- | --- | --- |
+| Shared-quota rate limit | `rateLimitExceeded` | Rotate to a dedicated personal OAuth `client_id`; do not retry the same app quota blindly. |
+| Per-user cap / back-pressure | `userRateLimitExceeded`, `403`, `750 GB/day` cap | Stop via `--drive-stop-on-upload-limit`, cool down single-flight, and retry on a later wakeup; do not stack a second sync. |
+| Auth expiry / revocation | `invalid_grant` | Escalate `rclone config reconnect`; a dedicated personal OAuth `client_id` avoids a 7-day Testing-mode refresh expiry. |
+
+- `rclone` transparently retries transient transport errors but not per-user upload caps; the ~`5%` `403 userRateLimitExceeded` pressure from concurrent uploads must be avoided by single-flight pacing.
+- Treat `403 userRateLimitExceeded` as back-pressure rather than corruption; verify checksums after the cooldown.
+- Never print, cat, or commit `rclone.conf`, OAuth tokens, or client secrets.
+- Never run bare `rclone dedupe`; audit drift with read-only `rclone dedupe --dedupe-mode list <remote:path>` only.
+- Record the exact error class, retry decision, and next action in `_handoff/HANDOFF.md`; keep the machine-wide lock and single-flight rule intact.
+- `agent-harness` gate: `wakeup --json` exposes the lock and receipt state; a live lock or stale receipt blocks dispatch and rotation until cleared.

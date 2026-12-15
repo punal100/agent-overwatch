@@ -1119,7 +1119,7 @@ test("v1.3.6 B: quoted-empty SCCACHE_DIR fires BOTH CACHE_ENV_EMPTY and SCCACHE_
 test("v1.3.6 docs + help parity: every new drive-sync flag and receipt docs are present", () => {
   const help = fs.readFileSync(path.join(REPO_ROOT, "harness", "tools", "drive-code-sync.mjs"), "utf8");
   const cliDoc = fs.readFileSync(path.join(REPO_ROOT, "docs", "reference", "cli-tools.md"), "utf8");
-  const skill = fs.readFileSync(path.join(REPO_ROOT, "orchestrator", "skills", "project-drive-sync", "SKILL.md"), "utf8");
+  const skill = readSkillBundle("orchestrator/skills/project-drive-sync/SKILL.md");
   const taxonomy = fs.readFileSync(path.join(REPO_ROOT, "docs", "explanation", "recovery-taxonomy.md"), "utf8");
   const newFlags = [
     "--allow-dirty",
@@ -1148,6 +1148,25 @@ function readRepoFile(rel) {
   return fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
 }
 
+function skillBundleFiles(rel) {
+  const skillPath = path.join(REPO_ROOT, rel);
+  const skillDir = path.dirname(skillPath);
+  const files = [{ rel, text: fs.readFileSync(skillPath, "utf8") }];
+  const refsDir = path.join(skillDir, "references");
+  if (fs.existsSync(refsDir)) {
+    for (const entry of fs.readdirSync(refsDir).sort()) {
+      if (!entry.endsWith(".md")) continue;
+      const refRel = `${path.posix.dirname(rel)}/references/${entry}`;
+      files.push({ rel: refRel, text: fs.readFileSync(path.join(refsDir, entry), "utf8") });
+    }
+  }
+  return files;
+}
+
+function readSkillBundle(rel) {
+  return skillBundleFiles(rel).map((file) => file.text).join("\n");
+}
+
 function assertAsciiLfHygiene(rel, text, { requireAscii = true } = {}) {
   if (requireAscii) {
     assert.equal([...text].every((ch) => ch.charCodeAt(0) < 128), true, `${rel} must stay pure 7-bit ASCII`);
@@ -1174,18 +1193,19 @@ test("v1.3.6 P10: sanitized multi-project Web Skills carry every generic delta a
   ];
   const forbidden = ["C:\\", "/Users/", "/home/", "punal", "feat/", "DESKTOP-", "OneDrive", "t3.codes/"];
   for (const rel of skills) {
-    const text = readRepoFile(rel);
-    assertAsciiLfHygiene(rel, text, { requireAscii: rel === "orchestrator/skills/web-session-handoff/SKILL.md" });
-    const lower = text.toLowerCase();
-    for (const token of forbidden) {
-      assert.equal(lower.includes(token.toLowerCase()), false, `${rel} must not leak the token "${token}"`);
+    for (const file of skillBundleFiles(rel)) {
+      assertAsciiLfHygiene(file.rel, file.text);
+      const lower = file.text.toLowerCase();
+      for (const token of forbidden) {
+        assert.equal(lower.includes(token.toLowerCase()), false, `${file.rel} must not leak the token "${token}"`);
+      }
+      assert.equal(/(^|[^A-Za-z])[A-Za-z]:[\\/]/.test(file.text), false, `${file.rel} must not embed an OS drive path or drive letter`);
+      assert.equal(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(file.text), false, `${file.rel} must not embed an email address`);
     }
-    assert.equal(/(^|[^A-Za-z])[A-Za-z]:[\\/]/.test(text), false, `${rel} must not embed an OS drive path or drive letter`);
-    assert.equal(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(text), false, `${rel} must not embed an email address`);
   }
 
-  const drive = readRepoFile("orchestrator/skills/project-drive-sync/SKILL.md");
-  assertContainsAll("project-drive-sync/SKILL.md", drive, [
+  const drive = readSkillBundle("orchestrator/skills/project-drive-sync/SKILL.md");
+  assertContainsAll("project-drive-sync bundle", drive, [
     "Expanded Zero-Parrot Gate",
     "stale `INDEX` or stale `code/`",
     "`snapshots/` left empty after major milestones",
@@ -1250,8 +1270,8 @@ test("v1.3.6 P10: sanitized multi-project Web Skills carry every generic delta a
     "`--skip-rclone-check`",
   ]);
 
-  const t3 = readRepoFile("orchestrator/skills/t3-code-agent/SKILL.md");
-  assertContainsAll("t3-code-agent/SKILL.md", t3, [
+  const t3 = readSkillBundle("orchestrator/skills/t3-code-agent/SKILL.md");
+  assertContainsAll("t3-code-agent bundle", t3, [
     "Hard Governance `VIOLATION` List",
     "> 20m",
     "`1h`",
@@ -1277,8 +1297,8 @@ test("v1.3.6 P10: sanitized multi-project Web Skills carry every generic delta a
     "git worktree prune",
   ]);
 
-  const pc = readRepoFile("orchestrator/skills/pc-dev-workspace/SKILL.md");
-  assertContainsAll("pc-dev-workspace/SKILL.md", pc, [
+  const pc = readSkillBundle("orchestrator/skills/pc-dev-workspace/SKILL.md");
+  assertContainsAll("pc-dev-workspace bundle", pc, [
     "Expanded hard `VIOLATION` list",
     "> 20m",
     "`1h`",
@@ -1308,8 +1328,9 @@ test("v1.3.6 P10: sanitized multi-project Web Skills carry every generic delta a
     "overwatch.mjs verify --repo . --skip-hooks",
   ]);
 
-  const handoff = readRepoFile("orchestrator/skills/web-session-handoff/SKILL.md");
-  assertContainsAll("web-session-handoff/SKILL.md", handoff, [
+  const handoffFiles = skillBundleFiles("orchestrator/skills/web-session-handoff/SKILL.md");
+  const handoff = handoffFiles.map((file) => file.text).join("\n");
+  assertContainsAll("web-session-handoff bundle", handoff, [
     "Context-Rotted Outgoing-Session Escape Hatch",
     "context-rotted",
     "blank template",
@@ -1321,8 +1342,7 @@ test("v1.3.6 P10: sanitized multi-project Web Skills carry every generic delta a
     "manual `web-handoff` prompt",
   ]);
   assert.equal(/\b(chat|tasks?)\b/i.test(handoff), false, "web-session-handoff must stay mode-neutral");
-  assert.equal(/\b(wakeup|wake-up|wake up|schedule[ds]?|cron)\b/i.test(handoff), false, "web-session-handoff must stay free of recurring-schedule wording");
-});
+  assert.equal(/\b(wakeup|wake-up|wake up|schedule[ds]?|cron)\b/i.test(handoff), false, "web-session-handoff must stay free of recurring-schedule wording");});
 
 test("v1.3.6 release metadata, release notes, upgrade guide, docs index, README, and template versions stay in sync", () => {
   const pkg = JSON.parse(readRepoFile("package.json"));

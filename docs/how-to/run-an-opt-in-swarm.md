@@ -118,3 +118,4 @@ If the run goes wrong, stop new lanes first: set `swarmEnabled: false`, pause th
 - [ ] Scout worktrees are clean after their runs.
 - [ ] Verifier verdict and repository gates are recorded in `_handoff/HANDOFF.md`.
 - [ ] Threads, queues, schedules, and worktrees are cleaned up or explicitly handed off.
+- [ ] `_handoff/HANDOFF.md` and the Drive `INDEX` stay a strict `<=1-page pointer map` (current identity, active branch/HEAD, active session topology, links only; never per-turn/per-release narrative logs); run records live in small single-purpose docs under `docs/releases/`, `docs/decisions/`, `research/<topic>/`, and `results/YYYY-MM-DD-<label>/`, and `audit.maxLivingDocBytes` / `audit.livingDocs` flag bloat.

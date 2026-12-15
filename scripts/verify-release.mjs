@@ -9,6 +9,9 @@ import { scanTrackedFilesForPrivacy } from "../harness/tools/privacy-scan.mjs";
 import { auditDiataxis } from "../harness/tools/audit-guard.mjs";
 import { VALID_HARNESSES } from "../installer/install.mjs";
 
+const MAX_SKILL_LINES = 180;
+const MAX_SKILL_BYTES = 9728;
+
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
@@ -29,6 +32,91 @@ function hasLocalGitTag(repoRoot, tagName) {
   } catch {
     return false;
   }
+}
+
+function collectSkillBundleErrors(repoRoot) {
+  const errors = [];
+  const skillsDir = path.join(repoRoot, "orchestrator", "skills");
+  if (!fs.existsSync(skillsDir) || !fs.statSync(skillsDir).isDirectory()) return errors;
+  const supervisorNames = new Set([
+    "pre-live-audit.md",
+    "supervision-check.md",
+    "research-and-plan.md",
+    "hourly-wakeup.md",
+    "unattended-wakeup.md",
+    "deep-compliance-audit.md",
+    "harness-upgrade.md",
+  ]);
+  const positionalRe = /\brun [1-8]\b|\bWorkflow 0\d\b|(?:^|[\/\s`(])0[1-8]-[a-z]/m;
+  const forbiddenTermRe = /Web [Ss]kills?|Required Web|standing Web [Ss]kills?/;
+  const versionGateRe = /v1\.\d+\.\d+/;
+  for (const entry of fs.readdirSync(skillsDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const skillDir = path.join(skillsDir, entry.name);
+    const skillRel = `orchestrator/skills/${entry.name}/SKILL.md`;
+    const skillPath = path.join(skillDir, "SKILL.md");
+    if (!fs.existsSync(skillPath)) {
+      errors.push(`Missing skill file "${skillRel}".`);
+      continue;
+    }
+    const files = [skillRel];
+    const refsDir = path.join(skillDir, "references");
+    if (fs.existsSync(refsDir) && fs.statSync(refsDir).isDirectory()) {
+      for (const ref of fs.readdirSync(refsDir).sort()) {
+        if (ref.endsWith(".md")) files.push(`orchestrator/skills/${entry.name}/references/${ref}`);
+      }
+    }
+    const referenced = new Set();
+    for (const rel of files) {
+      const full = path.join(repoRoot, ...rel.split("/"));
+      const raw = fs.readFileSync(full, "utf8");
+      if (!/^[\x00-\x7F]*$/.test(raw)) errors.push(`${rel} must stay pure 7-bit ASCII.`);
+      if (raw.includes("\r")) errors.push(`${rel} must use LF line endings only.`);
+      if (forbiddenTermRe.test(raw)) errors.push(`${rel} must use Skills terminology (removed Web Skills phrasing).`);
+      if (versionGateRe.test(raw)) errors.push(`${rel} must use version-neutral agent-harness gates (found v1.x tag).`);
+      if (rel.endsWith(`/supervisor-workflows/SKILL.md`) || rel.includes(`/supervisor-workflows/references/`)) {
+        if (positionalRe.test(raw)) errors.push(`${rel} must not contain positional workflow numbering.`);
+      }
+      if (rel.endsWith("/SKILL.md")) {
+        const lines = raw.replace(/\r\n/g, "\n").split("\n");
+        if (lines.length - 1 > MAX_SKILL_LINES) errors.push(`${rel} must stay at or under ${MAX_SKILL_LINES} lines (found ${lines.length - 1}).`);
+        if (Buffer.byteLength(raw, "utf8") > MAX_SKILL_BYTES) errors.push(`${rel} must stay at or under ${MAX_SKILL_BYTES} bytes.`);
+        if (!/^---\n[\s\S]*?\n---\n/.test(raw)) errors.push(`${rel} must open with YAML frontmatter.`);
+        const desc = raw.match(/^description:\s*(.+)$/m);
+        if (!desc || desc[1].trim().length >= 260) errors.push(`${rel} must carry a 1-sentence description under 260 chars.`);
+      }
+      for (const match of raw.matchAll(/\]\(([^)]+)\)/g)) {
+        const target = match[1].trim();
+        if (!target || target.startsWith("#") || /^(?:https?|mailto):/i.test(target)) continue;
+        const clean = target.split("#")[0];
+        if (!clean.toLowerCase().endsWith(".md")) continue;
+        const resolved = path.resolve(path.dirname(full), ...clean.split(/[\\/]/));
+        const relResolved = path.relative(repoRoot, resolved).replace(/\\/g, "/");
+        if (relResolved.startsWith("..") || path.isAbsolute(relResolved)) {
+          errors.push(`${rel} links outside the repository: ${target}`);
+          continue;
+        }
+        if (!fs.existsSync(resolved)) errors.push(`${rel} links a missing reference: ${target}`);
+        if (rel.endsWith("/SKILL.md") && clean.includes("references/")) {
+          referenced.add(path.posix.basename(clean));
+        }
+      }
+    }
+    if (files.length > 1) {
+      for (const rel of files.slice(1)) {
+        const name = path.posix.basename(rel);
+        if (!referenced.has(name)) errors.push(`${rel} is an orphan reference (not linked from ${skillRel}).`);
+      }
+    }
+    if (entry.name === "supervisor-workflows") {
+      const actual = files.slice(1).map((rel) => path.posix.basename(rel)).sort();
+      const expected = [...supervisorNames].sort();
+      if (actual.length !== expected.length || actual.some((name, index) => name !== expected[index])) {
+        errors.push(`orchestrator/skills/supervisor-workflows/references must contain exactly: ${expected.join(", ")}.`);
+      }
+    }
+  }
+  return errors;
 }
 
 export function verifyReleaseIntegrity({
@@ -66,6 +154,12 @@ export function verifyReleaseIntegrity({
     if (!fs.existsSync(path.join(repoRoot, clean))) {
       errors.push(`package.json "files" entry "${entry}" does not exist on disk.`);
     }
+  }
+  if (fs.existsSync(path.join(repoRoot, "orchestrator", "skills"))) {
+    if (!(pkg.files || []).includes("orchestrator/")) {
+      errors.push('package.json "files" must ship "orchestrator/" so skill references are packaged.');
+    }
+    for (const err of collectSkillBundleErrors(repoRoot)) errors.push(err);
   }
 
   const changelogPath = path.join(repoRoot, "CHANGELOG.md");
@@ -116,6 +210,11 @@ export function verifyReleaseIntegrity({
     for (const key of Object.keys(DEFAULT_HARNESS_CONFIG)) {
       if (!cfgDoc.includes(`\`${key}\``)) {
         errors.push(`Undocumented DEFAULT_HARNESS_CONFIG key "${key}" in docs/reference/configuration.md.`);
+      }
+    }
+    for (const key of ["maxLivingDocBytes", "livingDocs"]) {
+      if (!cfgDoc.includes(key)) {
+        errors.push(`Undocumented audit config key "audit.${key}" in docs/reference/configuration.md.`);
       }
     }
   }

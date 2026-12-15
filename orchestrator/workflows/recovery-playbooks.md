@@ -88,7 +88,7 @@ Stay strictly within `<target files>`, close the remaining criterion via a singl
 4. Re-verify the real artifact, attach the verification evidence, and only then close.
 ```
 
-## Scenario 8 - Missed Rotation, Hijacked Thread, or Orphaned Schedule (v1.3.3)
+## Scenario 8 - Missed Rotation, Hijacked Thread, or Orphaned Schedule
 
 ```text
 @<orchestrator> Supervision invariant breach on `<project>`:
@@ -101,7 +101,7 @@ Stay strictly within `<target files>`, close the remaining criterion via a singl
 6. Only after the successor is live, the schedule is re-pointed, and the verifier reports `PASS` may you resume normal supervision.
 ```
 
-## Scenario 9 - Early Auto-Compaction (`SESSION_COMPACTED`, v1.3.7)
+## Scenario 9 - Early Auto-Compaction (`SESSION_COMPACTED`)
 
 ```text
 - Symptom: `wakeup --json` reports `sessionHealth.compacted: true` (`SESSION_COMPACTED`) or `rotationReasons[]` contains `compaction` even while age < 150m, items < 800, and runs < 30.
@@ -111,7 +111,7 @@ Stay strictly within `<target files>`, close the remaining criterion via a singl
 4. Never continue a compacted thread, never bare-retry a failed batched `400` turn, and never wait for the mechanical age/items/runs cutoffs to expire before rotating.
 ```
 
-## Scenario 10 - Stale `t3_queue` Callbacks Before `settle` (`STALE_QUEUE_CALLBACKS`, v1.3.7)
+## Scenario 10 - Stale `t3_queue` Callbacks Before `settle` (`STALE_QUEUE_CALLBACKS`)
 
 ```text
 - Symptom: `wakeup --json` reports `sessionHealth.queuedStaleCount > 0` (`STALE_QUEUE_CALLBACKS` warning) or `t3_queue` still holds queued callbacks aimed at a finishing or rotating worker thread.
@@ -122,7 +122,7 @@ Stay strictly within `<target files>`, close the remaining criterion via a singl
 5. Steer the active main session or any active timer-loop thread(s) with `t3_thread_send` explicit `mode: "steer"` (default `mode: "steer"`) so messages land in the active turn instead of sitting behind timer wakeups; use `queue`/`restart` only when intentionally queueing or restarting and never `mode: "steer"` for initial `t3_thread_launch`/worker launches.
 ```
 
-## Scenario 11 - Provider-Blip Hysteresis (v1.3.7)
+## Scenario 11 - Provider-Blip Hysteresis
 
 ```text
 - Symptom: a bulk-tier provider call fails transiently, times out, or returns a capability mismatch during a wave.
@@ -134,18 +134,18 @@ Stay strictly within `<target files>`, close the remaining criterion via a singl
 
 ## Cross-Cutting Pre-Rotation Gates
 
-Before dispatching work or rotating a session, confirm all four gates below, then the two v1.3.3 gates (5 and 6), plus the overlay roster gate when `swarmEnabled` is true:
+Before dispatching work or rotating a session, confirm all four gates below, then the two standing-Skills and research gates (5 and 6), plus the overlay roster gate when `swarmEnabled` is true:
 
 1. **Operator words freshness (initial + in-between):** `docs/reference/requirements/operator-words.md` holds every genuine human directive verbatim - the initial prompt AND all substantive in-between follow-ups, corrections, `/btw` notes, and refinements (recorded via `node scripts/agent/record-prompt.mjs`) - and the newest commit is `docs(requirements): record P<NN> verbatim operator directive`; never rotate over a missing, paraphrased, or uncommitted requirement. Older completed/superseded entries must be moved verbatim into `operator-words-archive/` when the active file nears its 15 KB cap; never trim or delete operator wording.
 2. **Drive freshness:** Drive `INDEX`, the live `code/` copy, and the newest `results/` bundle match local `HEAD`; dispatch the local harness refresh (`node scripts/agent/drive-code-sync.mjs --repo <repo> --remote <remote>:<project>/code --apply` for `code/`, and `rclone copy` for `results/`/`data/`/`snapshots/` as primary; `gws` CLI fallback only when `rclone` or the remote is unavailable) before dispatch or rotation, since the Web AI never runs the sync itself. Keep the sync **single-flight via the machine-wide lock**: run one repo at a time sequentially with `--transfers 3 --checkers 6 --fast-list --drive-pacer-min-sleep 100ms --tpslimit=8`, never let an empty/shrinking list prune the remote (`--prune-remote` is opt-in and preflight-guarded), and treat `403 userRateLimitExceeded` as Drive back-pressure rather than corruption. `overwatch.mjs wakeup` reports the `INDEX` as STALE after `24h` by mtime or declared timestamp.
 3. **Active Sessions topology:** `_handoff/HANDOFF.md` lists every active session, role, harness, and worktree under `Active Sessions & Harness Topology`; with T3 MCP, `t3_thread_list` plus `t3_worktree_list` (explicit `threadId`) and `git worktree list` show no duplicate writer or stale worktree claim; without T3, `node scripts/agent/opencode-ctl.mjs active --repo <repo>` shows no colliding duplicate for the current step (an empty result is `liveness=unknown`, never idle); no two writers share a working tree (use read-only companion lanes or isolated `git worktree` checkouts).
 4. **Ultra-minimal supervision budget:** the declared tools match the ultra-minimal 3-tool profile (`run_command`, `read_image`, `write_file`), the job quartet (`start_job`, `get_job_output`, `list_jobs`, `stop_job`), `read_file`, `notify_user`, `git_*`/GUI/browser/Obsidian/redundant OS tools are disabled, and the turn will spend at most `1` call - a single batched `run_command` that folds checks, git/log reads, and any harness launch (auto-promoted into a tracked background job with a `job_id` and log path); no standalone `get_system_info` probe, no immediate or back-to-back polling, and dispatch scratch files live in repo-local `.cache/`.
-5. **Three standing Web skills (v1.3.3):** every wakeup loads `pc-dev-workspace`, `t3-code-agent`, and `project-drive-sync` before its first tool call, and the prompt comes from `overwatch.mjs prompt --kind web-schedule` rather than a hand-written wave prompt. A wakeup that skips a skill is a defect - restart it with the generated prompt.
-6. **Research cadence and mechanical cutoffs (v1.3.3):** if the hardest blocker is `>= 90` minutes old (`researchStale`), the wakeup spends one bounded research action (web/primary docs/papers/forums/Context7) and records the cited finding. Rotation fires at `>= 150` minutes, `>= 800` items, `>= 30` runs, or `~200K` active tokens (monitored via harness context usage before forced compaction); the `25 min` stall watchdog governs every lane; the `2-4` parallel worktree floor keeps `<= 1` writer per worktree; every `delegate_task`, `t3_thread_launch`, and `schedule_task` carries an explicit `modelSelection`; and a read-only Adversarial Verifier (`edit: deny`, high-reasoning for milestone/release audits) gates every merge. `wakeup --json` `sessionHealth.rotationDue` and `requirementBlockAudit` are blocking preconditions, and any `Blocked`/`PARTIAL`/`STUB`/`DEFERRED` marker keeps completion blocked.
+5. **Three standing Skills:** every wakeup loads `pc-dev-workspace`, `t3-code-agent`, and `project-drive-sync` before its first tool call, and the prompt comes from `overwatch.mjs prompt --kind web-schedule` rather than a hand-written wave prompt. A wakeup that skips a skill is a defect - restart it with the generated prompt. Prefer the semantic `supervisor-workflows` playbooks; the legacy copy-paste cards remain the fallback.
+6. **Research cadence and mechanical cutoffs:** if the hardest blocker is `>= 90` minutes old (`researchStale`), the wakeup spends one bounded research action (web/primary docs/papers/forums/Context7) and records the cited finding. Rotation fires at `>= 150` minutes, `>= 800` items, `>= 30` runs, or `~200K` active tokens (monitored via harness context usage before forced compaction); the `25 min` stall watchdog governs every lane; the `2-4` parallel worktree floor keeps `<= 1` writer per worktree; every `delegate_task`, `t3_thread_launch`, and `schedule_task` carries an explicit `modelSelection`; and a read-only Adversarial Verifier (`edit: deny`, high-reasoning for milestone/release audits) gates every merge. `wakeup --json` `sessionHealth.rotationDue` and `requirementBlockAudit` are blocking preconditions, and any `Blocked`/`PARTIAL`/`STUB`/`DEFERRED` marker keeps completion blocked.
 
 **Overlay roster gate (only when `swarmEnabled`):** `swarm-plan.mjs` emits a roster for the current `--phase active|feature-complete|turn-end` and `--pressure none|elevated|severe`; concurrency follows independent demand (task lanes, feature-completion audits, end-of-turn verification/research bursts) and is throttled only by live machine pressure, provider rate limits, or an optional numeric operator cap - never a fixed lane count; every implementer has a unique worktree, a verifier lane gates merges, and every automated lane uses an OpenCode/API-backed provider. Antigravity is rejected from batch/swarm roles; fail closed with `SWARM_TOS_VIOLATION` rather than substituting silently.
 
-## Payload, Compaction & Brief Caps (v1.3.3)
+## Payload, Compaction & Brief Caps
 
 - **File-backed briefs:** put every detailed worker/verifier spec in gitignored `.cache/briefs/<lane>.md`; the launch carries only a `<= 500`-char `/goal` pointer. Generate with `overwatch.mjs prompt --kind <role> --brief-out .cache/briefs/<lane>.md` (writes the full brief and prints the pointer; optionally pass `--pointer`, which requires `--brief-out`) instead of pasting a long prompt wall.
 - **Strict payload caps:** keep every `t3_thread_launch`, `t3_thread_send`, `delegate_task`, and `schedule_task` message `< 1,500` chars, and every `/goal` objective `< 4,000` chars (OpenCode rejects longer objectives at `itemCount: 4`). Emit at most `1-2` T3 MCP calls per planner step.

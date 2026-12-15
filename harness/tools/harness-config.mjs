@@ -628,6 +628,8 @@ export const DEFAULT_HARNESS_CONFIG = {
   },
   audit: {
     customChecks: [],
+    maxLivingDocBytes: 12288,
+    livingDocs: ["_handoff/HANDOFF.md", "docs/progress/TODO.md"],
   },
   forbiddenHarnessTerms: [],
   hardcodeAudit: {
@@ -890,6 +892,39 @@ function validateCommandHookList(hooks, label) {
   }
 }
 
+function validateAuditLivingDocs(auditCfg) {
+  if (Object.prototype.hasOwnProperty.call(auditCfg, "maxLivingDocBytes")) {
+    const maxBytes = auditCfg.maxLivingDocBytes;
+    if (maxBytes !== null && (!Number.isInteger(maxBytes) || maxBytes < 1)) {
+      configError("INVALID_HARNESS_CONFIG", "audit.maxLivingDocBytes must be null or a positive integer.");
+    }
+  }
+  if (!Object.prototype.hasOwnProperty.call(auditCfg, "livingDocs")) return;
+  const livingDocs = auditCfg.livingDocs;
+  if (!Array.isArray(livingDocs)) {
+    configError("INVALID_HARNESS_CONFIG", "audit.livingDocs must be an array of repo-relative path strings.");
+  }
+  const seen = new Set();
+  for (const [index, value] of livingDocs.entries()) {
+    const label = `audit.livingDocs[${index}]`;
+    if (typeof value !== "string" || value.trim().length === 0 || value !== value.trim()) {
+      configError("INVALID_HARNESS_CONFIG", `${label} must be a non-empty repo-relative path.`);
+    }
+    if (value.includes("\0") || /^[A-Za-z]:/.test(value) || path.isAbsolute(value) || path.win32.isAbsolute(value)) {
+      configError("INVALID_HARNESS_CONFIG", `${label} must be a safe repo-relative path (absolute paths refused).`);
+    }
+    const normalized = value.replace(/\\/g, "/");
+    const verdict = validateSafeRelativePath(normalized);
+    if (!verdict.ok) {
+      configError("INVALID_HARNESS_CONFIG", `${label} must be a safe repo-relative path (${verdict.reason}).`);
+    }
+    if (seen.has(normalized)) {
+      configError("INVALID_HARNESS_CONFIG", `audit.livingDocs contains duplicate path "${normalized}".`);
+    }
+    seen.add(normalized);
+  }
+}
+
 function validatePrivacyAllowEntries(entries, label) {
   if (!Array.isArray(entries)) {
     configError("INVALID_HARNESS_CONFIG", `${label} must be an array.`);
@@ -1014,6 +1049,7 @@ export function validateHarnessConfig(config) {
     configError("INVALID_HARNESS_CONFIG", "audit must be a JSON object.");
   }
   validateCommandHookList(cfg.audit.customChecks, "audit.customChecks");
+  validateAuditLivingDocs(cfg.audit);
 
   if (!Object.prototype.hasOwnProperty.call(cfg, "requirements")) {
     configError("INVALID_HARNESS_CONFIG", "requirements must be a JSON object.");

@@ -37,6 +37,7 @@ Standing instructions for a repository whose coding work runs through Theo T3 Co
 ## Governance & Gates
 
 - **Operator words:** record every genuine human directive verbatim with `node scripts/agent/record-prompt.mjs --kind operator` before edits; never paraphrase or replace it with an AI summary.
+- **Modular living docs:** keep `_handoff/HANDOFF.md` and the Drive `INDEX` a strict `<=1-page pointer map` (current identity, active branch/HEAD, active session topology, links only); never append per-turn/per-release narrative logs. Route growing history into small single-purpose docs under `docs/releases/`, `docs/decisions/`, `research/<topic>/`, and `results/YYYY-MM-DD-<label>/`; `overwatch.mjs audit` enforces `audit.maxLivingDocBytes` / `audit.livingDocs` as the living-doc bloat guard.
 - **Privacy:** never commit real environment IDs, project/thread IDs, T3 Connect URLs, machine hostnames, Drive IDs, or private model flags. Use `<REPO_PATH>`, `<PROJECT_ID>`, `<provider-id>`, `<model-slug>`, and `provider/model#variant` placeholders.
 - **Rotation:** at a clean boundary write `_handoff/HANDOFF.md`, launch a successor thread (new worktree if the tree is shared), and record the new thread id. No PID hunting.
 - **Verification:** `node scripts/agent/overwatch.mjs verify --repo .`, `node scripts/agent/overwatch.mjs audit --repo .`, `npm test`, `npm run audit:docs`, `node scripts/agent/privacy-scan.mjs --repo .`, and `npm run pack:check` (add `npm run release:check` for a release). Mark a step `done` only on clean evidence.

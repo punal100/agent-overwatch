@@ -1,12 +1,13 @@
 # Use Lean Web AI Supervisor Prompts (8 Copy-Paste Prompts)
 
-Pick and run the eight lean, vendor-neutral copy-paste prompts stored in [`orchestrator/workflows/web-supervisor-prompts.md`](../../orchestrator/workflows/web-supervisor-prompts.md) when supervising a local T3 Code session from a Web AI (**Gemini Web**, **Claude Web**, or **ChatGPT Web**) with your standing `@skills` already loaded. Keeping all eight prompt bodies in that single workflow file avoids duplicate prompt drift while giving you fast interactive checks, clean handoffs, fast-tier-proof operator-gated schedules, unattended autonomous runs with T3 peer review, a high-reasoning deep compliance and omission audit companion, and zero-interference harness upgrades.
+Pick and run the eight lean, vendor-neutral copy-paste prompts stored in [`orchestrator/workflows/web-supervisor-prompts.md`](../../orchestrator/workflows/web-supervisor-prompts.md) when supervising a local T3 Code session from a Web AI (**Gemini Web**, **Claude Web**, or **ChatGPT Web**) with your standing `@skills` already loaded. **Primary path:** invoke the [`supervisor-workflows`](../../orchestrator/skills/supervisor-workflows/SKILL.md) skill by semantic intent (pre-live audit, supervision check, research-and-plan, hourly or unattended wakeup, deep compliance audit, harness upgrade) and route session handoffs or 12-15 wakeup rollovers directly to [`web-session-handoff`](../../orchestrator/skills/web-session-handoff/SKILL.md); the eight cards below are the fallback for runtimes without skill loading. Keeping all eight prompt bodies in that single workflow file avoids duplicate prompt drift while giving you fast interactive checks, clean handoffs, fast-tier-proof operator-gated schedules, unattended autonomous runs with T3 peer review, a high-reasoning deep compliance and omission audit companion, and zero-interference harness upgrades.
 
 ## Prerequisites
 
-- **Web AI skills loaded:** Import [`pc-dev-workspace`](../../orchestrator/skills/pc-dev-workspace/SKILL.md), [`t3-code-agent`](../../orchestrator/skills/t3-code-agent/SKILL.md), and [`project-drive-sync`](../../orchestrator/skills/project-drive-sync/SKILL.md) (plus [`web-session-handoff`](../../orchestrator/skills/web-session-handoff/SKILL.md) for session rollovers) into your Web AI Skills Manager.
+- **Skills loaded:** Import [`pc-dev-workspace`](../../orchestrator/skills/pc-dev-workspace/SKILL.md), [`t3-code-agent`](../../orchestrator/skills/t3-code-agent/SKILL.md), and [`project-drive-sync`](../../orchestrator/skills/project-drive-sync/SKILL.md) (plus [`web-session-handoff`](../../orchestrator/skills/web-session-handoff/SKILL.md) for session rollovers and [`supervisor-workflows`](../../orchestrator/skills/supervisor-workflows/SKILL.md) for semantic routing) into your Web AI Skills Manager. Import each `SKILL.md` with its `references/` files.
 - **Connected control planes:** Your Web AI has mentions for your T3 Code MCP connector (`@<T3_CONNECTOR>`) and optional host-level ultra-minimal Remote MCP bridge (`@<REMOTE_MCP_BRIDGE>`).
 - **Adopted local repository:** The target repository runs `agent-overwatch` (`overwatch.mjs audit/verify/doctor/wakeup`), records human directives verbatim in `docs/reference/requirements/operator-words.md`, and runs its **Dedicated T3 Cron Supervisor** at the 20-minute (`everyMs: 1200000`) cadence.
+- **Modular living docs:** keep `_handoff/HANDOFF.md` and the Drive `INDEX` a strict `<=1-page pointer map` (current identity, active branch/HEAD, active session topology, links only; never per-turn/per-release narrative logs) and route growing history into small single-purpose docs under `docs/releases/`, `docs/decisions/`, `research/<topic>/`, and `results/YYYY-MM-DD-<label>/`; `audit.maxLivingDocBytes` / `audit.livingDocs` flag bloat.
 
 ## Quick Picker
 
@@ -14,7 +15,7 @@ Open the canonical prompt directly in [`orchestrator/workflows/web-supervisor-pr
 
 | # | Prompt | Mode | Best For |
 | --- | --- | --- | --- |
-| 1 | [Pre-Live-Testing Deep Audit & Edge-Case Kickoff](../../orchestrator/workflows/web-supervisor-prompts.md#1-pre-live-testing-deep-audit--edge-case-kickoff) | Interactive Chat | Cited web research on uncovered edge cases plus parallel adversarial, performance, and UI/UX audit before live testing, with v1.3.7 telemetry, verifier gates, and Provider-Blip Hysteresis checks |
+| 1 | [Pre-Live-Testing Deep Audit & Edge-Case Kickoff](../../orchestrator/workflows/web-supervisor-prompts.md#1-pre-live-testing-deep-audit--edge-case-kickoff) | Interactive Chat | Cited web research on uncovered edge cases plus parallel adversarial, performance, and UI/UX audit before live testing, with `agent-harness` telemetry, verifier gates, and Provider-Blip Hysteresis checks |
 | 2 | [Full Supervision Check (Interactive Standard)](../../orchestrator/workflows/web-supervisor-prompts.md#2-full-supervision-check-interactive-standard) | Interactive Chat | Complete live-state supervision pass across threads, worktrees, rotation cutoffs, stale `t3_queue`, Drive receipt SHA vs `HEAD`, early compaction, and verifier proof |
 | 3 | [Full Supervision Check (Quick-Ping)](../../orchestrator/workflows/web-supervisor-prompts.md#3-full-supervision-check-quick-ping) | Interactive Fast Check | Compact mid-run pulse check when per-turn token and step budgets are tight, without dropping stale-queue, Drive-receipt, early-compaction, or verifier checks |
 | 4 | [Manual Web Session Handoff (Lean Pointer-Only)](../../orchestrator/workflows/web-supervisor-prompts.md#4-manual-web-session-handoff-lean-pointer-only) | Interactive Rollover | Flushing unsaved decisions/research to durable docs first and emitting a `<= 20`-line pointer-only handoff; run every 12-15 scheduled wakeups to clear template inertia |
@@ -52,6 +53,8 @@ Open the canonical prompt directly in [`orchestrator/workflows/web-supervisor-pr
 ## Related Guides
 
 - [Lean Web AI Supervisor Prompts (Canonical 8-Prompt Pack)](../../orchestrator/workflows/web-supervisor-prompts.md)
+- [Supervisor Workflows Skill (primary semantic router)](../../orchestrator/skills/supervisor-workflows/SKILL.md)
+- [Web Session Handoff Skill (manual rollover)](../../orchestrator/skills/web-session-handoff/SKILL.md)
 - [Schedule Generic Web Supervision Wakeups](web-supervision-schedule.md)
 - [Set Up a Dedicated T3 Cron Supervisor and Mechanical Self-Rotation](t3-self-rotation-and-cron.md)
 - [Drop-In Auto-Upgrade Prompts](upgrade-prompts.md)
