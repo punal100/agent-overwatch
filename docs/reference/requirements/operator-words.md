@@ -128,3 +128,10 @@ Many issues regarding the prompt engineering for agent-harness, so update v1.3.8
 3. There are 8 web prompts, ideally there should be skill equivalent as well, so a user does not need to copy paste and rot the web context with same repeated copy of prompts, instead they can just reference the skill
 4. the docs that get updated are bloated on every turn instead of having smaller dedicated docs and subfolders in gdrive
 ```
+
+### P17 (2026-12-15 14:43 UTC) — v1.3.8 P17 skills progressive-disclosure refactor directive
+
+```text
+would you agree that the current web skills we have are word salads and break every possible prompt engineering good pratices?
+yes make it part of v1.3.8
+```
