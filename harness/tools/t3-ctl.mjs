@@ -681,26 +681,172 @@ export async function assertT3Project({ repoRoot, bin, timeoutMs = DEFAULT_T3_TI
   return { top, threads };
 }
 
+const MODEL_OPTION_ALIAS_KEYS = new Set(["variant", "thought_level", "option"]);
+
+function normalizeModelOptionKey(key) {
+  return String(key ?? "").trim().toLowerCase().replace(/-/g, "_");
+}
+
+function normalizeModelOptionValue(value) {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed ? trimmed : undefined;
+  }
+  return undefined;
+}
+
+function normalizeModelOptions(raw) {
+  const out = {};
+  if (!raw) return out;
+  if (Array.isArray(raw)) {
+    for (const entry of raw) {
+      if (!entry || typeof entry !== "object") continue;
+      const key = entry.id ?? entry.key ?? entry.name;
+      const value = normalizeModelOptionValue(entry.value ?? entry.val);
+      if (typeof key !== "string") continue;
+      const trimmedKey = key.trim();
+      if (!trimmedKey || value === undefined) continue;
+      out[trimmedKey] = value;
+    }
+    return out;
+  }
+  if (typeof raw === "object") {
+    for (const [key, rawValue] of Object.entries(raw)) {
+      const trimmedKey = String(key).trim();
+      const value = normalizeModelOptionValue(rawValue);
+      if (!trimmedKey || value === undefined) continue;
+      out[trimmedKey] = value;
+    }
+  }
+  return out;
+}
+
+function parseModelOptionSuffix(suffix) {
+  const options = {};
+  const text = String(suffix ?? "").trim();
+  if (!text) return options;
+  for (const part of text.split(",")) {
+    const token = part.trim();
+    if (!token) continue;
+    const eq = token.indexOf("=");
+    if (eq === -1) {
+      const value = normalizeModelOptionValue(token);
+      if (value !== undefined) options.variant = value;
+      continue;
+    }
+    const key = token.slice(0, eq).trim();
+    const value = normalizeModelOptionValue(token.slice(eq + 1));
+    if (key && value !== undefined) options[key] = value;
+  }
+  return options;
+}
+
+function stripModelOptionSuffix(rawModel) {
+  let text = rawModel.trim();
+  let suffixOptions = {};
+  const hash = text.lastIndexOf("#");
+  if (hash !== -1) {
+    suffixOptions = parseModelOptionSuffix(text.slice(hash + 1));
+    text = text.slice(0, hash).trim();
+  }
+  return { model: text || null, suffixOptions };
+}
+
 export function readModelSelection(selection) {
-  if (!selection || typeof selection !== "object") return { provider: null, model: null };
+  if (typeof selection === "string") {
+    const text = selection.trim();
+    if (!text) return { provider: null, model: null, options: {} };
+    let base = text;
+    let suffixOptions = {};
+    const hash = base.lastIndexOf("#");
+    if (hash !== -1) {
+      suffixOptions = parseModelOptionSuffix(base.slice(hash + 1));
+      base = base.slice(0, hash);
+    }
+    const slash = base.indexOf("/");
+    if (slash <= 0 || slash === base.length - 1) {
+      return { provider: null, model: base.trim() || null, options: suffixOptions };
+    }
+    return {
+      provider: base.slice(0, slash).trim() || null,
+      model: base.slice(slash + 1).trim() || null,
+      options: suffixOptions,
+    };
+  }
+  if (!selection || typeof selection !== "object") return { provider: null, model: null, options: {} };
   const rawModel = selection.model ?? selection.modelID ?? selection.slug;
   let model = null;
-  if (typeof rawModel === "string") model = rawModel;
-  else if (rawModel && typeof rawModel === "object") model = rawModel.id || rawModel.model || null;
+  let suffixOptions = {};
+  if (typeof rawModel === "string") {
+    const stripped = stripModelOptionSuffix(rawModel);
+    model = stripped.model;
+    suffixOptions = stripped.suffixOptions;
+  } else if (rawModel && typeof rawModel === "object") {
+    const nested = rawModel.id || rawModel.model || null;
+    if (typeof nested === "string") {
+      const stripped = stripModelOptionSuffix(nested);
+      model = stripped.model;
+      suffixOptions = stripped.suffixOptions;
+    }
+  }
   let provider = selection.instanceId ?? selection.providerInstanceId ?? selection.provider ?? selection.providerID ?? null;
   if (provider && typeof provider === "object") provider = provider.id || provider.providerID || null;
+  const options = {};
+  if (rawModel && typeof rawModel === "object" && rawModel.options) {
+    Object.assign(options, normalizeModelOptions(rawModel.options));
+  }
+  for (const key of ["variant", "thought_level", "thoughtLevel"]) {
+    if (Object.prototype.hasOwnProperty.call(selection, key)) {
+      const value = normalizeModelOptionValue(selection[key]);
+      if (value !== undefined) options[key === "thoughtLevel" ? "thought_level" : key] = value;
+    }
+  }
+  Object.assign(options, normalizeModelOptions(selection.options), suffixOptions);
   return {
     provider: provider ? String(provider) : null,
     model: model ? String(model) : null,
+    options,
   };
 }
 
+function modelOptionValueMatches(left, right) {
+  const a = (typeof left === "boolean" ? String(left) : String(left ?? "").trim()).toLowerCase();
+  const b = (typeof right === "boolean" ? String(right) : String(right ?? "").trim()).toLowerCase();
+  return a === b;
+}
+
+function requestedModelOptionMatches(actualOptions, key, value) {
+  const canonical = normalizeModelOptionKey(key);
+  const entries = Object.entries(actualOptions || {});
+  for (const [actualKey, actualValue] of entries) {
+    if (normalizeModelOptionKey(actualKey) === canonical) {
+      return modelOptionValueMatches(actualValue, value);
+    }
+  }
+  if (MODEL_OPTION_ALIAS_KEYS.has(canonical)) {
+    for (const [actualKey, actualValue] of entries) {
+      if (MODEL_OPTION_ALIAS_KEYS.has(normalizeModelOptionKey(actualKey)) && modelOptionValueMatches(actualValue, value)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function modelsMatch(requested, selection) {
+  const want = readModelSelection(requested);
   const actual = readModelSelection(selection);
-  if (!actual.model) return false;
-  const modelOk = actual.model === requested.model || actual.model.endsWith(`/${requested.model}`);
+  if (!want.model || !actual.model) return false;
+  const modelOk = actual.model === want.model || actual.model.endsWith(`/${want.model}`);
   if (!modelOk) return false;
-  if (actual.provider && requested.provider && actual.provider !== requested.provider) return false;
+  if (actual.provider && want.provider && actual.provider !== want.provider) return false;
+  const requestedOptions = Object.entries(want.options || {});
+  if (requestedOptions.length > 0) {
+    for (const [key, value] of requestedOptions) {
+      if (!requestedModelOptionMatches(actual.options, key, value)) return false;
+    }
+  }
   return true;
 }
 

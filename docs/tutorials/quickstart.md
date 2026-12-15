@@ -16,7 +16,7 @@ node bin/agent-overwatch.mjs adopt --repo /path/to/existing-repo --cockpit t3 --
 
 **Expected output:** the `--dry-run` preview ends with `Preview only - no files were modified. Re-run without --dry-run to apply changes.` and creates nothing. The applied run prints `Agent Overwatch init (APPLIED) - ...`, `[CREATE] scripts/agent/...` entries, a `Summary:` line, and a `Next: run ... verify` hint.
 
-Under the default `cockpit: "t3"`, Agent Overwatch installs the 13 T3 core tools under `scripts/agent/`, records their SHA-256 hashes in `.agent-harness.manifest.json`, writes `.agent-harness.json`, and inserts a versioned managed governance block into `AGENTS.md` while keeping all project-owned content outside the markers intact.
+Under the default `cockpit: "t3"`, Agent Overwatch installs the 14 T3 core tools under `scripts/agent/`, records their SHA-256 hashes in `.agent-harness.manifest.json`, writes `.agent-harness.json`, and inserts a versioned managed governance block into `AGENTS.md` while keeping all project-owned content outside the markers intact.
 
 > **T3 Shared MCP Setup:** Before launching research or audit threads in T3 Code, configure any shared MCP servers (such as Context7 for live documentation lookups) inside **T3 Code** (**Settings → MCP Servers**, using `${ENV_VAR}` or T3 secret storage rather than plaintext secrets) and verify them early via `t3_mcp_servers_read`. T3 isolates provider userdata (for example, Antigravity `antigravity-acp`), so MCP entries configured only in standalone Antigravity or OpenCode installs cannot be relied on across providers inside T3.
 

@@ -12,6 +12,7 @@ import {
   runAuditSubprocess,
   runPromptSubprocess,
   runSessionRecordSubprocess,
+  runModelsSubprocess,
   GitSafetyError,
 } from "./install.mjs";
 import { PACKAGE_VERSION, getVersionPayload } from "./version.mjs";
@@ -33,7 +34,7 @@ import {
 installEpipeHandler();
 
 const VALID_AUDIT_STAGES = new Set(["all", "privacy", "invariants", "hardcodes", "diataxis"]);
-const PASSTHROUGH_COMMANDS = new Set(["prompt", "session-record"]);
+const PASSTHROUGH_COMMANDS = new Set(["prompt", "session-record", "models"]);
 const RUNTIME_COMMANDS = new Set(["init", "adopt", "upgrade", "verify", "audit", "doctor", "status"]);
 const DISPATCHABLE_COMMANDS = [
   "init",
@@ -45,6 +46,7 @@ const DISPATCHABLE_COMMANDS = [
   "status",
   "prompt",
   "session-record",
+  "models",
   "version",
   "help",
 ];
@@ -87,7 +89,10 @@ Session & Prompt Recording:
   agent-overwatch session-record [--repo|--target <dir>] [--started-at <iso>] [--run-count <n>] [--item-count <n>] [--cron-role <role>] [--compacted <true|false>] [--queued-stale <n>] [--reset] [--json]
       Merge session health telemetry into .cache/overwatch-session.json for wakeup rotation cutoffs.
       Example: agent-overwatch session-record --repo . --run-count 1 --item-count 50 --json
-  Both commands forward every remaining flag to harness/tools/overwatch.mjs and propagate its exit code.
+  agent-overwatch models [--repo|--target <dir>] --tier <orchestrator|bulk|verifier-high|verifier-bulk> [--json] [--redact] [--redact-paths]
+      Resolve a model tier deterministically from untracked local config or T3 settings (--all inspects every tier; --verify --tier <tier> --actual <instanceId>/<model> catches drift).
+      Example: agent-overwatch models --repo . --tier orchestrator --json
+  These commands forward every remaining flag to harness/tools/overwatch.mjs and propagate its exit code.
 
 Diagnostics & Utility Commands:
   agent-overwatch doctor [--repo|--target <dir>] [--min-free-gib <N>] [--redact-paths] [--json]
@@ -401,7 +406,9 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
     }
     const res = sub === "prompt"
       ? runPromptSubprocess(forwarded, { targetDir: passthroughTarget })
-      : runSessionRecordSubprocess(forwarded, { targetDir: passthroughTarget });
+      : sub === "models"
+        ? runModelsSubprocess(forwarded, { targetDir: passthroughTarget })
+        : runSessionRecordSubprocess(forwarded, { targetDir: passthroughTarget });
     const printedStdout = Boolean(res && typeof res.stdout === "string" && res.stdout);
     if (printedStdout) log(res.stdout);
     else if (res && res.exitCode === 0 && forwarded.includes("--json")) log(JSON.stringify(res, null, 2));

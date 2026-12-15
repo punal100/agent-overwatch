@@ -1,4 +1,5 @@
 node_modules/
+.agent-harness.local.json
 .cache/
 .temp/
 *.log

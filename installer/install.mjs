@@ -558,6 +558,7 @@ function mergeConfigNonDestructively(existingRaw, { cockpit, explicitCockpit = f
 function computeGitignoreContent(existing, { includeInbox = false } = {}) {
   const text = normalizeLf(existing || "");
   const additions = [];
+  if (!text.includes(".agent-harness.local.json")) additions.push(".agent-harness.local.json");
   if (!text.includes(".cache/")) additions.push(".cache/");
   if (!text.includes(".temp/")) additions.push(".temp/");
   if (includeInbox) {
@@ -1385,6 +1386,10 @@ export function runPromptSubprocess(args = [], options = {}) {
 
 export function runSessionRecordSubprocess(args = [], options = {}) {
   return runOverwatchPassthrough("session-record", args, options);
+}
+
+export function runModelsSubprocess(args = [], options = {}) {
+  return runOverwatchPassthrough("models", args, options);
 }
 
 export function doctorOverwatch({ targetDir = process.cwd(), minSystemFreeGiB, redactPaths = false } = {}) {

@@ -49,6 +49,16 @@ import {
 } from "./drive-code-sync.mjs";
 import { probeT3, compareT3Versions, T3_STATUS } from "./t3-ctl.mjs";
 import {
+  VALID_MODEL_TIERS,
+  MODEL_CODES,
+  resolveModelTier,
+  resolveAllModelTiers,
+  verifyModelDispatch,
+  redactModelResult,
+  checkLocalConfigPrivacy,
+  parseModelSpec,
+} from "./model-resolver.mjs";
+import {
   writeFileAtomicSync,
   runGitSync,
   killProcessTree,
@@ -112,6 +122,7 @@ const OVERWATCH_COMMANDS = Object.freeze([
   "ag",
   "session-record",
   "prompt",
+  "models",
   "help",
 ]);
 const OVERWATCH_KNOWN_FLAGS = Object.freeze([
@@ -170,6 +181,17 @@ const OVERWATCH_KNOWN_FLAGS = Object.freeze([
   "--head-sha",
   "--reset",
   "--redact-paths",
+  "--redact",
+  "--tier",
+  "--all",
+  "--project-id",
+  "--local-config",
+  "--global-config",
+  "--t3-settings",
+  "--verify",
+  "--actual",
+  "--actual-model",
+  "--verify-model",
   "--help",
   "-h",
 ]);
@@ -1376,6 +1398,20 @@ function buildSessionFields(session = {}) {
   if (session.headSha !== null && session.headSha !== undefined) {
     thrashUpdate.headSha = parseSessionNonEmptyText(session.headSha, "--head-sha");
   }
+  if (session.modelTier !== null && session.modelTier !== undefined) {
+    const tier = String(session.modelTier).trim();
+    if (!VALID_MODEL_TIERS.includes(tier)) {
+      throw new SessionRecordError("SESSION_INVALID_ARGS", `Invalid --tier "${session.modelTier}". Expected one of: ${VALID_MODEL_TIERS.join(", ")}.`);
+    }
+    fields.modelTier = tier;
+  }
+  if (session.actualModel !== null && session.actualModel !== undefined) {
+    const spec = String(session.actualModel).trim();
+    if (!spec || !parseModelSpec(spec)) {
+      throw new SessionRecordError("SESSION_INVALID_ARGS", `Invalid --actual-model "${session.actualModel}". Expected <instanceId>/<model>[#<option>].`);
+    }
+    fields.actualModel = spec;
+  }
   return { fields, thrashUpdate };
 }
 
@@ -1410,6 +1446,8 @@ export function recordSessionState({ repo = process.cwd(), reset = false, sessio
     lastRotationAt: sessionIso(base.lastRotationAt),
     cronThreadRole: typeof base.cronThreadRole === "string" && CRON_THREAD_ROLES.includes(base.cronThreadRole) ? base.cronThreadRole : null,
   };
+  if (typeof base.modelTier === "string" && VALID_MODEL_TIERS.includes(base.modelTier)) next.modelTier = base.modelTier;
+  if (typeof base.actualModel === "string" && base.actualModel.trim()) next.actualModel = base.actualModel.trim();
   for (const [key, value] of Object.entries(fields)) {
     if (key === "workerIdleMin") Object.assign(next.workerIdleMin, value);
     else next[key] = value;
@@ -2039,9 +2077,155 @@ export const SESSION_RECORD_HELP = [
   "  --checkpoint-sha <sha>          Verified git commit SHA for safe rollback checkpoint",
   "  --state-signature <text>        State transition signature for oscillation detection",
   "  --head-sha <sha>                Current git HEAD SHA paired with --state-signature",
+  "  --tier <tier>                   orchestrator | bulk | verifier-high | verifier-bulk (recorded as modelTier)",
+  "  --actual-model <spec>           Actual model spec <instanceId>/<model>[#<option>] (recorded as actualModel)",
+  "  --verify-model                  Fail fast when --actual-model does not match the resolved --tier model",
+  "  --project-id <id>               Project key for --verify-model config resolution",
+  "  --local-config <path>           Explicit repo-local model config path for --verify-model",
+  "  --global-config <path>          Explicit global model config path for --verify-model",
+  "  --t3-settings <path>            Explicit T3 settings path for --verify-model",
+  "  --redact                        Redact model slugs and paths in CLI output",
   "  --reset                         Start a fresh state file before merging",
   "  --json                          Emit machine-readable JSON",
 ].join("\n");
+
+export const MODELS_HELP = [
+  "Usage: node scripts/agent/overwatch.mjs models --repo . --tier <orchestrator|bulk|verifier-high|verifier-bulk> [--json] [--project-id <id>] [--local-config <path>] [--global-config <path>] [--t3-settings <path>] [--redact] [--redact-paths]",
+  "       node scripts/agent/overwatch.mjs models --repo . --all [--json] [--project-id <id>] [--local-config <path>] [--global-config <path>] [--t3-settings <path>] [--redact] [--redact-paths]",
+  "       node scripts/agent/overwatch.mjs models --repo . --verify --tier <tier> --actual <instanceId>/<model>[#<option>] [--json]",
+  "",
+  "Resolve model tiers deterministically from untracked local sources and verify dispatched model drift.",
+  "",
+  "Resolution precedence (fail-closed, never guesses from a model catalog):",
+  "  1. <repo>/.agent-harness.local.json (gitignored per-repo tiers map, allowlist/denylist; optional projectId)",
+  "  2. ~/.config/agent-overwatch/local.json (or $XDG_CONFIG_HOME / %APPDATA%; projects[projectId].tiers[tier] then tiers[tier])",
+  "  3. ~/.t3/userdata/settings.json (projectSettingsOverrides[projectId] then top-level defaultModelSelection for orchestrator/verifier-high, fallbackModelSelection for bulk/verifier-bulk)",
+  "",
+  "Flags:",
+  "  --repo <path>            Repository root (default: current directory)",
+  "  --tier <tier>            orchestrator | bulk | verifier-high | verifier-bulk",
+  "  --all                    Report all four tiers with per-tier results",
+  "  --verify                 Compare --actual against the resolved --tier model",
+  "  --actual <spec>          Actual model spec <instanceId>/<model>[#<option>]",
+  "  --project-id <id>        Project key for global projects[projectId] and T3 projectSettingsOverrides",
+  "  --local-config <path>    Explicit repo-local config path",
+  "  --global-config <path>   Explicit machine-global local config path",
+  "  --t3-settings <path>     Explicit T3 settings.json path",
+  "  --redact                 Redact concrete model slugs/provider ids as <redacted-model> and local paths",
+  "  --redact-paths           Redact local paths as <repo> / <home>",
+  "  --json                   Emit machine-readable JSON",
+  "",
+  "Exit codes:",
+  "  0  MODEL_TIER_RESOLVED / MODEL_TIER_MATCH (or all tiers resolved with --all)",
+  "  1  MODEL_TIER_UNRESOLVED, MODEL_TIER_BLOCKED, MODEL_TIER_MISMATCH, or invalid arguments",
+  "",
+  "Examples:",
+  "  node scripts/agent/overwatch.mjs models --repo . --tier orchestrator --json",
+  "  node scripts/agent/overwatch.mjs models --repo . --all --redact --json",
+  "  node scripts/agent/overwatch.mjs models --repo . --verify --tier bulk --actual <instanceId>/<model>#max --json",
+].join("\n");
+
+function formatModelSelectionText(selection) {
+  if (!selection || typeof selection !== "object") return "<none>";
+  const base = `${selection.instanceId || "<instanceId>"}/${selection.model || "<model>"}`;
+  const options = selection.options && typeof selection.options === "object" ? Object.entries(selection.options) : [];
+  if (options.length === 0) return base;
+  return `${base}#${options.map(([key, value]) => `${key}=${value}`).join(",")}`;
+}
+
+function formatModelsResult(result) {
+  if (!result || typeof result !== "object") return String(result);
+  if (result.tiers && typeof result.tiers === "object") {
+    const lines = ["Model tiers:"];
+    for (const tier of VALID_MODEL_TIERS) {
+      const row = result.tiers[tier];
+      if (!row) continue;
+      if (row.ok) {
+        lines.push(`  ${tier}: ${row.code} selection=${formatModelSelectionText(row.modelSelection)} source=${row.source}`);
+      } else {
+        lines.push(`  ${tier}: ${row.code || MODEL_CODES.UNRESOLVED} ${row.error || ""}`.trimEnd());
+      }
+    }
+    lines.push(`Overall: ${result.ok ? "OK" : "ATTENTION"}${Array.isArray(result.failed) && result.failed.length ? ` (${result.failed.join(", ")})` : ""}`);
+    return lines.join("\n");
+  }
+  const lines = [];
+  if (Object.prototype.hasOwnProperty.call(result, "expected") || Object.prototype.hasOwnProperty.call(result, "actual")) {
+    lines.push(`Model verify: tier=${result.tier || "?"}`);
+    lines.push(`Code: ${result.code || "?"}`);
+    lines.push(`Expected: ${formatModelSelectionText(result.expected)}`);
+    lines.push(`Actual: ${formatModelSelectionText(result.actual)}`);
+    if (result.source) lines.push(`Source: ${result.source}${result.sourcePath ? ` (${result.sourcePath})` : ""}`);
+    if (Array.isArray(result.reasons) && result.reasons.length > 0) lines.push(`Reasons: ${result.reasons.join(", ")}`);
+  } else {
+    lines.push(`Model tier: ${result.tier || "?"}`);
+    lines.push(`Code: ${result.code || "?"}`);
+    if (result.ok) {
+      lines.push(`Selection: ${formatModelSelectionText(result.modelSelection)}`);
+      if (result.source) lines.push(`Source: ${result.source}${result.sourcePath ? ` (${result.sourcePath})` : ""}`);
+    }
+  }
+  if (!result.ok) {
+    if (result.error) lines.push(`Error: ${result.error}`);
+    if (result.remediation) lines.push(`Remediation: ${result.remediation}`);
+  }
+  return lines.join("\n");
+}
+
+export function runModelsCli(opts = {}, io = {}) {
+  const out = io.out || console.log;
+  const errOut = io.err || console.error;
+  const repoRoot = path.resolve(opts.repo || process.cwd());
+  const homedir = typeof opts.homedir === "string" && opts.homedir ? opts.homedir : os.homedir();
+  const resolverOpts = {
+    repoRoot,
+    projectId: opts.projectId ?? null,
+    localConfigPath: opts.localConfigPath ?? null,
+    globalConfigPath: opts.globalConfigPath ?? null,
+    t3SettingsPath: opts.t3SettingsPath ?? null,
+    env: opts.env && typeof opts.env === "object" ? opts.env : process.env,
+    homedir,
+  };
+  const redact = (value) => redactModelResult(value, {
+    redact: Boolean(opts.redact),
+    redactPaths: Boolean(opts.redactPaths),
+    repoRoot,
+    homedir,
+  });
+  const emitInvalidArgs = (message) => {
+    const payload = redact({
+      status: "error",
+      ok: false,
+      code: "MODELS_INVALID_ARGS",
+      error: message,
+      message,
+    });
+    if (opts.json) errOut(JSON.stringify(payload, null, 2));
+    else errOut(`Error: ${message}`);
+    return 1;
+  };
+  const emit = (result) => {
+    const visible = redact(result);
+    if (opts.json) out(JSON.stringify(visible, null, 2));
+    else out(formatModelsResult(visible));
+    return visible.ok ? 0 : 1;
+  };
+  if (opts.all && opts.verify) return emitInvalidArgs("Cannot combine --all and --verify.");
+  if (opts.all && opts.tier) return emitInvalidArgs("Cannot combine --all and --tier.");
+  if (opts.verify) {
+    if (!opts.tier || !opts.actual) {
+      return emitInvalidArgs("--verify requires --tier <tier> and --actual <instanceId>/<model>[#<option>].");
+    }
+    return emit(verifyModelDispatch({ ...resolverOpts, tier: opts.tier, actual: opts.actual }));
+  }
+  if (opts.all) {
+    return emit(resolveAllModelTiers(resolverOpts));
+  }
+  if (!opts.tier) {
+    return emitInvalidArgs("Provide --tier <orchestrator|bulk|verifier-high|verifier-bulk> or --all.");
+  }
+  return emit(resolveModelTier({ ...resolverOpts, tier: opts.tier }));
+}
 
 export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   const repoRoot = path.resolve(opts.repo || process.cwd());
@@ -2069,6 +2253,38 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
     currentHeadSha: git.head,
   });
   const requirementBlockAudit = auditRequirementBlocks(repoRoot, { cfg, strict: Boolean(opts.strict) });
+  const recordedModelTier = sessionState.state && typeof sessionState.state.modelTier === "string"
+    ? sessionState.state.modelTier.trim()
+    : null;
+  const recordedActualModel = sessionState.state && typeof sessionState.state.actualModel === "string"
+    ? sessionState.state.actualModel.trim()
+    : null;
+  let modelVerification = null;
+  if (recordedModelTier && recordedActualModel) {
+    try {
+      modelVerification = verifyModelDispatch({
+        repoRoot,
+        tier: recordedModelTier,
+        actual: recordedActualModel,
+        projectId: opts.projectId ?? null,
+        localConfigPath: opts.localConfigPath ?? null,
+        globalConfigPath: opts.globalConfigPath ?? null,
+        t3SettingsPath: opts.t3SettingsPath ?? null,
+        env: opts.env,
+        homedir: opts.homedir,
+      });
+    } catch (err) {
+      modelVerification = {
+        ok: false,
+        code: MODEL_CODES.UNRESOLVED,
+        tier: recordedModelTier,
+        expected: null,
+        actual: null,
+        error: err && err.message ? err.message : String(err),
+        remediation: "Check the recorded modelTier/actualModel in .cache/overwatch-session.json and the local model config paths.",
+      };
+    }
+  }
 
   let inboxSummary = {
     skipped: true,
@@ -2160,6 +2376,7 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
     },
     inbox: inboxSummary,
     sessionHealth,
+    modelVerification,
     requirementBlockAudit,
     opencode: { skipped: true, reachable: null, reason: "disabled-in-t3-cockpit" },
     antigravity: { status: "SKIPPED", skipped: true, reason: "disabled-in-t3-cockpit" },
@@ -2319,6 +2536,10 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
     if (!warningSet.includes(warning)) warningSet.push(warning);
   }
   if (t3CronHijack && !warningSet.includes("CRON_HIJACK_RISK")) warningSet.push("CRON_HIJACK_RISK");
+  const modelWarning = modelVerification && modelVerification.ok === false
+    ? (modelVerification.code || MODEL_CODES.MISMATCH)
+    : null;
+  if (modelWarning && !warningSet.includes(modelWarning)) warningSet.push(modelWarning);
   let requirementWarning = null;
   if (requirementBlockAudit.enabled && requirementBlockAudit.findings.length > 0) {
     const samples = requirementBlockAudit.findings.slice(0, MAX_DOCTOR_SAMPLE_ERRORS).map((f) => `${f.file}:${f.line} [${f.marker}]`);
@@ -2348,6 +2569,7 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
       if (!critical.includes(warning)) critical.push(warning);
     }
   }
+  if (modelWarning && opts.strict === true && !critical.includes(modelWarning)) critical.push(modelWarning);
   report.critical = critical;
   report.ok = critical.length === 0;
   return report;
@@ -2447,6 +2669,11 @@ export function formatWakeup(report) {
   }
   const sessionLine = formatSessionHealthLine(report.sessionHealth);
   if (sessionLine) lines.push(sessionLine);
+  if (report.modelVerification && typeof report.modelVerification === "object") {
+    const mv = report.modelVerification;
+    const mvDetail = Array.isArray(mv.reasons) && mv.reasons.length > 0 ? ` [${mv.reasons.join(",")}]` : "";
+    lines.push(`Model: tier=${mv.tier || "?"} ${mv.code || (mv.ok ? MODEL_CODES.MATCH : MODEL_CODES.MISMATCH)}${mv.ok ? ` source=${mv.source || "?"}` : mvDetail}`);
+  }
   if (report.requirementBlockAudit && typeof report.requirementBlockAudit === "object") {
     const rb = report.requirementBlockAudit;
     const rbText = !rb.enabled
@@ -3167,6 +3394,17 @@ export async function runDoctor(opts = {}) {
   } else {
     add("git-hooks", "PASS", `advisory: ${controlCoverage.gitHooks ? controlCoverage.gitHooks.detail : "no git hooks configured"}`, 0);
   }
+  const localConfigStarted = Date.now();
+  const localConfigPrivacy = checkLocalConfigPrivacy({
+    repoRoot,
+    gitRunner: typeof opts.localConfigGitRunner === "function" ? opts.localConfigGitRunner : undefined,
+  });
+  const localConfigStatus = localConfigPrivacy.status === "fail"
+    ? "FAIL"
+    : (localConfigPrivacy.status === "warn"
+      ? (strictHardening ? "FAIL" : "WARN")
+      : "PASS");
+  add("local-config-privacy", localConfigStatus, localConfigPrivacy.message || localConfigPrivacy.code, Date.now() - localConfigStarted);
 
   const failed = checks.filter((c) => c.status === "FAIL");
   return {
@@ -4261,6 +4499,15 @@ function parseArgs(argv) {
     promptKind: null,
     briefOut: null,
     pointer: false,
+    tier: null,
+    all: false,
+    projectId: null,
+    localConfigPath: null,
+    globalConfigPath: null,
+    t3SettingsPath: null,
+    verify: false,
+    actual: null,
+    redact: false,
     session: {
       reset: false,
       startedAt: null,
@@ -4282,6 +4529,9 @@ function parseArgs(argv) {
       checkpointSha: null,
       stateSignature: null,
       headSha: null,
+      modelTier: null,
+      actualModel: null,
+      verifyModel: false,
     },
     passthrough: [],
   };
@@ -4404,8 +4654,22 @@ function parseArgs(argv) {
     else if (a === "--checkpoint-sha") opts.session.checkpointSha = requireVal(argv, i++, "--checkpoint-sha");
     else if (a === "--state-signature") opts.session.stateSignature = requireVal(argv, i++, "--state-signature");
     else if (a === "--head-sha") opts.session.headSha = requireVal(argv, i++, "--head-sha");
+    else if (a === "--tier") {
+      const val = requireVal(argv, i++, "--tier").trim();
+      opts.tier = val;
+      opts.session.modelTier = val;
+    } else if (a === "--all") opts.all = true;
+    else if (a === "--project-id") opts.projectId = requireVal(argv, i++, "--project-id").trim();
+    else if (a === "--local-config") opts.localConfigPath = path.resolve(requireVal(argv, i++, "--local-config"));
+    else if (a === "--global-config") opts.globalConfigPath = path.resolve(requireVal(argv, i++, "--global-config"));
+    else if (a === "--t3-settings") opts.t3SettingsPath = path.resolve(requireVal(argv, i++, "--t3-settings"));
+    else if (a === "--verify") opts.verify = true;
+    else if (a === "--actual") opts.actual = requireVal(argv, i++, "--actual");
+    else if (a === "--actual-model") opts.session.actualModel = requireVal(argv, i++, "--actual-model");
+    else if (a === "--verify-model") opts.session.verifyModel = true;
     else if (a === "--reset") opts.session.reset = true;
     else if (a === "--redact-paths") opts.redactPaths = true;
+    else if (a === "--redact") opts.redact = true;
     else if (a === "-h" || a === "--help") opts.help = true;
     else if (!a.startsWith("-") && !opts.commandExplicit) {
       throw new Error(formatUnknownCommandError(a, OVERWATCH_COMMANDS, { binName: "node scripts/agent/overwatch.mjs" }));
@@ -4452,6 +4716,9 @@ export const HELP = [
   "  wakeup   Full status sweep (T3 MCP-first, disk, git, worktrees, audit, Drive; legacy probes opt-in)",
   "  session-record  Merge session health into .cache/overwatch-session.json (rotation & MAST thrash gates)",
   "  prompt   Print a privacy-clean supervision prompt (--kind web-schedule|web-instructions|web-handoff|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier; --brief-out <path> for pointer mode)",
+  "  models   Deterministic local model-tier resolver and dispatch drift guard (fail-closed; --tier, --all, --verify --actual; --redact/--redact-paths)",
+  "           Example: node scripts/agent/overwatch.mjs models --repo . --tier orchestrator --json",
+  "           Verify:  node scripts/agent/overwatch.mjs models --repo . --verify --tier <tier> --actual <instanceId>/<model>[#<option>] --json",
   "  t3       Delegate to t3-ctl.mjs (pass flags after `t3`)",
   "  sync     Delegate to drive-code-sync.mjs (pass flags after `sync`)",
   "  oc       Delegate to opencode-ctl.mjs when installed (pass flags after `oc`)",
@@ -4476,7 +4743,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
     const dashIdx = argv.indexOf("--");
     const beforeDash = dashIdx === -1 ? argv : argv.slice(0, dashIdx);
     const wantsJson = beforeDash.includes("--json");
-    const explicitNewCommand = beforeDash.includes("session-record") || beforeDash.includes("prompt");
+    const explicitNewCommand = beforeDash.includes("session-record") || beforeDash.includes("prompt") || beforeDash.includes("models");
     if (explicitNewCommand) {
       const failure = nextErr instanceof SessionRecordError
         ? nextErr
@@ -4491,6 +4758,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
     const emitHelpFor = (cmd, alias = null) => {
       if (cmd === "prompt") { out(PROMPT_HELP); return true; }
       if (cmd === "session-record") { out(SESSION_RECORD_HELP); return true; }
+      if (cmd === "models") { out(MODELS_HELP); return true; }
       if (cmd === "status" || alias === "status") {
         const docHelp = getSubcommandHelp("doctor", { binName: "node scripts/agent/overwatch.mjs" });
         if (docHelp) {
@@ -4519,12 +4787,59 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
   }
   if (opts.command === "session-record") {
     try {
+      const sessionRepoRoot = path.resolve(opts.repo || process.cwd());
+      let modelVerification = null;
+      if (opts.session.verifyModel) {
+        if (!opts.session.modelTier || !opts.session.actualModel) {
+          throw new SessionRecordError("SESSION_INVALID_ARGS", "--verify-model requires --tier <tier> and --actual-model <instanceId>/<model>[#<option>].");
+        }
+        modelVerification = verifyModelDispatch({
+          repoRoot: sessionRepoRoot,
+          tier: opts.session.modelTier,
+          actual: opts.session.actualModel,
+          projectId: opts.projectId ?? null,
+          localConfigPath: opts.localConfigPath ?? null,
+          globalConfigPath: opts.globalConfigPath ?? null,
+          t3SettingsPath: opts.t3SettingsPath ?? null,
+        });
+        if (!modelVerification.ok) {
+          const payload = {
+            status: "error",
+            ok: false,
+            code: modelVerification.code || MODEL_CODES.MISMATCH,
+            message: modelVerification.error || `Model dispatch verification failed for tier "${opts.session.modelTier}".`,
+            tier: modelVerification.tier,
+            expected: modelVerification.expected,
+            actual: modelVerification.actual,
+            reasons: modelVerification.reasons,
+            remediation: modelVerification.remediation,
+          };
+          const visible = redactModelResult(payload, {
+            redact: Boolean(opts.redact),
+            redactPaths: Boolean(opts.redactPaths),
+            repoRoot: sessionRepoRoot,
+            homedir: os.homedir(),
+          });
+          if (opts.json) errOut(JSON.stringify(visible, null, 2));
+          else errOut(`Error [${visible.code}]: ${visible.message}${visible.remediation ? `\n${visible.remediation}` : ""}`);
+          return 1;
+        }
+      }
       const result = recordSessionState({ repo: opts.repo, reset: opts.session.reset, session: opts.session });
+      if (modelVerification) result.modelVerification = modelVerification;
+      const visible = (opts.redact || opts.redactPaths)
+        ? redactModelResult(result, {
+          redact: Boolean(opts.redact),
+          redactPaths: Boolean(opts.redactPaths),
+          repoRoot: sessionRepoRoot,
+          homedir: os.homedir(),
+        })
+        : result;
       if (opts.json) {
-        out(JSON.stringify(result, null, 2));
+        out(JSON.stringify(visible, null, 2));
       } else {
-        const state = result.state;
-        out(`Session record: ${result.stateFile} updatedAt=${state.updatedAt} runs=${state.runCount} items=${state.itemCount} workers=${state.activeWorkers} verifiers=${state.activeVerifiers} compacted=${state.compacted} queuedStale=${state.queuedStaleCount}`);
+        const state = visible.state;
+        out(`Session record: ${visible.stateFile} updatedAt=${state.updatedAt} runs=${state.runCount} items=${state.itemCount} workers=${state.activeWorkers} verifiers=${state.activeVerifiers} compacted=${state.compacted} queuedStale=${state.queuedStaleCount}`);
       }
       return 0;
     } catch (nextErr) {
@@ -4572,6 +4887,9 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
       else errOut(`Error: ${message}`);
       return 1;
     }
+  }
+  if (opts.command === "models") {
+    return runModelsCli(opts, { out, err: errOut });
   }
   if (opts.command === "sync") {
     const mod = await import("./drive-code-sync.mjs");
@@ -4796,7 +5114,15 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
   const redactor = buildRedactor(opts.repo || process.cwd());
   try {
     const report = await collectWakeup(opts);
-    const visible = opts.redactPaths ? redactValue(report, redactor) : report;
+    let visible = opts.redactPaths ? redactValue(report, redactor) : report;
+    if (opts.redact) {
+      visible = redactModelResult(visible, {
+        redact: true,
+        redactPaths: Boolean(opts.redactPaths),
+        repoRoot: opts.repo || process.cwd(),
+        homedir: os.homedir(),
+      });
+    }
     if (opts.json) out(JSON.stringify(visible, null, 2));
     else {
       const text = formatWakeup(visible);
