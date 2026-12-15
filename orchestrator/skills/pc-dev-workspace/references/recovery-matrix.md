@@ -1,0 +1,21 @@
+# 8-Scenario Preemptive & Reactive Recovery Matrix
+
+Owned by `pc-dev-workspace`. Apply with the standing `Skills` loaded and prove each action with `agent-harness` gates before resuming.
+
+| Scenario | Preemptive Guard | Reactive Action on Scheduled Wakeup |
+| --- | --- | --- |
+| **1. Struggling / thrashing / 2-round flatline** | 2-strike and 2-round flatline stop rule plus `< 2 min` preflight | Diagnose diff/logs/coupled metrics yourself (never say "try again"); nudge in-place if `< 3` tries and clean context, else reset dead-end hunks and rotate to a fresh session |
+| **2. Glossing over clue / local brute-force** | Research-first triggers; version notes in `refs/` | Research docs externally; inject the exact overlooked log clue and canonical fix, and order brute-force hacks (`setTimeout`, `!important`, suppressions) reverted |
+| **3. Drifting from `/goal` rules** | Hard exit-code gates in `audit-guard.mjs` plus tests | Quote the violated `REQ-ID` + `file:line`, mandate surgical revert of frozen/out-of-scope edits and restored thresholds, and rotate or re-anchor immediately |
+| **4. Drifting from packet / guard-gaming** | `< 45`-line coupled-metric `PROMPT.md` plus adversarial verifier | Audit diff/metrics/pixels for single-metric gaming, renamed magic-number `const`s, or heuristic-mirroring tests; revert yak-shave edits and dispatch a delta-only turn/packet |
+| **5. Abrupt error / crash / dead watcher** | Small focused commits, data-drive caches, `watcher.alive` check | Triage `inbox-watchdog --check` (`watcher.alive`, `staleReady`), PIDs/locks/disk/`git diff` in one batched `run_command`; with T3 MCP read the thread and `t3_thread_interrupt` before any PID check (`t3_thread_force_stop` only on explicit operator request); resume on transient drops, rotate on overflow, or write `HANDOFF.md` and pause wakeups plus alert the user on hard blockers |
+| **6. Cross-project interrupt / duplicate writer** | `t3_thread_list` + `git worktree list` topology; `opencode-ctl.mjs` repo scope plus shared per-worktree lease | With T3 MCP interrupt the duplicate thread, reconcile its server-assigned worktree before relaunching; use `opencode-ctl.mjs dedup` only against a direct local daemon. Interrupt only the repo-scoped duplicate, verify it stopped, re-spawn with explicit `--dir` and pinned model; stop on `DIR_DRIFT`/`MODEL_DRIFT`/`MODEL_UNPINNED` |
+| **7. Silent fidelity substitution / stale Drive handoff** | Anti-Substitution Fidelity Gate plus Drive `INDEX` freshness check in `overwatch.mjs wakeup` | Mark the deliverable `PARTIAL`, name the proxy, refresh `code/` with git-whitelist `drive-code-sync.mjs`, and keep completion blocked until operator sign-off |
+| **8. Context bloat / auto-compaction / batched MCP 400 (`#51506`/`#53720`) or missed rotation** | `sessionHealth` rotation meter (`150m` / `800` items / `30` runs / `~200K` tokens), `.cache/briefs/<lane>.md` file-backed briefs (`<= 500`-char pointers, `< 1,500`-char MCP payloads), `<= 1-2` T3 MCP calls per step, and Dedicated T3 Cron Supervisor (`freshSession: true`) | Never bare-retry a failed batched `400` turn; advance state with one single non-batched call or write a `<= 40`-line `_handoff/HANDOFF.md` and rotate cleanly to a fresh session with explicit `modelSelection` |
+
+## Recovery Protocol
+
+1. Verify live state and open the report with `Verified against:`.
+2. Steer the active main session or any active timer-loop thread(s) with `t3_thread_send` explicit `mode: "steer"` (default `mode: "steer"`); use `queue`/`restart` only when intentionally queueing or restarting, and never `mode: "steer"` for initial `t3_thread_launch`/worker launches.
+3. Before `settle`/archiving/rotating, inspect `t3_queue` entries (message + `targetRunId`), classify callbacks as handled-callback/stale/duplicate vs live/unhandled, cancel ONLY verified handled-callback/stale/duplicate callbacks, never blind-cancel all queued entries or live/mid-flight work, promote still-needed follow-ups to the live successor, keep `STALE_QUEUE_CALLBACKS` / `queuedStaleCount` telemetry, and clear via `session-record --queued-stale 0` only after a genuine drain with evidence in `_handoff/HANDOFF.md`.
+4. Record every incident and recovery step in `_handoff/HANDOFF.md` so the successor does not repeat the same dead end.

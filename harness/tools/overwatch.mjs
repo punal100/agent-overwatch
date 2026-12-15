@@ -26,7 +26,7 @@ import {
   tokenPressure,
   HarnessConfigError,
 } from "./harness-config.mjs";
-import { auditDocs, auditDocsAsync, auditDiff, auditHardcodedValues, auditDiataxis, auditRequirementBlocks, runCustomAuditChecks } from "./audit-guard.mjs";
+import { auditDocs, auditDocsAsync, auditDiff, auditHardcodedValues, auditDiataxis, auditLivingDocs, auditRequirementBlocks, runCustomAuditChecks } from "./audit-guard.mjs";
 import {
   scanTrackedFilesForPrivacy,
   scanTrackedFilesForPrivacyAsync,
@@ -1445,7 +1445,7 @@ export const VALID_PROMPT_KINDS = Object.freeze([
 
 const PROMPT_TEMPLATES = Object.freeze({
   "web-instructions": `1. **Zero-Parrot / Verify-First:** Never repeat or extrapolate project status, datasets, assets, code, or requirements from prior conversation memory; verify against live repository, Drive, or tool evidence first, and begin every substantive project reply with a 1-line \`Verified against:\` header naming the live source checked (or \`Verified against: none (unverified)\` if no live check ran). Never say features are "complete" without checking \`TODO.md\` + active roadmaps for unwired, deferred, or blocked items, and always inspect live T3 threads including child subagents (\`t3_thread_list(includeSubagents=true)\`) before claiming idle or recommending a rotation.
-2. **Always Load Project Skills:** Load the standing Web orchestrator skills (\`pc-dev-workspace\`, \`t3-code-agent\`, \`project-drive-sync\`) even on casual, leading, or observational project, dataset, asset, requirement, or status prompts without explicit mentions -- including \`"should we / shouldn't we"\`, \`"could we / can we / can't we"\`, \`"is it / is X"\`, \`"i assume..."\`, \`"wait so..."\`, \`"did you..."\`, \`"why is..."\`, \`"which is better"\`, \`"seems like / looks idle / i noticed"\`, \`"question..."\`, and \`"..., yes?"\` -- not only on formal supervision ticks.
+2. **Always Load Project Skills:** Load the standing orchestrator Skills (\`pc-dev-workspace\`, \`t3-code-agent\`, \`project-drive-sync\`) even on casual, leading, or observational project, dataset, asset, requirement, or status prompts without explicit mentions -- including \`"should we / shouldn't we"\`, \`"could we / can we / can't we"\`, \`"is it / is X"\`, \`"i assume..."\`, \`"wait so..."\`, \`"did you..."\`, \`"why is..."\`, \`"which is better"\`, \`"seems like / looks idle / i noticed"\`, \`"question..."\`, and \`"..., yes?"\` -- not only on formal supervision ticks.
 3. **Superseded Terms & Hard Violations:** When older docs, templates, or summaries conflict with newer operator directives, the newest entry in \`docs/reference/requirements/operator-words.md\` always wins; flag hard governance violations (such as \`freshSession: true\` on the Main Orchestrator, skipping read-only adversarial verification, or hiding \`Blocked\`/\`PARTIAL\`/\`STUB\` work) directly as \`VIOLATION\`.
 `,
   "web-handoff": `# Web Session Handoff (generic project)
@@ -1482,8 +1482,8 @@ Generate this prompt with: node scripts/agent/overwatch.mjs prompt --kind web-ha
 You are the standing Web AI Supervisor for <project-id>. This schedule is repo-agnostic:
 no local paths, thread ids, provider slugs, or branch names belong in it.
 
-## Required Web Skills - load on EVERY tick
-Apply all three standing Web Skills on every tick, in this order:
+## Required Skills - load on EVERY tick
+Apply all three standing Skills on every tick, in this order:
 1. pc-dev-workspace - keep the PC development workspace healthy and observable.
 2. t3-code-agent - drive T3 Code threads through MCP telemetry and handoffs.
 3. project-drive-sync - keep the project Drive mirror and INDEX current.
@@ -3919,6 +3919,16 @@ function runInvariantStage(repoRoot, cfg, { strict = false, redactPaths = false,
     for (const line of requirementFindings) failures.push(line);
   }
 
+  // 6a. Optional living-doc bloat guard (advisory WARN by default, hard FAIL under --strict).
+  const livingAudit = auditLivingDocs(repoRoot, { cfg, strict });
+  const livingFindings = livingAudit.enabled && livingAudit.findings.length > 0
+    ? livingAudit.findings.map((f) => `living-doc-bloat: ${f.file} (${f.bytes}B > ${f.maxBytes}B) - split/archive into modular docs`)
+    : [];
+  checks.push({ name: "living-docs", ok: livingFindings.length === 0 });
+  if (livingFindings.length > 0 && !livingAudit.ok) {
+    for (const line of livingFindings) failures.push(line);
+  }
+
   // 6b. Declarative audit.customChecks[] hooks (argv-only, fail-closed).
   // Required failures are hard failures; optional failures are advisory WARN by default
   // and promoted to hard failures under --strict (handled inside runCustomAuditChecks).
@@ -3954,6 +3964,7 @@ function runInvariantStage(repoRoot, cfg, { strict = false, redactPaths = false,
 
   const advisoryFindings = [
     ...(requirementFindings.length > 0 && reqAudit.ok ? requirementFindings : []),
+    ...(livingFindings.length > 0 && livingAudit.ok ? livingFindings : []),
     ...customAdvisoryFindings,
     ...(unknownConfigFindings.length > 0 && !strict ? unknownConfigFindings : []),
   ];
@@ -3972,18 +3983,21 @@ function runInvariantStage(repoRoot, cfg, { strict = false, redactPaths = false,
     name: "Formal Invariants & Safety Checks",
     status,
     durationMs: Date.now() - started,
-    detail: `${detailBase}; requirementBlocks=${reqAudit.findings.length}; customChecks=${customAudit.checks.length}; unknownConfigKeys=${unknownConfigFindings.length}`,
+    detail: `${detailBase}; requirementBlocks=${reqAudit.findings.length}; livingDocs=${livingFindings.length}; customChecks=${customAudit.checks.length}; unknownConfigKeys=${unknownConfigFindings.length}`,
     metrics: {
       total: checks.length,
       passed: passedCount,
       failed: failures.length,
       requirementBlocks: reqAudit.findings.length,
+      livingDocs: livingFindings.length,
+      livingDocsScanned: livingAudit.filesScanned,
       customChecks: customAudit.checks.length,
       customCheckFailures,
       customCheckWarnings,
       unknownConfigKeys: unknownConfigFindings.length,
     },
     requirementBlocks: reqAudit,
+    livingDocs: livingAudit,
     customChecks: customAudit,
     findings,
   };

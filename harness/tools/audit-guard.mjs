@@ -12,9 +12,11 @@ import {
   detectOperatorIdentities,
   cleanGitEnv,
   DEFAULT_HARNESS_CONFIG,
+  HarnessConfigError,
   stripInlineCodeSpans,
   resolveRequirementsConfig,
 } from "./harness-config.mjs";
+import { validateSafeRelativePath } from "./fs-git-safety.mjs";
 import {
   DEFAULT_SCAN_CONCURRENCY,
   scanTrackedFilesForPrivacy,
@@ -1058,6 +1060,81 @@ export function auditRequirementBlocks(repoRoot = REPO_ROOT, { cfg = null, stric
   result.ok = !enabled || findings.length === 0 || (!failOnFindings && !strict);
   result.durationMs = Date.now() - started;
   return result;
+}
+
+export function auditLivingDocs(repoRoot = REPO_ROOT, { cfg = null, strict = false } = {}) {
+  const started = Date.now();
+  const root = path.resolve(repoRoot);
+  const activeCfg = cfg || loadHarnessConfig(root);
+  const auditCfg = activeCfg && activeCfg.audit && typeof activeCfg.audit === "object" && !Array.isArray(activeCfg.audit)
+    ? activeCfg.audit
+    : {};
+  const merged = { ...DEFAULT_HARNESS_CONFIG.audit, ...auditCfg };
+  const maxBytes = merged.maxLivingDocBytes;
+  if (maxBytes !== null && (!Number.isInteger(maxBytes) || maxBytes < 1)) {
+    throw new HarnessConfigError("INVALID_HARNESS_CONFIG", "audit.maxLivingDocBytes must be null or a positive integer.");
+  }
+  const livingDocs = merged.livingDocs;
+  if (!Array.isArray(livingDocs)) {
+    throw new HarnessConfigError("INVALID_HARNESS_CONFIG", "audit.livingDocs must be an array of repo-relative path strings.");
+  }
+  if (maxBytes === null) {
+    return { enabled: false, ok: true, maxBytes: null, filesScanned: 0, findings: [], durationMs: Date.now() - started };
+  }
+  let rootReal = root;
+  try {
+    rootReal = fs.realpathSync(root);
+  } catch {}
+  const findings = [];
+  let filesScanned = 0;
+  const seen = new Set();
+  for (const [index, raw] of livingDocs.entries()) {
+    const label = `audit.livingDocs[${index}]`;
+    if (typeof raw !== "string" || raw.trim().length === 0 || raw !== raw.trim()) {
+      throw new HarnessConfigError("INVALID_HARNESS_CONFIG", `${label} must be a non-empty repo-relative path.`);
+    }
+    const rel = raw.replace(/\\/g, "/");
+    if (raw.includes("\0") || /^[A-Za-z]:/.test(raw) || path.posix.isAbsolute(rel) || path.win32.isAbsolute(raw)) {
+      throw new HarnessConfigError("INVALID_HARNESS_CONFIG", `${label} must be a safe repo-relative path (absolute paths refused).`);
+    }
+    const verdict = validateSafeRelativePath(rel);
+    if (!verdict.ok) {
+      throw new HarnessConfigError("INVALID_HARNESS_CONFIG", `${label} must be a safe repo-relative path (${verdict.reason}).`);
+    }
+    if (seen.has(rel)) {
+      throw new HarnessConfigError("INVALID_HARNESS_CONFIG", `audit.livingDocs contains duplicate path "${rel}".`);
+    }
+    seen.add(rel);
+    const full = path.resolve(root, ...rel.split("/"));
+    const relative = path.relative(root, full).replace(/\\/g, "/");
+    if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) continue;
+    let st;
+    try {
+      st = fs.lstatSync(full);
+    } catch {
+      continue;
+    }
+    if (st.isSymbolicLink() || !st.isFile()) continue;
+    let realFull;
+    try {
+      realFull = fs.realpathSync(full);
+    } catch {
+      continue;
+    }
+    const realRelative = path.relative(rootReal, realFull);
+    if (!realRelative || realRelative.startsWith("..") || path.isAbsolute(realRelative)) continue;
+    filesScanned += 1;
+    if (st.size > maxBytes) findings.push({ file: rel, bytes: st.size, maxBytes });
+  }
+  findings.sort((a, b) => a.file.localeCompare(b.file));
+  return {
+    enabled: true,
+    ok: findings.length === 0 || !strict,
+    maxBytes,
+    filesScanned,
+    findings,
+    durationMs: Date.now() - started,
+  };
 }
 
 function docCacheKey(targetPath) {

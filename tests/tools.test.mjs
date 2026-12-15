@@ -97,6 +97,18 @@ import {
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+function readSkillBundle(rel) {
+  const skillPath = path.join(REPO_ROOT, rel);
+  const refsDir = path.join(path.dirname(skillPath), "references");
+  const parts = [fs.readFileSync(skillPath, "utf8")];
+  if (fs.existsSync(refsDir)) {
+    for (const entry of fs.readdirSync(refsDir).sort()) {
+      if (entry.endsWith(".md")) parts.push(fs.readFileSync(path.join(refsDir, entry), "utf8"));
+    }
+  }
+  return parts.join("\n");
+}
+
 test("repository self-audit passes with 0 broken links, 0 personal/path leaks, and 0 '?' / HTML-alt / mojibake corruptions", () => {
   const res = auditDocs(REPO_ROOT);
   assert.ok(res.docsCount >= 16, `expected >= 16 markdown docs, found ${res.docsCount}`);
@@ -533,8 +545,8 @@ test("inbox-watchdog --check reports live watcher lock state and flags stale unc
 test("templates, explorer adapters, and orchestrator skills enforce Context7/research verification, confidence tiers, and RESEARCH_NEEDED", () => {
   const agentsTpl = fs.readFileSync(path.join(REPO_ROOT, "harness", "templates", "AGENTS.md"), "utf8");
   const promptTpl = fs.readFileSync(path.join(REPO_ROOT, "harness", "templates", "PROMPT.template.md"), "utf8");
-  const pcSkill = fs.readFileSync(path.join(REPO_ROOT, "orchestrator", "skills", "pc-dev-workspace", "SKILL.md"), "utf8");
-  const ocSkill = fs.readFileSync(path.join(REPO_ROOT, "orchestrator", "skills", "opencode-agent", "SKILL.md"), "utf8");
+  const pcSkill = readSkillBundle("orchestrator/skills/pc-dev-workspace/SKILL.md");
+  const ocSkill = readSkillBundle("orchestrator/skills/opencode-agent/SKILL.md");
 
   for (const [label, text] of [
     ["harness/templates/AGENTS.md", agentsTpl],
@@ -576,10 +588,10 @@ test("v1.1.5 hardening: minimal Remote MCP, six-part Drive layout with Freshness
   const agentsTpl = read("harness/templates/AGENTS.md");
   const handoffTpl = read("harness/templates/HANDOFF.template.md");
   const promptTpl = read("harness/templates/PROMPT.template.md");
-  const pcSkill = read("orchestrator/skills/pc-dev-workspace/SKILL.md");
-  const ocSkill = read("orchestrator/skills/opencode-agent/SKILL.md");
-  const agSkill = read("orchestrator/skills/antigravity-agent/SKILL.md");
-  const driveSkill = read("orchestrator/skills/project-drive-sync/SKILL.md");
+  const pcSkill = readSkillBundle("orchestrator/skills/pc-dev-workspace/SKILL.md");
+  const ocSkill = readSkillBundle("orchestrator/skills/opencode-agent/SKILL.md");
+  const agSkill = readSkillBundle("orchestrator/skills/antigravity-agent/SKILL.md");
+  const driveSkill = readSkillBundle("orchestrator/skills/project-drive-sync/SKILL.md");
   const wakeupWf = read("orchestrator/workflows/scheduled-wakeup.md");
   const recoveryWf = read("orchestrator/workflows/recovery-playbooks.md");
   const superviseDoc = read("docs/how-to/supervise-from-web-ai.md");
@@ -722,7 +734,7 @@ test("v1.1.7 hardening: ultra-minimal 3-tool profile, job-quartet removal, 0-1 c
   const agentsTpl = read("harness/templates/AGENTS.md");
   const promptTpl = read("harness/templates/PROMPT.template.md");
   const handoffTpl = read("harness/templates/HANDOFF.template.md");
-  const pcSkill = read("orchestrator/skills/pc-dev-workspace/SKILL.md");
+  const pcSkill = readSkillBundle("orchestrator/skills/pc-dev-workspace/SKILL.md");
   const orchestratorReadme = read("orchestrator/README.md");
   const wakeupWf = read("orchestrator/workflows/scheduled-wakeup.md");
   const recoveryWf = read("orchestrator/workflows/recovery-playbooks.md");
@@ -811,8 +823,8 @@ test("v1.1.7 hardening: ultra-minimal 3-tool profile, job-quartet removal, 0-1 c
 
 test("v1.1.8 hardening: native opencode api control surface, single-flight rclone, and colliding-session recovery", () => {
   const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
-  const opencodeSkill = read("orchestrator/skills/opencode-agent/SKILL.md");
-  const driveSkill = read("orchestrator/skills/project-drive-sync/SKILL.md");
+  const opencodeSkill = readSkillBundle("orchestrator/skills/opencode-agent/SKILL.md");
+  const driveSkill = readSkillBundle("orchestrator/skills/project-drive-sync/SKILL.md");
   const wakeupWf = read("orchestrator/workflows/scheduled-wakeup.md");
   const recoveryWf = read("orchestrator/workflows/recovery-playbooks.md");
   const superviseDoc = read("docs/how-to/supervise-from-web-ai.md");

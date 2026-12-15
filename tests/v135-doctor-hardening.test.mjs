@@ -45,6 +45,23 @@ function read(rel) {
   return fs.readFileSync(path.join(PACKAGE_ROOT, rel), "utf8");
 }
 
+function readSkillBundle(rel) {
+  const skillPath = path.join(PACKAGE_ROOT, rel);
+  const skillDir = path.dirname(skillPath);
+  const parts = [fs.readFileSync(skillPath, "utf8")];
+  const refsDir = path.join(skillDir, "references");
+  if (fs.existsSync(refsDir)) {
+    for (const entry of fs.readdirSync(refsDir).sort()) {
+      if (entry.endsWith(".md")) parts.push(fs.readFileSync(path.join(refsDir, entry), "utf8"));
+    }
+  }
+  return parts.join("\n");
+}
+
+function readContent(rel) {
+  return rel.startsWith("orchestrator/skills/") && rel.endsWith("/SKILL.md") ? readSkillBundle(rel) : read(rel);
+}
+
 function assertAsciiLfHygiene(rel, text) {
   assert.equal([...text].every((ch) => ch.charCodeAt(0) < 128), true, `${rel} must stay pure 7-bit ASCII`);
   assert.equal(text.includes("\r"), false, `${rel} must use LF line endings only`);
@@ -648,7 +665,7 @@ test("v1.3.5 templates, examples, and cron prompts keep the 20-minute default an
     "docs/releases/v1.3.5.md",
     "CHANGELOG.md",
   ]) {
-    const text = read(rel);
+    const text = readContent(rel);
     for (const token of [
       "Split-by-Audit-Type",
       "bulk tier",

@@ -10,7 +10,12 @@
     "ignorePathRegexes": []
   },
   "audit": {
-    "customChecks": []
+    "customChecks": [],
+    "maxLivingDocBytes": 12288,
+    "livingDocs": [
+      "_handoff/HANDOFF.md",
+      "docs/progress/TODO.md"
+    ]
   },
   "forbiddenHarnessTerms": [],
   "hardcodeAudit": {

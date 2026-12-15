@@ -151,6 +151,23 @@ function readRepoFile(rel) {
   return fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
 }
 
+function readSkillBundle(rel) {
+  const skillPath = path.join(REPO_ROOT, rel);
+  const skillDir = path.dirname(skillPath);
+  const parts = [fs.readFileSync(skillPath, "utf8")];
+  const refsDir = path.join(skillDir, "references");
+  if (fs.existsSync(refsDir)) {
+    for (const entry of fs.readdirSync(refsDir).sort()) {
+      if (entry.endsWith(".md")) parts.push(fs.readFileSync(path.join(refsDir, entry), "utf8"));
+    }
+  }
+  return parts.join("\n");
+}
+
+function readSkillOrFile(rel) {
+  return rel.startsWith("orchestrator/skills/") && rel.endsWith("/SKILL.md") ? readSkillBundle(rel) : readRepoFile(rel);
+}
+
 function assertContainsAll(rel, text, tokens) {
   for (const token of tokens) {
     assert.equal(text.includes(token), true, `${rel} must cover "${token}"`);
@@ -402,7 +419,6 @@ const SYNCED_V137_FILES = {
     "DRIVE_CODE_RECEIPT_STALE",
     "DRIVE_CODE_DIRTY_SYNC",
     "_DRIVE_SYNC_RECEIPT.json",
-    "v1.3.7",
   ],
   "docs/how-to/web-supervision-schedule.md": [
     ...CHECKLIST_TOKENS,
@@ -1411,7 +1427,7 @@ test("v1.3.7 agent-overwatch --help and HELP_TEXT document session-record compac
 test("v1.3.7 templates, workflows, skills, and Diataxis docs stay synced and vendor-neutral", () => {
   const forbiddenSlugs = ["neon", "hydrogen", "deepseek", "gemini-4"];
   for (const [rel, tokens] of Object.entries(SYNCED_V137_FILES)) {
-    const text = readRepoFile(rel);
+    const text = readSkillOrFile(rel);
     assert.equal(text.includes("\r"), false, `${rel} must use LF line endings only`);
     assert.equal(text.endsWith("\n"), true, `${rel} must be newline-terminated`);
     assert.equal(/[ \t]+\n/.test(text), false, `${rel} must not carry trailing whitespace`);

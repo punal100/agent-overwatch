@@ -9,6 +9,18 @@ import { generatePrompt } from "../harness/tools/overwatch.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+const readContent = (rel) => {
+  if (!rel.startsWith("orchestrator/skills/") || !rel.endsWith("/SKILL.md")) return read(rel);
+  const skillPath = path.join(REPO_ROOT, rel);
+  const refsDir = path.join(path.dirname(skillPath), "references");
+  const parts = [fs.readFileSync(skillPath, "utf8")];
+  if (fs.existsSync(refsDir)) {
+    for (const entry of fs.readdirSync(refsDir).sort()) {
+      if (entry.endsWith(".md")) parts.push(fs.readFileSync(path.join(refsDir, entry), "utf8"));
+    }
+  }
+  return parts.join("\n");
+};
 
 const TEMPLATES = ["harness/templates/AGENTS.md", "harness/templates/AGENTS.t3.md"];
 
@@ -92,7 +104,7 @@ test("v1.3.3 managed AGENTS templates keep valid managed blocks and codify every
 test("v1.3.3 supervision docs never prescribe bindToCurrentThread + freshSession on the Main Orchestrator", () => {
   const offenders = [];
   for (const rel of SUPERVISION_DOCS) {
-    const text = read(rel);
+    const text = readContent(rel);
     const fileLines = text.split(/\r?\n/);
     for (let i = 0; i < fileLines.length; i++) {
       if (!/bindToCurrentThread/.test(fileLines[i])) continue;
@@ -118,7 +130,7 @@ test("v1.3.3 mechanical thresholds, explicit modelSelection, and the 25m watchdo
     "docs/how-to/supervise-from-web-ai.md",
   ];
   for (const rel of ROTATION_SURFACES) {
-    const text = read(rel);
+    const text = readContent(rel);
     for (const token of [">= 150", ">= 800", ">= 30", "~200K", "modelSelection", "25 min", "2-4", "<= 1", "edit: deny"]) {
       assert.equal(text.includes(token), true, `${rel} must document "${token}"`);
     }
@@ -132,7 +144,7 @@ test("v1.3.3 mechanical thresholds, explicit modelSelection, and the 25m watchdo
     "orchestrator/workflows/scheduled-wakeup.md",
   ];
   for (const rel of GATE_SURFACES) {
-    const text = read(rel);
+    const text = readContent(rel);
     assert.match(text, /Anti-Substitution Fidelity Gate/, `${rel} must keep the Anti-Substitution Fidelity Gate`);
     assert.match(text, /Zero-Silent-Block/, `${rel} must keep the Zero-Silent-Block gate`);
     assert.equal(text.includes("requirementBlockAudit"), true, `${rel} must surface markers through requirementBlockAudit`);
@@ -141,7 +153,7 @@ test("v1.3.3 mechanical thresholds, explicit modelSelection, and the 25m watchdo
     }
   }
   for (const rel of ["orchestrator/skills/t3-code-agent/SKILL.md", "orchestrator/workflows/scheduled-wakeup.md"]) {
-    const text = read(rel);
+    const text = readContent(rel);
     for (const skill of ["pc-dev-workspace", "t3-code-agent", "project-drive-sync"]) {
       assert.equal(text.includes(skill), true, `${rel} must explicitly name the standing skill ${skill}`);
     }
@@ -183,17 +195,17 @@ test("v1.3.3 payload, brief, and compaction caps are codified across templates, 
     "docs/reference/cli-tools.md",
   ];
   for (const rel of DETAILED) {
-    const text = read(rel);
+    const text = readContent(rel);
     for (const token of [...BRIEF_CAPS, ...DETAIL_CAPS, GOAL_CAP]) {
       assert.equal(text.includes(token), true, `${rel} must document the payload/compaction token "${token}"`);
     }
   }
   for (const rel of DETAILED.filter((entry) => !entry.startsWith("docs/explanation/"))) {
-    assert.equal(read(rel).includes(CALL_CAP), true, `${rel} must cap T3 MCP calls per planner step at "${CALL_CAP}"`);
+    assert.equal(readContent(rel).includes(CALL_CAP), true, `${rel} must cap T3 MCP calls per planner step at "${CALL_CAP}"`);
   }
 
   const DRIVE = "orchestrator/skills/project-drive-sync/SKILL.md";
-  const driveText = read(DRIVE);
+  const driveText = readContent(DRIVE);
   for (const token of [...BRIEF_CAPS, CALL_CAP]) {
     assert.equal(driveText.includes(token), true, `${DRIVE} must document the payload token "${token}"`);
   }
@@ -229,7 +241,7 @@ test("v1.3.3 CLI reference documents prompt --kind, session-record, sessionHealt
     "orchestrator/workflows/recovery-playbooks.md",
   ];
   for (const rel of pointerDocs) {
-    const text = read(rel);
+    const text = readContent(rel);
     assert.doesNotMatch(
       text,
       /(?:`--brief-out`|\s)or `--pointer`|`--brief-out` or `--pointer`/,

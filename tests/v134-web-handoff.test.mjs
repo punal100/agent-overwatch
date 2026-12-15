@@ -50,6 +50,28 @@ function read(rel) {
   return fs.readFileSync(path.join(PACKAGE_ROOT, rel), "utf8");
 }
 
+function skillBundleFiles(rel) {
+  const skillPath = path.join(PACKAGE_ROOT, rel);
+  const skillDir = path.dirname(skillPath);
+  const files = [{ rel, text: fs.readFileSync(skillPath, "utf8") }];
+  const refsDir = path.join(skillDir, "references");
+  if (fs.existsSync(refsDir)) {
+    for (const entry of fs.readdirSync(refsDir).sort()) {
+      if (!entry.endsWith(".md")) continue;
+      const refRel = `${path.posix.dirname(rel)}/references/${entry}`;
+      files.push({ rel: refRel, text: fs.readFileSync(path.join(refsDir, entry), "utf8") });
+    }
+  }
+  return files;
+}
+
+function readContent(rel) {
+  if (rel.startsWith("orchestrator/skills/") && rel.endsWith("/SKILL.md")) {
+    return skillBundleFiles(rel).map((file) => file.text).join("\n");
+  }
+  return read(rel);
+}
+
 function assertAsciiLfHygiene(rel, text) {
   assert.equal([...text].every((ch) => ch.charCodeAt(0) < 128), true, `${rel} must stay pure 7-bit ASCII`);
   assert.equal(text.includes("\r"), false, `${rel} must use LF line endings only`);
@@ -507,7 +529,7 @@ test("v1.3.4 preserves verbatim operator words P01-P06, T3 shared MCP + lightwei
     RELEASE_REL,
     "CHANGELOG.md",
   ]) {
-    const content = read(rel);
+    const content = readContent(rel);
     assertContainsAll(rel, content, [
       "Context7",
       "${ENV_VAR}",
@@ -523,7 +545,7 @@ test("v1.3.4 preserves verbatim operator words P01-P06, T3 shared MCP + lightwei
     RELEASE_REL,
     "CHANGELOG.md",
   ]) {
-    const content = read(rel);
+    const content = readContent(rel);
     assertContainsAll(rel, content, [
       "context7",
       "free-only",
@@ -568,7 +590,7 @@ test("v1.3.4 preserves verbatim operator words P01-P06, T3 shared MCP + lightwei
     RELEASE_REL,
     "CHANGELOG.md",
   ]) {
-    const content = read(rel);
+    const content = readContent(rel);
     assert.equal(content.includes("1200000"), true, `${rel} must specify 1200000 ms (20m) Dedicated T3 Cron default`);
     if (rel !== RELEASE_REL && rel !== "CHANGELOG.md") {
       assert.equal(content.includes("everyMs: 3600000"), false, `${rel} must not prescribe legacy everyMs: 3600000 for Dedicated T3 Cron`);

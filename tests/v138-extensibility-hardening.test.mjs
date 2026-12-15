@@ -25,6 +25,7 @@ import {
   auditDiataxis,
   auditDocs,
   auditDocsAsync,
+  auditLivingDocs,
   auditRequirementBlocks,
   runCustomAuditChecks,
 } from "../harness/tools/audit-guard.mjs";
@@ -110,7 +111,11 @@ function assertInvalidConfig(patch, pattern, label) {
 
 test("v1.3.8 config defaults, fail-closed validation, deep merge, example parity, and installer merge preservation", () => {
   assert.deepEqual(DEFAULT_HARNESS_CONFIG.privacy, { allowRules: [], ignorePathRegexes: [] });
-  assert.deepEqual(DEFAULT_HARNESS_CONFIG.audit, { customChecks: [] });
+  assert.deepEqual(DEFAULT_HARNESS_CONFIG.audit, {
+    customChecks: [],
+    maxLivingDocBytes: 12288,
+    livingDocs: ["_handoff/HANDOFF.md", "docs/progress/TODO.md"],
+  });
   assert.deepEqual(DEFAULT_HARNESS_CONFIG.requirements, {
     operatorWordsPath: "docs/reference/requirements/operator-words.md",
     archiveDir: "docs/reference/requirements/operator-words-archive",
@@ -224,6 +229,8 @@ test("v1.3.8 config defaults, fail-closed validation, deep merge, example parity
     const persistedLoaded = loadHarnessConfig(adoptRepoDir);
     assert.equal(persistedLoaded.requirements.operatorWordsPath, "docs/req/custom-words.md");
     assert.equal(persistedLoaded.audit.customChecks.length, 1);
+    assert.equal(persistedLoaded.audit.maxLivingDocBytes, DEFAULT_HARNESS_CONFIG.audit.maxLivingDocBytes, "installer merge must preserve default living-doc byte cap");
+    assert.deepEqual(persistedLoaded.audit.livingDocs, DEFAULT_HARNESS_CONFIG.audit.livingDocs, "installer merge must preserve default living-doc paths");
 
     writeConfig(adoptRepoDir, { cockpit: "generic", privacy: { allowRules: [{}], ignorePathRegexes: [] } });
     assert.throws(
@@ -2453,5 +2460,324 @@ test("v1.3.8 Slice 5 property: seeded upstreamShaParity and manifestClean decisi
     });
     assert.ok(formatted.includes(`Upstream SHA parity: ${first.matched}/${first.total} (${first.percent}%)`));
     assert.equal(formatted.includes("manifest-clean"), expectedClean);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// v1.3.8 Slice 5B (P16/P17/P20): Skills terminology, version-neutral gates,
+// progressive-disclosure skill bundles, supervisor-workflows semantics, and
+// the configurable living-doc anti-bloat guard.
+// ---------------------------------------------------------------------------
+
+const V138_SKILLS_DIR = path.join(REPO_ROOT, "orchestrator", "skills");
+const V138_SUPERVISOR_REFS = [
+  "pre-live-audit.md",
+  "supervision-check.md",
+  "research-and-plan.md",
+  "hourly-wakeup.md",
+  "unattended-wakeup.md",
+  "deep-compliance-audit.md",
+  "harness-upgrade.md",
+];
+const V138_REMOVED_SKILL_PHRASES = ["Web Skills", "Web skills", "Required Web Skills", "standing Web skills", "Web skill"];
+const V138_ACTIVE_FILES = [
+  "harness/templates/AGENTS.md",
+  "harness/templates/AGENTS.t3.md",
+  "examples/theo-t3-recommended/AGENTS.md",
+  "orchestrator/workflows/web-supervisor-prompts.md",
+  "orchestrator/workflows/scheduled-wakeup.md",
+  "orchestrator/workflows/recovery-playbooks.md",
+  "orchestrator/workflows/web-custom-instructions.md",
+  "docs/how-to/web-supervisor-prompts.md",
+  "docs/how-to/web-supervision-schedule.md",
+  "docs/how-to/t3-self-rotation-and-cron.md",
+  "docs/how-to/rotate-sessions-safely.md",
+  "docs/how-to/supervise-from-web-ai.md",
+];
+
+function v138SkillDirs() {
+  return fs.readdirSync(V138_SKILLS_DIR, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+}
+
+function v138SkillBundleFiles(dirName) {
+  const skillDir = path.join(V138_SKILLS_DIR, dirName);
+  const files = [{ rel: `orchestrator/skills/${dirName}/SKILL.md`, text: fs.readFileSync(path.join(skillDir, "SKILL.md"), "utf8") }];
+  const refsDir = path.join(skillDir, "references");
+  if (fs.existsSync(refsDir)) {
+    for (const entry of fs.readdirSync(refsDir).sort()) {
+      if (!entry.endsWith(".md")) continue;
+      files.push({
+        rel: `orchestrator/skills/${dirName}/references/${entry}`,
+        text: fs.readFileSync(path.join(refsDir, entry), "utf8"),
+      });
+    }
+  }
+  return files;
+}
+
+function v138SkillBundle(dirName) {
+  return v138SkillBundleFiles(dirName).map((file) => file.text).join("\n");
+}
+
+test("v1.3.8 P16: active operational prompts and docs use Skills terminology and version-neutral agent-harness gates", () => {
+  const promptTexts = VALID_PROMPT_KINDS.flatMap((kind) => [generatePrompt(kind), buildPromptPointer(kind, `.cache/briefs/${kind}.md`)]);
+  for (const [index, text] of promptTexts.entries()) {
+    for (const phrase of V138_REMOVED_SKILL_PHRASES) {
+      assert.equal(text.includes(phrase), false, `prompt surface ${index} still contains removed phrase "${phrase}"`);
+    }
+    assert.equal(/v1\.\d+\.\d+/.test(text), false, `prompt surface ${index} still contains a hardcoded v1.x gate tag`);
+  }
+  assert.equal(generatePrompt("web-schedule").includes("## Required Skills - load on EVERY tick"), true);
+
+  for (const rel of V138_ACTIVE_FILES) {
+    const text = v138ReadRepoFile(rel);
+    for (const phrase of V138_REMOVED_SKILL_PHRASES) {
+      assert.equal(text.includes(phrase), false, `${rel} still contains removed phrase "${phrase}"`);
+    }
+    assert.equal(/v1\.\d+\.\d+/.test(text), false, `${rel} still contains a hardcoded v1.x gate/heading tag`);
+  }
+
+  for (const dirName of v138SkillDirs()) {
+    for (const file of v138SkillBundleFiles(dirName)) {
+      for (const phrase of V138_REMOVED_SKILL_PHRASES) {
+        assert.equal(file.text.includes(phrase), false, `${file.rel} still contains removed phrase "${phrase}"`);
+      }
+      assert.equal(/v1\.\d+\.\d+/.test(file.text), false, `${file.rel} still contains a hardcoded v1.x gate tag`);
+    }
+  }
+
+  assert.equal(v138ReadRepoFile("docs/how-to/web-supervision-schedule.md").includes("## Required Skills - load on EVERY tick"), true);
+  assert.equal(v138ReadRepoFile("orchestrator/workflows/scheduled-wakeup.md").includes("Standing Skills - load all three on EVERY run"), true);
+});
+
+test("v1.3.8 P17: every skill bundle stays lean, ASCII/LF, and fully cross-linked without orphan references", () => {
+  const pkg = JSON.parse(v138ReadRepoFile("package.json"));
+  assert.equal(pkg.files.includes("orchestrator/"), true, 'package.json "files" must ship orchestrator/ recursively');
+
+  for (const dirName of v138SkillDirs()) {
+    const files = v138SkillBundleFiles(dirName);
+    const skill = files[0];
+    const lineCount = skill.text.replace(/\r\n/g, "\n").split("\n").length - 1;
+    assert.equal(lineCount <= 180, true, `${skill.rel} must stay at or under 180 lines (got ${lineCount})`);
+    assert.equal(Buffer.byteLength(skill.text, "utf8") <= 9728, true, `${skill.rel} must stay at or under 9728 bytes`);
+    const descLine = skill.text.split(/\r?\n/).find((line) => line.startsWith("description:"));
+    assert.ok(descLine, `${skill.rel} must carry a frontmatter description`);
+    const desc = descLine.slice("description:".length).trim();
+    assert.equal(desc.length < 260, true, `${skill.rel} description must stay under 260 chars`);
+    assert.equal(desc.split(/\.\s+/).length, 1, `${skill.rel} description must be one sentence`);
+
+    const refs = files.slice(1);
+    const linkedRefNames = new Set();
+    for (const file of files) {
+      v138AssertLfHygiene(file.rel, file.text, { requireAscii: true });
+      assert.equal(file.text.includes("\r"), false, `${file.rel} must use LF only`);
+      assert.equal(file.text.endsWith("\n\n"), false, `${file.rel} must end with exactly one newline`);
+      assert.equal(/[ \t]+\n/.test(file.text), false, `${file.rel} must not carry trailing whitespace`);
+    }
+    for (const match of skill.text.matchAll(/\]\(([^)]+)\)/g)) {
+      const target = match[1].trim();
+      if (!target || target.startsWith("#") || /^(?:https?|mailto):/i.test(target)) continue;
+      const clean = target.split("#")[0];
+      if (!clean.toLowerCase().endsWith(".md")) continue;
+      const resolved = path.resolve(path.dirname(path.join(V138_SKILLS_DIR, dirName, "SKILL.md")), ...clean.split(/[\\/]/));
+      assert.equal(fs.existsSync(resolved), true, `${skill.rel} links a missing local markdown target: ${target}`);
+      if (clean.includes("references/")) linkedRefNames.add(path.posix.basename(clean));
+    }
+    for (const ref of refs) {
+      const name = path.posix.basename(ref.rel);
+      assert.equal(linkedRefNames.has(name), true, `${ref.rel} is an orphan reference (not linked from ${skill.rel})`);
+    }
+  }
+
+  assert.equal(fs.existsSync(path.join(V138_SKILLS_DIR, "supervisor-workflows", "SKILL.md")), true);
+  const verifySource = v138ReadRepoFile("scripts/verify-release.mjs");
+  for (const token of ["collectSkillBundleErrors", "orchestrator/skills", "references/", "9728"]) {
+    assert.equal(verifySource.includes(token), true, `verify-release.mjs must cover skill bundles with token "${token}"`);
+  }
+});
+
+test("v1.3.8 P20: supervisor-workflows uses only semantic reference slugs and explicitly routes handoffs", () => {
+  const skillDir = path.join(V138_SKILLS_DIR, "supervisor-workflows");
+  const refsDir = path.join(skillDir, "references");
+  const actual = fs.readdirSync(refsDir).filter((entry) => entry.endsWith(".md")).sort();
+  assert.deepEqual(actual, [...V138_SUPERVISOR_REFS].sort(), "supervisor-workflows/references must contain exactly the seven semantic playbooks");
+  assert.equal(actual.some((name) => /^\d{2}-/.test(name)), false, "supervisor-workflows/references must never use numbered filenames");
+  assert.equal(fs.existsSync(path.join(refsDir, "session-handoff.md")), false, "session handoff must route to web-session-handoff, not a duplicate wrapper");
+
+  const skill = fs.readFileSync(path.join(skillDir, "SKILL.md"), "utf8");
+  const all = [skill, ...actual.map((name) => fs.readFileSync(path.join(refsDir, name), "utf8"))].join("\n");
+  for (const pattern of [/\brun [1-8]\b/, /\bWorkflow 0\d\b/, /(?:^|[\/\s`(])0[1-8]-[a-z]/m, /\|\s*#\s*\|/]) {
+    assert.equal(pattern.test(all), false, `supervisor-workflows must not contain positional routing pattern ${pattern}`);
+  }
+  for (const name of actual) {
+    assert.equal(skill.includes(`references/${name}`), true, `supervisor-workflows/SKILL.md must route to references/${name}`);
+  }
+  assert.equal(skill.includes("../web-session-handoff/SKILL.md"), true, "session handoffs must route directly to web-session-handoff");
+  assert.equal(skill.includes("12-15 wakeup rollover"), true, "12-15 wakeup rollovers must route through web-session-handoff");
+  for (const name of actual) {
+    const refText = fs.readFileSync(path.join(refsDir, name), "utf8");
+    for (const token of ["Skills", "agent-harness", 'mode: "steer"', "t3_queue"]) {
+      assert.equal(refText.includes(token), true, `${name} must mention "${token}"`);
+    }
+  }
+
+  for (const rel of [
+    "orchestrator/README.md",
+    "README.md",
+    "orchestrator/workflows/web-supervisor-prompts.md",
+    "docs/how-to/web-supervisor-prompts.md",
+    "docs/how-to/web-supervision-schedule.md",
+    "docs/how-to/supervise-from-web-ai.md",
+  ]) {
+    assert.equal(v138ReadRepoFile(rel).includes("supervisor-workflows"), true, `${rel} must lead with the supervisor-workflows primary path`);
+  }
+  const fallback = v138ReadRepoFile("orchestrator/workflows/web-supervisor-prompts.md");
+  assert.equal((fallback.match(/^```text$/gm) || []).length, 8, "the legacy fallback must keep exactly 8 copy-paste prompt blocks");
+  assert.equal(fallback.startsWith("# Lean Web AI Supervisor Prompts (8 Copy-Paste Prompts)\n"), true);
+  assert.equal(fallback.includes("Copy-Paste Prompts"), true);
+});
+
+test("v1.3.8 P16: living-doc guard honors boundaries, custom paths, null disable, missing files, and fail-closed config", async () => {
+  assert.deepEqual(DEFAULT_HARNESS_CONFIG.audit.livingDocs, ["_handoff/HANDOFF.md", "docs/progress/TODO.md"]);
+  assert.equal(DEFAULT_HARNESS_CONFIG.audit.maxLivingDocBytes, 12288);
+  assert.equal(auditLivingDocs(REPO_ROOT).ok, true, "the default living-doc guard must pass this repository cleanly");
+
+  const repo = initTempGitRepo("overwatch-v138-living-");
+  try {
+    writeFile(repo, "doc.md", "x".repeat(32));
+    const exact = auditLivingDocs(repo, { cfg: { audit: { maxLivingDocBytes: 32, livingDocs: ["doc.md"] } } });
+    assert.equal(exact.enabled, true);
+    assert.equal(exact.ok, true);
+    assert.equal(exact.filesScanned, 1);
+    assert.deepEqual(exact.findings, []);
+
+    writeFile(repo, "doc.md", "x".repeat(33));
+    const over = auditLivingDocs(repo, { cfg: { audit: { maxLivingDocBytes: 32, livingDocs: ["doc.md"] } } });
+    assert.equal(over.ok, true, "advisory mode reports advisory findings without failing");
+    assert.deepEqual(over.findings, [{ file: "doc.md", bytes: 33, maxBytes: 32 }]);
+    const strictOver = auditLivingDocs(repo, { cfg: { audit: { maxLivingDocBytes: 32, livingDocs: ["doc.md"] } }, strict: true });
+    assert.equal(strictOver.ok, false);
+    assert.deepEqual(strictOver.findings, [{ file: "doc.md", bytes: 33, maxBytes: 32 }]);
+
+    writeFile(repo, "nested/notes.md", "y".repeat(10));
+    const custom = auditLivingDocs(repo, { cfg: { audit: { maxLivingDocBytes: 1024, livingDocs: ["nested/notes.md", "missing.md"] } } });
+    assert.equal(custom.filesScanned, 1);
+    assert.deepEqual(custom.findings, []);
+
+    const disabled = auditLivingDocs(repo, { cfg: { audit: { maxLivingDocBytes: null, livingDocs: ["doc.md"] } } });
+    assert.equal(disabled.enabled, false);
+    assert.equal(disabled.ok, true);
+    assert.deepEqual(disabled.findings, []);
+    const disabledStrict = auditLivingDocs(repo, { cfg: { audit: { maxLivingDocBytes: null, livingDocs: ["doc.md"] } }, strict: true });
+    assert.equal(disabledStrict.ok, true);
+
+    assert.throws(() => auditLivingDocs(repo, { cfg: { audit: { livingDocs: ["../escape.md"] } } }), (err) => err instanceof HarnessConfigError);
+    assert.throws(() => auditLivingDocs(repo, { cfg: { audit: { maxLivingDocBytes: 0, livingDocs: [] } } }), (err) => err instanceof HarnessConfigError);
+    assert.throws(() => auditLivingDocs(repo, { cfg: { audit: { livingDocs: ["doc.md", "doc.md"] } } }), (err) => err instanceof HarnessConfigError);
+
+    let linkCreated = false;
+    try {
+      fs.symlinkSync(path.join(repo, "doc.md"), path.join(repo, "linked.md"), "file");
+      linkCreated = true;
+    } catch {}
+    if (linkCreated) {
+      const linked = auditLivingDocs(repo, { cfg: { audit: { maxLivingDocBytes: 1, livingDocs: ["linked.md"] } } });
+      assert.equal(linked.filesScanned, 0);
+      assert.deepEqual(linked.findings, []);
+    }
+
+    writeFile(repo, "_handoff/HANDOFF.md", "z".repeat(80));
+    writeConfig(repo, {
+      cockpit: "generic",
+      diataxisEnforce: false,
+      requirementBlockAudit: { enabled: false, failOnFindings: false, scanPaths: [], markers: ["BLOCKED"] },
+      audit: { customChecks: [], maxLivingDocBytes: 64, livingDocs: ["_handoff/HANDOFF.md"] },
+    });
+    commitAll(repo, "test: living doc guard fixture");
+
+    const advisoryAudit = await runAudit({ repo, stage: "invariants" });
+    assert.equal(advisoryAudit.ok, true);
+    const advisoryStage = advisoryAudit.stages.find((stage) => stage.id === "invariants");
+    assert.equal(advisoryStage.status, "WARN");
+    assert.equal(advisoryStage.metrics.livingDocs, 1);
+    assert.equal(advisoryStage.livingDocs.enabled, true);
+    assert.equal(advisoryStage.livingDocs.findings[0].file, "_handoff/HANDOFF.md");
+    assert.ok(advisoryStage.findings.some((line) => line.startsWith("living-doc-bloat: _handoff/HANDOFF.md (80B > 64B) - split/archive into modular docs")));
+
+    const strictAudit = await runAudit({ repo, stage: "invariants", strict: true });
+    assert.equal(strictAudit.ok, false);
+    assert.equal(strictAudit.stages.find((stage) => stage.id === "invariants").status, "FAIL");
+
+    assertInvalidConfig({ audit: { customChecks: [], maxLivingDocBytes: 0 } }, /audit\.maxLivingDocBytes must be null or a positive integer/, "zero maxLivingDocBytes");
+    assertInvalidConfig({ audit: { customChecks: [], maxLivingDocBytes: -1 } }, /audit\.maxLivingDocBytes must be null or a positive integer/, "negative maxLivingDocBytes");
+    assertInvalidConfig({ audit: { customChecks: [], maxLivingDocBytes: 1.5 } }, /audit\.maxLivingDocBytes must be null or a positive integer/, "fractional maxLivingDocBytes");
+    assertInvalidConfig({ audit: { customChecks: [], livingDocs: "doc.md" } }, /audit\.livingDocs must be an array of repo-relative path strings/, "non-array livingDocs");
+    assertInvalidConfig({ audit: { customChecks: [], livingDocs: [""] } }, /audit\.livingDocs\[0\] must be a non-empty repo-relative path/, "empty livingDocs item");
+    assertInvalidConfig({ audit: { customChecks: [], livingDocs: ["../escape.md"] } }, /audit\.livingDocs\[0\] must be a safe repo-relative path/, "escaping livingDocs path");
+    const absoluteWinPath = ["C", ":", "\\", "secret.md"].join("");
+    assertInvalidConfig({ audit: { customChecks: [], livingDocs: [absoluteWinPath] } }, /audit\.livingDocs\[0\] must be a safe repo-relative path/, "absolute livingDocs path");
+    assertInvalidConfig({ audit: { customChecks: [], livingDocs: ["a.md", "a.md"] } }, /audit\.livingDocs contains duplicate path "a\.md"/, "duplicate livingDocs path");
+    const example = JSON.parse(v138ReadRepoFile("harness/templates/.agent-harness.example.json"));
+    assert.deepEqual(example.audit, DEFAULT_HARNESS_CONFIG.audit);
+    assert.equal(detectUnknownConfigKeys(cloneDefaultConfig()).ok, true);
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
+});
+
+test("v1.3.8 P16 seeded property: living-doc threshold boundaries and safe-path resolution (60 iterations)", () => {
+  let seed = 0x11a7c0de;
+  const rnd = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const repo = makeTempDir("overwatch-v138-living-prop-");
+  try {
+    const paths = ["doc.md", "nested/notes.md", "docs/live.md"];
+    for (let trial = 0; trial < 60; trial++) {
+      const maxBytes = 1 + Math.floor(rnd() * 512);
+      const rel = paths[Math.floor(rnd() * paths.length)];
+      const size = rnd() < 0.5 ? maxBytes : maxBytes + 1 + Math.floor(rnd() * 32);
+      writeFile(repo, rel, "p".repeat(size));
+      const result = auditLivingDocs(repo, { cfg: { audit: { maxLivingDocBytes: maxBytes, livingDocs: [rel] } } });
+      assert.equal(result.filesScanned, 1, `trial ${trial}: the configured file must be scanned`);
+      assert.deepEqual(result.findings, size > maxBytes ? [{ file: rel, bytes: size, maxBytes }] : [], `trial ${trial}: threshold boundary must be exact`);
+      assert.equal(result.ok, true, `trial ${trial}: advisory mode never fails`);
+      const strict = auditLivingDocs(repo, { cfg: { audit: { maxLivingDocBytes: maxBytes, livingDocs: [rel] } }, strict: true });
+      assert.equal(strict.ok, size <= maxBytes, `trial ${trial}: strict mode fails only above the threshold`);
+    }
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
+});
+
+test("v1.3.8 P16: anti-bloat modular-doc tokens are present across skills, templates, README, and how-tos", () => {
+  const tokens = ["<=1-page pointer map", "narrative logs", "docs/releases/", "docs/decisions/", "research/<topic>/", "results/YYYY-MM-DD-<label>/", "maxLivingDocBytes", "livingDocs"];
+  const skillBundles = [
+    v138SkillBundle("project-drive-sync"),
+    v138SkillBundle("pc-dev-workspace"),
+  ];
+  for (const text of skillBundles) {
+    for (const token of tokens) assert.equal(text.includes(token), true, `skill bundle missing anti-bloat token "${token}"`);
+  }
+  for (const rel of [
+    "harness/templates/AGENTS.md",
+    "harness/templates/AGENTS.t3.md",
+    "examples/theo-t3-recommended/AGENTS.md",
+    "README.md",
+    "orchestrator/README.md",
+    "docs/how-to/web-supervision-schedule.md",
+    "docs/how-to/supervise-from-web-ai.md",
+    "docs/how-to/t3-self-rotation-and-cron.md",
+    "docs/how-to/rotate-sessions-safely.md",
+    "docs/how-to/web-supervisor-prompts.md",
+    "docs/how-to/run-an-opt-in-swarm.md",
+    "docs/how-to/upgrade-prompts.md",
+  ]) {
+    const text = v138ReadRepoFile(rel);
+    for (const token of tokens) assert.equal(text.includes(token), true, `${rel} missing anti-bloat token "${token}"`);
   }
 });
