@@ -313,7 +313,7 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
     if (helpArgs.length === 0) return printGlobalHelp();
     if (isHelpToken(helpArgs[0])) {
       const extra = helpArgs.slice(1).find((token) => !isHelpToken(token));
-      if (extra) {
+      if (extra !== undefined) {
         throw new Error(formatUnknownFlagError(extra, HELP_VALID_FLAGS, {
           command: "help",
           binName: "agent-overwatch",
@@ -328,7 +328,7 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
       }));
     }
     const extra = helpArgs.slice(1).find((token) => !isHelpToken(token));
-    if (extra) {
+    if (extra !== undefined) {
       throw new Error(formatUnknownFlagError(extra, HELP_VALID_FLAGS, {
         command: "help",
         binName: "agent-overwatch",
