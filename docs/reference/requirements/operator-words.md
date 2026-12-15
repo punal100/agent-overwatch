@@ -11,8 +11,6 @@ Rank-1 authority for this repository (`< 15 KB` active cap; older entries auto-a
 
 ## Active Directives
 
-_No genuine operator directives recorded yet. On the first human prompt, run `node scripts/agent/record-prompt.mjs --kind operator`; never seed AI-authored text or supervisor packets here._
-
 ### P01 (2026-12-14 07:00 UTC) — v1.3.3 audit directive
 
 ```text
@@ -58,4 +56,52 @@ yes do so 1.3.4 and 1.3.5
 
 ```text
 option b sounds good
+```
+
+### P08 (2026-12-14) — v1.3.6 GitHub Actions CI failure report
+
+```text
+github tests fails
+```
+
+### P09 (2026-12-14) — v1.3.6 Google Drive sync edge-case hardening directive
+
+```text
+@project-drive-sync Lets discuss Edge cases that have not yet been covered or ignored
+all
+```
+
+### P10 (2026-12-14) — v1.3.6 sanitized multi-project Web Skills sync directive
+
+```text
+some updates were done to the Web Skills not sue if it s necessary check it, if good we can sync it to our agent-overwatch
+
+yes,
+Strip the Project specific things, because i got 2 Projects right now later i will have more
+```
+
+### P11 (2026-12-14 17:28 UTC) — Add 6 lean Web AI supervisor prompts (interactive, handoff, scheduled, unattended) to repo & README
+
+```text
+we now have 5 Prompts add it to example, template or what where ever necessary and update README these are pretty good
+commit them
+and one more prompt for unattended, when i cant `real human decision` so the gemini web has to take decision and hand off to peer review it to the t3 sessions
+```
+
+### P12 (2026-12-14 18:21 UTC) — Pre-live edge-case hardening, profiling, and first-time-user UX directive
+
+```text
+From live state first (no guessing), let's research via web search (official docs, research papers, forums, issue trackers, real-world opinions/discussions), discuss, cross-check, and verify uncovered edge cases and failure-point prevention for agent harness — report your cited findings here first, then inform/steer the active T3 Code main session (don't spawn a colliding duplicate).
+
+Every edge case and failure point has to be handled before Live Testing: record this directive verbatim in `operator-words.md` first, run a full supervision check plus adversarial audit (bug hunt, empirical repro, property-based/regression tests, prove/break implicit invariants, hardcodes, no synthetic/mocked proxies), profile/optimize bottlenecks & hardware utilization, and prove first-time-user UI/UX discoverability against real user feedback/forums.
+
+Spin up parallel sessions and swarms under the main session (isolated worktrees, explicit models, independent read-only verifier) for all this work.
+
+Sync/reconcile `TODO.md`, `HANDOFF.md`, and docs locally and on Drive, zero drift from operator words, verify assumptions, features, prior audit findings, and catch any silently ignored/deferred requests.
+```
+
+### P13 (2026-12-15 02:49 UTC) — v1.3.6 — patch 5 R2 non-blocking P2 items before merging PR #1
+
+```text
+patch first
 ```

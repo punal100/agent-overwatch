@@ -294,12 +294,14 @@ test("v1.3.3 web-custom-instructions template and all 3 Web skills carry the ant
     assert.ok(close > 1, `${rel} must close YAML frontmatter`);
     const description = lines.slice(1, close).find((line) => line.startsWith("description:"));
     assert.ok(description, `${rel} must keep a description line`);
+    const descText = description.slice("description:".length).trim();
+    assert.equal(descText.length < 260, true, `${rel} frontmatter description must stay crisp (< 260 chars, got ${descText.length})`);
     for (const trigger of ["project", "dataset", "asset", "requirement", "status"]) {
-      assert.match(description, new RegExp(`\\b${trigger}\\b`, "i"), `${rel} description must trigger on casual ${trigger} prompts`);
+      assert.match(descText, new RegExp(`\\b${trigger}\\b`, "i"), `${rel} description must trigger on casual ${trigger} prompts`);
     }
-    for (const phrase of casualLeadTriggers) {
-      assert.equal(description.includes(phrase), true, `${rel} description must include casual lead trigger "${phrase}"`);
-    }
+    assert.match(descText, /\bcasual\b/i, `${rel} description must explicitly mention casual prompts`);
+    assert.match(descText, /\bleading\b/i, `${rel} description must explicitly mention leading prompts`);
+    assert.match(descText, /\bobservational\b/i, `${rel} description must explicitly mention observational prompts`);
     const gateLine = lines[close + 1];
     assert.match(gateLine, /^> \*\*MANDATORY PRE-RESPONSE GATE \(ZERO-PARROT\):\*\*/, `${rel} must open its body with the anti-parroting gate`);
     for (const phrase of casualLeadTriggers) {

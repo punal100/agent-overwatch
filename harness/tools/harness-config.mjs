@@ -6,6 +6,14 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import {
+  DEFAULT_GIT_MAX_BUFFER,
+  GIT_INHERITED_ENV_KEYS,
+  cleanGitEnv,
+  validateSafeRelativePath,
+} from "./fs-git-safety.mjs";
+
+export { GIT_INHERITED_ENV_KEYS, cleanGitEnv };
 
 const GENERIC_NAMES = new Set(["user", "admin", "administrator", "root", "runner", "ubuntu", "git", "dev", "test"]);
 
@@ -13,7 +21,10 @@ const GENERIC_NAMES = new Set(["user", "admin", "administrator", "root", "runner
 // copied into <repo>/scripts/agent/, so installed projects can detect every missing helper
 // without importing package-only installer code.
 export const TOOL_FILES = [
+  "fs-git-safety.mjs",
   "harness-config.mjs",
+  "control-plane.mjs",
+  "cli-ux.mjs",
   "privacy-scan.mjs",
   "inbox-watchdog.mjs",
   "query-reqs.mjs",
@@ -30,7 +41,10 @@ export const TOOL_FILES = [
 // Core toolset installed when cockpit === "t3" (omits non-T3 tools such as opencode-ctl.mjs
 // and legacy inbox-watchdog.mjs unless explicitly opted in).
 export const T3_CORE_TOOL_FILES = [
+  "fs-git-safety.mjs",
   "harness-config.mjs",
+  "control-plane.mjs",
+  "cli-ux.mjs",
   "privacy-scan.mjs",
   "query-reqs.mjs",
   "code-outline.mjs",
@@ -155,6 +169,7 @@ export function isValidManifestRelPath(relKey) {
   if (!normalized.startsWith("scripts/agent/") || normalized.length <= "scripts/agent/".length) return false;
   const parts = normalized.split("/");
   if (parts.some((p) => !p || p === "." || p === "..")) return false;
+  if (!validateSafeRelativePath(normalized).ok) return false;
   return true;
 }
 
@@ -829,6 +844,13 @@ export function validateHarnessConfig(config) {
       if (norm === ".." || norm.startsWith("../")) {
         configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].cwd must stay inside the repository.`);
       }
+      if (norm !== ".") {
+        const cleanNorm = norm.replace(/^\.\//, "").replace(/\/+$/, "");
+        const verdict = validateSafeRelativePath(cleanNorm);
+        if (!verdict.ok) {
+          configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].cwd contains an unsafe path segment (${verdict.reason}).`);
+        }
+      }
     }
     if (hook.timeoutMs !== undefined && (!Number.isInteger(hook.timeoutMs) || hook.timeoutMs < 1)) {
       configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].timeoutMs must be a positive integer.`);
@@ -1174,26 +1196,6 @@ function escapeRegex(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-export const GIT_INHERITED_ENV_KEYS = new Set([
-  "GIT_DIR",
-  "GIT_WORK_TREE",
-  "GIT_INDEX_FILE",
-  "GIT_COMMON_DIR",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-]);
-
-export function cleanGitEnv(baseEnv = process.env) {
-  const env = {};
-  for (const [key, value] of Object.entries(baseEnv || {})) {
-    const upper = key.toUpperCase();
-    if (GIT_INHERITED_ENV_KEYS.has(upper) || upper === "GIT_OPTIONAL_LOCKS") continue;
-    env[key] = value;
-  }
-  env.GIT_OPTIONAL_LOCKS = "0";
-  return env;
-}
-
 export function detectOperatorIdentities(repoRoot) {
   const candidates = new Set();
   try {
@@ -1208,6 +1210,7 @@ export function detectOperatorIdentities(repoRoot) {
       cwd: repoRoot,
       env: cleanGitEnv(),
       encoding: "utf8",
+      maxBuffer: DEFAULT_GIT_MAX_BUFFER,
       stdio: ["ignore", "pipe", "ignore"],
       windowsHide: true,
     }).trim();

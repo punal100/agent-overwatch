@@ -325,6 +325,18 @@ test("v1.3.5 auditBuildCacheEnv reports exact finding codes for Windows and POSI
 
   // An empty environment is a clean PASS with no checked variables.
   assert.deepEqual(auditBuildCacheEnv({}, { platform: "linux" }), { status: "PASS", checkedVars: [], findings: [] });
+
+  // Quoted-empty SCCACHE_DIR (either quote style) must still fire SCCACHE_WRAPPER_MISSING_DIR.
+  for (const quotedEmpty of ['""', "''"]) {
+    const quoted = auditBuildCacheEnv(
+      { SCCACHE_DIR: quotedEmpty, RUSTC_WRAPPER: "sccache" },
+      { platform: "win32", pathExists: () => false, resolveCommand: () => true },
+    );
+    assert.deepEqual(findingPairs(quoted), [
+      "CACHE_ENV_EMPTY:SCCACHE_DIR",
+      "SCCACHE_WRAPPER_MISSING_DIR:RUSTC_WRAPPER",
+    ], `quoted-empty SCCACHE_DIR=${quotedEmpty} must report both empty dir and missing wrapper dir`);
+  }
 });
 
 test("v1.3.5 classifyStaleWorktrees partitions non-main worktrees disjointly and never marks active, locked, dirty, or main worktrees removable", () => {
@@ -524,7 +536,11 @@ test("v1.3.5 CLI help documents --strict and all three hardening detectors", asy
 
 test("v1.3.5 release notes, docs index, CLI reference, upgrade guide, changelog, and metadata stay in sync", () => {
   const pkg = JSON.parse(read("package.json"));
-  assert.equal(pkg.version, "1.3.5");
+  const shipVersion = pkg.version;
+  const [shipMajor, shipMinor, shipPatch] = shipVersion.split(".").map((part) => Number.parseInt(part, 10));
+  const atLeastV135 =
+    shipMajor > 1 || (shipMajor === 1 && (shipMinor > 3 || (shipMinor === 3 && shipPatch >= 5)));
+  assert.equal(atLeastV135, true, `package.json must stay at v1.3.5 or newer (got ${shipVersion})`);
   assert.equal(pkg.scripts.test.endsWith("tests/v135-doctor-hardening.test.mjs"), true);
   for (const suite of [
     "tests/tools.test.mjs",
@@ -542,7 +558,7 @@ test("v1.3.5 release notes, docs index, CLI reference, upgrade guide, changelog,
   }
 
   for (const rel of ["harness/templates/AGENTS.md", "harness/templates/AGENTS.t3.md", "examples/theo-t3-recommended/AGENTS.md"]) {
-    assert.equal(read(rel).split("\n")[0], '<!-- overwatch:managed:start version="1.3.5" -->', `${rel} must carry the v1.3.5 managed-block version`);
+    assert.equal(read(rel).split("\n")[0], `<!-- overwatch:managed:start version="${shipVersion}" -->`, `${rel} must track the shipped managed-block version`);
   }
 
   const releaseRel = "docs/releases/v1.3.5.md";
@@ -569,13 +585,13 @@ test("v1.3.5 release notes, docs index, CLI reference, upgrade guide, changelog,
 
   assert.equal(read("docs/README.md").includes("- [Agent Overwatch v1.3.5 Release Notes](releases/v1.3.5.md)"), true);
   assert.equal(read("docs/README.md").includes("releases/v1.3.4.md"), true);
-  assert.equal(read("README.md").includes("releases/tag/v1.3.5"), true);
-  assert.equal(read("README.md").includes("git clone --branch v1.3.5 "), true);
-  assert.equal(read("README.md").includes("verify-release.mjs --tag v1.3.5"), true);
+  assert.equal(read("README.md").includes(`releases/tag/v${shipVersion}`), true);
+  assert.equal(read("README.md").includes(`git clone --branch v${shipVersion} `), true);
+  assert.equal(read("README.md").includes(`verify-release.mjs --tag v${shipVersion}`), true);
   assert.equal(read("README.md").includes("docs/releases/v1.3.5.md"), true);
 
   const cliDoc = read("docs/reference/cli-tools.md");
-  for (const token of ["cron-governance", "build-cache-env", "stale-worktrees", "doctor [--strict]", "--tag v1.3.5", "### Payload, Compaction & Brief Caps (v1.3.3)"]) {
+  for (const token of ["cron-governance", "build-cache-env", "stale-worktrees", "doctor [--strict]", `--tag v${shipVersion}`, "### Payload, Compaction & Brief Caps (v1.3.3)"]) {
     assert.equal(cliDoc.includes(token), true, `cli-tools.md must document ${token}`);
   }
 
@@ -587,7 +603,7 @@ test("v1.3.5 release notes, docs index, CLI reference, upgrade guide, changelog,
   const changelog = read("CHANGELOG.md");
   assert.equal(changelog.includes("## [1.3.5] - 2026-12-14"), true);
   assert.equal(changelog.includes("Full release notes: [`docs/releases/v1.3.5.md`](docs/releases/v1.3.5.md)"), true);
-  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.5...HEAD"), true);
+  assert.equal(changelog.includes(`[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v${shipVersion}...HEAD`), true);
   assert.equal(changelog.includes("[1.3.5]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.5"), true);
 
   const harnessConfig = JSON.parse(read(".agent-harness.json"));

@@ -1,6 +1,6 @@
 ---
 name: t3-code-agent
-description: Web Orchestrator skill for Theo T3 Code (pingdotgg/t3code) MCP-first orchestration over its OAuth-protected T3 Connect endpoint or a host-local t3 CLI fallback: thread launch, steering, wait/read discipline, worktree isolation via workspaceStrategy, environment load telemetry, a Dedicated T3 Cron Supervisor, mechanical self-rotation, explicit modelSelection, scheduled tasks, access scopes, and strict privacy of environment IDs and links. Also triggers on casual, leading, or observational project, dataset, asset, requirement, and status prompts without explicit mentions ("should we / shouldn't we", "could we / can we / can't we", "is it / is X", "i assume...", "wait so...", "did you...", "why is...", "which is better", "seems like / looks idle / i noticed", "question...", "..., yes?"), not only formal scheduled wakeups or orchestration turns.
+description: Use when coordinating Theo T3 Code sessions, worktrees, or cron supervisors, or answering casual, leading, or observational project, dataset, asset, requirement, or status questions.
 ---
 > **MANDATORY PRE-RESPONSE GATE (ZERO-PARROT):** Before answering any project, dataset, asset, requirement, or status question -- including leading or observational prompts without explicit mentions (`"should we / shouldn't we"`, `"could we / can we / can't we"`, `"is it / is X"`, `"i assume..."`, `"wait so..."`, `"did you..."`, `"why is..."`, `"which is better"`, `"seems like / looks idle / i noticed"`, `"question..."`, `"..., yes?"`) -- verify claims against live repo, Drive, or tool evidence, begin with a 1-line `Verified against:` header, never say features are "complete" without checking `TODO.md` + active roadmaps for unwired/deferred/blocked items, always inspect live T3 threads including child subagents (`t3_thread_list(includeSubagents=true)`) before claiming idle or recommending a rotation, let the newest `docs/reference/requirements/operator-words.md` override superseded terms, and flag hard governance violations (such as `freshSession: true` on the Main Orchestrator) directly as `VIOLATION`.
 # T3 Code Agent (Web Orchestrator Skill)
@@ -36,6 +36,10 @@ Tool-specific instructions for **Theo T3 Code**. Use it as the preferred cockpit
 - **There is no `t3_worktree_create`.** Worktrees are created only by `t3_thread_launch` (or the thread-bound `t3_worktree_handoff`, which moves the *current* thread and ends its live session).
 - **Commit before launching:** T3 does **not** copy uncommitted edits or new files into a new worktree. A dirty tree loses that work. Stop, commit, or intentionally choose `root` / `existing_worktree`.
 - One thread per scoped task. Use `interactionMode: "plan"` for read-only recon, and `notifyOnCompletion: true` when the first run's result should wake the caller.
+
+### Zero-Interference Harness Upgrades
+
+When upgrading `agent-overwatch` on a repository with active T3 sessions, call `t3_thread_list(includeSubagents=true)` first, then execute and commit the upgrade inside an isolated temporary worktree on branch `chore/overwatch-v<ver>` and verify it with `node scripts/agent/overwatch.mjs verify --repo . --skip-hooks`, so active root trees and heavy GPU/RAM runs are never disturbed; prune the temporary worktree afterward (`git worktree remove` + `git worktree prune`).
 
 ### Per-Session `/goal` Discipline
 
@@ -85,7 +89,7 @@ Tool-specific instructions for **Theo T3 Code**. Use it as the preferred cockpit
 
 ## Mechanical Self-Rotation, Parallel Floor & Stall Watchdog
 
-- **Hard cutoffs (whichever hits first):** `>= 150` minutes (2.5 h) wall clock, `>= 800` context items, `>= 30` supervisor runs, or `~200K` active tokens. At any breach: stop dispatching, commit cleanly with all gates green, write a `<= 40`-line `_handoff/HANDOFF.md`, `t3_thread_launch` the successor with an explicit `modelSelection` whose message points at the handoff, settle the predecessor (`t3_thread_organize`/`archive`), and record the successor id. Never rotate over uncommitted work and never wait for auto-compaction to decide.
+- **Hard cutoffs (whichever hits first):** `>= 150` minutes (2.5 h) wall clock, `>= 800` context items, `>= 30` supervisor runs, or `~200K` active tokens. At any breach: stop dispatching, commit cleanly with all gates green, write a `<= 40`-line `_handoff/HANDOFF.md`, `t3_thread_launch` the successor with an explicit `modelSelection` whose message points at the handoff, settle the predecessor (`t3_thread_organize`/`archive`), and record the successor id. Never rotate over uncommitted work and never wait for auto-compaction to decide. Pre-rotation/final checks must include the Drive integrity gate: clean-tree `_DRIVE_SYNC_RECEIPT.json` (no dirty or unreceipted sync), atomic `_COMPLETE.json` markers on `results/` and `snapshots/` bundles, multi-machine single-host `rclone` serialization with `--drive-stop-on-upload-limit`, a read-only `rclone dedupe --dedupe-mode list` drift audit, and 3-way Drive error classification (`rateLimitExceeded`, `userRateLimitExceeded`, `invalid_grant`).
 - **Explicit `modelSelection` gate:** every `t3_thread_launch`, `delegate_task`, and `schedule_task` passes an explicit `modelSelection` resolved from `orchestrator_capabilities`. Omitting it lets a bulk lane silently inherit the orchestrator's high-tier model. If the catalog lacks the entry, report "catalog unavailable" and stop - never invent or silently default.
 - **Tiered fleet (Split-by-Audit-Type verifier routing):** high-reasoning tier for the orchestrator and all visual/UI audits, doc-alignment/Diataxis audits, and milestone/release code audits; bulk tier for implementers and mechanical per-slice build/test verifiers (escalating Round-2+ math/CUDA/geometry/concurrency bugs to the high-reasoning tier); cheapest verified tier for read-only scouts. Generate role prompts with `overwatch.mjs prompt --kind orchestrator-goal|worker-slice|adversarial-verifier`.
 - **Parallel worktree floor & immediate pruning:** multi-file waves fan out `2-4` disjoint worktrees (`2-4` read-only scouts plus `<= 1` writer per worktree). A serial single-lane sweep only fits a one-file or one-test slice. Run `git worktree remove` + `git worktree prune` right after each verified merge so superseded worktrees never accumulate.
@@ -94,6 +98,15 @@ Tool-specific instructions for **Theo T3 Code**. Use it as the preferred cockpit
 - **`25 min` stall watchdog:** every lane carries a `25`-minute heartbeat. At `25` minutes with no new commit, message, or log line, `t3_thread_read` it, steer once with a narrower instruction, and relaunch from its last clean commit if the next `25` minutes are also silent. Never wedge a wave on a silent lane and never let one run `90` minutes unnoticed.
 - **Accounting:** `node scripts/agent/overwatch.mjs session-record` merges session telemetry (`startedAt`/`ageMin`, `itemCount`, `runCount`, workers, research/rotation timestamps, cron role) into gitignored `.cache/overwatch-session.json`, and `wakeup --json` reports `sessionHealth.rotationDue` with the reasons that fired for the mechanical `age >= 150m`, `items >= 800`, and `runs >= 30` cutoffs; `~200K` active token pressure is monitored via harness context usage before forced compaction. A `rotationDue: true` blocks new dispatch until the successor is live.
 - **Hourly live research on the hardest blocker:** while the top blocker is `>= 90` minutes old (`researchStale`), spend one bounded research action per wakeup (web/primary docs/papers/forums/Context7) and record the cited finding before resuming implementation.
+
+### Hard Governance `VIOLATION` List
+
+Flag each of these directly as `VIOLATION` instead of rationalizing or deferring it:
+- `> 20m` Dedicated T3 Cron Supervisor intervals (for example a `1h` `everyMs` setting); the T3 default and ceiling is `20 minutes` (`everyMs: 1200000`), distinct from Gemini Web's 1-hour recurring floor.
+- Visual/UI audits or doc-alignment/Diataxis audits routed to the bulk tier instead of the high-reasoning tier.
+- Missing explicit `modelSelection` on bulk workers (every `t3_thread_launch`, `delegate_task`, and `schedule_task` must pass one resolved from `orchestrator_capabilities`).
+- `>= 25m` stalled threads left unread, unsteered, or unrelaunched despite the `25 min` stall watchdog.
+- Dirty or unreceipted Drive syncs: uncommitted edits labeled as committed `HEAD`, a missing or stale `_DRIVE_SYNC_RECEIPT.json`, or `results/`/`snapshots/` bundles missing an atomic `_COMPLETE.json`.
 
 ## Payload, Compaction & Fidelity Gates (v1.3.3)
 
@@ -125,5 +138,9 @@ Tool-specific instructions for **Theo T3 Code**. Use it as the preferred cockpit
 - Never request Full access for routine launch/steer work, and never leave an unused client approved in **Settings → Sharing & access**.
 - Never call `t3_worktree_handoff` from a supervisor to move someone else's live thread; it ends the session and is thread-bound for a reason. Rotation is a new launch after `_handoff/HANDOFF.md`.
 - Never treat `t3_thread_list` as a liveness proof for a remote machine, and never infer a model from a thread's display name; read `t3_thread_configure` or `orchestrator_capabilities`.
+- **Never push a dirty or unreceipted Drive sync:** `code/` requires a clean-tree `_DRIVE_SYNC_RECEIPT.json` (dirty only when `--allow-dirty` is explicit) and every `results/`/`snapshots/` bundle requires an atomic `_COMPLETE.json` uploaded last; never leave `snapshots/` empty after a major milestone.
+- **Never run concurrent `rclone` uploads from multiple machines or omit `--drive-stop-on-upload-limit`:** OS-temp locks are single-host only; serialize all writes through ONE designated sync host and stop at upload limits.
+- **Never run bare `rclone dedupe`:** use read-only `rclone dedupe --dedupe-mode list` for drift audits; only run a mutating mode after `--dry-run` review and explicit operator confirmation.
+- **Never merge Drive error classes:** classify 3-way between `rateLimitExceeded` (rotate to a dedicated personal OAuth `client_id`), `userRateLimitExceeded` / 750 GB/day cap (stop via `--drive-stop-on-upload-limit` and cool down single-flight), and `invalid_grant` / OAuth expiry (escalate `rclone config reconnect`).
 
 See [`pc-dev-workspace`](../pc-dev-workspace/SKILL.md) for cockpit precedence, and [`recovery-playbooks.md`](../../workflows/recovery-playbooks.md) for interrupt/escalation branches.

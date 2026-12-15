@@ -2,9 +2,101 @@
 // Harness-agnostic, single-instance PID+heartbeat-locked reactive _handoff/inbox/ & health watchdog.
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { isMainModule, loadHarnessConfig, cleanGitEnv } from "./harness-config.mjs";
+import { isMainModule, loadHarnessConfig, cleanGitEnv as harnessCleanGitEnv } from "./harness-config.mjs";
+import { spawnSync } from "node:child_process";
+
+// Prefer the shared fs/git safety module; fall back gracefully when an older installed
+// scripts/agent copy does not yet ship it alongside this tool.
+let fsSafety = null;
+try {
+  fsSafety = await import("./fs-git-safety.mjs");
+} catch {
+  fsSafety = null;
+}
+
+const GIT_GLOBAL_VALUE_FLAGS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"]);
+
+function hasQuotepathArg(args) {
+  for (let index = 0; index < args.length; index++) {
+    const arg = String(args[index]);
+    if (arg === "--" || !arg.startsWith("-")) break;
+    if (/^-ccore\.quotepath=/i.test(arg)) return true;
+    if (arg === "-c" && index + 1 < args.length) {
+      if (/^core\.quotepath=/i.test(String(args[index + 1]))) return true;
+      index += 1;
+      continue;
+    }
+    if (GIT_GLOBAL_VALUE_FLAGS.has(arg)) index += 1;
+  }
+  return false;
+}
+
+function fallbackRunGitSync(args, opts = {}) {
+  const options = opts && typeof opts === "object" ? opts : {};
+  const rawArgs = Array.isArray(args) ? args.map(String) : [];
+  const finalArgs = hasQuotepathArg(rawArgs) || options.quotePath === true
+    ? rawArgs
+    : ["-c", "core.quotepath=false", ...rawArgs];
+  const baseEnv = options.env && typeof options.env === "object" ? { ...process.env, ...options.env } : process.env;
+  try {
+    return spawnSync("git", finalArgs, {
+      cwd: options.cwd || process.cwd(),
+      env: harnessCleanGitEnv(baseEnv),
+      encoding: options.encoding || "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+      windowsHide: true,
+      shell: false,
+    });
+  } catch (error) {
+    return { status: null, signal: null, stdout: "", stderr: "", error };
+  }
+}
+
+function fallbackValidateSafeSlug(slug) {
+  if (typeof slug !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(slug) || slug.includes("..")) {
+    return { ok: false, reason: "INVALID_SLUG", value: null };
+  }
+  if (slug.includes("\0") || /[\x00-\x1f\x7f]/.test(slug) || slug.includes(":") || /[. ]$/.test(slug)) {
+    return { ok: false, reason: "INVALID_SLUG", value: null };
+  }
+  const base = slug.split(".")[0].toUpperCase();
+  if (["CON", "PRN", "AUX", "NUL"].includes(base) || /^(?:COM|LPT)[1-9]$/.test(base)) {
+    return { ok: false, reason: "RESERVED_DEVICE_NAME", value: null };
+  }
+  return { ok: true, reason: null, value: slug };
+}
+
+function fallbackWriteFileAtomicSync(targetPath, content, opts = {}) {
+  const options = typeof opts === "string"
+    ? { encoding: opts }
+    : (opts && typeof opts === "object" ? opts : {});
+  const target = path.resolve(targetPath);
+  const dir = path.dirname(target);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = path.join(dir, `.${path.basename(target)}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`);
+  const writeOpts = { encoding: options.encoding === undefined ? "utf8" : options.encoding };
+  if (options.mode !== undefined) writeOpts.mode = options.mode;
+  let renamed = false;
+  try {
+    fs.writeFileSync(tmp, content, writeOpts);
+    renameSyncWithRetry(tmp, target);
+    renamed = true;
+    return target;
+  } finally {
+    if (!renamed) {
+      try {
+        fs.unlinkSync(tmp);
+      } catch {}
+    }
+  }
+}
+
+const runGitSync = typeof fsSafety?.runGitSync === "function" ? fsSafety.runGitSync : fallbackRunGitSync;
+const validateSafeSlug = typeof fsSafety?.validateSafeSlug === "function" ? fsSafety.validateSafeSlug : fallbackValidateSafeSlug;
+const writeFileAtomicSync = typeof fsSafety?.writeFileAtomicSync === "function"
+  ? fsSafety.writeFileAtomicSync
+  : fallbackWriteFileAtomicSync;
 
 const DEFAULT_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const STAGING_DIR_NAME = "_staging";
@@ -56,13 +148,12 @@ function renameSyncWithRetry(src, dest, retries = 5) {
 function writeJsonAtomically(targetPath, obj) {
   fs.mkdirSync(path.dirname(targetPath), { recursive: true });
   assertNotSymlink(targetPath);
-  const tmpPath = path.join(path.dirname(targetPath), `.${path.basename(targetPath)}.${process.pid}.${Date.now()}.tmp`);
-  fs.writeFileSync(tmpPath, JSON.stringify(obj), "utf8");
-  renameSyncWithRetry(tmpPath, targetPath);
+  writeFileAtomicSync(targetPath, JSON.stringify(obj), { encoding: "utf8" });
 }
 
 function validateSlug(slug, baseDir, label) {
-  if (!slug || typeof slug !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(slug) || slug.includes("..")) {
+  const verdict = validateSafeSlug(slug);
+  if (!verdict.ok) {
     throw new Error(`Invalid packet slug "${slug}". Slug must start with an alphanumeric character and stay inside ${label}.`);
   }
   const resolvedBase = path.resolve(baseDir);
@@ -330,22 +421,14 @@ export function collectHealth(repoRoot = DEFAULT_REPO_ROOT, { minSystemFreeGiB, 
   let headSha = null;
   let trackedDirty = 0;
   try {
-    const gitEnv = cleanGitEnv();
-    headSha = execFileSync("git", ["rev-parse", "--short", "HEAD"], {
-      cwd: repoRoot,
-      env: gitEnv,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      windowsHide: true,
-    }).trim();
-    const statusOut = execFileSync("git", ["status", "--porcelain", "--untracked-files=no"], {
-      cwd: repoRoot,
-      env: gitEnv,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      windowsHide: true,
-    });
-    trackedDirty = statusOut.split(/\r?\n/).filter(Boolean).length;
+    const headResult = runGitSync(["rev-parse", "--short", "HEAD"], { cwd: repoRoot, encoding: "utf8" });
+    if (!headResult.error && headResult.status === 0) {
+      headSha = String(headResult.stdout || "").trim() || null;
+    }
+    const statusResult = runGitSync(["status", "--porcelain", "--untracked-files=no"], { cwd: repoRoot, encoding: "utf8" });
+    if (!statusResult.error && statusResult.status === 0) {
+      trackedDirty = String(statusResult.stdout || "").split(/\r?\n/).filter(Boolean).length;
+    }
   } catch {}
   const handoffExists = fs.existsSync(path.join(repoRoot, "_handoff", "HANDOFF.md"));
   const diskLow = (systemFreeGiB !== null && systemFreeGiB < floorGiB)
@@ -359,10 +442,8 @@ function atomicWriteMarkdown(targetPath, content) {
   assertNotSymlink(parentDir);
   fs.mkdirSync(parentDir, { recursive: true });
   assertNotSymlink(targetPath);
-  const tmpPath = path.join(parentDir, `.${path.basename(targetPath)}.${process.pid}.${Date.now()}.tmp`);
   const normalized = content.replace(/\r\n/g, "\n");
-  fs.writeFileSync(tmpPath, normalized.endsWith("\n") ? normalized : `${normalized}\n`, "utf8");
-  renameSyncWithRetry(tmpPath, targetPath);
+  writeFileAtomicSync(targetPath, normalized.endsWith("\n") ? normalized : `${normalized}\n`, { encoding: "utf8" });
 }
 
 export function draftPacketAtomically({ repoRoot = DEFAULT_REPO_ROOT, slug, content }) {
