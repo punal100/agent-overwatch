@@ -657,7 +657,7 @@ export async function waitForInboxOrHealth({
     health,
     ...extra,
     rotationReminder:
-      "Rotate session cleanly via _handoff/HANDOFF.md when focused goal finishes, age >= 1.5-3h, or context >= 200K tokens.",
+      "Rotate session cleanly via _handoff/HANDOFF.md when focused goal finishes, age >= 150 min (2.5h), or context >= 200K tokens.",
   });
 
   try {

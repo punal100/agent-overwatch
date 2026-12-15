@@ -57,7 +57,14 @@
     "examples/README.md",
     "orchestrator/README.md",
     "orchestrator/workflows/web-supervisor-prompts.md",
-    "harness/README.md"
+    "harness/README.md",
+    "docs/how-to/unified-t3-mcp-and-skills.md",
+    "docs/explanation/context-architecture-and-skills.md",
+    "docs/reference/cli/installer-and-lifecycle.md",
+    "docs/reference/cli/overwatch-and-models.md",
+    "docs/reference/cli/t3-and-swarm.md",
+    "docs/reference/cli/drive-sync-and-privacy.md",
+    "docs/reference/cli/legacy-tools.md"
   ],
   "autoIncludeRequirementDocsAsStanding": false
 }

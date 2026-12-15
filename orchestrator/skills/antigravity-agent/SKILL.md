@@ -1,6 +1,6 @@
 ---
 name: antigravity-agent
-description: Use when checking Antigravity Desktop liveness, supervising interactive single-user sessions via Remote MCP and inbox-watchdog.mjs, or rotating sessions with the conversations skill.
+description: Use when checking Antigravity Desktop liveness, supervising interactive single-user sessions via Remote MCP or T3 threads, or rotating sessions with the conversations skill.
 ---
 # Antigravity Agent (Web Orchestrator Skill)
 
@@ -19,7 +19,7 @@ Tool-specific instructions for **Antigravity Desktop** (plus read-only `agy` dis
 - Never use `agy -p` or `agy -i` to edit files or delegate execution.
 - Never read or scrape `ANTIGRAVITY_CSRF_TOKEN`, `ANTIGRAVITY_LS_ADDRESS`, OAuth tokens, or provider secret tables.
 - Never call `ConversationService` from outside Antigravity.
-- If the Antigravity UI thread already crashed or stopped, never launch a session externally: stage `_handoff/HANDOFF.md` (or draft and promote a recovery `_handoff/inbox/` packet), pause or stop the active supervision schedule, and give the operator a 1-line copy-paste `/goal` prompt.
+- If the Antigravity UI thread already crashed or stopped, never launch a session externally: write `_handoff/HANDOFF.md` (a non-T3 legacy `_handoff/inbox/` packet is quarantined in [`docs/reference/cli/legacy-tools.md`](../../../docs/reference/cli/legacy-tools.md)), pause or stop the active supervision schedule, and give the operator a 1-line copy-paste `/goal` prompt.
 
 ## Per-Session `/goal` & Read-Only Liveness
 
@@ -38,5 +38,5 @@ Tool-specific instructions for **Antigravity Desktop** (plus read-only `agy` dis
 
 - **OpenCode companion lanes:** Antigravity is typically the primary writer and almost always pairs OpenCode alongside for planning, external research verification, adversarial auditing, and independent cross-checking. Never let two harnesses edit one shared working tree at once; keep companion lanes read-only or isolate them in separate `git worktree` checkouts, with the `Main Coordinator Session` owning integration order. The operator may override to `single-harness` or `dual-harness` at any time.
 - **Subagent delegation:** main Antigravity sessions delegate multi-file scouting (`> 2` files), builds/tests, implementation slices, and audits to `invoke_subagent` (`2-4` parallel read-only scouts/verifiers, `1` writer at a time, returning `<= 15`-bullet verified summaries). Always use `invoke_subagent` rather than `ConversationService` or user-only `/swarm`.
-- **Reactive inbox wakeup:** arm one background `run_command` running `node scripts/agent/inbox-watchdog.mjs --wait --timeout-sec 3600` (zero idle token burn, ~`1-2s` wakeup) plus at most one hourly `0 * * * *` dead-man's `schedule` fallback. Draft packets in `_handoff/inbox/_staging/<YYYY-MM-DD-NN-unblock|course-correction|close-gap>/` and promote atomically with `--send <slug>` (enforces the `30s` settle queue + `--recall` window; `--immediate` skips wait).
+- **T3 Code path (default):** inside T3 Code use native `t3_thread_send`/`t3_thread_read` and schedules; never arm `inbox-watchdog.mjs --wait` in a T3 thread. Non-T3 legacy inbox wakeup (`--wait`, `--draft`, `--send`, `30s` settle queue + `--recall`, `--immediate`) is quarantined in [`docs/reference/cli/legacy-tools.md`](../../../docs/reference/cli/legacy-tools.md) (**LEGACY - Non-T3 Only; banned inside T3 Code**).
 - **Steering and queue hygiene:** steer the active main session or any active timer-loop thread(s) with `t3_thread_send` explicit `mode: "steer"` (default `mode: "steer"`) when T3 tools are declared; use `queue`/`restart` only when intentionally queueing or restarting, and never `mode: "steer"` for initial `t3_thread_launch`/worker launches. Before `settle`/archiving/rotating, inspect `t3_queue` entries (message + `targetRunId`), cancel ONLY verified handled-callback/stale/duplicate callbacks, promote still-needed follow-ups, never blind-cancel all queued entries or live/mid-flight work, and clear `session-record --queued-stale 0` only after a genuine drain with evidence in `_handoff/HANDOFF.md`.

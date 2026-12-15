@@ -17,7 +17,9 @@ Owned by `opencode-agent`. Load `pc-dev-workspace` plus the standing `Skills` be
 - Tag findings `HIGH` (Context7 / local installed source / version-pinned vendor docs), `MEDIUM` (corroborated GitHub issues/papers), or `LOW` (blogs/memory - verify before shipping).
 - Guard against the 4 pitfalls (configuration scope blindness, deprecated features, negative claims without evidence, single-source reliance). If a provider or runtime lacks search, emit `RESEARCH_NEEDED` instead of fabricating URLs or signatures.
 
-## 7-Scenario CLI Steering
+## 11-Scenario CLI Steering
+
+Canonical list: [`orchestrator/workflows/recovery-playbooks.md`](../../../workflows/recovery-playbooks.md). Direct-daemon CLI variants are LEGACY - Non-T3 only; inside T3 Code use `t3_thread_*` and the owning T3 role skill (see [`legacy-tools.md`](../../../../docs/reference/cli/legacy-tools.md)).
 
 1. **Thrashing:** `< 3` tries and clean context -> `run -s <id>` with exact root cause and `git checkout -- <bad-file>`; `>= 3` tries -> reset bad hunks and launch a fresh session.
 2. **Local brute-force / missed clue:** research docs externally, then `run -s <id>` citing the exact log warning and canonical versioned fix, with ordering hacks reverted.
@@ -25,7 +27,11 @@ Owned by `opencode-agent`. Load `pc-dev-workspace` plus the standing `Skills` be
 4. **Partial win / yak-shave:** revert out-of-scope edits; dispatch a delta-only prompt (`run -s <id>` if context `< 100K`, else fresh session) for remaining gates.
 5. **Abrupt stop / crash:** inspect `service status`, orphaned PIDs, disk headroom, `git diff`, and `opencode.log`; check `/api/session/active` for a lingering turn, interrupt it (`opencode api POST /api/session/<id>/interrupt`) before launching any replacement, then resume `-s <id>` on transient drops if the diff is clean, rotate on overflow, or pause and alert the operator on hard blockers.
 6. **Colliding duplicate:** interrupt the repo-scoped duplicate, verify it stopped, and resolve duplicate writers with `opencode-ctl.mjs dedup --repo <path>` before spawning one keeper.
-7. **Context pressure / rotation:** read `opencode-ctl.mjs context <id>` or `/api/experimental/session/<id>/context/usage`, rotate before forced compaction through a fresh session and `_handoff/HANDOFF.md`; never reuse a poisoned `-s` session.
+7. **Fidelity substitution / stale Drive handoff:** mark the substituted artifact `PARTIAL`, name the proxy, and refresh Drive via clean-tree `drive-code-sync.mjs` before continuing; never mark `DONE`.
+8. **Missed rotation, hijacked thread, or orphaned schedule:** discover via `t3_thread_list`, use the Dedicated T3 Cron Supervisor, and rotate via `_handoff/HANDOFF.md` + successor launch.
+9. **Early auto-compaction:** treat `SESSION_COMPACTED` as immediate rotation even below `150m`/`800`/`30`; never bare-retry a compacted turn.
+10. **Stale `t3_queue` callbacks:** inspect message + `targetRunId`, cancel only verified handled-callback/stale/duplicate callbacks, promote live work, and drain `STALE_QUEUE_CALLBACKS` before `settle`.
+11. **Provider-blip hysteresis:** verify `orchestrator_capabilities` and spend 1 clean retry before failing `bulk tier` to `high-reasoning tier`; never log unverified outages.
 
 ## Queue & Steering Interface
 

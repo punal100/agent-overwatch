@@ -165,7 +165,18 @@ function readSkillBundle(rel) {
 }
 
 function readSkillOrFile(rel) {
-  return rel.startsWith("orchestrator/skills/") && rel.endsWith("/SKILL.md") ? readSkillBundle(rel) : readRepoFile(rel);
+  if (rel.startsWith("orchestrator/skills/") && rel.endsWith("/SKILL.md")) return readSkillBundle(rel);
+  if (rel === "docs/reference/cli-tools.md") {
+    const parts = [readRepoFile(rel)];
+    const cliDir = path.join(REPO_ROOT, "docs", "reference", "cli");
+    if (fs.existsSync(cliDir)) {
+      for (const entry of fs.readdirSync(cliDir).sort()) {
+        if (entry.endsWith(".md")) parts.push(fs.readFileSync(path.join(cliDir, entry), "utf8"));
+      }
+    }
+    return parts.join("\n");
+  }
+  return readRepoFile(rel);
 }
 
 function assertContainsAll(rel, text, tokens) {
@@ -295,48 +306,63 @@ const SYNCED_V137_FILES = {
     "Strict Thin-Coordinator",
   ],
   "harness/templates/AGENTS.md": [
-    ...CHECKLIST_TOKENS,
     ...VERIFIER_GATE_TOKENS,
     ...TELEMETRY_TOKENS,
     "RESEARCH_EVIDENCE",
     "RESEARCH_NEEDED:",
     "Provider-Blip Hysteresis",
     "orchestrator_capabilities",
-    "NO_NEW_WAVE_DELTA",
-    "1x hourly max",
-    "12-15",
-    "DRIVE_CODE_STALE_HEAD",
-    "DRIVE_CODE_RECEIPT_STALE",
+    "MODEL_TIER_UNRESOLVED",
+    "MODEL_TIER_MISMATCH",
+    "Never guess models",
+    "never blind-cancel",
+    "_handoff/HANDOFF.md",
+    "t3_thread_launch",
+    "everyMs: 1200000",
+    "freshSession: true",
+    "t3_thread_list",
+    "11-scenario",
+    "25 min",
+    "agent-harness",
   ],
   "harness/templates/AGENTS.t3.md": [
-    ...CHECKLIST_TOKENS,
     ...VERIFIER_GATE_TOKENS,
     ...TELEMETRY_TOKENS,
     "RESEARCH_EVIDENCE",
     "RESEARCH_NEEDED:",
     "Provider-Blip Hysteresis",
     "orchestrator_capabilities",
-    "NO_NEW_WAVE_DELTA",
-    "1x hourly max",
-    "12-15",
-    "DRIVE_CODE_STALE_HEAD",
-    "DRIVE_CODE_RECEIPT_STALE",
+    "MODEL_TIER_UNRESOLVED",
+    "MODEL_TIER_MISMATCH",
+    "Never guess models",
+    "never blind-cancel",
+    "_handoff/HANDOFF.md",
+    "t3_thread_launch",
+    "everyMs: 1200000",
+    "freshSession: true",
+    "t3_thread_list",
+    "11-scenario",
+    "25 min",
+    "agent-harness",
   ],
   "examples/theo-t3-recommended/AGENTS.md": [
-    ...CHECKLIST_TOKENS,
     ...VERIFIER_GATE_TOKENS,
-    "SESSION_COMPACTED",
-    "STALE_QUEUE_CALLBACKS",
-    "--compacted",
+    ...TELEMETRY_TOKENS,
     "RESEARCH_EVIDENCE",
     "RESEARCH_NEEDED:",
     "Provider-Blip Hysteresis",
     "orchestrator_capabilities",
-    "NO_NEW_WAVE_DELTA",
-    "1x hourly max",
-    "12-15",
-    "DRIVE_CODE_STALE_HEAD",
-    "DRIVE_CODE_RECEIPT_STALE",
+    "MODEL_TIER_UNRESOLVED",
+    "MODEL_TIER_MISMATCH",
+    "never blind-cancel",
+    "_handoff/HANDOFF.md",
+    "t3_thread_launch",
+    "everyMs: 1200000",
+    "freshSession: true",
+    "t3_thread_list",
+    "11-scenario",
+    "25 min",
+    "agent-harness",
   ],
   "orchestrator/workflows/scheduled-wakeup.md": [
     ...CHECKLIST_TOKENS,
@@ -1161,10 +1187,18 @@ test("v1.3.7 web-schedule and cron-supervisor prompts enforce checklist, telemet
   ]) {
     assert.equal(cron.includes(token), true, `cron-supervisor full prompt missing ${token}`);
   }
-  assert.equal(
-    squash(cron).includes("Honor SESSION_COMPACTED for immediate rotation even when age < 150m, items < 800, and runs < 30."),
-    true,
-  );
+  for (const token of [
+    "overwatch-cron-sweep",
+    "wakeup --repo . --strict --redact-paths --json",
+    "t3_thread_list(includeSubagents=true, limit=20)",
+    "models --verify",
+    "session-record",
+    "< 500",
+    'mode: "steer"',
+    "never wipe",
+  ]) {
+    assert.equal(cron.includes(token), true, `cron-supervisor full prompt missing ${token}`);
+  }
   const cronPointer = buildPromptPointer("cron-supervisor", ref);
   assert.equal(cronPointer.length < 1500, true, `cron-supervisor pointer too long: ${cronPointer.length}`);
   for (const token of [
@@ -1191,19 +1225,9 @@ test("v1.3.7 worker-slice prompt enforces /goal safety, research evidence, and p
   assert.equal(/^\/goal\b/m.test(full), false);
   assert.equal(full.includes("RESEARCH_EVIDENCE"), true);
   assert.equal(full.includes("RESEARCH_NEEDED:"), true);
-  const flat = squash(full);
-  assert.equal(
-    flat.includes(
-      "RESEARCH_EVIDENCE: before coding unfamiliar APIs or any Round-2+ fix, cite primary docs, Context7, or search sources. If a subagent lacks MCP research tools, emit explicit RESEARCH_NEEDED: <topic> instead. Silent parametric-memory fallback is forbidden.",
-    ),
-    true,
-  );
-  assert.equal(
-    flat.includes(
-      "PERFORMANCE: whenever runtime or compute paths are modified, record before and after measurements with exact commands and compare against the baseline.",
-    ),
-    true,
-  );
+  for (const token of ["overwatch-worker", "single writer", "disjoint", "skeptical", "before/after", "targeted tests", "commit atomically", "Blocked", "PARTIAL", "STUB"]) {
+    assert.equal(full.includes(token), true, `worker-slice missing ${token}`);
+  }
   assert.equal(pointer.startsWith("## Session /goal\n"), true);
   assert.equal(pointer.length < 500, true, `worker-slice pointer too long: ${pointer.length}`);
   assert.equal(pointer.includes(ref), true);
@@ -1215,28 +1239,10 @@ test("v1.3.7 worker-slice prompt enforces /goal safety, research evidence, and p
 test("v1.3.7 adversarial-verifier and orchestrator-goal prompts enforce gates, hysteresis, and thin coordinator", () => {
   const ref = briefRefOfLength(75, "verifier-orchestrator");
   const verifier = generatePrompt("adversarial-verifier");
-  const verifierFlat = squash(verifier);
-  assert.equal(verifier.includes("Omission Audit"), true);
-  assert.equal(verifier.includes("operator-words.md"), true);
-  assert.equal(verifier.includes("Wiring & Default-Path Check"), true);
-  assert.equal(verifier.includes("default OFF"), true);
-  assert.equal(verifier.includes("Fresh-Artifact Check"), true);
-  assert.equal(
-    verifierFlat.includes(
-      "Omission Audit: cross-check changed areas against docs/reference/requirements/operator-words.md and pinned version/prerequisite manifests for missing items, not just diff lines.",
-    ),
-    true,
-  );
-  assert.equal(
-    verifierFlat.includes(
-      "Wiring & Default-Path Check: confirm live production wiring (no unmounted or tree-shaken dead code) and at least one non-mocked E2E enablement test for opt-in (default OFF) guards.",
-    ),
-    true,
-  );
-  assert.equal(
-    verifierFlat.includes("Fresh-Artifact Check: verify tested binaries/artifacts were built after the latest patch commit."),
-    true,
-  );
+  assert.equal(verifier.includes("overwatch-verifier"), true);
+  for (const token of ["Omission Audit", "operator-words.md", "Wiring & Default-Path Check", "live production wiring", "non-mocked E2E", "default OFF", "Fresh-Artifact Check", "latest patch commit"]) {
+    assert.equal(verifier.includes(token), true, `adversarial-verifier missing ${token}`);
+  }
   const verifierPointer = buildPromptPointer("adversarial-verifier", ref);
   assert.equal(verifierPointer.length < 500, true, `adversarial-verifier pointer too long: ${verifierPointer.length}`);
   for (const gate of ["Omission Audit", "Wiring & Default-Path Check", "Fresh-Artifact Check"]) {
@@ -1245,23 +1251,23 @@ test("v1.3.7 adversarial-verifier and orchestrator-goal prompts enforce gates, h
   assert.equal(verifierPointer.includes(ref), true);
 
   const orchestrator = generatePrompt("orchestrator-goal");
-  const orchestratorFlat = squash(orchestrator);
-  assert.equal(
-    orchestratorFlat.includes(
-      "Provider-Blip Hysteresis: verify orchestrator_capabilities and run 1 clean retry before failing over bulk tier lanes to the high-reasoning tier; never write unverified transient outage claims into _handoff/HANDOFF.md.",
-    ),
-    true,
-  );
-  assert.equal(
-    orchestratorFlat.includes("Early auto-compaction (SESSION_COMPACTED) triggers immediate rotation even below 150m / 800 / 30."),
-    true,
-  );
-  assert.equal(
-    orchestratorFlat.includes(
-      "Strict Thin-Coordinator enforcement: delegate every implementation and cleanup slice; no solo-coding even in late cleanup phases.",
-    ),
-    true,
-  );
+  for (const token of [
+    "overwatch-orchestrator",
+    "Provider-Blip Hysteresis",
+    "orchestrator_capabilities",
+    "clean retry",
+    "bulk tier",
+    "high-reasoning tier",
+    "SESSION_COMPACTED",
+    ">= 150m",
+    ">= 800",
+    ">= 30",
+    "Coordinate only",
+    "never implement",
+    "_handoff/HANDOFF.md",
+  ]) {
+    assert.equal(orchestrator.includes(token), true, `orchestrator-goal missing ${token}`);
+  }
   const orchestratorPointer = buildPromptPointer("orchestrator-goal", ref);
   assert.equal(orchestratorPointer.length < 500, true, `orchestrator-goal pointer too long: ${orchestratorPointer.length}`);
   for (const token of [

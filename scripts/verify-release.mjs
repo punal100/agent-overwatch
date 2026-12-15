@@ -223,7 +223,16 @@ export function verifyReleaseIntegrity({
   if (!fs.existsSync(cliDocPath)) {
     errors.push("Missing docs/reference/cli-tools.md.");
   } else {
-    const cliDoc = fs.readFileSync(cliDocPath, "utf8");
+    const cliDocParts = [fs.readFileSync(cliDocPath, "utf8")];
+    const cliRefDir = path.join(repoRoot, "docs", "reference", "cli");
+    if (fs.existsSync(cliRefDir) && fs.statSync(cliRefDir).isDirectory()) {
+      for (const entry of fs.readdirSync(cliRefDir).sort()) {
+        if (!entry.endsWith(".md")) continue;
+        const partPath = path.join(cliRefDir, entry);
+        if (fs.statSync(partPath).isFile()) cliDocParts.push(fs.readFileSync(partPath, "utf8"));
+      }
+    }
+    const cliDoc = cliDocParts.join("\n");
     for (const token of [
       "agent-overwatch init",
       "agent-overwatch adopt",
@@ -356,6 +365,16 @@ export function verifyReleaseIntegrity({
       ".overwatch-skills-manifest.json",
       "repo-guardrails",
       "repo-ui-audit",
+      "overwatch.mjs models",
+      "--tier",
+      "--all",
+      "--verify",
+      "--redact",
+      "--local-config",
+      "--t3-settings",
+      "MODEL_TIER_UNRESOLVED",
+      "MODEL_TIER_MISMATCH",
+      "LOCAL_CONFIG_TRACKED",
     ]) {
       if (!cliDoc.includes(token)) {
         errors.push(`Undocumented CLI surface "${token}" in docs/reference/cli-tools.md.`);

@@ -2,6 +2,8 @@
 
 Owned by `opencode-agent`. Load `pc-dev-workspace` plus the standing `Skills` before dispatching OpenCode work.
 
+> **LEGACY - Non-T3 Only; banned inside T3 Code:** this direct-daemon reference applies only outside T3 Code. Inside T3 Code use [`t3-code-agent`](../../t3-code-agent/SKILL.md) (`t3_thread_*`) and never run `inbox-watchdog.mjs --wait` or direct-daemon `opencode-ctl.mjs`; legacy playbooks are quarantined in [`docs/reference/cli/legacy-tools.md`](../../../../docs/reference/cli/legacy-tools.md).
+
 ## Service, Transport & Resolution
 
 - OpenCode Desktop runs against an official local shared background service (`opencode service status` -> `http://127.0.0.1:<port>`).
@@ -33,7 +35,7 @@ Owned by `opencode-agent`. Load `pc-dev-workspace` plus the standing `Skills` be
   '@
   "" | & $cli run -s '<session_id>' -m '<PROVIDER/MODEL#VARIANT>' --auto $prompt
   ```
-- **Rotation:** check usage via `& $cli session export <session_id>`; at a verified commit boundary write `_handoff/HANDOFF.md` (`node scripts/agent/inbox-watchdog.mjs --write-handoff`) and launch a brand-new `--title` session reading it. Never reuse `-s <session_id>` after `/goal` rule drift or multi-try context poisoning; treat `/compact` only as an emergency fallback.
+- **Rotation (legacy non-T3 direct-daemon path only; see [`legacy-tools.md`](../../../../docs/reference/cli/legacy-tools.md)):** check usage via `& $cli session export <session_id>`; at a verified commit boundary write `_handoff/HANDOFF.md` directly and launch a brand-new `--title` session reading it. Never reuse `-s <session_id>` after `/goal` rule drift or multi-try context poisoning; treat `/compact` only as an emergency fallback. In T3 Code rotate with `overwatch-orchestrator` only.
 - **Useful flags:** `-w` / `--worktree[=<name>]`, `--format json`, `--thinking`, `--auto`.
 
 ## `/goal` Limitation & Structured Contract

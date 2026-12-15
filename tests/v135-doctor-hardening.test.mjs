@@ -45,6 +45,17 @@ function read(rel) {
   return fs.readFileSync(path.join(PACKAGE_ROOT, rel), "utf8");
 }
 
+function readCliReference() {
+  const parts = [read("docs/reference/cli-tools.md")];
+  const cliDir = path.join(PACKAGE_ROOT, "docs", "reference", "cli");
+  if (fs.existsSync(cliDir)) {
+    for (const entry of fs.readdirSync(cliDir).sort()) {
+      if (entry.endsWith(".md")) parts.push(fs.readFileSync(path.join(cliDir, entry), "utf8"));
+    }
+  }
+  return parts.join("\n");
+}
+
 function readSkillBundle(rel) {
   const skillPath = path.join(PACKAGE_ROOT, rel);
   const skillDir = path.dirname(skillPath);
@@ -558,7 +569,7 @@ test("v1.3.5 release notes, docs index, CLI reference, upgrade guide, changelog,
   const atLeastV135 =
     shipMajor > 1 || (shipMajor === 1 && (shipMinor > 3 || (shipMinor === 3 && shipPatch >= 5)));
   assert.equal(atLeastV135, true, `package.json must stay at v1.3.5 or newer (got ${shipVersion})`);
-  assert.equal(pkg.scripts.test.endsWith("tests/v135-doctor-hardening.test.mjs"), true);
+  assert.equal(pkg.scripts.test.includes("tests/v135-doctor-hardening.test.mjs"), true);
   for (const suite of [
     "tests/tools.test.mjs",
     "tests/v131.test.mjs",
@@ -607,9 +618,9 @@ test("v1.3.5 release notes, docs index, CLI reference, upgrade guide, changelog,
   assert.equal(read("README.md").includes(`verify-release.mjs --tag v${shipVersion}`), true);
   assert.equal(read("README.md").includes("docs/releases/v1.3.5.md"), true);
 
-  const cliDoc = read("docs/reference/cli-tools.md");
+  const cliDoc = readCliReference();
   for (const token of ["cron-governance", "build-cache-env", "stale-worktrees", "doctor [--strict]", `--tag v${shipVersion}`, "### Payload, Compaction & Brief Caps\n"]) {
-    assert.equal(cliDoc.includes(token), true, `cli-tools.md must document ${token}`);
+    assert.equal(cliDoc.includes(token), true, `CLI reference must document ${token}`);
   }
 
   const upgrade = read("docs/how-to/upgrade-prompts.md");
@@ -638,8 +649,10 @@ test("v1.3.5 release notes, docs index, CLI reference, upgrade guide, changelog,
 
 test("v1.3.5 templates, examples, and cron prompts keep the 20-minute default and preserve operator words", () => {
   const prompt = generatePrompt("cron-supervisor");
-  assert.equal(prompt.includes(`${DEFAULT_T3_CRON_INTERVAL_MIN} minutes`), true);
+  assert.equal(prompt.includes("overwatch-cron-sweep"), true);
+  assert.equal(prompt.includes(`${DEFAULT_T3_CRON_INTERVAL_MIN}-minute`), true);
   assert.equal(prompt.includes(`everyMs: ${DEFAULT_T3_CRON_INTERVAL_MS}`), true);
+  assert.equal(prompt.includes("freshSession: true"), true);
   for (const rel of ["harness/templates/AGENTS.md", "harness/templates/AGENTS.t3.md", "examples/theo-t3-recommended/AGENTS.md"]) {
     const text = read(rel);
     assert.equal(text.includes("1200000"), true, `${rel} must state the 20-minute cron default`);
@@ -657,9 +670,12 @@ test("v1.3.5 templates, examples, and cron prompts keep the 20-minute default an
   assert.equal(operatorWords.includes("option b sounds good"), true, "operator-words.md must preserve verbatim P07 text");
   assert.equal(operatorWords.includes("\r"), false, "operator-words.md must keep LF line endings");
 
-  // P07 Option B: Split-by-Audit-Type verifier routing across templates, skills, prompts, release notes, and changelog.
+  // P07 Option B: Split-by-Audit-Type verifier routing lives in the owning skills, release notes, and changelog; the slim template points to the verifier role skill.
+  const slimT3 = read("harness/templates/AGENTS.t3.md");
+  for (const token of ["overwatch-verifier", "Omission Audit", "Wiring & Default-Path Check", "Fresh-Artifact Check", "edit: deny"]) {
+    assert.equal(slimT3.includes(token), true, `AGENTS.t3.md must point to verifier routing token "${token}"`);
+  }
   for (const rel of [
-    "harness/templates/AGENTS.t3.md",
     "orchestrator/skills/t3-code-agent/SKILL.md",
     "orchestrator/skills/pc-dev-workspace/SKILL.md",
     "docs/releases/v1.3.5.md",
@@ -679,20 +695,27 @@ test("v1.3.5 templates, examples, and cron prompts keep the 20-minute default an
       assert.equal(text.includes(token), true, `${rel} must cover Option B token "${token}"`);
     }
   }
-  for (const kind of ["web-schedule", "orchestrator-goal", "adversarial-verifier"]) {
+  const expectedSkillByKind = {
+    "web-schedule": "supervisor-workflows",
+    "orchestrator-goal": "overwatch-orchestrator",
+    "adversarial-verifier": "overwatch-verifier",
+  };
+  for (const [kind, skill] of Object.entries(expectedSkillByKind)) {
     const text = generatePrompt(kind);
-    for (const token of [
-      "Split-by-Audit-Type",
-      "bulk tier",
-      "Round-2+",
-      "math/CUDA/geometry/concurrency",
-      "visual/UI audits",
-      "doc-alignment/Diataxis audits",
-      "milestone/release code audits",
-      "Read-Only high-reasoning tier",
-    ]) {
-      assert.equal(text.includes(token), true, `generatePrompt("${kind}") must cover Option B token "${token}"`);
-    }
+    assert.equal(text.includes(skill), true, `generatePrompt("${kind}") must invoke the owning skill "${skill}"`);
+  }
+  for (const token of [
+    "Split-by-Audit-Type",
+    "bulk tier",
+    "Round-2+",
+    "math/CUDA/geometry/concurrency",
+    "visual/UI audits",
+    "doc-alignment/Diataxis audits",
+    "milestone/release code audits",
+    "Read-Only high-reasoning tier",
+  ]) {
+    assert.equal(readSkillBundle("orchestrator/skills/pc-dev-workspace/SKILL.md").includes(token), true, `pc-dev-workspace skill bundle must cover Option B token "${token}"`);
+    assert.equal(readSkillBundle("orchestrator/skills/t3-code-agent/SKILL.md").includes(token), true, `t3-code-agent skill bundle must cover Option B token "${token}"`);
   }
   const agentsT3 = read("harness/templates/AGENTS.t3.md").toLowerCase();
   for (const forbidden of ["opencode", "antigravity", "inbox-watchdog"]) {

@@ -24,6 +24,17 @@ const readContent = (rel) => {
 
 const TEMPLATES = ["harness/templates/AGENTS.md", "harness/templates/AGENTS.t3.md"];
 
+const readCliReference = () => {
+  const parts = [read("docs/reference/cli-tools.md")];
+  const cliDir = path.join(REPO_ROOT, "docs", "reference", "cli");
+  if (fs.existsSync(cliDir)) {
+    for (const entry of fs.readdirSync(cliDir).sort()) {
+      if (entry.endsWith(".md")) parts.push(fs.readFileSync(path.join(cliDir, entry), "utf8"));
+    }
+  }
+  return parts.join("\n");
+};
+
 // Operational supervision surfaces only. Historical release notes (docs/releases/**)
 // legitimately describe the old pre-v1.3.3 binding, so they are excluded on purpose.
 const SUPERVISION_DOCS = [
@@ -185,14 +196,11 @@ test("v1.3.3 payload, brief, and compaction caps are codified across templates, 
   const GOAL_CAP = "4,000";
 
   const DETAILED = [
-    "harness/templates/AGENTS.md",
-    "harness/templates/AGENTS.t3.md",
     "orchestrator/skills/t3-code-agent/SKILL.md",
     "orchestrator/skills/pc-dev-workspace/SKILL.md",
     "orchestrator/workflows/recovery-playbooks.md",
     "docs/how-to/t3-self-rotation-and-cron.md",
     "docs/explanation/why-dedicated-cron-and-rotation.md",
-    "docs/reference/cli-tools.md",
   ];
   for (const rel of DETAILED) {
     const text = readContent(rel);
@@ -203,6 +211,16 @@ test("v1.3.3 payload, brief, and compaction caps are codified across templates, 
   for (const rel of DETAILED.filter((entry) => !entry.startsWith("docs/explanation/"))) {
     assert.equal(readContent(rel).includes(CALL_CAP), true, `${rel} must cap T3 MCP calls per planner step at "${CALL_CAP}"`);
   }
+  for (const rel of TEMPLATES) {
+    const text = readContent(rel);
+    for (const token of [".cache/briefs/<lane>.md", "< 1,500", "<= 500", CALL_CAP]) {
+      assert.equal(text.includes(token), true, `${rel} must keep the brief/pointer cap token "${token}"`);
+    }
+  }
+  const cliRef = readCliReference();
+  for (const token of [...BRIEF_CAPS, ...DETAIL_CAPS, GOAL_CAP, CALL_CAP]) {
+    assert.equal(cliRef.includes(token), true, `CLI reference must document the payload/compaction token "${token}"`);
+  }
 
   const DRIVE = "orchestrator/skills/project-drive-sync/SKILL.md";
   const driveText = readContent(DRIVE);
@@ -210,15 +228,14 @@ test("v1.3.3 payload, brief, and compaction caps are codified across templates, 
     assert.equal(driveText.includes(token), true, `${DRIVE} must document the payload token "${token}"`);
   }
 
-  const cliDoc = read("docs/reference/cli-tools.md");
-  assert.match(cliDoc, /--brief-out <path>/, "the CLI reference must document --brief-out");
-  assert.match(cliDoc, /--pointer/, "the CLI reference must document --pointer mode");
-  assert.match(cliDoc, /### Payload, Compaction & Brief Caps\n/, "the CLI reference must section the payload caps");
+  assert.match(cliRef, /--brief-out <path>/, "the CLI reference must document --brief-out");
+  assert.match(cliRef, /--pointer/, "the CLI reference must document --pointer mode");
+  assert.match(cliRef, /### Payload, Compaction & Brief Caps\n/, "the CLI reference must section the payload caps");
   assert.match(read("docs/how-to/t3-self-rotation-and-cron.md"), /## 7\. Enforce Payload & Compaction Caps/, "the cron how-to must teach the payload caps");
 });
 
 test("v1.3.3 CLI reference documents prompt --kind, session-record, sessionHealth, requirementBlockAudit, and exit codes", () => {
-  const cliDoc = read("docs/reference/cli-tools.md");
+  const cliDoc = readCliReference();
   assert.match(cliDoc, /overwatch\.mjs prompt --kind <web-schedule\|web-instructions\|web-handoff\|cron-supervisor\|orchestrator-goal\|worker-slice\|adversarial-verifier>/);
   assert.match(cliDoc, /overwatch\.mjs session-record/);
   assert.match(cliDoc, /agent-overwatch prompt/);
