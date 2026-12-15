@@ -6,6 +6,7 @@ Rank-1 authority for this repository (`< 15 KB` active cap; older entries auto-a
 
 | Shard | Scope | Authority |
 | --- | --- | --- |
+| [`goal-prompts.md`](operator-words-archive/goal-prompts.md) | Numbered `/goal` prompts (`GP-NN`) | Goal provenance |
 
 ---
 
