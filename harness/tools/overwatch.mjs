@@ -58,6 +58,7 @@ import {
   checkLocalConfigPrivacy,
   parseModelSpec,
 } from "./model-resolver.mjs";
+import { SKILLS_HELP } from "./skills-sync.mjs";
 import {
   writeFileAtomicSync,
   runGitSync,
@@ -123,6 +124,7 @@ const OVERWATCH_COMMANDS = Object.freeze([
   "session-record",
   "prompt",
   "models",
+  "skills",
   "help",
 ]);
 const OVERWATCH_KNOWN_FLAGS = Object.freeze([
@@ -192,6 +194,7 @@ const OVERWATCH_KNOWN_FLAGS = Object.freeze([
   "--actual",
   "--actual-model",
   "--verify-model",
+  "--dir",
   "--help",
   "-h",
 ]);
@@ -4591,7 +4594,7 @@ function parseArgs(argv) {
         opts.command = a;
       }
       opts.commandExplicit = true;
-      if (a === "sync" || a === "oc" || a === "t3") {
+      if (a === "sync" || a === "oc" || a === "t3" || a === "skills") {
         opts.passthrough = argv.slice(i + 1);
         break;
       }
@@ -4719,6 +4722,9 @@ export const HELP = [
   "  models   Deterministic local model-tier resolver and dispatch drift guard (fail-closed; --tier, --all, --verify --actual; --redact/--redact-paths)",
   "           Example: node scripts/agent/overwatch.mjs models --repo . --tier orchestrator --json",
   "           Verify:  node scripts/agent/overwatch.mjs models --repo . --verify --tier <tier> --actual <instanceId>/<model>[#<option>] --json",
+  "  skills   Opt-in sync/list for the five canonical global overwatch-* T3 role skills (dry-run default; --apply, --dir, --force, --redact-paths)",
+  "           Example: node scripts/agent/overwatch.mjs skills sync --dir <path> --json",
+  "           List:    node scripts/agent/overwatch.mjs skills list --json",
   "  t3       Delegate to t3-ctl.mjs (pass flags after `t3`)",
   "  sync     Delegate to drive-code-sync.mjs (pass flags after `sync`)",
   "  oc       Delegate to opencode-ctl.mjs when installed (pass flags after `oc`)",
@@ -4759,6 +4765,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
       if (cmd === "prompt") { out(PROMPT_HELP); return true; }
       if (cmd === "session-record") { out(SESSION_RECORD_HELP); return true; }
       if (cmd === "models") { out(MODELS_HELP); return true; }
+      if (cmd === "skills") { out(SKILLS_HELP); return true; }
       if (cmd === "status" || alias === "status") {
         const docHelp = getSubcommandHelp("doctor", { binName: "node scripts/agent/overwatch.mjs" });
         if (docHelp) {
@@ -4890,6 +4897,11 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
   }
   if (opts.command === "models") {
     return runModelsCli(opts, { out, err: errOut });
+  }
+  if (opts.command === "skills") {
+    const mod = await import("./skills-sync.mjs");
+    const forwarded = opts.json && !opts.passthrough.includes("--json") ? [...opts.passthrough, "--json"] : opts.passthrough;
+    return mod.runSkillsCli(forwarded, { out, err: errOut });
   }
   if (opts.command === "sync") {
     const mod = await import("./drive-code-sync.mjs");

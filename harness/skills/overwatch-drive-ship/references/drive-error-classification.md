@@ -1,0 +1,43 @@
+# Drive Error Classification
+
+Load this reference when a Drive sync fails, a receipt or dedupe check needs interpretation, or lock contention must be resolved.
+
+## 3-Way Error Decision Matrix
+
+| Class | Tool `errorKind` values | Examples | Retry? | Required response |
+| --- | --- | --- | --- | --- |
+| Quota / rate-limit | `upload-limit`, `rate-limit` | daily upload cap, storage quota, `userRateLimitExceeded`, `rateLimitExceeded`, HTTP 429 | Only rate-limit after cool-down | Keep single-flight, honor `--drive-stop-on-upload-limit`, wait for quota reset or configure a dedicated OAuth client |
+| Auth / config | `auth-expired`, `remote-not-found`, `permission-denied` | expired token, `invalid_grant`, 401, missing remote or config section, 403 permission denied | No | Re-authenticate the remote, verify `--config`, remote name, subdirectory, and folder permissions |
+| Transient / network | `network`, `unknown` | DNS failure, TCP reset, timeout, TLS handshake, broken pipe, unrecognized stderr | Bounded retry only | Verify connectivity, inspect raw stderr for `unknown`, then retry single-flight with bounded attempts |
+
+- Never merge classes: a quota or auth error is not a network retry, and a network retry must not loop through a rate limit.
+- A 403 `userRateLimitExceeded` is back-pressure, not data corruption; do not force or prune to work around it.
+- Keep the raw classification fields (`errorKind`, `retryable`, `advice`) in the failure report without printing credentials.
+
+## Sync Receipt Schema
+
+Successful non-dry-run syncs write `.cache/drive-sync-receipt.json` locally and upload `_DRIVE_SYNC_RECEIPT.json` to the remote unless `--no-receipt` is passed.
+
+- `schemaVersion`: integer `1`.
+- `syncedAt`: ISO timestamp of the sync.
+- `head`: commit SHA that was synced.
+- `branch`: branch name; `dirty`: boolean snapshot state; `mode`: sync mode.
+- `remote`: destination remote and subdirectory.
+- `files`: synced file count; `bytes`: total synced bytes.
+- `skipped` and `skippedByReason`: skipped count and per-reason map.
+- `manifestSha256`: SHA-256 of the sorted newline-joined file list.
+
+Receipt checks:
+
+- Treat a missing receipt as absent, not fresh; a stale head, stale age, dirty sync, or unsupported schema is a blocking warning.
+- Legacy receipts with missing or zero `schemaVersion` normalize on read; migrate only when writing a new receipt.
+- `_COMPLETE.json` is written atomically with relative file hashes and uploaded last; never upload it before the bundle files complete.
+
+## Dedupe & Lock Safety
+
+- Run dedupe only read-only: `--check-dedupe` uses `rclone dedupe --dedupe-mode list --dry-run` and fails closed on duplicates. Never pass `--apply` or mutating dedupe modes.
+- The single-flight lock is a machine-wide lock file with PID, random nonce, heartbeat, and stale-age fallback. Respect `--wait-sec` instead of deleting a live lock.
+- Preflight `--apply` for active `rclone` processes; abort on `ACTIVE_RCLONE_RUNNING` unless the operator explicitly overrides with the documented flag.
+- Exit codes separate guard refusals (`2`), lock contention or active rclone (`3`), and rclone execution failure (`4`); report the code with the classified error.
+- Release locks only through the tool's ownership-checked release path, and clean temp file lists in `finally` on success or failure.
+- Milestone `snapshots/` come from clean committed state; never include `.agent-harness.local.json`, caches, credentials, or dirty worktree files.

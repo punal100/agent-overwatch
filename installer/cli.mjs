@@ -13,6 +13,7 @@ import {
   runPromptSubprocess,
   runSessionRecordSubprocess,
   runModelsSubprocess,
+  runSkillsSubprocess,
   GitSafetyError,
 } from "./install.mjs";
 import { PACKAGE_VERSION, getVersionPayload } from "./version.mjs";
@@ -34,7 +35,7 @@ import {
 installEpipeHandler();
 
 const VALID_AUDIT_STAGES = new Set(["all", "privacy", "invariants", "hardcodes", "diataxis"]);
-const PASSTHROUGH_COMMANDS = new Set(["prompt", "session-record", "models"]);
+const PASSTHROUGH_COMMANDS = new Set(["prompt", "session-record", "models", "skills"]);
 const RUNTIME_COMMANDS = new Set(["init", "adopt", "upgrade", "verify", "audit", "doctor", "status"]);
 const DISPATCHABLE_COMMANDS = [
   "init",
@@ -47,6 +48,7 @@ const DISPATCHABLE_COMMANDS = [
   "prompt",
   "session-record",
   "models",
+  "skills",
   "version",
   "help",
 ];
@@ -92,6 +94,11 @@ Session & Prompt Recording:
   agent-overwatch models [--repo|--target <dir>] --tier <orchestrator|bulk|verifier-high|verifier-bulk> [--json] [--redact] [--redact-paths]
       Resolve a model tier deterministically from untracked local config or T3 settings (--all inspects every tier; --verify --tier <tier> --actual <instanceId>/<model> catches drift).
       Example: agent-overwatch models --repo . --tier orchestrator --json
+  agent-overwatch skills sync [--dry-run] [--apply] [--dir <path>] [--source <path>] [--force] [--redact-paths] [--json]
+      Opt-in sync of the 5 canonical global overwatch-* T3 role skills into ~/.agents/skills/ (dry-run default; locally modified files preserved unless --force).
+      Example: agent-overwatch skills sync --dir <tmp>/skills --json
+  agent-overwatch skills list [--source <path>] [--json]
+      List the bundled global T3 role skills with line/byte sizes and descriptions.
   These commands forward every remaining flag to harness/tools/overwatch.mjs and propagate its exit code.
 
 Diagnostics & Utility Commands:
@@ -388,8 +395,18 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
   }
 
   if (PASSTHROUGH_COMMANDS.has(sub)) {
-    // Prompt and session-record are thin synchronous passthroughs to overwatch.mjs. Every flag
-    // (including --json) is forwarded verbatim; --repo/--target selects the working repo.
+    // Prompt, session-record, models, and skills are thin synchronous passthroughs to overwatch.mjs.
+    // Every flag (including --json) is forwarded verbatim; --repo/--target selects the working repo.
+    if (sub === "skills") {
+      const forwarded = args.slice(1);
+      const res = runSkillsSubprocess(forwarded);
+      const printedStdout = Boolean(res && typeof res.stdout === "string" && res.stdout);
+      if (printedStdout) log(res.stdout);
+      else if (res && res.exitCode === 0 && forwarded.includes("--json")) log(JSON.stringify(res, null, 2));
+      if (res && typeof res.stderr === "string" && res.stderr) err(res.stderr);
+      if (!res || typeof res.exitCode !== "number") return 1;
+      return res.exitCode === 0 ? 0 : res.exitCode;
+    }
     const forwarded = [];
     let passthroughTarget = process.cwd();
     for (let i = 1; i < args.length; i++) {

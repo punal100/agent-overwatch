@@ -74,9 +74,9 @@ function assertNoLocalPaths(text, repoRoot) {
   assert.equal(/(?:[A-Za-z]:(?:\\\\|[\\/])[^\s"\\]|\/(?:Users|home)\/[^\s"]+)/m.test(normalized), false, `Found absolute local path in output:\n${normalized}`);
 }
 
-test("P12 integration: initRepo ships all 14 T3 core tools and standalone scripts/agent/overwatch.mjs runs cleanly", () => {
-  assert.equal(TOOL_FILES.length, 16);
-  assert.equal(T3_CORE_TOOL_FILES.length, 14);
+test("P12 integration: initRepo ships all 15 T3 core tools and standalone scripts/agent/overwatch.mjs runs cleanly", () => {
+  assert.equal(TOOL_FILES.length, 17);
+  assert.equal(T3_CORE_TOOL_FILES.length, 15);
   for (const helper of ["fs-git-safety.mjs", "control-plane.mjs", "cli-ux.mjs"]) {
     assert.equal(TOOL_FILES.includes(helper), true, `TOOL_FILES must include ${helper}`);
     assert.equal(T3_CORE_TOOL_FILES.includes(helper), true, `T3_CORE_TOOL_FILES must include ${helper}`);

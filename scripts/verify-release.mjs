@@ -349,6 +349,13 @@ export function verifyReleaseIntegrity({
       "supervisor-workflows",
       "references/pre-live-audit.md",
       "agent-harness",
+      "skills-sync.mjs",
+      "agent-overwatch skills sync",
+      "agent-overwatch skills list",
+      "overwatch.mjs skills",
+      ".overwatch-skills-manifest.json",
+      "repo-guardrails",
+      "repo-ui-audit",
     ]) {
       if (!cliDoc.includes(token)) {
         errors.push(`Undocumented CLI surface "${token}" in docs/reference/cli-tools.md.`);

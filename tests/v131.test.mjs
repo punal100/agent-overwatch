@@ -231,7 +231,8 @@ test("v1.3.1 greenfield init scaffolds T3-only core tools, managed AGENTS.md, ma
     assert.equal(fs.existsSync(path.join(repo, "scripts", "agent", "opencode-ctl.mjs")), false, "opencode-ctl.mjs must be omitted in cockpit=t3");
     assert.equal(fs.existsSync(path.join(repo, "scripts", "agent", "inbox-watchdog.mjs")), false, "inbox-watchdog.mjs must be omitted in cockpit=t3");
     assert.equal(fs.existsSync(path.join(repo, ".opencode")), false);
-    assert.equal(fs.existsSync(path.join(repo, ".agents")), false);
+    assert.equal(fs.existsSync(path.join(repo, ".agents", "skills", "repo-guardrails", "SKILL.md")), true);
+    assert.equal(fs.existsSync(path.join(repo, ".agents", "skills", "repo-ui-audit", "SKILL.md")), true);
     assert.equal(fs.existsSync(path.join(repo, ".claude")), false);
     assert.equal(fs.existsSync(path.join(repo, ".kilo")), false);
 
