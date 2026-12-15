@@ -159,3 +159,9 @@ now would you agree that we are missing crucial skills for the t3 Code, without 
 yes do it, Update operator-words then inform the session for v1.3.9 give full context
 before that check webearch, forums and promt engineering community for best pratices
 ```
+
+### P20 (2026-12-15 15:32 UTC) — v1.3.8 P20 zero positional numbers in supervisor-workflows directive
+
+```text
+what is this run 2,3,5 magic numbers? Absolute worst form of prompt engineering, this is anti pattern as well
+```
