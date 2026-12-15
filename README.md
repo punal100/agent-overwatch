@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/punal100/agent-overwatch/releases/tag/v1.3.7"><img alt="Release v1.3.7" src="https://img.shields.io/github/v/release/punal100/agent-overwatch?label=release"></a>
+  <a href="https://github.com/punal100/agent-overwatch/releases/tag/v1.3.8"><img alt="Release v1.3.8" src="https://img.shields.io/github/v/release/punal100/agent-overwatch?label=release"></a>
   <a href="https://github.com/punal100/agent-overwatch/actions/workflows/test.yml"><img alt="Tests" src="https://img.shields.io/github/actions/workflow/status/punal100/agent-overwatch/test.yml?branch=main&label=tests"></a>
   <a href="https://github.com/punal100/agent-overwatch/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <img alt="Node 20+" src="https://img.shields.io/badge/node-%3E%3D20.0.0-brightgreen">
@@ -64,6 +64,7 @@ Long coding-agent sessions fail in three predictable ways:
 **v1.3.5 doctor hardening:** `overwatch.mjs doctor` now audits stale cron governance (`cron-governance`: positive `freshSession: true` bindings on the Main Orchestrator and `everyMs` intervals above `1200000` ms), build-cache environment pitfalls (`build-cache-env`: empty, relative, OS-drive, or missing cache directories plus missing or unquoted `RUSTC_WRAPPER`/`CMAKE_*_COMPILER_LAUNCHER` values and `sccache` without `SCCACHE_DIR`), and stale worktrees (`stale-worktrees`: prunable, removable, and dirty superseded worktrees). Findings stay advisory `WARN` (exit `0`) unless `doctor --strict` is passed, and `--redact-paths` keeps every detail line path-free. The same release codifies Option B **Split-by-Audit-Type verifier routing** across templates, skills, and prompts.
 **v1.3.6 pre-live hardening (reliability, Drive, Skills/Prompts, FS/control-plane/perf/UX):** `trimSnippet()` keeps Node 24/25 ranked diagnostic headlines alongside tail context; `isKillableChildProcess()` and `cleanupTrackedProbes()` guard POSIX runner shutdown against `kill(0, SIGTERM)`; `drive-code-sync.mjs` covers ten edge cases with clean-tree `_DRIVE_SYNC_RECEIPT.json` receipts, atomic `_COMPLETE.json` markers, `--drive-stop-on-upload-limit`, fail-closed read-only `--check-dedupe`, and 3-way error classification; the four core T3/Web bundles (`project-drive-sync`, `t3-code-agent`, `pc-dev-workspace`, `web-session-handoff`) sync sanitized multi-project rules alongside six lean Web AI supervisor prompts (`orchestrator/workflows/web-supervisor-prompts.md`); and `fs-git-safety.mjs`, `control-plane.mjs`, and `cli-ux.mjs` add cross-platform lock/path/process-tree safety (`git-locks`), unknown config-key detection (`config-keys`), `git-hooks` and `controlCoverage` enforcement, MAST thrash/oscillation gates (`THRASH_TWO_STRIKE`, `STATE_OSCILLATION_LOOP`), real-disk 2x-5x scan speedups (`scripts/bench-scale.mjs`), task-oriented `--help` reverse indexes, and clean `EPIPE` exit.
 **v1.3.7 supervision hardening (scheduled-tier discipline, compaction/stale-queue telemetry, verifier gates):** `session-record --compacted <true|false> --queued-stale <n>` records `compacted` and `queuedStaleCount`; `SESSION_COMPACTED` is critical, forces immediate rotation even below `150m` / `800` / `30`, and fails `wakeup --strict`; `STALE_QUEUE_CALLBACKS` warns to drain stale `t3_queue` callbacks before `settle`; `drive.receipt` checks the live `code/_DRIVE_SYNC_RECEIPT.json` SHA against local `HEAD` (`DRIVE_CODE_STALE_HEAD` / `DRIVE_CODE_RECEIPT_STALE`); scheduled Web supervision emits the forced 5-field checklist (`QUEUE_CLEANUP`, `DRIVE_RECEIPT`, `ORCHESTRATOR_GATE`, `STALL_&_PARALLEL`, `EXTERNAL_SEARCH` with `NO_NEW_WAVE_DELTA`) at most 1x hourly max and rotates its thread every 12-15 wakeups via `web-handoff`; worker slices return `RESEARCH_EVIDENCE` / `RESEARCH_NEEDED:` plus before/after performance measurements; and independent verifiers apply Omission Audit, Wiring & Default-Path Check, and Fresh-Artifact Check alongside Provider-Blip Hysteresis and strict Thin-Coordinator enforcement across templates, workflows, skills, and Diataxis docs ([`docs/releases/v1.3.7.md`](docs/releases/v1.3.7.md)).
+**v1.3.8 extensibility, structured audit & prompt-engineering hardening:** declarative fail-closed `privacy` (`privacy.allowRules`, `privacy.ignorePathRegexes`), `audit` (`audit.customChecks`, `audit.maxLivingDocBytes`, `audit.livingDocs`), and `requirements` (configurable `operatorWordsPath`/`archiveDir`/`requirementDir`/`goalPromptsPath`/`ignorePathRegexes`) config hooks with nested unknown-key suggestions; structured `requirementBlockAudit` parsing of status fields, line-leading labels, bracket/table/shields/HTML badges with zero prose false positives; `mode: "steer"` default steering for active timer-loop thread(s) plus safe handled-callback `t3_queue` hygiene before `settle`; strictly read-only Drive `--dedupe-mode list --dry-run` preflight with `schemaVersion: 1` receipt migration (`DRIVE_CODE_RECEIPT_LEGACY_SCHEMA`); `manifest-clean` upgrade verify tier on `0` conflicts + `100%` upstream `upstreamShaParity`; P16/P17/P20 generic `Skills` terminology, version-neutral `agent-harness` gates, the `supervisor-workflows` skill as primary path with semantic `references/` slugs, lean progressive-disclosure `SKILL.md` bundles plus per-skill references, and the anti-bloat living-doc guard (`maxLivingDocBytes`/`livingDocs`, `<=1-page pointer map` Drive `INDEX` and modular docs) ([`docs/releases/v1.3.8.md`](docs/releases/v1.3.8.md)).
 **Modular living docs & anti-bloat:** `overwatch.mjs audit --stage invariants` includes a `living-docs` check backed by `audit.maxLivingDocBytes` (default `12288`; `null` disables) and `audit.livingDocs` (default `["_handoff/HANDOFF.md", "docs/progress/TODO.md"]`). It is advisory (`WARN`) by default and fails under `audit --strict`. Keep `_handoff/HANDOFF.md` and the Drive `INDEX` a strict `<=1-page pointer map` (current identity, active branch/HEAD, active session topology, links only; never per-turn/per-release narrative logs) and route growing history into small single-purpose docs under `docs/releases/`, `docs/decisions/`, `research/<topic>/`, and `results/YYYY-MM-DD-<label>/`. The lean [`supervisor-workflows`](orchestrator/skills/supervisor-workflows/SKILL.md) skill plus its semantic `references/` files are the modular pattern.
 
 ---
@@ -104,7 +105,7 @@ Long coding-agent sessions fail in three predictable ways:
 | [`harness/templates/`](harness/README.md) | Managed-block `AGENTS.md` & `AGENTS.t3.md`, `.agent-harness.example.json`, `agentScripts.test.mjs`, `HANDOFF.template.md`, `PROMPT.template.md`, and `docs-scaffold/` |
 | [`examples/`](examples/README.md) | Three copy-ready cockpit sets: Theo T3 recommended, single non-T3 harness, and combined non-T3 harnesses |
 | [`scripts/verify-release.mjs`](scripts/verify-release.mjs) | SemVer, `CHANGELOG.md`, release-notes, and `100%` CLI/config documentation coverage gate |
-| [`docs/`](docs/README.md) | Strict Diataxis four-quadrant documentation (`tutorials/`, `how-to/`, `reference/`, `explanation/`) and [`releases/`](docs/releases/v1.3.7.md) |
+| [`docs/`](docs/README.md) | Strict Diataxis four-quadrant documentation (`tutorials/`, `how-to/`, `reference/`, `explanation/`) and [`releases/`](docs/releases/v1.3.8.md) |
 
 ---
 
@@ -113,7 +114,7 @@ Long coding-agent sessions fail in three predictable ways:
 Clone a tagged release (or `main`) and scaffold any target repository:
 
 ```bash
-git clone --branch v1.3.7 https://github.com/punal100/agent-overwatch.git
+git clone --branch v1.3.8 https://github.com/punal100/agent-overwatch.git
 cd agent-overwatch
 
 # Check installed version and grouped everyday CLI help:
@@ -203,7 +204,7 @@ Read the full manual in [`orchestrator/skills/t3-code-agent/SKILL.md`](orchestra
 
 Full documentation lives in [`docs/README.md`](docs/README.md):
 
-- **Releases:** [Agent Overwatch v1.3.7 Release Notes](docs/releases/v1.3.7.md) · [Agent Overwatch v1.3.6 Release Notes](docs/releases/v1.3.6.md) · [v1.3.5 Release Notes](docs/releases/v1.3.5.md) · [v1.3.4 Release Notes](docs/releases/v1.3.4.md) · [v1.3.3 Release Notes](docs/releases/v1.3.3.md) · [v1.3.2 Release Notes](docs/releases/v1.3.2.md) · [v1.3.1 Release Notes](docs/releases/v1.3.1.md) · [v1.3.0 Release Notes](docs/releases/v1.3.0.md) · [Changelog](CHANGELOG.md)
+- **Releases:** [Agent Overwatch v1.3.8 Release Notes](docs/releases/v1.3.8.md) · [Agent Overwatch v1.3.7 Release Notes](docs/releases/v1.3.7.md) · [Agent Overwatch v1.3.6 Release Notes](docs/releases/v1.3.6.md) · [v1.3.5 Release Notes](docs/releases/v1.3.5.md) · [v1.3.4 Release Notes](docs/releases/v1.3.4.md) · [v1.3.3 Release Notes](docs/releases/v1.3.3.md) · [v1.3.2 Release Notes](docs/releases/v1.3.2.md) · [v1.3.1 Release Notes](docs/releases/v1.3.1.md) · [v1.3.0 Release Notes](docs/releases/v1.3.0.md) · [Changelog](CHANGELOG.md)
 - **Example sets:** [Choose Your Cockpit](examples/README.md) · [Theo T3 Code Recommended](examples/theo-t3-recommended/README.md) · [Single Non-T3 Harness](examples/single-harness-non-t3/README.md) · [Combined Non-T3 Harnesses](examples/combined-harness-non-t3/README.md)
 - **Tutorials:** [Quickstart — Onboard a Repository](docs/tutorials/quickstart.md)
 - **How-To Guides:** [Use Lean Web AI Supervisor Prompts](docs/how-to/web-supervisor-prompts.md) · [Drop-In Auto-Upgrade Prompts](docs/how-to/upgrade-prompts.md) · [Schedule Generic Web Supervision](docs/how-to/web-supervision-schedule.md) · [Dedicated T3 Cron Supervisor & Self-Rotation](docs/how-to/t3-self-rotation-and-cron.md) · [Supervise from a Web AI](docs/how-to/supervise-from-web-ai.md) · [Rotate Sessions Safely](docs/how-to/rotate-sessions-safely.md) · [Run an Opt-In Swarm](docs/how-to/run-an-opt-in-swarm.md)
@@ -221,7 +222,7 @@ node harness/tools/privacy-scan.mjs --repo .
 node harness/tools/overwatch.mjs audit --repo .
 node harness/tools/overwatch.mjs verify --repo .
 npm run pack:check
-node scripts/verify-release.mjs --tag v1.3.7
+node scripts/verify-release.mjs --tag v1.3.8
 ```
 
 Released under the [MIT License](LICENSE).
