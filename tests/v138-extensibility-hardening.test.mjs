@@ -31,7 +31,7 @@ import { nextPromptId, recordPrompt } from "../harness/tools/record-prompt.mjs";
 import { queryRequirements } from "../harness/tools/query-reqs.mjs";
 import { detectUnknownConfigKeys } from "../harness/tools/control-plane.mjs";
 import { adoptRepo } from "../installer/install.mjs";
-import { runAudit } from "../harness/tools/overwatch.mjs";
+import { buildPromptPointer, generatePrompt, runAudit, VALID_PROMPT_KINDS } from "../harness/tools/overwatch.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OVERWATCH_BIN = path.join(REPO_ROOT, "harness", "tools", "overwatch.mjs");
@@ -1305,5 +1305,285 @@ test("v1.3.8 requirementBlockAudit seeded property: prose marker words stay clea
     }
   } finally {
     fs.rmSync(repo, RM_OPTS);
+  }
+});
+
+// v1.3.8 Slice 3: default active timer-loop steering ("steer") and safe
+// handled-callback t3_queue hygiene across prompts, templates, workflows, skills, docs.
+
+function v138ReadRepoFile(rel) {
+  return fs.readFileSync(path.join(REPO_ROOT, ...rel.split("/")), "utf8");
+}
+
+function v138Squash(text) {
+  return String(text).replace(/\s+/g, " ").trim();
+}
+
+function v138BriefRefOfLength(total, stem) {
+  const prefix = ".cache/briefs/";
+  const suffix = ".md";
+  const stemLength = total - prefix.length - suffix.length;
+  assert.ok(stem.length <= stemLength, `stem ${stem} is too long for a ${total}-char brief reference`);
+  const ref = `${prefix}${stem}${"-".repeat(stemLength - stem.length)}${suffix}`;
+  assert.equal(ref.length, total);
+  return ref;
+}
+
+function v138AssertLfHygiene(rel, text, { requireAscii = false } = {}) {
+  if (requireAscii) {
+    assert.equal([...text].every((ch) => ch.charCodeAt(0) < 128), true, `${rel} must stay pure 7-bit ASCII`);
+  }
+  assert.equal(text.startsWith("\uFEFF"), false, `${rel} must not carry a UTF-8 BOM`);
+  assert.equal(text.includes("\r"), false, `${rel} must use LF line endings only`);
+  assert.equal(text.endsWith("\n"), true, `${rel} must end with a newline`);
+  assert.equal(/[ \t]+\n/.test(text), false, `${rel} must not carry trailing whitespace`);
+}
+
+function v138WebPromptSections(text) {
+  const headingRe = /^## (\d)\. ([^\n]+)$/gm;
+  const matches = [...text.matchAll(headingRe)];
+  const sections = new Map();
+  for (let i = 0; i < matches.length; i += 1) {
+    const start = matches[i].index + matches[i][0].length;
+    const end = i + 1 < matches.length ? matches[i + 1].index : text.length;
+    sections.set(Number(matches[i][1]), {
+      title: matches[i][2],
+      body: text.slice(start, end),
+    });
+  }
+  return sections;
+}
+
+function v138FencedTextBlocks(body) {
+  return [...body.matchAll(/^```text\n([\s\S]*?)^```$/gm)].map((match) => match[1]);
+}
+
+const V138_STEER_QUEUE_TOKENS = [
+  'mode: "steer"',
+  "active timer-loop thread(s)",
+  "t3_queue",
+  "handled-callback",
+  "targetRunId",
+];
+
+const V138_WEB_PROMPT_PACK_TITLES = [
+  "Pre-Live-Testing Deep Audit & Edge-Case Kickoff",
+  "Full Supervision Check (Interactive Standard)",
+  "Full Supervision Check (Quick-Ping)",
+  "Manual Web Session Handoff (Lean Pointer-Only)",
+  "Scheduled Supervision Wakeup (Operator-Gated)",
+  "Unattended Scheduled Wakeup (Autonomous Decision + T3 Peer Review)",
+  "High-Reasoning Deep Compliance & Omission Audit",
+  "Zero-Interference Harness Upgrade",
+];
+
+const V138_PROMPT8_PINNED_TOKENS = [
+  "t3_thread_list(includeSubagents=true)",
+  "GPU/RAM workloads are never disrupted",
+  "Do not spawn a colliding duplicate",
+  "chore/overwatch-v<ver>",
+  "agent-overwatch upgrade --repo .",
+  "preserving `.agent-harness.json`",
+  "node scripts/agent/overwatch.mjs verify --repo . --skip-hooks",
+  "node scripts/agent/overwatch.mjs audit --repo . --stage all --strict",
+  "node scripts/agent/overwatch.mjs doctor --repo . --redact-paths --strict",
+  "git worktree remove",
+  "git worktree prune",
+  "single-flight `drive-code-sync.mjs --check-dedupe --apply`",
+  "never stack a second sync on the same folder",
+  "Verified against:",
+];
+
+test("v1.3.8 generated supervisor prompts and pointers enforce steer-mode steering and safe queue hygiene within caps", () => {
+  const ref = v138BriefRefOfLength(75, "steer-queue");
+  for (const kind of ["web-schedule", "cron-supervisor", "orchestrator-goal"]) {
+    const full = generatePrompt(kind);
+    const pointer = buildPromptPointer(kind, ref);
+    for (const [label, text] of [[`${kind} full`, full], [`${kind} pointer`, pointer]]) {
+      for (const token of V138_STEER_QUEUE_TOKENS) {
+        assert.equal(text.includes(token), true, `${label} must include "${token}"`);
+      }
+      assert.equal(text.includes("never blind-cancel"), true, `${label} must forbid blind queue cancellation`);
+      if (label.endsWith(" full")) {
+        for (const token of ["session-record --queued-stale 0", "_handoff/HANDOFF.md", "STALE_QUEUE_CALLBACKS", "queuedStaleCount"]) {
+          assert.equal(text.includes(token), true, `${label} must include "${token}"`);
+        }
+      }
+      assert.equal(text.includes("\r"), false, `${label} must use LF only`);
+      assert.equal(text.endsWith("\n"), true, `${label} must end with a newline`);
+      assert.equal(/[ \t]+\n/.test(text), false, `${label} must not carry trailing whitespace`);
+      assert.equal([...text].every((ch) => ch.charCodeAt(0) < 128), true, `${label} must stay pure 7-bit ASCII`);
+    }
+    const flatFull = v138Squash(full).toLowerCase();
+    for (const token of [
+      'never use mode: "steer" for initial t3_thread_launch or worker launches',
+      "queue/restart only when intentionally queueing or restarting",
+    ]) {
+      assert.equal(flatFull.includes(token), true, `${kind} full prompt must preserve launch guardrail "${token}"`);
+    }
+    const flatPointer = v138Squash(pointer);
+    assert.equal(
+      flatPointer.includes("not on launch") || flatPointer.includes("on initial launches"),
+      true,
+      `${kind} pointer must warn against steer mode on initial launches`,
+    );
+    const limit = kind === "orchestrator-goal" ? 500 : 1500;
+    assert.equal(pointer.length < limit, true, `${kind} pointer length ${pointer.length} must stay under ${limit}`);
+  }
+
+  // All generated pointers keep their caps, LF endings, and no trailing whitespace.
+  const compactKinds = new Set(["web-instructions", "web-handoff", "orchestrator-goal", "worker-slice", "adversarial-verifier"]);
+  for (const kind of VALID_PROMPT_KINDS) {
+    const pointer = buildPromptPointer(kind, ref);
+    const limit = compactKinds.has(kind) ? 500 : 1500;
+    assert.equal(pointer.length < limit, true, `${kind} pointer length ${pointer.length} must stay under ${limit}`);
+    assert.equal(pointer.includes("\r"), false, `${kind} pointer must use LF only`);
+    assert.equal(pointer.endsWith("\n"), true, `${kind} pointer must end with a newline`);
+    assert.equal(/[ \t]+\n/.test(pointer), false, `${kind} pointer must not carry trailing whitespace`);
+    assert.equal([...pointer].every((ch) => ch.charCodeAt(0) < 128), true, `${kind} pointer must stay pure 7-bit ASCII`);
+  }
+});
+
+test("v1.3.8 Prompt 8 workflow and how-to mirror steer mode and safe queue hygiene while 8-prompt invariants stay unchanged", () => {
+  const workflowRel = "orchestrator/workflows/web-supervisor-prompts.md";
+  const howtoRel = "docs/how-to/web-supervisor-prompts.md";
+  const workflow = v138ReadRepoFile(workflowRel);
+  const howto = v138ReadRepoFile(howtoRel);
+  v138AssertLfHygiene(workflowRel, workflow, { requireAscii: true });
+  v138AssertLfHygiene(howtoRel, howto, { requireAscii: true });
+
+  const sections = v138WebPromptSections(workflow);
+  assert.deepEqual([...sections.keys()], [1, 2, 3, 4, 5, 6, 7, 8], "workflow must keep exactly 8 numbered prompts");
+  assert.deepEqual([...sections.values()].map((section) => section.title), V138_WEB_PROMPT_PACK_TITLES);
+  assert.equal(/^## 9\./m.test(workflow), false, "workflow must not add a ninth prompt");
+  for (const [number, section] of sections) {
+    const blocks = v138FencedTextBlocks(section.body);
+    assert.equal(blocks.length, 1, `Prompt ${number} must carry exactly one fenced text block`);
+    assert.equal(blocks[0].includes("<T3_CONNECTOR>"), true, `Prompt ${number} must keep the T3 connector placeholder`);
+    assert.equal(blocks[0].includes("<REMOTE_MCP_BRIDGE>"), true, `Prompt ${number} must keep the Remote MCP bridge placeholder`);
+    const flat = v138Squash(blocks[0]);
+    for (const token of V138_STEER_QUEUE_TOKENS) {
+      assert.equal(flat.includes(token), true, `Prompt ${number} must include "${token}"`);
+    }
+    assert.equal(flat.includes("never blind-cancel"), true, `Prompt ${number} must forbid blind queue cancellation`);
+  }
+
+  const workflowRows = [...workflow.matchAll(/^\| ([1-8]) \| \[/gm)].map((match) => match[1]);
+  assert.deepEqual(workflowRows, ["1", "2", "3", "4", "5", "6", "7", "8"], "workflow Quick Picker must keep 8 rows");
+  assert.equal(/^\| 9 \|/m.test(workflow), false, "workflow Quick Picker must not add a ninth row");
+  const howtoRows = [...howto.matchAll(/^\| ([1-8]) \| \[/gm)].map((match) => match[1]);
+  assert.deepEqual(howtoRows, ["1", "2", "3", "4", "5", "6", "7", "8"], "how-to Quick Picker must keep 8 rows");
+  assert.equal(/^\| 9 \|/m.test(howto), false, "how-to Quick Picker must not add a ninth row");
+
+  const section8Body = sections.get(8).body;
+  assert.equal(section8Body.includes("Prompt 8"), true, "Prompt 8 section must identify itself in the upgrade guidance");
+  const flat8 = v138Squash(v138FencedTextBlocks(section8Body).join("\n"));
+  for (const token of [...V138_PROMPT8_PINNED_TOKENS, ...V138_STEER_QUEUE_TOKENS]) {
+    assert.equal(flat8.includes(token), true, `Prompt 8 must include "${token}"`);
+  }
+  for (const token of ["never blind-cancel all queued entries", "promote still-needed follow-ups to the live successor", "session-record --queued-stale 0", "_handoff/HANDOFF.md"]) {
+    assert.equal(flat8.includes(token), true, `Prompt 8 queue hygiene missing "${token}"`);
+  }
+
+  const howtoFlat = v138Squash(howto);
+  for (const token of [
+    ...V138_STEER_QUEUE_TOKENS,
+    "never blind-cancel all queued entries",
+    "promote still-needed follow-ups to the live successor",
+    "session-record --queued-stale 0",
+    "GPU/RAM workloads are never disrupted",
+    "t3_thread_list(includeSubagents=true)",
+    "overwatch.mjs verify --repo . --skip-hooks",
+    "overwatch.mjs audit --repo . --stage all --strict",
+    "overwatch.mjs doctor --repo . --redact-paths --strict",
+    "prune the temporary worktree",
+    "drive-code-sync.mjs --check-dedupe --apply",
+  ]) {
+    assert.equal(howtoFlat.includes(token), true, `${howtoRel} missing "${token}"`);
+  }
+  for (const [label, text] of [[workflowRel, workflow], [howtoRel, howto]]) {
+    const lower = text.toLowerCase();
+    for (const slug of ["neon", "hydrogen", "deepseek", "gemini-4", "punal", "t3.codes", "c:\\", "d:\\", "/users/", "/home/", "file:///"]) {
+      assert.equal(lower.includes(slug), false, `${label} must stay vendor-neutral/privacy-clean without "${slug}"`);
+    }
+  }
+});
+
+test("v1.3.8 supervisor templates, skills, scheduled-wakeup, recovery Scenario 10, and how-tos stay synced on steer and queue hygiene", () => {
+  const surfaces = [
+    "harness/templates/AGENTS.md",
+    "harness/templates/AGENTS.t3.md",
+    "examples/theo-t3-recommended/AGENTS.md",
+    "orchestrator/skills/t3-code-agent/SKILL.md",
+    "orchestrator/skills/pc-dev-workspace/SKILL.md",
+    "orchestrator/skills/project-drive-sync/SKILL.md",
+    "orchestrator/workflows/scheduled-wakeup.md",
+    "orchestrator/workflows/recovery-playbooks.md",
+    "docs/how-to/web-supervision-schedule.md",
+    "docs/how-to/t3-self-rotation-and-cron.md",
+    "docs/how-to/rotate-sessions-safely.md",
+    "docs/how-to/supervise-from-web-ai.md",
+    "docs/how-to/upgrade-prompts.md",
+    "docs/how-to/web-supervisor-prompts.md",
+  ];
+  const sharedTokens = [
+    ...V138_STEER_QUEUE_TOKENS,
+    "never blind-cancel",
+    "promote",
+    "session-record --queued-stale 0",
+    "_handoff/HANDOFF.md",
+    "STALE_QUEUE_CALLBACKS",
+    "queuedStaleCount",
+    "t3_thread_launch",
+    "worker launches",
+  ];
+  for (const rel of surfaces) {
+    const text = v138ReadRepoFile(rel);
+    v138AssertLfHygiene(rel, text);
+    const flat = v138Squash(text);
+    for (const token of sharedTokens) {
+      assert.equal(flat.includes(token), true, `${rel} must include "${token}"`);
+    }
+    const lower = text.toLowerCase();
+    for (const slug of ["neon", "hydrogen", "deepseek", "gemini-4"]) {
+      assert.equal(lower.includes(slug), false, `${rel} must not contain vendor/model slug "${slug}"`);
+    }
+    // New steering/queue guidance lines stay pure ASCII even where older prose has arrows/dashes.
+    for (const line of text.split("\n")) {
+      if (line.includes('mode: "steer"') || line.includes("handled-callback") || line.includes("active timer-loop thread(s)")) {
+        assert.equal([...line].every((ch) => ch.charCodeAt(0) < 128), true, `${rel} new guidance line must stay pure ASCII: ${line.slice(0, 80)}`);
+      }
+    }
+  }
+
+  const recovery = v138ReadRepoFile("orchestrator/workflows/recovery-playbooks.md");
+  const scenarioStart = recovery.indexOf("## Scenario 10");
+  assert.notEqual(scenarioStart, -1, "recovery playbooks must keep Scenario 10");
+  const nextHeading = recovery.slice(scenarioStart + "## Scenario 10".length).search(/^## /m);
+  const scenario10 = nextHeading === -1 ? recovery.slice(scenarioStart) : recovery.slice(scenarioStart, scenarioStart + "## Scenario 10".length + nextHeading);
+  const scenarioFlat = v138Squash(scenario10);
+  for (const token of [
+    ...V138_STEER_QUEUE_TOKENS,
+    "list/read queued entries (message + `targetRunId`)",
+    "never blind-cancel all queued entries",
+    "never cancel a callback whose target run is live/unhandled or mid-flight",
+    "Promote/forward still-needed follow-ups to the live successor/active run",
+    "STALE_QUEUE_CALLBACKS",
+    "queuedStaleCount",
+    "session-record --repo . --queued-stale 0",
+    "_handoff/HANDOFF.md",
+  ]) {
+    assert.equal(scenarioFlat.includes(token), true, `recovery Scenario 10 missing "${token}"`);
+  }
+  assert.equal(scenario10.includes("handled-callback/stale/duplicate"), true, "Scenario 10 must classify handled-callback/stale/duplicate vs live/unhandled work");
+  assert.equal(scenario10.includes("target run already settled/completed or callback already processed"), true, "Scenario 10 must define handled/stale/duplicate classification");
+
+  const agentsT3 = v138ReadRepoFile("harness/templates/AGENTS.t3.md");
+  for (const term of ["opencode", "antigravity", "inbox-watchdog"]) {
+    assert.equal(
+      new RegExp(`(?<![A-Za-z0-9])${term}(?![A-Za-z0-9])`, "i").test(agentsT3),
+      false,
+      `harness/templates/AGENTS.t3.md must stay free of the forbidden harness term "${term}"`,
+    );
   }
 });

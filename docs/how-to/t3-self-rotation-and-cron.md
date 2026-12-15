@@ -27,6 +27,7 @@ The two procedures belong together: a schedule bound to the orchestrator dies or
 
 - Never call `schedule_task` with `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator. It replaces the live working session with a blank one (Thread Hijack), parks real work behind an Idle Trap, and keeps firing at a settled thread after rotation.
 - Keep the cron prompt generic and skill-anchored. A hand-written wave prompt drops the three standing skills and stops supervising when the wave ends.
+- **Default steering for active timer-loop thread(s) (v1.3.8):** when steering the active orchestrator or any active timer-loop/scheduled thread, use `t3_thread_send` explicit `mode: "steer"` (default `mode: "steer"`) so the message lands in the active turn instead of sitting behind timer wakeups; use `queue`/`restart` only when intentionally queueing or restarting, and never use `mode: "steer"` for initial `t3_thread_launch`/worker launches.
 - Keep live thread ids and schedule ids in untracked state; never commit a real project, environment, or thread id.
 
 ## 4. Run the Mechanical Self-Rotation
@@ -36,7 +37,7 @@ The two procedures belong together: a schedule bound to the orchestrator dies or
 3. Finish the current atomic write, commit cleanly, and exit `0` on `node scripts/agent/overwatch.mjs verify --repo .` plus `node scripts/agent/overwatch.mjs audit --repo .`.
 4. Write a `<= 40`-line `_handoff/HANDOFF.md` covering `HEAD`, landed commits, open metrics, the exact next task, verification commands, the cron thread id, and the current `Active Sessions & Harness Topology`.
 5. `t3_thread_launch` the successor with an explicit `modelSelection` and a message pointing at the handoff; use a fresh `workspaceStrategy` worktree when the tree is shared.
-6. Settle the predecessor with `t3_thread_organize`/`archive`, then record the successor id in the handoff before dispatching any new work.
+6. Before settling the predecessor with `t3_thread_organize`/`archive`, inspect `t3_queue` entries (message + `targetRunId`) and safely cancel ONLY verified handled-callback/stale/duplicate callbacks; never blind-cancel all queued entries or live/unhandled/mid-flight work, promote still-needed follow-ups to the live successor, and clear `--queued-stale 0` only after a genuine drain with evidence in `_handoff/HANDOFF.md`. Then record the successor id in the handoff before dispatching any new work.
 
 ## 5. Prevent Orphaned Schedules After Rotation
 
@@ -49,7 +50,7 @@ The two procedures belong together: a schedule bound to the orchestrator dies or
 
 1. Trigger `run_scheduled_task_now` once and confirm it discovered the correct orchestrator.
 2. Confirm the wakeup spent exactly one control-plane call and reported `sessionHealth` plus `requirementBlockAudit`.
-3. Confirm the `25 min` stall watchdog is active on every concurrent lane and that a silent lane gets inspected, steered once, then relaunched from its last clean commit.
+3. Confirm the `25 min` stall watchdog is active on every concurrent lane and that a silent lane gets inspected, steered once via `t3_thread_send` explicit `mode: "steer"` (default `mode: "steer"` for active timer-loop thread(s); `queue`/`restart` only when intentionally queueing or restarting), then relaunched from its last clean commit.
 4. Confirm the `2-4` parallel worktree floor held with `<= 1` writer per worktree, and that every merge passed a read-only adversarial verifier (`edit: deny`) that did not write the change.
 5. Confirm every `delegate_task`, `t3_thread_launch`, and `schedule_task` in the run carried an explicit `modelSelection`.
 
@@ -64,7 +65,7 @@ The two procedures belong together: a schedule bound to the orchestrator dies or
 
 1. Run `node scripts/agent/overwatch.mjs wakeup --repo . --json` and read `sessionHealth.compacted`, `sessionHealth.queuedStaleCount`, `sessionHealth.warnings` (`SESSION_COMPACTED`, `STALE_QUEUE_CALLBACKS`), and `report.drive.receipt` (`DRIVE_CODE_STALE_HEAD`, `DRIVE_CODE_RECEIPT_STALE`, `DRIVE_CODE_DIRTY_SYNC`).
 2. **Early compaction rotation:** `SESSION_COMPACTED` (from `session-record --repo . --compacted true`) is a critical finding that fails `wakeup --strict` and must trigger immediate rotation via `_handoff/HANDOFF.md` even when `ageMin < 150`, `itemCount < 800`, and `runCount < 30`; never continue a compacted thread.
-3. **Stale `t3_queue` cleanup before `settle`:** call `t3_queue` before settling or archiving any thread, cancel stale queued callbacks aimed at a finishing or rotated thread, and promote still-needed follow-ups to the live successor. Only after a genuine queue drain, record `session-record --repo . --queued-stale 0`; never call `settle` while `STALE_QUEUE_CALLBACKS` / `queuedStaleCount > 0` remains.
+3. **Safe handled-callback `t3_queue` cleanup before `settle`:** before settling or archiving any thread, call `t3_queue` to list/read queued entries (message + `targetRunId`) and classify each callback as handled-callback/stale/duplicate (target run already settled/completed or callback already processed) vs live/unhandled work. Safely cancel ONLY verified handled-callback/stale/duplicate callbacks aimed at a finishing or rotated thread; never blind-cancel all queued entries and never cancel a callback whose target run is live/unhandled or mid-flight; promote/forward still-needed follow-ups to the live successor. Keep `STALE_QUEUE_CALLBACKS` / `queuedStaleCount` telemetry; only after a genuine queue drain, record `session-record --queued-stale 0` (`session-record --repo . --queued-stale 0`) with evidence in `_handoff/HANDOFF.md`; never call `settle` while `STALE_QUEUE_CALLBACKS` / `queuedStaleCount > 0` remains.
 4. **`drive.receipt` check:** verify the live `code/_DRIVE_SYNC_RECEIPT.json` SHA (`head`) against local `git rev-parse HEAD`, not just the `INDEX` age. A present receipt with a mismatched head emits `DRIVE_CODE_STALE_HEAD`; an aged or otherwise stale receipt emits `DRIVE_CODE_RECEIPT_STALE`; a dirty receipt emits `DRIVE_CODE_DIRTY_SYNC`. Dispatch a one-way `drive-code-sync.mjs` refresh before dispatch or rotation when any warning fires.
 
 ## 9. Apply Provider-Blip Hysteresis
