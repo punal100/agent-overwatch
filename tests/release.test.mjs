@@ -85,7 +85,7 @@ function createUntaggedReleaseRepo() {
 }
 
 test("release integrity, SemVer tag parity, 100% CLI/config documentation coverage, and tracked-tree privacy pass", () => {
-  assert.equal(PACKAGE_VERSION, "1.3.6");
+  assert.equal(PACKAGE_VERSION, "1.3.7");
   const okRes = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: `v${PACKAGE_VERSION}` });
   assert.equal(okRes.ok, true, `release errors: ${okRes.errors.join("; ")}`);
   assert.equal(okRes.privacy.findings.length, 0);
@@ -97,6 +97,25 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
   assert.equal(pkg.files.includes("examples/"), true, "package files must ship the example sets");
+
+  const v137Notes = fs.readFileSync(path.join(REPO_ROOT, "docs", "releases", "v1.3.7.md"), "utf8");
+  for (const token of [
+    "SESSION_COMPACTED",
+    "STALE_QUEUE_CALLBACKS",
+    "--compacted",
+    "--queued-stale",
+    "QUEUE_CLEANUP",
+    "DRIVE_RECEIPT",
+    "ORCHESTRATOR_GATE",
+    "STALL_&_PARALLEL",
+    "EXTERNAL_SEARCH",
+    "RESEARCH_EVIDENCE",
+    "Provider-Blip Hysteresis",
+    "Omission Audit",
+    "Fresh-Artifact Check",
+  ]) {
+    assert.equal(v137Notes.includes(token), true, `v1.3.7 release notes missing required token: ${token}`);
+  }
 
   const v136Notes = fs.readFileSync(path.join(REPO_ROOT, "docs", "releases", "v1.3.6.md"), "utf8");
   for (const token of [

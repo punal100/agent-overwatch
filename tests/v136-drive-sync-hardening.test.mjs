@@ -1326,7 +1326,11 @@ test("v1.3.6 P10: sanitized multi-project Web Skills carry every generic delta a
 
 test("v1.3.6 release metadata, release notes, upgrade guide, docs index, README, and template versions stay in sync", () => {
   const pkg = JSON.parse(readRepoFile("package.json"));
-  assert.equal(pkg.version, "1.3.6");
+  const shipVersion = pkg.version;
+  const [shipMajor, shipMinor, shipPatch] = shipVersion.split(".").map((part) => Number.parseInt(part, 10));
+  const atLeastV136 =
+    shipMajor > 1 || (shipMajor === 1 && (shipMinor > 3 || (shipMinor === 3 && shipPatch >= 6)));
+  assert.equal(atLeastV136, true, `package.json must stay at v1.3.6 or newer (got ${shipVersion})`);
   assert.equal(pkg.scripts.test.includes("tests/v136-drive-sync-hardening.test.mjs"), true, "npm test must run the v1.3.6 suite");
 
   for (const rel of [
@@ -1334,7 +1338,7 @@ test("v1.3.6 release metadata, release notes, upgrade guide, docs index, README,
     "harness/templates/AGENTS.t3.md",
     "examples/theo-t3-recommended/AGENTS.md",
   ]) {
-    assert.equal(readRepoFile(rel).split("\n")[0], '<!-- overwatch:managed:start version="1.3.6" -->', `${rel} line 1 must carry the v1.3.6 managed-block version`);
+    assert.equal(readRepoFile(rel).split("\n")[0], `<!-- overwatch:managed:start version="${shipVersion}" -->`, `${rel} line 1 must carry the shipped managed-block version`);
   }
 
   const harnessCfg = JSON.parse(readRepoFile(".agent-harness.json"));
@@ -1407,7 +1411,7 @@ test("v1.3.6 release metadata, release notes, upgrade guide, docs index, README,
   const changelog = readRepoFile("CHANGELOG.md");
   assert.match(changelog, /^## \[1\.3\.6\] - 2026-12-14$/m);
   assert.equal(changelog.includes("Full release notes: [`docs/releases/v1.3.6.md`](docs/releases/v1.3.6.md)"), true);
-  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.6...HEAD"), true);
+  assert.equal(changelog.includes(`[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v${shipVersion}...HEAD`), true);
   assert.equal(changelog.includes("[1.3.6]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.6"), true);
   const v135Section = changelog.slice(changelog.indexOf("## [1.3.5]"), changelog.indexOf("## [1.3.4]"));
   for (const rel of ["harness/templates/AGENTS.md", "orchestrator/workflows/scheduled-wakeup.md"]) {
@@ -1417,10 +1421,10 @@ test("v1.3.6 release metadata, release notes, upgrade guide, docs index, README,
 
   const readme = readRepoFile("README.md");
   assertContainsAll("README.md", readme, [
-    "https://github.com/punal100/agent-overwatch/releases/tag/v1.3.6",
-    "Release v1.3.6",
-    "git clone --branch v1.3.6 ",
-    "verify-release.mjs --tag v1.3.6",
+    `https://github.com/punal100/agent-overwatch/releases/tag/v${shipVersion}`,
+    `Release v${shipVersion}`,
+    `git clone --branch v${shipVersion} `,
+    `verify-release.mjs --tag v${shipVersion}`,
     "docs/releases/v1.3.6.md",
     "Split-by-Audit-Type verifier routing",
     "bulk tier",
@@ -1433,7 +1437,7 @@ test("v1.3.6 release metadata, release notes, upgrade guide, docs index, README,
 
   const cliDoc = readRepoFile("docs/reference/cli-tools.md");
   assertContainsAll("docs/reference/cli-tools.md", cliDoc, [
-    "--tag v1.3.6",
+    `--tag v${shipVersion}`,
     "--allow-dirty",
     "--check-dedupe",
     "--write-complete",
