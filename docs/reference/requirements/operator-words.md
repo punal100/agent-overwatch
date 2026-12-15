@@ -135,3 +135,18 @@ Many issues regarding the prompt engineering for agent-harness, so update v1.3.8
 would you agree that the current web skills we have are word salads and break every possible prompt engineering good pratices?
 yes make it part of v1.3.8
 ```
+
+### P18 (2026-12-15 15:32 UTC) — v1.3.9 P18 unified T3-first MCP and canonical skill-root recommended setup directive
+
+```text
+You do this right now(so much conflicting skills, redundant skills and mcps) and also inform this for the session v1.3.9(recommended setup similar to how we recommended T3Code)
+context7 and tinyfish should live in t3code only with skills living in t3 code only, disable all the Skills and MCP in opencode and antigravity that i Added, there are redudant tinyfish skills only carry over the skills that are enabled in our tinyfish wrapper,
+this will be recommened workflow for t3 as well
+
+1. Unified multi-provider workflow under T3 Code: Run both Antigravity and OpenCode connected through T3 Code with a single, consistent setup.
+2. One single per-project skill location: Keep project-level skills in a single canonical directory per repository—no duplicate copies across provider-specific folders—usable by both Antigravity and OpenCode.
+3. One single global skill location: Keep personal cross-project skills in a single canonical global directory shared across both Antigravity and OpenCode, without duplicating files.
+4. Full control to remove or hide unwanted OpenCode skills: Eliminate lingering OpenCode skills (built-in, auto-scanned, plugin-injected, or cached) that remain visible even after disabling MCP servers.
+5. Configure MCPs and skill settings once in T3 Code: Manage MCP servers and skill toggles centrally in T3 Code and have OpenCode use them directly without maintaining duplicate configs in OpenCode.
+6. Reliable MCP and skill inheritance in T3-spawned subagents: Ensure OpenCode subagents spawned by T3 Code (even though they show up in OpenCode Desktop) still have full access to your T3-configured MCPs and shared skills.
+```
