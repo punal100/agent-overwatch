@@ -227,6 +227,7 @@ export function runExecFileAsync(bin, args, { cwd = process.cwd(), timeout = RCL
           stdout: String(stdout || ""),
           stderr: String(stderr || ""),
           error: error || null,
+          timedOut: Boolean(error && (error.killed || error.code === "ETIMEDOUT")),
         });
       });
       if (tracker && isKillableChildProcess(child)) tracker.add(child);
@@ -238,6 +239,7 @@ export function runExecFileAsync(bin, args, { cwd = process.cwd(), timeout = RCL
         stdout: "",
         stderr: "",
         error,
+        timedOut: Boolean(error && (error.killed || error.code === "ETIMEDOUT")),
       });
     }
   });
@@ -2641,19 +2643,26 @@ export function auditBuildCacheEnv(env = process.env, options = {}) {
 // restricted to non-main worktrees, and no worktree can land in more than one category.
 export function classifyStaleWorktrees(worktrees = []) {
   const list = Array.isArray(worktrees) ? worktrees.filter((wt) => wt && typeof wt === "object") : [];
-  const isDirty = (wt) => Number(wt.dirtyTracked || 0) > 0 || Number(wt.untracked || 0) > 0;
+  const isDirty = (wt) =>
+    Number(wt.dirtyTracked || 0) > 0 ||
+    Number(wt.untracked || 0) > 0 ||
+    wt.clean === false ||
+    wt.isDirty === true ||
+    wt.safetyCategory === "dirty-worktree";
   const prunable = list.filter((wt) => !wt.main && Boolean(wt.prunable || (!wt.locked && wt.missingPath)));
   const removable = list.filter(
     (wt) =>
       !wt.main &&
+      !wt.bare &&
       !wt.locked &&
       !wt.prunable &&
       !wt.missingPath &&
+      wt.removable !== false &&
       Boolean(wt.superseded) &&
       !isDirty(wt),
   );
   const dirtySuperseded = list.filter(
-    (wt) => !wt.main && !wt.prunable && !wt.missingPath && Boolean(wt.superseded) && isDirty(wt),
+    (wt) => !wt.main && !wt.bare && !wt.prunable && !wt.missingPath && Boolean(wt.superseded) && isDirty(wt),
   );
   return { prunable, removable, dirtySuperseded };
 }
@@ -4197,6 +4206,8 @@ export const HELP = [
   "           Hardening detectors: cron-governance, build-cache-env, stale-worktrees, git-locks, config-keys, git-hooks",
   "           --strict promotes hardening WARN findings to FAIL (exit 1)",
   "           Example: node scripts/agent/overwatch.mjs doctor --repo . --redact-paths --strict",
+  "  status   Alias for doctor (same checks and flags; prints status help on --help)",
+  "  help [cmd]  Print global help or focused help for a command (example: help doctor)",
   "  wakeup   Full status sweep (T3 MCP-first, disk, git, worktrees, audit, Drive; legacy probes opt-in)",
   "  session-record  Merge session health into .cache/overwatch-session.json (rotation & MAST thrash gates)",
   "  prompt   Print a privacy-clean supervision prompt (--kind web-schedule|web-instructions|web-handoff|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier; --brief-out <path> for pointer mode)",
@@ -4207,7 +4218,7 @@ export const HELP = [
   "",
   "Common Flags:",
   "  --repo | --target <path> --cockpit | --harness <t3|opencode|antigravity|claude-code|kilo|codex|generic|all>",
-  "  --dry-run --apply --force --json --no-color --stage <all|privacy|invariants|hardcodes|diataxis>",
+  "  --dry-run --apply --force --yes --json --no-color --stage <all|privacy|invariants|hardcodes|diataxis>",
   "  --strict --staged --strict-diff --skip-hooks --skip-verify --include-legacy",
   "  --with-docs --no-docs --with-tests --no-tests --source <dir> --redact-paths --help",
   "  --ag-home <dir> --index <file> --index-max-age-h <n> --yellow <n> --red <n>",
@@ -4253,7 +4264,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
       return false;
     };
     if (opts.command === "help") {
-      if (!opts.helpTarget) { out(HELP); return 0; }
+      if (!opts.helpTarget || opts.helpTarget === "help") { out(HELP); return 0; }
       if (!emitHelpFor(opts.helpTarget)) {
         throw new Error(formatUnknownCommandError(opts.helpTarget, OVERWATCH_COMMANDS, { binName: "node scripts/agent/overwatch.mjs" }));
       }

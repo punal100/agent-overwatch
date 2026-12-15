@@ -25,11 +25,21 @@ import {
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BIN_PATH = path.join(REPO_ROOT, "bin", "agent-overwatch.mjs");
+const OVERWATCH_PATH = path.join(REPO_ROOT, "harness", "tools", "overwatch.mjs");
 const CLI_UX_PATH = path.join(REPO_ROOT, "harness", "tools", "cli-ux.mjs");
 const ANSI_RE = /\x1b\[/;
 
 function runBin(args, { env = process.env, cwd = REPO_ROOT } = {}) {
   return spawnSync(process.execPath, [BIN_PATH, ...args], {
+    cwd,
+    env,
+    encoding: "utf8",
+    windowsHide: true,
+  });
+}
+
+function runOverwatch(args, { env = process.env, cwd = REPO_ROOT } = {}) {
+  return spawnSync(process.execPath, [OVERWATCH_PATH, ...args], {
     cwd,
     env,
     encoding: "utf8",
@@ -535,5 +545,76 @@ test("P12-D: adversarial audit regressions (redaction, prototype safety, -- term
     assert.equal(auditPass.stderr, "", "passing audit must not emit stderr remediation hints");
   } finally {
     cleanup(baseDir);
+  }
+});
+
+test("P12-D: help help, bare -- terminator, help -- --help, prototype-chain rejection, and global HELP tokens stay in parity across both entrypoints (R2B-P2-2/R2B-P2-3)", () => {
+  const entrypoints = [
+    { name: "bin/agent-overwatch.mjs", run: runBin },
+    { name: "harness/tools/overwatch.mjs", run: runOverwatch },
+  ];
+
+  for (const { name, run } of entrypoints) {
+    const globalHelp = run(["--help"]);
+    assert.equal(globalHelp.status, 0, `${name} --help failed: ${globalHelp.stderr}`);
+    assert.equal(globalHelp.stderr, "");
+    assert.equal(globalHelp.stdout.includes("--yes"), true, `${name} --help must list --yes`);
+    assert.match(globalHelp.stdout, /alias for doctor/i, `${name} --help must document the status alias`);
+    assert.equal(globalHelp.stdout.includes("help [cmd]"), true, `${name} --help must document the help [cmd] verb`);
+
+    const helpHelp = run(["help", "help"]);
+    assert.equal(helpHelp.status, 0, `${name} help help failed: ${helpHelp.stderr}`);
+    assert.equal(helpHelp.stderr, "", `${name} help help must not write stderr`);
+    assert.match(helpHelp.stdout, /What do you want to do\?/);
+    assert.equal(helpHelp.stdout, globalHelp.stdout, `${name} help help must print global help`);
+    const helpDashHelp = run(["help", "--help"]);
+    assert.equal(helpDashHelp.status, 0, `${name} help --help failed: ${helpDashHelp.stderr}`);
+    assert.equal(helpHelp.stdout, helpDashHelp.stdout, `${name} help help must match help --help`);
+
+    const helpBareDash = run(["help", "--"]);
+    assert.equal(helpBareDash.status, 0, `${name} help -- failed: ${helpBareDash.stderr}`);
+    assert.equal(helpBareDash.stdout, globalHelp.stdout, `${name} help -- must print global help`);
+
+    const doctorBareDash = run(["doctor", "--"]);
+    assert.equal(doctorBareDash.status, 0, `${name} doctor -- failed: ${doctorBareDash.stderr || doctorBareDash.stdout}`);
+    assert.equal(ANSI_RE.test(doctorBareDash.stdout + doctorBareDash.stderr), false);
+
+    const helpAfterDash = run(["help", "--", "--help"]);
+    assert.equal(helpAfterDash.status, 1, `${name} help -- --help must fail closed`);
+    assert.equal(helpAfterDash.stdout, "", `${name} help -- --help must not write stdout`);
+    assert.match(helpAfterDash.stderr, /--help/);
+
+    const helpDoctorDashHelp = run(["help", "doctor", "--help"]);
+    assert.equal(helpDoctorDashHelp.status, 0, `${name} help doctor --help failed: ${helpDoctorDashHelp.stderr}`);
+    assert.match(helpDoctorDashHelp.stdout, /doctor/i);
+
+    for (const rejected of [
+      ["help", "help", "help"],
+      ["help", "--", "help"],
+      ["help", "--", "doctor"],
+      ["--help", "--", "foo"],
+      ["doctor", "--help", "--", "foo"],
+      ["doctor", "--", "foo"],
+    ]) {
+      const res = run(rejected);
+      assert.equal(res.status, 1, `${name} ${rejected.join(" ")} must fail closed`);
+      assert.equal(res.stdout, "", `${name} ${rejected.join(" ")} must not write stdout`);
+    }
+
+    for (const protoArg of [
+      ["help", "__proto__"],
+      ["help", "constructor"],
+      ["help", "toString"],
+      ["help", "--", "__proto__"],
+      ["help", "--", "constructor"],
+      ["help", "--", "toString"],
+      ["__proto__", "--help"],
+      ["constructor", "--help"],
+      ["toString", "--help"],
+    ]) {
+      const res = run(protoArg);
+      assert.equal(res.status, 1, `${name} ${protoArg.join(" ")} must exit 1`);
+      assert.equal(res.stdout, "", `${name} ${protoArg.join(" ")} must not write stdout`);
+    }
   }
 });

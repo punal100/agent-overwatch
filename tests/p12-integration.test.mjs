@@ -19,6 +19,7 @@ import {
   runAudit,
   runCli,
   runDoctor,
+  runExecFileAsync,
   writePromptBrief,
 } from "../harness/tools/overwatch.mjs";
 
@@ -233,6 +234,84 @@ test("P12 integration: auditStaleWorktrees never recommends git worktree remove 
   });
   assert.equal(removableCase.removable.length, 1);
   assert.match(removableCase.detail, /git worktree remove/);
+});
+
+test("P12 integration: auditStaleWorktrees fails closed for failed-status and bare worktrees (R2A2-P2-1)", () => {
+  const failedStatus = auditStaleWorktrees(REPO_ROOT, {
+    redactPaths: true,
+    worktreeData: {
+      worktrees: [
+        { path: "/repo", main: true, superseded: false, dirtyTracked: 0, untracked: 0 },
+        {
+          path: "/repo-failed-status",
+          main: false,
+          superseded: true,
+          dirtyTracked: 0,
+          untracked: 0,
+          clean: false,
+          removable: false,
+          safetyCategory: "dirty-worktree",
+          prunable: false,
+          missingPath: false,
+          locked: false,
+        },
+      ],
+    },
+  });
+  assert.equal(failedStatus.removable.length, 0);
+  assert.equal(failedStatus.prunable.length, 0);
+  assert.equal(failedStatus.dirtySuperseded.length, 1);
+  assert.equal(failedStatus.detail.includes("git worktree remove"), false);
+
+  const bareWithLegacyFlags = auditStaleWorktrees(REPO_ROOT, {
+    redactPaths: true,
+    worktreeData: {
+      worktrees: [
+        { path: "/repo", main: true, superseded: false, dirtyTracked: 0, untracked: 0 },
+        {
+          path: "/repo-bare",
+          main: false,
+          bare: true,
+          superseded: true,
+          dirtyTracked: 0,
+          untracked: 0,
+          clean: true,
+          removable: true,
+          prunable: false,
+          missingPath: false,
+          locked: false,
+        },
+      ],
+    },
+  });
+  assert.equal(bareWithLegacyFlags.removable.length, 0);
+  assert.equal(bareWithLegacyFlags.prunable.length, 0);
+
+  const bareMinimal = auditStaleWorktrees(REPO_ROOT, {
+    redactPaths: true,
+    worktreeData: {
+      worktrees: [
+        { path: "/repo", main: true, superseded: false, dirtyTracked: 0, untracked: 0 },
+        { path: "/repo-bare-minimal", main: false, bare: true, superseded: true },
+      ],
+    },
+  });
+  assert.equal(bareMinimal.removable.length, 0);
+});
+
+test("P12 integration: runExecFileAsync populates timedOut on a real timed-out child process (R2A2-P2-2)", async () => {
+  const startedAt = Date.now();
+  const timedOutRes = await runExecFileAsync(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], { timeout: 150 });
+  assert.equal(timedOutRes.ok, false);
+  assert.equal(timedOutRes.timedOut, true);
+  assert.ok(Date.now() - startedAt < 5000, "timed-out child process must be killed promptly");
+  assert.equal(typeof timedOutRes.stdout, "string");
+  assert.equal(typeof timedOutRes.stderr, "string");
+
+  const okRes = await runExecFileAsync(process.execPath, ["-e", "process.stdout.write('ok')"], { timeout: 5000 });
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.timedOut, false);
+  assert.equal(okRes.stdout, "ok");
 });
 
 test("P12 integration: session-record and wakeup enforce MAST thrash, checkpoint SHA, and state oscillation gates", async () => {
