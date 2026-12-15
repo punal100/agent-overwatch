@@ -148,6 +148,8 @@ const OVERWATCH_KNOWN_FLAGS = Object.freeze([
   "--active-verifiers",
   "--worker-idle-min",
   "--backlog-open",
+  "--compacted",
+  "--queued-stale",
   "--last-research-at",
   "--last-rotation-at",
   "--cron-role",
@@ -1086,6 +1088,8 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
       activeWorkers: 0,
       activeVerifiers: 0,
       backlogOpen: false,
+      compacted: false,
+      queuedStaleCount: 0,
       lastResearchAgeMin: null,
       lastRotationAt: null,
       cronThreadRole: null,
@@ -1116,6 +1120,8 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
   const activeWorkers = sessionNumber(state.activeWorkers);
   const activeVerifiers = sessionNumber(state.activeVerifiers);
   const backlogOpen = state.backlogOpen === true;
+  const compacted = state.compacted === true;
+  const queuedStaleCount = sessionNumber(state.queuedStaleCount);
   const lastResearchAgeMin = sessionAgeMinutes(state.lastResearchAt, nowMs);
   const lastRotationAt = sessionIso(state.lastRotationAt);
   const cronThreadRole = typeof state.cronThreadRole === "string" && CRON_THREAD_ROLES.includes(state.cronThreadRole)
@@ -1126,6 +1132,7 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
   if (ageMin !== null && ageMin >= thresholds.agentAgeWarnMin) rotationReasons.push("age");
   if (itemCount >= thresholds.sessionRotationMaxItems) rotationReasons.push("items");
   if (runCount >= thresholds.sessionRotationMaxRuns) rotationReasons.push("runs");
+  if (compacted) rotationReasons.push("compaction");
 
   const stalledWorkers = normalizeWorkerIdleRows(state.workerIdleMin)
     .filter((row) => row.idleMin >= thresholds.workerStallWarnMin);
@@ -1149,6 +1156,8 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
     activeWorkers,
     activeVerifiers,
     backlogOpen,
+    compacted,
+    queuedStaleCount,
     lastResearchAgeMin,
     lastRotationAt,
     cronThreadRole,
@@ -1165,6 +1174,8 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
   if (hasThrashFields) health.thrash = thrash;
   if (parseError) health.parseError = String(parseError);
   if (health.rotationRequired) health.warnings.push("SESSION_ROTATION_REQUIRED");
+  if (compacted) health.warnings.push("SESSION_COMPACTED");
+  if (queuedStaleCount > 0) health.warnings.push("STALE_QUEUE_CALLBACKS");
   if (stalledWorkers.length > 0) health.warnings.push("STALLED_WORKERS");
   if (parallelismDeficit) health.warnings.push("PARALLELISM_DEFICIT");
   if (researchStale) health.warnings.push("RESEARCH_STALE");
@@ -1283,6 +1294,23 @@ function buildSessionFields(session = {}) {
     }
     fields.backlogOpen = session.backlogOpen === "true";
   }
+  if (session.compacted !== null && session.compacted !== undefined) {
+    if (typeof session.compacted === "boolean") {
+      fields.compacted = session.compacted;
+    } else if (session.compacted === "true") {
+      fields.compacted = true;
+    } else if (session.compacted === "false") {
+      fields.compacted = false;
+    } else {
+      throw new SessionRecordError("SESSION_INVALID_ARGS", `Invalid --compacted "${session.compacted}". Expected true or false.`);
+    }
+  }
+  if (session.queuedStale !== null && session.queuedStale !== undefined) {
+    if (typeof session.queuedStale === "boolean") {
+      throw new SessionRecordError("SESSION_INVALID_ARGS", `Invalid --queued-stale "${session.queuedStale}". Expected a non-negative integer.`);
+    }
+    fields.queuedStaleCount = parseSessionCount(session.queuedStale, "--queued-stale");
+  }
   if (session.lastResearchAt !== null && session.lastResearchAt !== undefined) fields.lastResearchAt = parseSessionIso(session.lastResearchAt, "--last-research-at");
   if (session.lastRotationAt !== null && session.lastRotationAt !== undefined) fields.lastRotationAt = parseSessionIso(session.lastRotationAt, "--last-rotation-at");
   if (session.cronRole !== null && session.cronRole !== undefined) {
@@ -1353,6 +1381,8 @@ export function recordSessionState({ repo = process.cwd(), reset = false, sessio
     activeVerifiers: sessionNumber(base.activeVerifiers),
     workerIdleMin: normalizeWorkerIdleMap(base.workerIdleMin),
     backlogOpen: base.backlogOpen === true,
+    compacted: base.compacted === true,
+    queuedStaleCount: sessionNumber(base.queuedStaleCount),
     lastResearchAt: sessionIso(base.lastResearchAt),
     lastRotationAt: sessionIso(base.lastRotationAt),
     cronThreadRole: typeof base.cronThreadRole === "string" && CRON_THREAD_ROLES.includes(base.cronThreadRole) ? base.cronThreadRole : null,
@@ -1435,39 +1465,45 @@ Apply all three standing Web Skills on every tick, in this order:
 2. t3-code-agent - drive T3 Code threads through MCP telemetry and handoffs.
 3. project-drive-sync - keep the project Drive mirror and INDEX current.
 
-## Tick sequence (never skip or reorder)
-1. Single-plane T3 telemetry: run node scripts/agent/overwatch.mjs wakeup --repo . --json
-   and read the JSON as the only source of session truth. Do not infer status from chat
-   text. If the command fails, stop and report the failure instead of guessing.
-2. Mandatory live external research: for the current hardest blocker, run fresh external
-   research every tick (web search, papers, vendor forums, and official documentation via
-   Context7). Refresh research on an hourly cadence; treat any research older than 90m as
-   stale. Record the exact sources and what changed since the last tick. Never reuse
-   yesterday's answer for today's blocker.
-3. Mechanical rotation gate: rotate when ANY limit is reached - age >= 150m
-   (150 minutes), itemCount >= 800 items, or runCount >= 30 runs. A rotation writes
-   _handoff/HANDOFF.md, launches a fresh orchestrator thread, and retires the old one.
-   Also verify the Dedicated Cron Supervisor is healthy and runs on its own dedicated
-   thread; NEVER run cron on the Main Orchestrator.
-4. Parallel isolated-worktree floor: keep at least 2-4 independent lanes active when the
-   backlog is open. Every delegate_task and t3_thread_launch must carry an explicit
-   modelSelection (<provider>/<model>#<variant>). Run a 25m (25-minute) stall watchdog on
-   every lane and reassign stalled work. Staff an independent adversarial verifier stack
-   with Split-by-Audit-Type routing: mechanical per-slice build/test verifiers stay on
-   the bulk tier (escalating Round-2+ math/CUDA/geometry/concurrency bugs to the
+## Forced 5-field structured output checklist
+Every scheduled wakeup MUST emit all five fields non-empty, verbatim by name. This is
+mandatory especially on scheduled/fast tier models; an omitted or empty field is a failed
+tick.
+
+1. QUEUE_CLEANUP: inspect and cancel stale t3_queue callbacks before settle; surface
+   STALE_QUEUE_CALLBACKS and queuedStaleCount.
+2. DRIVE_RECEIPT: verify the live code/_DRIVE_SYNC_RECEIPT.json SHA against local HEAD,
+   not just INDEX; surface DRIVE_CODE_STALE_HEAD or DRIVE_CODE_RECEIPT_STALE.
+3. ORCHESTRATOR_GATE: read single-plane T3 telemetry from
+   node scripts/agent/overwatch.mjs wakeup --repo . --json and treat its JSON as the only
+   session truth. Rotate via _handoff/HANDOFF.md when age >= 150m, itemCount >= 800,
+   runCount >= 30, OR early auto-compaction (SESSION_COMPACTED) is true even below those
+   limits. Confirm the Dedicated Cron Supervisor is healthy on its own thread and
+   NEVER run cron on the Main Orchestrator. If telemetry fails, stop and report it.
+4. STALL_&_PARALLEL: keep 2-4 isolated lanes active when the backlog is open, each with
+   an explicit modelSelection (<provider>/<model>#<variant>); enforce thin-coordinator
+   rules (delegate every implementation slice; no solo-coding), run a 25m stalled-worker
+   watchdog, and route verifiers by Split-by-Audit-Type: mechanical per-slice checks stay
+   on the bulk tier (escalating Round-2+ math/CUDA/geometry/concurrency bugs to the
    high-reasoning tier), while all visual/UI audits, doc-alignment/Diataxis audits, and
    milestone/release code audits MUST run on an independent Read-Only high-reasoning tier
-   auditor.
-5. Anti-Substitution and silent-block audit: reject work that substitutes a cheaper
-   deliverable, and surface every Blocked, PARTIAL, or STUB marker explicitly. A silent
-   partial result is a failed tick.
-6. Drive freshness and INDEX gate: confirm project-drive-sync pushed the latest state,
-   that the INDEX exists, and that its age is inside the configured window before
-   declaring the tick complete.
+   auditor. Apply Anti-Substitution: reject and surface Blocked, PARTIAL, or STUB work.
+5. EXTERNAL_SEARCH: run 1 concrete cited web/docs search query for the active slice's
+   risk and cite the source URL (Context7, official docs, papers, forums; hourly cadence,
+   treat research older than 90m as stale). Only when HEAD and all lanes are unchanged
+   since the prior tick, emit explicit NO_NEW_WAVE_DELTA instead. Never reuse yesterday's
+   answer for today's blocker.
+
+## Cadence and thread rotation
+- Run at most 1x hourly max cadence (one slot per hour; no 4x staggered slots that cause
+  1-6 min collisions).
+- Rotate the Web supervision thread every 12-15 wakeups via web-handoff to prevent
+  template inertia: node scripts/agent/overwatch.mjs prompt --kind web-handoff
 
 ## Completion report
-End every tick with: telemetry summary, research sources, rotation decision, lane and
-model assignments, verifier verdicts, Anti-Substitution findings, and Drive/INDEX state.
+End every tick with the five checklist fields above, telemetry summary, research
+sources, rotation decision, lane and model assignments, verifier verdicts,
+Anti-Substitution findings, and Drive/INDEX state.
 `,
   "cron-supervisor": `# Dedicated T3 Cron Supervisor (generic project)
 
@@ -1482,9 +1518,16 @@ must never inherit its working context.
    project <project-id> and choose the thread that is currently orchestrating; never
    hardcode a thread id, branch name, or delivery label.
 2. Evaluate health with: node scripts/agent/overwatch.mjs wakeup --repo . --json
-   Read sessionHealth: ageMin, itemCount, runCount, rotationRequired, stalledWorkers,
-   parallelismDeficit, researchStale, cronHijackRisk, and warnings.
-3. When rotation is required (age >= 150m, itemCount >= 800, or runCount >= 30):
+   Read sessionHealth: ageMin, itemCount, runCount, compacted, queuedStaleCount,
+   rotationRequired, stalledWorkers, parallelismDeficit, researchStale, cronHijackRisk,
+   drive.receipt, and warnings. Honor SESSION_COMPACTED for immediate rotation even when
+   age < 150m, items < 800, and runs < 30.
+3. Inspect and drain stale t3_queue callbacks before settling threads; surface
+   STALE_QUEUE_CALLBACKS and queuedStaleCount in every cycle report.
+4. Inspect drive.receipt and report stale Drive code sync evidence
+   (DRIVE_CODE_STALE_HEAD / DRIVE_CODE_RECEIPT_STALE) before declaring the cycle clean.
+5. When rotation is required (age >= 150m, itemCount >= 800, runCount >= 30, or
+   SESSION_COMPACTED is true):
    - Write or refresh _handoff/HANDOFF.md with objective, state, open work, and risks.
    - Launch a clean replacement with t3_thread_launch on a fresh thread with an explicit
      modelSelection (<provider>/<model>#<variant>).
@@ -1492,10 +1535,10 @@ must never inherit its working context.
      is reachable.
    Rotation settles the old orchestrator only after the handoff is durable, and it
    preserves every uncommitted writer slice.
-4. Never wipe an active orchestrator's working context, never interrupt a writer
+6. Never wipe an active orchestrator's working context, never interrupt a writer
    mid-commit, and never delete uncommitted work. If a lane is mid-slice, wait for its
    atomic commit or record the exact blocker in the handoff.
-5. When stalledWorkers or parallelismDeficit appears, raise it on the orchestrator
+7. When stalledWorkers or parallelismDeficit appears, raise it on the orchestrator
    thread with the exact evidence; do not silently reassign ownership.
 
 ## Safety invariants
@@ -1519,7 +1562,8 @@ slice yourself.
    stalled lane is reassigned or cancelled with evidence, never left silent.
 4. proactive self-rotation: when age >= 150m, itemCount >= 800, or runCount >= 30,
    write _handoff/HANDOFF.md and hand the goal to a fresh orchestrator before context
-   degrades. Rotation is routine, not an emergency.
+   degrades. Rotation is routine, not an emergency. Early auto-compaction
+   (SESSION_COMPACTED) triggers immediate rotation even below 150m / 800 / 30.
 5. 4-stage audit before every merge: privacy, invariants, hardcodes, and Diataxis. Route
    audits by Split-by-Audit-Type: mechanical per-slice build/test verifiers stay on the
    bulk tier (escalating Round-2+ math/CUDA/geometry/concurrency bugs to the
@@ -1534,6 +1578,11 @@ slice yourself.
    explanation quadrant and is indexed.
 9. Anti-Substitution: reject Blocked, PARTIAL, and STUB deliverables unless the operator
    explicitly accepted the reduced scope in writing.
+10. Strict Thin-Coordinator enforcement: delegate every implementation and cleanup slice;
+    no solo-coding even in late cleanup phases.
+11. Provider-Blip Hysteresis: verify orchestrator_capabilities and run 1 clean retry
+    before failing over bulk tier lanes to the high-reasoning tier; never write unverified
+    transient outage claims into _handoff/HANDOFF.md.
 
 ## Reporting
 Return a compact status: lanes, owners, modelSelection, verifier verdicts, audit results,
@@ -1555,6 +1604,12 @@ Implement exactly one slice for <project-id>: <slice-name>.
 - Read the real files, existing tests, and configuration before changing anything.
 - Run skeptical checks against the diff, the tests, and the declared invariants.
 - Keep changes minimal, consistent with the surrounding style, and zero-dependency.
+- RESEARCH_EVIDENCE: before coding unfamiliar APIs or any Round-2+ fix, cite primary
+  docs, Context7, or search sources. If a subagent lacks MCP research tools, emit
+  explicit RESEARCH_NEEDED: <topic> instead. Silent parametric-memory fallback is
+  forbidden.
+- PERFORMANCE: whenever runtime or compute paths are modified, record before and after
+  measurements with exact commands and compare against the baseline.
 - Run targeted tests plus the repository's full verification commands.
 - Commit atomically: make one atomic commit with a conventional message; never force-push
   and never rewrite shared history.
@@ -1586,6 +1641,16 @@ edit: deny. Do not modify, format, or delete any file.
    required deliverable for a cheaper one.
 7. Check Diataxis purity: tutorials stay tutorials, how-tos stay procedural, reference
    stays factual, explanation stays conceptual, and every document is indexed.
+
+## Explicit verification gates
+1. Omission Audit: cross-check changed areas against
+   docs/reference/requirements/operator-words.md and pinned version/prerequisite manifests
+   for missing items, not just diff lines.
+2. Wiring & Default-Path Check: confirm live production wiring (no unmounted or
+   tree-shaken dead code) and at least one non-mocked E2E enablement test for opt-in
+   (default OFF) guards.
+3. Fresh-Artifact Check: verify tested binaries/artifacts were built after the latest
+   patch commit.
 
 ## Verdict
 Return exactly one verdict with evidence:
@@ -1638,11 +1703,19 @@ opens with Verified against:, then STOP.
 Read the full brief at {{BRIEF}} before starting this tick.
 
 Apply pc-dev-workspace, t3-code-agent, and project-drive-sync on EVERY tick.
-Run node scripts/agent/overwatch.mjs wakeup --repo . --json first, then refresh
-external research for the hardest blocker (hourly, stale at 90m). Rotate at 150m /
-800 items / 30 runs on a Dedicated Cron Supervisor thread never bound to the Main
-Orchestrator. Keep 2-4 isolated lanes with explicit modelSelection and a 25m stall
-watchdog, audit Anti-Substitution, and verify Drive freshness plus INDEX.
+Emit all 5 forced fields non-empty: QUEUE_CLEANUP (drain stale t3_queue callbacks
+before settle; STALE_QUEUE_CALLBACKS / queuedStaleCount), DRIVE_RECEIPT (live
+code/_DRIVE_SYNC_RECEIPT.json SHA vs local HEAD, not just INDEX;
+DRIVE_CODE_STALE_HEAD / DRIVE_CODE_RECEIPT_STALE), ORCHESTRATOR_GATE (single-plane
+T3 telemetry via node scripts/agent/overwatch.mjs wakeup --repo . --json; rotate at
+150m / 800 items / 30 runs or early SESSION_COMPACTED; Dedicated Cron Supervisor
+healthy; NEVER run cron on Main Orchestrator), STALL_&_PARALLEL (2-4 isolated lanes,
+explicit modelSelection, 25m watchdog, thin coordinator, Split-by-Audit-Type bulk
+tier / high-reasoning tier, Anti-Substitution Blocked/PARTIAL/STUB), EXTERNAL_SEARCH
+(1 cited query + source URL, hourly, stale at 90m; NO_NEW_WAVE_DELTA only when HEAD
+and lanes are unchanged). Run 1x hourly max cadence; rotate the Web supervision
+thread every 12-15 wakeups via
+node scripts/agent/overwatch.mjs prompt --kind web-handoff.
 `,
   "cron-supervisor": `# Dedicated T3 Cron Supervisor pointer
 
@@ -1651,32 +1724,40 @@ Read the full brief at {{BRIEF}} before the cycle.
 Run every ${DEFAULT_T3_CRON_INTERVAL_MIN} minutes (everyMs: ${DEFAULT_T3_CRON_INTERVAL_MS}; distinct from 1h Web schedules) with
 freshSession: true on your OWN thread, never bound to the Main Orchestrator.
 Discover the active Main Orchestrator with t3_thread_list, then evaluate
-node scripts/agent/overwatch.mjs wakeup --repo . --json. Rotate at 150m / 800 items /
-30 runs via _handoff/HANDOFF.md and t3_thread_launch with explicit modelSelection.
-Settle the old thread only after the handoff is durable; never wipe active context.
+node scripts/agent/overwatch.mjs wakeup --repo . --json. Read compacted and
+queuedStaleCount from sessionHealth; drain stale t3_queue callbacks before settling
+(STALE_QUEUE_CALLBACKS); honor SESSION_COMPACTED for immediate rotation even when
+age < 150m, items < 800, and runs < 30; inspect drive.receipt and report
+DRIVE_CODE_STALE_HEAD / DRIVE_CODE_RECEIPT_STALE. Rotate via _handoff/HANDOFF.md and
+t3_thread_launch with explicit modelSelection. Settle the old thread only after the
+handoff is durable; never wipe active context.
 `,
   "orchestrator-goal": `# Thin Main Orchestrator pointer
 
-Read the full goal brief at {{BRIEF}} before delegating.
+Brief: {{BRIEF}}
 
-- Explicit modelSelection on every delegate_task and t3_thread_launch.
-- Isolated worktrees, 25m stall watchdog, proactive rotation.
-- 4-stage audit, 3-stage performance, UI/UX proof, Diataxis.
+- Explicit modelSelection; isolated worktrees; 25m watchdog; proactive rotation;
+  early SESSION_COMPACTED below 150m / 800 / 30.
+- Thin coordinator: delegate all slices.
+- 4-stage audit, 3-stage perf, UI/UX proof, Diataxis.
+- Provider-Blip Hysteresis: verify orchestrator_capabilities + 1 clean retry.
 - Anti-Substitution: no silent PARTIAL, STUB, or Blocked.
 `,
   "worker-slice": `## Session /goal
 
 Read the full slice brief at {{BRIEF}} before editing.
 
-- One single writer, one isolated worktree, explicit disjoint file ownership.
-- Run skeptical checks and the full verification commands.
+- Single writer, isolated worktree, explicit disjoint ownership; skeptical checks.
+- Cite RESEARCH_EVIDENCE (or RESEARCH_NEEDED: <topic>); measure before/after on
+  runtime paths.
 - Commit atomically; no PARTIAL, STUB, or silent Blocked.
 `,
   "adversarial-verifier": `# Adversarial Verifier pointer (edit: deny)
 
 Full brief: {{BRIEF}}
 
-- Inspect the real git diff; run tests and invariants.
+- Inspect real git diff; run tests, invariants, Omission Audit, Wiring & Default-Path
+  Check (non-mocked E2E), Fresh-Artifact Check; apply Split-by-Audit-Type.
 - Probe edge cases, hardcodes, privacy leaks, silent PARTIAL/STUB.
 - Check Diataxis purity; do not edit files.
 - Return APPROVE_MERGE, APPROVE_RELEASE, or HOLD_FOR_FIX.
@@ -1876,6 +1957,8 @@ export const SESSION_RECORD_HELP = [
   "  --active-verifiers <n>          Active verifier count",
   "  --worker-idle-min <name:min>    Repeatable or comma-separated worker idle minutes",
   "  --backlog-open <true|false>     Whether the backlog is open",
+  "  --compacted <true|false>        Whether early auto-compaction was observed",
+  "  --queued-stale <n>              Stale t3_queue callback count",
   "  --last-research-at <iso>        Last external research timestamp",
   "  --last-rotation-at <iso>        Last orchestrator rotation timestamp",
   "  --cron-role <role>              dedicated-supervisor | main-orchestrator | none",
@@ -2188,6 +2271,7 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   if (report.antigravity && !report.antigravity.skipped && report.antigravity.pressure === "RED") critical.push("ANTIGRAVITY_RED");
   if (report.inbox && !report.inbox.skipped && report.inbox.staleReady.length > 0 && !report.inbox.watcherAlive) critical.push("STALE_INBOX_NO_WATCHER");
   if ((sessionHealth.cronHijackRisk === true || t3CronHijack) && !critical.includes("CRON_HIJACK_RISK")) critical.push("CRON_HIJACK_RISK");
+  if (sessionHealth.compacted === true && !critical.includes("SESSION_COMPACTED")) critical.push("SESSION_COMPACTED");
   if (requirementWarning && !requirementBlockAudit.ok && !critical.includes("REQUIREMENT_BLOCKS")) critical.push("REQUIREMENT_BLOCKS");
   if (cfg.t3WakeupCritical === true) {
     for (const warning of t3Warnings) {
@@ -2216,6 +2300,14 @@ function formatSessionHealthLine(health) {
     `cron=${health.cronThreadRole || "unset"}`,
   ];
   if (health.rotationRequired) bits.push(`ROTATE(${health.rotationReasons.join(",")})`);
+  if (health.compacted === true) {
+    bits.push("compacted=true");
+    bits.push("SESSION_COMPACTED");
+  }
+  if (health.queuedStaleCount > 0) {
+    bits.push(`queuedStale=${health.queuedStaleCount}`);
+    bits.push("STALE_QUEUE_CALLBACKS");
+  }
   if (Array.isArray(health.stalledWorkers) && health.stalledWorkers.length > 0) {
     bits.push(`STALLED=${health.stalledWorkers.map((row) => `${row.name}:${row.idleMin}`).join(",")}`);
   }
@@ -4063,6 +4155,8 @@ function parseArgs(argv) {
       activeVerifiers: null,
       workerIdleMin: [],
       backlogOpen: null,
+      compacted: null,
+      queuedStale: null,
       lastResearchAt: null,
       lastRotationAt: null,
       cronRole: null,
@@ -4183,6 +4277,8 @@ function parseArgs(argv) {
     else if (a === "--active-verifiers") opts.session.activeVerifiers = requireVal(argv, i++, "--active-verifiers");
     else if (a === "--worker-idle-min") opts.session.workerIdleMin.push(requireVal(argv, i++, "--worker-idle-min"));
     else if (a === "--backlog-open") opts.session.backlogOpen = requireVal(argv, i++, "--backlog-open");
+    else if (a === "--compacted") opts.session.compacted = requireVal(argv, i++, "--compacted", { allowNegativeNumber: true });
+    else if (a === "--queued-stale") opts.session.queuedStale = requireVal(argv, i++, "--queued-stale", { allowNegativeNumber: true });
     else if (a === "--last-research-at") opts.session.lastResearchAt = requireVal(argv, i++, "--last-research-at");
     else if (a === "--last-rotation-at") opts.session.lastRotationAt = requireVal(argv, i++, "--last-rotation-at");
     else if (a === "--cron-role") opts.session.cronRole = requireVal(argv, i++, "--cron-role");
@@ -4313,7 +4409,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
         out(JSON.stringify(result, null, 2));
       } else {
         const state = result.state;
-        out(`Session record: ${result.stateFile} updatedAt=${state.updatedAt} runs=${state.runCount} items=${state.itemCount} workers=${state.activeWorkers} verifiers=${state.activeVerifiers}`);
+        out(`Session record: ${result.stateFile} updatedAt=${state.updatedAt} runs=${state.runCount} items=${state.itemCount} workers=${state.activeWorkers} verifiers=${state.activeVerifiers} compacted=${state.compacted} queuedStale=${state.queuedStaleCount}`);
       }
       return 0;
     } catch (nextErr) {
