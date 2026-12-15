@@ -150,3 +150,12 @@ this will be recommened workflow for t3 as well
 5. Configure MCPs and skill settings once in T3 Code: Manage MCP servers and skill toggles centrally in T3 Code and have OpenCode use them directly without maintaining duplicate configs in OpenCode.
 6. Reliable MCP and skill inheritance in T3-spawned subagents: Ensure OpenCode subagents spawned by T3 Code (even though they show up in OpenCode Desktop) still have full access to your T3-configured MCPs and shared skills.
 ```
+
+### P19 (2026-12-15 15:32 UTC) — v1.3.9 P19 T3-side role skills and slim AGENTS.md directive
+
+```text
+we can fix both projects hardware and vision once we ship the v1.3.9
+now would you agree that we are missing crucial skills for the t3 Code, without it current web or some other harness repeates the same things duplicating it, which in it self causes context rot? you can confirm by auditing older sessions of the 2 projects
+yes do it, Update operator-words then inform the session for v1.3.9 give full context
+before that check webearch, forums and promt engineering community for best pratices
+```
