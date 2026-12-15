@@ -17,6 +17,7 @@ import {
   generatePrompt,
   readSessionState,
   recordSessionState,
+  runAudit,
   runCli,
   sessionStatePath,
   writePromptBrief,
@@ -154,6 +155,92 @@ function assertContainsAll(rel, text, tokens) {
   for (const token of tokens) {
     assert.equal(text.includes(token), true, `${rel} must cover "${token}"`);
   }
+}
+
+const WEB_PROMPT_WORKFLOW_REL = "orchestrator/workflows/web-supervisor-prompts.md";
+const WEB_PROMPT_HOWTO_REL = "docs/how-to/web-supervisor-prompts.md";
+const WEB_PROMPT_PACK_TITLES = [
+  "Pre-Live-Testing Deep Audit & Edge-Case Kickoff",
+  "Full Supervision Check (Interactive Standard)",
+  "Full Supervision Check (Quick-Ping)",
+  "Manual Web Session Handoff (Lean Pointer-Only)",
+  "Scheduled Supervision Wakeup (Operator-Gated)",
+  "Unattended Scheduled Wakeup (Autonomous Decision + T3 Peer Review)",
+  "High-Reasoning Deep Compliance & Omission Audit",
+  "Zero-Interference Harness Upgrade",
+];
+const STALE_WEB_PROMPT_COUNT_PATTERNS = [
+  /\b6[- ]prompt\b/i,
+  /\b(?:six|6)[- ]lean\b/i,
+  /\b(?:six|6)\s+copy-paste\s+(?:Web AI\s+)?(?:supervisor\s+)?prompts?\b/i,
+  /\b(?:six|6)\s+(?:Web AI\s+)?supervisor\s+prompts?\b/i,
+  /\b(?:six|6)\s+lean\s+(?:copy-paste\s+)?(?:Web AI\s+)?(?:supervisor\s+)?prompts?\b/i,
+];
+const V136_HISTORY_RE = /v1\.3\.6/i;
+
+function webPromptSections(text) {
+  const headingRe = /^## (\d)\. ([^\n]+)$/gm;
+  const matches = [...text.matchAll(headingRe)];
+  const sections = new Map();
+  for (const [index, match] of matches.entries()) {
+    const end = index + 1 < matches.length ? matches[index + 1].index : text.length;
+    sections.set(Number(match[1]), { title: match[2], body: text.slice(match.index, end) });
+  }
+  return sections;
+}
+
+function fencedTextBlocks(body) {
+  const fence = "```";
+  const blocks = [];
+  let cursor = 0;
+  for (;;) {
+    const start = body.indexOf(`${fence}text\n`, cursor);
+    if (start === -1) return blocks;
+    const contentStart = start + `${fence}text\n`.length;
+    const end = body.indexOf(`\n${fence}`, contentStart);
+    assert.notEqual(end, -1, "fenced text block must terminate with a closing fence");
+    blocks.push(body.slice(contentStart, end));
+    cursor = end + `\n${fence}`.length;
+  }
+}
+
+function quickPickerRows(text) {
+  return [...text.matchAll(/^\| (\d+) \| \[([^\]]+)\]\(([^)]+)\) \| ([^|]+) \|/gm)].map((match) => ({
+    number: Number(match[1]),
+    title: match[2].trim(),
+    link: match[3].trim(),
+    mode: match[4].trim(),
+  }));
+}
+
+function assertPickerNumbers(label, rows) {
+  assert.equal(rows.length, 8, `${label} must expose exactly 8 prompt rows`);
+  assert.deepEqual(rows.map((row) => row.number), [1, 2, 3, 4, 5, 6, 7, 8], `${label} rows must be numbered 1-8 in order`);
+  assert.deepEqual(rows.map((row) => row.title), WEB_PROMPT_PACK_TITLES, `${label} row titles must match the canonical pack`);
+}
+
+// Historical v1.3.6 upgrade notes and release paragraphs stay intentionally historical.
+function currentVersionPromptCountText(text) {
+  return text.split(/(?<=[.!?])\s+/).filter((sentence) => !V136_HISTORY_RE.test(sentence)).join(" ");
+}
+
+function assertNoStalePromptCounts(rel, text, { keepV136History = false } = {}) {
+  const live = keepV136History ? currentVersionPromptCountText(text) : text;
+  const hits = [];
+  for (const pattern of STALE_WEB_PROMPT_COUNT_PATTERNS) {
+    for (const match of live.matchAll(new RegExp(pattern.source, "gi"))) hits.push(match[0]);
+  }
+  assert.deepEqual(hits, [], `${rel} still advertises a stale Web supervisor prompt count: ${hits.join(", ")}`);
+}
+
+function changelogVersionSection(text, version) {
+  const marker = `## [${version}]`;
+  const start = text.indexOf(marker);
+  assert.notEqual(start, -1, `CHANGELOG.md must document ${marker}`);
+  const remainder = text.slice(start + marker.length);
+  const next = remainder.search(/^## \[/m);
+  assert.notEqual(next, -1, `CHANGELOG.md must close ${marker} with the previous release section`);
+  return text.slice(start, start + marker.length + next);
 }
 
 const CHECKLIST_TOKENS = [
@@ -1396,4 +1483,329 @@ test("v1.3.7 release metadata, managed templates, docs index, CHANGELOG, and P14
   );
   assert.equal(operatorWords.includes("Audit both my projects on old agent-harness"), true, "P14 directive body must stay verbatim");
   assert.equal(operatorWords.includes("T = task(formally spark), C = Chat."), true, "P14 directive body must stay verbatim");
+});
+
+test("v1.3.7 P15 web supervisor workflow states 8 prompts with exactly 8 fenced text blocks and 8 picker rows", () => {
+  const text = readRepoFile(WEB_PROMPT_WORKFLOW_REL);
+  const lines = text.split("\n");
+  assert.equal(lines[0], "# Lean Web AI Supervisor Prompts (8 Copy-Paste Prompts)");
+  assert.equal(text.includes("\r"), false, `${WEB_PROMPT_WORKFLOW_REL} must use LF line endings only`);
+  assert.equal(/[ \t]+\n/.test(text), false, `${WEB_PROMPT_WORKFLOW_REL} must not carry trailing whitespace`);
+  assert.equal(text.endsWith("\n"), true, `${WEB_PROMPT_WORKFLOW_REL} must end with a newline`);
+  assert.equal(/[^\x00-\x7F]/.test(text), false, `${WEB_PROMPT_WORKFLOW_REL} must stay pure 7-bit ASCII`);
+
+  assert.equal((text.match(/^```text$/gm) || []).length, 8, "workflow must expose exactly 8 ```text prompt blocks");
+  assert.equal((text.match(/^```$/gm) || []).length, 8, "each prompt block must close with exactly 8 closing fences");
+  assert.equal((text.match(/^## \d+\. /gm) || []).length, 8, "workflow must carry exactly 8 numbered prompt sections");
+  assert.equal(/^## 9\./m.test(text), false, "workflow must not define a ninth prompt");
+
+  const sections = webPromptSections(text);
+  assert.deepEqual([...sections.keys()], [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual([...sections.values()].map((section) => section.title), WEB_PROMPT_PACK_TITLES);
+  for (const [number, section] of sections) {
+    const blocks = fencedTextBlocks(section.body);
+    assert.equal(blocks.length, 1, `Prompt ${number} must carry exactly one fenced text block`);
+    assert.match(blocks[0], /^@/, `Prompt ${number} block must open with its skill mentions`);
+    assert.equal(blocks[0].includes("<T3_CONNECTOR>"), true, `Prompt ${number} block must keep the T3 connector placeholder`);
+    assert.equal(blocks[0].includes("<REMOTE_MCP_BRIDGE>"), true, `Prompt ${number} block must keep the Remote MCP bridge placeholder`);
+  }
+
+  const rows = quickPickerRows(text);
+  assertPickerNumbers(`${WEB_PROMPT_WORKFLOW_REL} Quick Picker`, rows);
+  for (const row of rows) {
+    assert.equal(row.link.startsWith(`#${row.number}-`), true, `workflow picker row ${row.number} must anchor to its prompt heading`);
+    assert.notEqual(row.mode, "", `workflow picker row ${row.number} must declare its mode`);
+  }
+  assert.equal(rows[4].mode.includes("fast/scheduled tier"), true, "Prompt 5 picker row must advertise the fast/scheduled tier");
+  assert.equal(rows[5].mode.includes("fast/scheduled tier"), true, "Prompt 6 picker row must advertise the fast/scheduled tier");
+  assert.equal(rows[6].mode.includes("high-reasoning tier"), true, "Prompt 7 picker row must advertise the high-reasoning tier");
+  assert.equal(/^\| 9 \|/m.test(text), false, "workflow Quick Picker must not carry a ninth row");
+});
+
+test("v1.3.7 P15 prompts 1-4 keep v1.3.7 supervision checks and the lean 12-15 wakeup rollover", () => {
+  const text = readRepoFile(WEB_PROMPT_WORKFLOW_REL);
+  const sections = webPromptSections(text);
+  const coreTokens = [
+    "t3_queue",
+    "_DRIVE_SYNC_RECEIPT.json",
+    "SESSION_COMPACTED",
+    "STALE_QUEUE_CALLBACKS",
+    "DRIVE_CODE_STALE_HEAD",
+    "DRIVE_CODE_RECEIPT_STALE",
+    "Omission Audit",
+    "Wiring & Default-Path Check",
+    "Fresh-Artifact Check",
+  ];
+  for (const number of [1, 2, 3]) {
+    const flat = squash(fencedTextBlocks(sections.get(number).body).join("\n"));
+    assertContainsAll(`Prompt ${number}`, flat, coreTokens);
+    assert.equal(flat.includes("don't spawn a colliding duplicate") || flat.includes("no duplicate spawns"), true, `Prompt ${number} must forbid duplicate T3 spawns`);
+  }
+  for (const number of [1, 2]) {
+    const flat = squash(fencedTextBlocks(sections.get(number).body).join("\n"));
+    assertContainsAll(`Prompt ${number}`, flat, ["Provider-Blip Hysteresis", "orchestrator_capabilities", "high-reasoning tier", "_handoff/HANDOFF.md"]);
+  }
+  for (const number of [2, 3]) {
+    assert.equal(squash(fencedTextBlocks(sections.get(number).body).join("\n")).includes("Verified against:"), true, `Prompt ${number} must require Verified against:`);
+  }
+
+  const handoff = squash(fencedTextBlocks(sections.get(4).body).join("\n"));
+  assertContainsAll(`Prompt 4 (${WEB_PROMPT_WORKFLOW_REL})`, handoff, [
+    "@web-session-handoff",
+    "`<= 20`-line pointer-only handoff",
+    "`<= 5` constraints/dead ends with `WHY`",
+    "never put AI prose in `operator-words.md`",
+    "Use this handoff every 12-15 scheduled wakeups to rotate the Web supervision thread and clear template inertia, then re-arm the schedule with Prompt 5 or Prompt 6.",
+    "t3_thread_list(includeSubagents=true)",
+    "STOP for my next prompt",
+  ]);
+  assert.equal(sections.get(4).body.includes("web-handoff"), true, "Prompt 4 section must reference the web-handoff prompt kind");
+  assert.equal(sections.get(4).body.includes("12-15 scheduled wakeups"), true, "Prompt 4 section notes the 12-15 wakeup rollover cadence");
+});
+
+test("v1.3.7 P15 prompts 5 and 6 force the 5-field fast-tier checklist, cadence, and rollover; Prompt 6 preserves autonomous safety boundaries", () => {
+  const text = readRepoFile(WEB_PROMPT_WORKFLOW_REL);
+  const sections = webPromptSections(text);
+  const fieldRe = /^\d+\.\s+(QUEUE_CLEANUP|DRIVE_RECEIPT|ORCHESTRATOR_GATE|STALL_&_PARALLEL|EXTERNAL_SEARCH):/gm;
+  const sharedTokens = [
+    "Forced 5-field structured output checklist",
+    "emit ALL five fields non-empty on every tick",
+    "1x hourly max",
+    "12-15 wakeups via Prompt 4",
+    "web-handoff",
+    "hardened for fast/scheduled tier models",
+    "scheduled/fast tier",
+    "NO_NEW_WAVE_DELTA",
+    "NEVER run cron on the Main Orchestrator",
+    "all 5 fields non-empty",
+    "Verified against:",
+  ];
+  for (const number of [5, 6]) {
+    const block = fencedTextBlocks(sections.get(number).body).join("\n");
+    const flat = squash(block);
+    assert.deepEqual([...block.matchAll(fieldRe)].map((match) => match[1]), CHECKLIST_TOKENS, `Prompt ${number} must enumerate exactly the 5 checklist fields in order`);
+    assertContainsAll(`Prompt ${number}`, flat, sharedTokens);
+    assert.equal(flat.includes("one bounded steer") || flat.includes("one bounded steering action"), true, `Prompt ${number} must cap each tick to one bounded steer`);
+  }
+
+  const prompt5 = squash(fencedTextBlocks(sections.get(5).body).join("\n"));
+  assertContainsAll("Prompt 5", prompt5, ["Operator-gated escalation", "pause and ask the operator", "never report `DONE` while any gap remains"]);
+  assert.equal(prompt5.includes("edit: deny"), false, "Prompt 5 is operator-gated and must not delegate autonomous reversible decisions");
+  assert.equal(prompt5.includes("Autonomous decision rule"), false, "Prompt 5 must not carry Prompt 6's autonomous decision rule");
+
+  const prompt6 = squash(fencedTextBlocks(sections.get(6).body).join("\n"));
+  assertContainsAll("Prompt 6", prompt6, [
+    "operator is away",
+    "Autonomous decision rule",
+    "safest reversible",
+    "operator-words.md",
+    "independent read-only T3 peer-review session (`edit: deny`)",
+    "edit: deny",
+    "never mark synthetic/mocked proxies `DONE`",
+    "never run destructive/irreversible actions or touch secrets/billing/remote pushes",
+    "Halt only on hard safety boundaries",
+    "rollback",
+    "Provider-Blip Hysteresis",
+    "never put AI prose in `operator-words.md`",
+    "`<= 1` writer each",
+  ]);
+});
+
+test("v1.3.7 P15 prompt 7 carries high-reasoning omission, research, wiring, artifact, and Drive integrity guardrails", () => {
+  const text = readRepoFile(WEB_PROMPT_WORKFLOW_REL);
+  const sectionBody = webPromptSections(text).get(7).body;
+  const flat = squash(fencedTextBlocks(sectionBody).join("\n"));
+  assertContainsAll("Prompt 7", flat, [
+    "High-reasoning tier deep compliance and omission audit",
+    "Prompts 5-6",
+    "docs/reference/requirements/operator-words.md",
+    "Omission Audit",
+    "not just diff lines",
+    "RESEARCH_EVIDENCE",
+    "RESEARCH_NEEDED:",
+    "before/after performance measurements",
+    "live production wiring",
+    "non-mocked E2E enablement test",
+    "default OFF",
+    "Fresh-Artifact Check",
+    "tested binaries and artifacts built after the latest patch commit",
+    "_DRIVE_SYNC_RECEIPT.json",
+    "--check-dedupe",
+    "rclone dedupe --dedupe-mode list",
+    "_COMPLETE.json",
+    "snapshots/",
+    "Verified against:",
+    "zero duplicate spawns",
+    "Omission Audit, Wiring & Default-Path Check, Fresh-Artifact Check",
+  ]);
+  assert.equal(sectionBody.includes("high-reasoning tier"), true, "Prompt 7 section must declare the high-reasoning tier");
+  assert.equal(sectionBody.includes("Prompt 7"), true, "Prompt 7 section must identify itself in the guide cross-references");
+});
+
+test("v1.3.7 P15 prompt 8 carries zero-interference harness upgrade guardrails", () => {
+  const text = readRepoFile(WEB_PROMPT_WORKFLOW_REL);
+  const sectionBody = webPromptSections(text).get(8).body;
+  const flat = squash(fencedTextBlocks(sectionBody).join("\n"));
+  assertContainsAll("Prompt 8", flat, [
+    "t3_thread_list(includeSubagents=true)",
+    "GPU/RAM workloads are never disrupted",
+    "Do not spawn a colliding duplicate",
+    "chore/overwatch-v<ver>",
+    "agent-overwatch upgrade --repo .",
+    "preserving `.agent-harness.json`",
+    "node scripts/agent/overwatch.mjs verify --repo . --skip-hooks",
+    "node scripts/agent/overwatch.mjs audit --repo . --stage all --strict",
+    "node scripts/agent/overwatch.mjs doctor --repo . --redact-paths --strict",
+    "git worktree remove",
+    "git worktree prune",
+    "single-flight `drive-code-sync.mjs --check-dedupe --apply`",
+    "never stack a second sync on the same folder",
+    "Verified against:",
+  ]);
+  assert.equal(sectionBody.includes("Prompt 8"), true, "Prompt 8 section must identify itself in the upgrade guidance");
+});
+
+test("v1.3.7 P15 how-to picker mirrors all 8 prompts and the two-tier scheduled vs. high-reasoning audit split", () => {
+  const text = readRepoFile(WEB_PROMPT_HOWTO_REL);
+  assert.equal(text.split("\n")[0], "# Use Lean Web AI Supervisor Prompts (8 Copy-Paste Prompts)");
+  assert.equal(text.includes("\r"), false, `${WEB_PROMPT_HOWTO_REL} must use LF line endings only`);
+  assert.equal(/[ \t]+\n/.test(text), false, `${WEB_PROMPT_HOWTO_REL} must not carry trailing whitespace`);
+  assert.equal(text.endsWith("\n"), true, `${WEB_PROMPT_HOWTO_REL} must end with a newline`);
+  assert.equal(/[^\x00-\x7F]/.test(text), false, `${WEB_PROMPT_HOWTO_REL} must stay pure 7-bit ASCII`);
+  assert.equal(text.includes("## Quick Picker"), true, "how-to must expose its Quick Picker section");
+
+  const rows = quickPickerRows(text);
+  assertPickerNumbers(`${WEB_PROMPT_HOWTO_REL} Quick Picker`, rows);
+  for (const row of rows) {
+    assert.equal(
+      row.link.startsWith(`../../orchestrator/workflows/web-supervisor-prompts.md#${row.number}-`),
+      true,
+      `how-to picker row ${row.number} must link to the canonical prompt ${row.number} anchor`,
+    );
+  }
+  for (const row of rows.slice(0, 4)) assert.equal(row.mode.includes("Interactive"), true, `how-to row ${row.number} must be interactive`);
+  assert.equal(rows[4].mode.includes("fast/scheduled tier"), true);
+  assert.equal(rows[5].mode.includes("fast/scheduled tier"), true);
+  assert.equal(rows[6].mode.includes("high-reasoning tier"), true);
+  assert.equal(rows[7].mode.includes("Maintenance"), true);
+
+  assertContainsAll(WEB_PROMPT_HOWTO_REL, text, [
+    "8-Prompt Pack",
+    "the eight lean, vendor-neutral copy-paste prompts",
+    "two-tier split",
+    "Prompts 5 and 6",
+    "Prompt 7",
+    "Prompt 8",
+    "`fast/scheduled tier`",
+    "`high-reasoning tier`",
+    "forced 5-field output checklist",
+    "forced 5-field structured checklist",
+    "1x hourly max",
+    "12-15 wakeups",
+    "`<= 20`-line pointer-only handoff",
+    "verifies live state and stops for your next instruction",
+  ]);
+  assertContainsAll(`${WEB_PROMPT_HOWTO_REL} Prompt 8 procedure`, text, [
+    "t3_thread_list(includeSubagents=true)",
+    "overwatch.mjs verify --repo . --skip-hooks",
+    "overwatch.mjs audit --repo . --stage all --strict",
+    "overwatch.mjs doctor --repo . --redact-paths --strict",
+    "prune the temporary worktree",
+    "drive-code-sync.mjs --check-dedupe --apply",
+  ]);
+  assertNoStalePromptCounts(WEB_PROMPT_HOWTO_REL, text);
+});
+
+test("v1.3.7 P15 prompt counts stay at 8 across README, orchestrator, upgrade, release, skills docs, and CHANGELOG [1.3.7]", () => {
+  const expectedCountTokens = {
+    "orchestrator/workflows/web-supervisor-prompts.md": [
+      "# Lean Web AI Supervisor Prompts (8 Copy-Paste Prompts)",
+      "Eight lean, vendor-neutral copy-paste prompts",
+      "these 8 prompts",
+    ],
+    "docs/how-to/web-supervisor-prompts.md": [
+      "# Use Lean Web AI Supervisor Prompts (8 Copy-Paste Prompts)",
+      "eight lean, vendor-neutral copy-paste prompts",
+      "Canonical 8-Prompt Pack",
+    ],
+    "docs/README.md": ["- [Use Lean Web AI Supervisor Prompts (8 Copy-Paste Prompts)](how-to/web-supervisor-prompts.md)"],
+    "README.md": ["the P15 Option A 8-prompt Web AI supervisor pack"],
+    "orchestrator/README.md": ["Eight lean, vendor-neutral copy-paste Web AI supervisor prompts"],
+    "docs/how-to/upgrade-prompts.md": [
+      "(P15 Option A)",
+      "the 8 lean copy-paste prompts",
+      "upgrading the v1.3.6 Web AI prompt pack to 8 prompts",
+    ],
+    "docs/releases/v1.3.7.md": [
+      "**P15 Option A 8-prompt Web AI supervisor pack",
+      "from six to eight copy-paste prompts",
+      "The quick picker expands to 8 rows",
+    ],
+    "examples/theo-t3-recommended/SKILLS.md": ["8 lean Web AI supervisor prompts (interactive checks"],
+  };
+  for (const [rel, tokens] of Object.entries(expectedCountTokens)) {
+    const text = readRepoFile(rel);
+    assertContainsAll(rel, text, tokens);
+    assertNoStalePromptCounts(rel, text, { keepV136History: rel === "README.md" || rel === "docs/how-to/upgrade-prompts.md" });
+    assert.equal(text.includes("\r"), false, `${rel} must use LF line endings only`);
+    assert.equal(/[ \t]+\n/.test(text), false, `${rel} must not carry trailing whitespace`);
+    assert.equal(text.endsWith("\n"), true, `${rel} must end with a newline`);
+  }
+
+  const changelog = readRepoFile("CHANGELOG.md");
+  const v137 = changelogVersionSection(changelog, "1.3.7");
+  assert.equal(v137.startsWith("## [1.3.7] - 2026-12-15"), true, "CHANGELOG [1.3.7] section must keep its release heading");
+  assertContainsAll("CHANGELOG.md [1.3.7]", v137, [
+    "**P15 Option A 8-Prompt Web AI Supervisor Pack",
+    "from six to eight copy-paste prompts",
+    "Prompt 7",
+    "Prompt 8",
+    "sweeps all current-version 6/six prompt counts to 8/eight",
+  ]);
+  assertNoStalePromptCounts("CHANGELOG.md [1.3.7]", v137);
+});
+
+test("v1.3.7 P15 operator directive is captured verbatim in operator-words.md", () => {
+  const operatorWords = readRepoFile("docs/reference/requirements/operator-words.md");
+  const operatorLines = operatorWords.split("\n");
+  assert.equal(
+    operatorLines.some((line) => line.startsWith("### P15 (2026-12-15 08:14 UTC)") && line.includes("v1.3.7 Option A 8 lean Web AI supervisor prompts directive")),
+    true,
+    "operator-words.md must preserve the P15 heading verbatim",
+  );
+  const p15Index = operatorWords.indexOf("### P15 (2026-12-15 08:14 UTC)");
+  assert.notEqual(p15Index, -1);
+  assert.equal(p15Index > operatorWords.indexOf("### P14 (2026-12-15 06:45 UTC)"), true, "P15 must follow P14 chronologically");
+  const p15Body = operatorWords.slice(p15Index);
+  const block = p15Body.match(/```text\n([\s\S]*?)```/);
+  assert.ok(block, "P15 directive must be captured inside a ```text fence");
+  assert.equal(
+    squash(block[1]),
+    "shouldnt new template prompts be created for web? similar to the prompts i created `20698f42571d6ffdd5e3ba0ff803534f623e16a2`? Option A is clean",
+    "P15 directive body must stay verbatim",
+  );
+});
+
+test("v1.3.7 P15 web prompt docs stay privacy-clean and vendor-neutral and the repo privacy stage reports 0 findings", async () => {
+  const privacyCheckedFiles = [WEB_PROMPT_WORKFLOW_REL, WEB_PROMPT_HOWTO_REL, "orchestrator/README.md", "examples/theo-t3-recommended/SKILLS.md"];
+  const forbiddenVendorTokens = ["neon", "hydrogen", "deepseek", "gemini-4", "punal", "t3.codes", "c:\\", "d:\\", "/users/", "/home/", "file:///"];
+  for (const rel of privacyCheckedFiles) {
+    const text = readRepoFile(rel);
+    const lower = text.toLowerCase();
+    for (const token of forbiddenVendorTokens) {
+      assert.equal(lower.includes(token), false, `${rel} must not leak vendor/model/personal token "${token}"`);
+    }
+    assert.equal(/\b[0-9a-f]{32,}\b/i.test(text), false, `${rel} must not leak a private identifier`);
+    assert.equal(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i.test(text), false, `${rel} must not leak a UUID`);
+  }
+
+  const audit = await runAudit({ repo: REPO_ROOT, stage: "privacy", strict: true });
+  assert.equal(audit.ok, true, `repo privacy audit must pass with 0 findings (failed stages: ${audit.failed.join(", ")})`);
+  assert.equal(audit.summary.failed, 0);
+  const privacyStage = audit.stages.find((stage) => stage.id === "privacy");
+  assert.ok(privacyStage, "audit must include the privacy stage");
+  assert.equal(privacyStage.status, "PASS");
+  assert.equal(privacyStage.findings.length, 0, `privacy stage findings: ${privacyStage.findings.join(" | ")}`);
+  assert.equal(privacyStage.metrics.leaks, 0);
+  assert.equal(privacyStage.metrics.privacyFiles > 0, true, "privacy stage must scan tracked files");
 });
