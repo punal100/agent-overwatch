@@ -611,6 +611,9 @@ test("P12-D: help help, bare -- terminator, help -- --help, prototype-chain reje
     assert.ok(promptBareDash.stdout.length > 0);
 
     for (const rejected of [
+      ["help", ""],
+      ["help", "", "doctor"],
+      ["help", "--", ""],
       ["help", "help", "help"],
       ["help", "--help", "doctor"],
       ["help", "--", "help"],
