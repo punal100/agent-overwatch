@@ -173,3 +173,13 @@ now check for more token heavy redudant contradicting boilerplates
 yes you got my word,
 before that check webearch, forums and promt engineering community for best pratices
 ```
+
+### P22 (2026-12-15 16:45 UTC) — v1.3.9 P22 deterministic local model-tier resolver directive
+
+```text
+what can be done to avoid this
+Root cause: Because personal model slugs are kept out of tracked git files (HANDOFF.md/AGENTS.md) for privacy, a rotated orchestrator queried orchestrator_capabilities after rotation and picked the wrong provider/model instead of the intended local bulk model.
+disabling provides is not the solution, our agent-harness has to be robust enough with tools and stuff or something
+SKILLs and MCP are different, those are recommendations that we applied, even disabling providers is a recommendations, but a bad one
+yes
+```
