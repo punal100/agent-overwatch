@@ -2649,7 +2649,7 @@ export function classifyStaleWorktrees(worktrees = []) {
     wt.clean === false ||
     wt.isDirty === true ||
     wt.safetyCategory === "dirty-worktree";
-  const prunable = list.filter((wt) => !wt.main && Boolean(wt.prunable || (!wt.locked && wt.missingPath)));
+  const prunable = list.filter((wt) => !wt.main && !wt.bare && Boolean(wt.prunable || (!wt.locked && wt.missingPath)));
   const removable = list.filter(
     (wt) =>
       !wt.main &&
@@ -4093,11 +4093,41 @@ function parseArgs(argv) {
       } else if (a === "help") {
         opts.command = "help";
         opts.help = true;
-        const next = argv[i + 1];
-        if (next && !next.startsWith("-")) {
-          opts.helpTarget = next;
-          i++;
+        opts.commandExplicit = true;
+        const HELP_VALID_FLAGS = ["--help", "-h", "--no-color"];
+        let seenHelpFlag = false;
+        for (let j = i + 1; j < argv.length; j++) {
+          const tok = argv[j];
+          if (tok === "--") {
+            const trailing = argv.slice(j + 1);
+            if (trailing.length > 0) {
+              throw new Error(`Unexpected positional argument "${trailing[0]}". Run \`node scripts/agent/overwatch.mjs --help\` for usage.`);
+            }
+            break;
+          }
+          if (tok === "--no-color") {
+            opts.noColor = true;
+            continue;
+          }
+          if (tok === "-h" || tok === "--help") {
+            seenHelpFlag = true;
+            continue;
+          }
+          if (tok.startsWith("-")) {
+            throw new Error(formatUnknownFlagError(tok, HELP_VALID_FLAGS, {
+              command: "help",
+              binName: "node scripts/agent/overwatch.mjs",
+            }));
+          }
+          if (seenHelpFlag || opts.helpTarget) {
+            throw new Error(formatUnknownFlagError(tok, HELP_VALID_FLAGS, {
+              command: "help",
+              binName: "node scripts/agent/overwatch.mjs",
+            }));
+          }
+          opts.helpTarget = tok;
         }
+        break;
       } else {
         opts.command = a;
       }
@@ -4232,8 +4262,10 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
   try {
     opts = parseArgs(argv);
   } catch (nextErr) {
-    const wantsJson = argv.includes("--json");
-    const explicitNewCommand = argv.includes("session-record") || argv.includes("prompt");
+    const dashIdx = argv.indexOf("--");
+    const beforeDash = dashIdx === -1 ? argv : argv.slice(0, dashIdx);
+    const wantsJson = beforeDash.includes("--json");
+    const explicitNewCommand = beforeDash.includes("session-record") || beforeDash.includes("prompt");
     if (explicitNewCommand) {
       const failure = nextErr instanceof SessionRecordError
         ? nextErr

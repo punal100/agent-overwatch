@@ -293,10 +293,13 @@ test("P12 integration: auditStaleWorktrees fails closed for failed-status and ba
       worktrees: [
         { path: "/repo", main: true, superseded: false, dirtyTracked: 0, untracked: 0 },
         { path: "/repo-bare-minimal", main: false, bare: true, superseded: true },
+        { path: "/repo-bare-prunable", main: false, bare: true, prunable: true, superseded: true, clean: false },
       ],
     },
   });
   assert.equal(bareMinimal.removable.length, 0);
+  assert.equal(bareMinimal.prunable.length, 0);
+  assert.equal(bareMinimal.dirtySuperseded.length, 0);
 });
 
 test("P12 integration: runExecFileAsync populates timedOut on a real timed-out child process (R2A2-P2-2)", async () => {
