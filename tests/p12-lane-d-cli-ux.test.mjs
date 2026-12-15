@@ -588,13 +588,39 @@ test("P12-D: help help, bare -- terminator, help -- --help, prototype-chain reje
     assert.equal(helpDoctorDashHelp.status, 0, `${name} help doctor --help failed: ${helpDoctorDashHelp.stderr}`);
     assert.match(helpDoctorDashHelp.stdout, /doctor/i);
 
+    const helpNoColorDoctor = run(["help", "--no-color", "doctor"]);
+    assert.equal(helpNoColorDoctor.status, 0, `${name} help --no-color doctor failed: ${helpNoColorDoctor.stderr}`);
+    assert.match(helpNoColorDoctor.stdout, /doctor/i);
+    assert.equal(ANSI_RE.test(helpNoColorDoctor.stdout), false);
+
+    const helpTypoJsn = run(["help", "--jsn"]);
+    assert.equal(helpTypoJsn.status, 1, `${name} help --jsn must fail closed`);
+    assert.equal(helpTypoJsn.stdout, "");
+    assert.equal(helpTypoJsn.stderr.includes("--json"), false, `${name} help --jsn must not suggest unsupported --json`);
+
+    const helpTypoTargt = run(["help", "--targt"]);
+    assert.equal(helpTypoTargt.status, 1, `${name} help --targt must fail closed`);
+    assert.equal(helpTypoTargt.stderr.includes("--target"), false, `${name} help --targt must not suggest unsupported --target`);
+
+    const helpJson = run(["help", "--json"]);
+    assert.equal(helpJson.status, 1, `${name} help --json must fail closed`);
+    assert.equal(helpJson.stdout, "");
+
+    const promptBareDash = run(["prompt", "--kind", "web-schedule", "--"]);
+    assert.equal(promptBareDash.status, 0, `${name} prompt --kind web-schedule -- failed: ${promptBareDash.stderr}`);
+    assert.ok(promptBareDash.stdout.length > 0);
+
     for (const rejected of [
       ["help", "help", "help"],
+      ["help", "--help", "doctor"],
       ["help", "--", "help"],
       ["help", "--", "doctor"],
       ["--help", "--", "foo"],
       ["doctor", "--help", "--", "foo"],
       ["doctor", "--", "foo"],
+      ["prompt", "--kind", "web-schedule", "--", "--repo", "."],
+      ["prompt", "--kind", "web-schedule", "--", "--target", "."],
+      ["session-record", "--", "--repo", "."],
     ]) {
       const res = run(rejected);
       assert.equal(res.status, 1, `${name} ${rejected.join(" ")} must fail closed`);

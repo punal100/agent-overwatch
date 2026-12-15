@@ -302,6 +302,8 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
     throw new Error(unknownCommandMessage(cmd));
   };
 
+  const HELP_VALID_FLAGS = ["--help", "-h", "--no-color"];
+
   if (args.length === 0) return printGlobalHelp();
   if (args[0] === "help") {
     if (trailingAfterDash.length > 0) {
@@ -312,7 +314,7 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
     if (isHelpToken(helpArgs[0])) {
       const extra = helpArgs.slice(1).find((token) => !isHelpToken(token));
       if (extra) {
-        throw new Error(formatUnknownFlagError(extra, COMMON_FLAG_SUGGESTIONS, {
+        throw new Error(formatUnknownFlagError(extra, HELP_VALID_FLAGS, {
           command: "help",
           binName: "agent-overwatch",
         }));
@@ -320,14 +322,14 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
       return printGlobalHelp();
     }
     if (helpArgs[0].startsWith("-")) {
-      throw new Error(formatUnknownFlagError(helpArgs[0], COMMON_FLAG_SUGGESTIONS, {
+      throw new Error(formatUnknownFlagError(helpArgs[0], HELP_VALID_FLAGS, {
         command: "help",
         binName: "agent-overwatch",
       }));
     }
     const extra = helpArgs.slice(1).find((token) => !isHelpToken(token));
     if (extra) {
-      throw new Error(formatUnknownFlagError(extra, COMMON_FLAG_SUGGESTIONS, {
+      throw new Error(formatUnknownFlagError(extra, HELP_VALID_FLAGS, {
         command: "help",
         binName: "agent-overwatch",
       }));
@@ -387,6 +389,10 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
     let passthroughTarget = process.cwd();
     for (let i = 1; i < args.length; i++) {
       const a = args[i];
+      if (a === "--") {
+        forwarded.push(...args.slice(i));
+        break;
+      }
       if (a === "--target" || a === "--repo") {
         passthroughTarget = requireFlagValue(args, i++, a);
         continue;
