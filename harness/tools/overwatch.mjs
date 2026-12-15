@@ -4642,6 +4642,13 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
           force: opts.force,
           sourceDir: opts.source,
         });
+        const manifestClean = Boolean(
+          Array.isArray(result.conflicts) &&
+          result.conflicts.length === 0 &&
+          result.upstreamShaParity &&
+          result.upstreamShaParity.exact === true,
+        );
+        result.verifyTier = manifestClean ? "manifest-clean" : "standard";
         if (!result.dryRun && !opts.skipVerify) {
           result.verify = await runVerify({
             repo: opts.repo,
@@ -4649,6 +4656,24 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
             skipHooks: opts.skipHooks,
             redactPaths: Boolean(opts.redactPaths),
           });
+          if (manifestClean) {
+            result.verify.tier = "manifest-clean";
+            result.verify.verifyTier = "manifest-clean";
+            result.verify.manifestClean = true;
+            result.verify.checks.push({
+              name: "manifest-clean",
+              kind: "upgrade",
+              status: "PASS",
+              durationMs: 0,
+              detail: "0 conflicts + 100% upstream SHA parity",
+            });
+            result.verify.summary.total += 1;
+            result.verify.summary.passed += 1;
+          } else {
+            result.verify.manifestClean = false;
+            result.verify.tier = "standard";
+            result.verify.verifyTier = "standard";
+          }
         }
       }
       const visible = opts.redactPaths ? redactValue(result, redactor) : result;

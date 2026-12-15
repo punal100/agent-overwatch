@@ -1025,6 +1025,28 @@ function executeLifecyclePlan({
     ? (conflicts.length > 0 || !gitSafety.ok ? "dry-run-warnings" : "dry-run")
     : (conflicts.length > 0 ? "applied-with-conflicts" : "applied");
 
+  // 10. Compute final-state upstream SHA parity and manifest cleanliness.
+  // For dry-run use planned write content for writes and existing target content otherwise;
+  // for applied runs the planned content matches the just-written final target state.
+  const plannedWritesByRel = new Map(writes.map((item) => [item.rel, item]));
+  const upstreamMismatches = [];
+  for (const name of coreToolFiles) {
+    const rel = `scripts/agent/${name}`;
+    const upstreamSrc = path.join(toolsSrc, name);
+    const upstreamHash = sha256Text(normalizeLf(fs.readFileSync(upstreamSrc, "utf8")));
+    const planned = plannedWritesByRel.get(rel);
+    let installedHash = null;
+    if (planned) {
+      installedHash = sha256Text(normalizeLf(planned.content));
+    } else {
+      const installedPath = path.join(targetRoot, "scripts", "agent", name);
+      if (fs.existsSync(installedPath)) installedHash = sha256File(installedPath);
+    }
+    if (!installedHash || installedHash !== upstreamHash) upstreamMismatches.push(rel);
+  }
+  const upstreamShaParity = summarizeUpstreamShaParity(upstreamMismatches, coreToolFiles.length);
+  const manifestClean = computeManifestClean(conflicts, upstreamShaParity);
+
   return {
     status,
     mode,
@@ -1047,6 +1069,8 @@ function executeLifecyclePlan({
     unchanged,
     conflicts,
     backedUp,
+    upstreamShaParity,
+    manifestClean,
   };
 }
 
@@ -1133,6 +1157,24 @@ export function upgradeRepo({
   });
 }
 
+export function summarizeUpstreamShaParity(mismatches = [], total = null) {
+  const list = Array.isArray(mismatches) ? [...mismatches] : [];
+  const totalCount = Number.isInteger(total) ? total : list.length;
+  const matched = Math.max(0, totalCount - list.length);
+  return {
+    total: totalCount,
+    matched,
+    percent: totalCount > 0 ? Math.round((matched / totalCount) * 100) : 0,
+    exact: totalCount > 0 && matched === totalCount,
+    mismatches: list,
+  };
+}
+
+export function computeManifestClean(conflicts = [], upstreamShaParity = null) {
+  const conflictCount = Array.isArray(conflicts) ? conflicts.length : Number(conflicts) || 0;
+  return conflictCount === 0 && Boolean(upstreamShaParity && upstreamShaParity.exact === true);
+}
+
 export function formatLifecycleResult(result) {
   const lines = [];
   lines.push(
@@ -1158,6 +1200,15 @@ export function formatLifecycleResult(result) {
   }
   if (result.backupDir) {
     lines.push(`Backups: ${result.backupDir} (${result.backedUp.length} file(s))`);
+  }
+  if (result.upstreamShaParity) {
+    const parity = result.upstreamShaParity;
+    lines.push(`Upstream SHA parity: ${parity.matched}/${parity.total} (${parity.percent}%)`);
+  }
+  if (result.verifyTier === "manifest-clean" || (result.verifyTier === undefined && result.manifestClean === true)) {
+    lines.push("Verify tier: manifest-clean");
+  } else if (result.verifyTier === "standard") {
+    lines.push("Verify tier: standard");
   }
   if (result.dryRun) {
     if (result.mode === "init") {

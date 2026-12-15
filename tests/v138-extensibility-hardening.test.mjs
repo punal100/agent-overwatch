@@ -13,6 +13,7 @@ import {
   DEFAULT_HARNESS_CONFIG,
   HarnessConfigError,
   loadHarnessConfig,
+  sha256File,
   validateHarnessConfig,
 } from "../harness/tools/harness-config.mjs";
 import {
@@ -30,7 +31,14 @@ import {
 import { nextPromptId, recordPrompt } from "../harness/tools/record-prompt.mjs";
 import { queryRequirements } from "../harness/tools/query-reqs.mjs";
 import { detectUnknownConfigKeys } from "../harness/tools/control-plane.mjs";
-import { adoptRepo } from "../installer/install.mjs";
+import {
+  adoptRepo,
+  computeManifestClean,
+  formatLifecycleResult,
+  initRepo,
+  summarizeUpstreamShaParity,
+  upgradeRepo,
+} from "../installer/install.mjs";
 import { buildPromptPointer, collectWakeup, formatWakeup, generatePrompt, runAudit, VALID_PROMPT_KINDS } from "../harness/tools/overwatch.mjs";
 import {
   SYNC_RECEIPT_SCHEMA_VERSION,
@@ -2182,5 +2190,268 @@ test("v1.3.8 Slice 4 property: seeded legacy receipt alias combinations normaliz
     assert.equal(canonicalAgain.legacy, false);
     assert.equal(canonicalAgain.originalSchemaVersion, 1);
     assert.deepEqual(canonicalAgain.receipt, first.receipt, `trial ${trial}: canonical receipt must be idempotent`);
+  }
+});
+
+// v1.3.8 Slice 5: upgrade verify tier (`manifest-clean` on 0 conflicts +
+// 100% upstream SHA parity) and path-free upstreamShaParity result metadata.
+
+function v138RunOverwatchSync(args) {
+  return spawnSync(process.execPath, [OVERWATCH_BIN, ...args], {
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: 120000,
+  });
+}
+
+function v138ReadManifest(repo) {
+  return JSON.parse(fs.readFileSync(path.join(repo, ".agent-harness.manifest.json"), "utf8"));
+}
+
+function v138WriteManifest(repo, manifest) {
+  writeFile(repo, ".agent-harness.manifest.json", `${JSON.stringify(manifest, null, 2)}\n`);
+}
+
+test("v1.3.8 Slice 5: clean upgrade emits manifest-clean verify tier and upstream SHA parity", () => {
+  const repo = initTempGitRepo("overwatch-v138-slice5-clean-");
+  try {
+    const initRes = initRepo({ targetDir: repo, cockpit: "t3" });
+    assert.equal(initRes.conflicts.length, 0);
+    assert.equal(initRes.upstreamShaParity.total > 0, true);
+    assert.equal(initRes.upstreamShaParity.matched, initRes.upstreamShaParity.total);
+    assert.equal(initRes.upstreamShaParity.percent, 100);
+    assert.equal(initRes.upstreamShaParity.exact, true);
+    assert.deepEqual(initRes.upstreamShaParity.mismatches, []);
+    assert.equal(initRes.manifestClean, true);
+
+    // Seed an older unmodified core tool + older managed AGENTS block so apply performs real writes.
+    const queryRel = "scripts/agent/query-reqs.mjs";
+    const queryPath = path.join(repo, ...queryRel.split("/"));
+    fs.writeFileSync(queryPath, "// older unmodified v1.3.7 query-reqs\n", "utf8");
+    const manifest = v138ReadManifest(repo);
+    manifest.files[queryRel].sha256 = sha256File(queryPath);
+    v138WriteManifest(repo, manifest);
+    const agentsPath = path.join(repo, "AGENTS.md");
+    const agentsText = fs.readFileSync(agentsPath, "utf8").replace(/version="[^"]+"/, 'version="1.3.7"');
+    fs.writeFileSync(agentsPath, agentsText, "utf8");
+    commitAll(repo, "test: seed older unmodified tool and managed block");
+
+    const dry = upgradeRepo({ targetDir: repo });
+    assert.equal(dry.conflicts.length, 0);
+    assert.ok(dry.updated.includes(queryRel));
+    assert.equal(dry.upstreamShaParity.exact, true);
+    assert.equal(dry.upstreamShaParity.percent, 100);
+    assert.equal(dry.manifestClean, true);
+    const dryText = formatLifecycleResult({ ...dry, verifyTier: "manifest-clean" });
+    assert.match(dryText, /Upstream SHA parity: \d+\/\d+ \(100%\)/);
+    assert.ok(dryText.includes("Verify tier: manifest-clean"));
+
+    const applyCli = v138RunOverwatchSync(["upgrade", "--repo", repo, "--apply", "--min-free-gib", "0.01", "--json"]);
+    assert.equal(applyCli.status, 0, `${applyCli.stdout}\n${applyCli.stderr}`);
+    const applyRes = JSON.parse(applyCli.stdout);
+    assert.equal(applyRes.applied, true);
+    assert.equal(applyRes.conflicts.length, 0);
+    assert.ok(applyRes.updated.includes(queryRel));
+    assert.equal(applyRes.upstreamShaParity.exact, true);
+    assert.equal(applyRes.upstreamShaParity.percent, 100);
+    assert.equal(applyRes.upstreamShaParity.matched, applyRes.upstreamShaParity.total);
+    assert.deepEqual(applyRes.upstreamShaParity.mismatches, []);
+    assert.equal(applyRes.manifestClean, true);
+    assert.equal(applyRes.verifyTier, "manifest-clean");
+    assert.ok(applyRes.verify, "clean --apply must run verify");
+    assert.equal(applyRes.verify.ok, true, JSON.stringify(applyRes.verify, null, 2));
+    assert.equal(applyRes.verify.tier, "manifest-clean");
+    assert.equal(applyRes.verify.verifyTier, "manifest-clean");
+    assert.equal(applyRes.verify.manifestClean, true);
+    const cleanCheck = applyRes.verify.checks.find((c) => c.name === "manifest-clean");
+    assert.ok(cleanCheck, "verify checks must include manifest-clean");
+    assert.equal(cleanCheck.kind, "upgrade");
+    assert.equal(cleanCheck.status, "PASS");
+    assert.equal(cleanCheck.durationMs, 0);
+    assert.equal(cleanCheck.detail, "0 conflicts + 100% upstream SHA parity");
+    assert.equal(applyRes.verify.summary.total, applyRes.verify.checks.length);
+    assert.equal(
+      applyRes.verify.summary.passed,
+      applyRes.verify.checks.filter((c) => c.status === "PASS").length,
+    );
+    const serializedNewFields = JSON.stringify({
+      parity: applyRes.upstreamShaParity,
+      tier: applyRes.verifyTier,
+      check: cleanCheck,
+    });
+    assert.equal(serializedNewFields.includes(repo), false, "new fields must not contain absolute paths");
+    assert.equal(serializedNewFields.includes(repo.replace(/\\/g, "/")), false);
+
+    // Up-to-date repo with 0 planned writes remains manifest-clean.
+    const upToDate = upgradeRepo({ targetDir: repo, apply: true });
+    assert.deepEqual(upToDate.created, []);
+    assert.deepEqual(upToDate.updated, []);
+    assert.equal(upToDate.conflicts.length, 0);
+    assert.equal(upToDate.upstreamShaParity.exact, true);
+    assert.equal(upToDate.upstreamShaParity.percent, 100);
+    assert.equal(upToDate.manifestClean, true);
+    commitAll(repo, "test: commit clean upgrade");
+
+    const humanCli = v138RunOverwatchSync(["upgrade", "--repo", repo, "--apply", "--skip-verify", "--min-free-gib", "0.01"]);
+    assert.equal(humanCli.status, 0, `${humanCli.stdout}\n${humanCli.stderr}`);
+    assert.match(humanCli.stdout, /Upstream SHA parity: \d+\/\d+ \(100%\)/);
+    assert.ok(humanCli.stdout.includes("Verify tier: manifest-clean"), humanCli.stdout);
+    assert.ok(humanCli.stdout.includes("manifest-clean"), humanCli.stdout);
+
+    const skipCli = v138RunOverwatchSync([
+      "upgrade", "--repo", repo, "--apply", "--skip-verify", "--min-free-gib", "0.01", "--json",
+    ]);
+    assert.equal(skipCli.status, 0, `${skipCli.stdout}\n${skipCli.stderr}`);
+    const skipRes = JSON.parse(skipCli.stdout);
+    assert.equal(skipRes.verifyTier, "manifest-clean");
+    assert.equal(skipRes.manifestClean, true);
+    assert.equal(skipRes.upstreamShaParity.exact, true);
+    assert.equal("verify" in skipRes, false);
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
+});
+
+test("v1.3.8 Slice 5: locally modified core tool blocks manifest-clean and preserves conflict exit 2", () => {
+  const repo = initTempGitRepo("overwatch-v138-slice5-conflict-");
+  try {
+    initRepo({ targetDir: repo, cockpit: "t3" });
+    const outlineRel = "scripts/agent/code-outline.mjs";
+    const outlinePath = path.join(repo, ...outlineRel.split("/"));
+    fs.appendFileSync(outlinePath, "\n// local customization\n", "utf8");
+    commitAll(repo, "test: locally modify core tool");
+
+    const dryCli = v138RunOverwatchSync(["upgrade", "--repo", repo, "--json", "--min-free-gib", "0.01"]);
+    assert.equal(dryCli.status, 0, `${dryCli.stdout}\n${dryCli.stderr}`);
+    const dryRes = JSON.parse(dryCli.stdout);
+    assert.equal(dryRes.dryRun, true);
+    assert.equal(dryRes.conflicts.length, 1);
+    assert.equal(dryRes.conflicts[0].path, outlineRel);
+    assert.equal(dryRes.upstreamShaParity.exact, false);
+    assert.equal(dryRes.upstreamShaParity.percent < 100, true);
+    assert.equal(dryRes.upstreamShaParity.matched, dryRes.upstreamShaParity.total - 1);
+    assert.deepEqual(dryRes.upstreamShaParity.mismatches, [outlineRel]);
+    assert.equal(dryRes.manifestClean, false);
+    assert.equal(dryRes.verifyTier, "standard");
+    assert.notEqual(dryRes.verifyTier, "manifest-clean");
+
+    const applyCli = v138RunOverwatchSync([
+      "upgrade", "--repo", repo, "--apply", "--json", "--min-free-gib", "0.01",
+    ]);
+    assert.equal(applyCli.status, 2, `${applyCli.stdout}\n${applyCli.stderr}`);
+    const applyRes = JSON.parse(applyCli.stdout);
+    assert.equal(applyRes.conflicts.length, 1);
+    assert.equal(applyRes.upstreamShaParity.exact, false);
+    assert.equal(applyRes.upstreamShaParity.percent < 100, true);
+    assert.equal(applyRes.manifestClean, false);
+    assert.equal(applyRes.verifyTier, "standard");
+    assert.notEqual(applyRes.verifyTier, "manifest-clean");
+    assert.ok(applyRes.verify);
+    assert.equal(applyRes.verify.manifestClean, false);
+    assert.equal(applyRes.verify.tier, "standard");
+    assert.equal(applyRes.verify.checks.some((c) => c.name === "manifest-clean"), false);
+    assert.equal(applyRes.verify.ok, false);
+    assert.equal(applyRes.verify.checks.find((c) => c.name === "agentScripts.test.mjs").status, "FAIL");
+
+    const humanCli = v138RunOverwatchSync(["upgrade", "--repo", repo, "--min-free-gib", "0.01"]);
+    assert.equal(humanCli.status, 0, `${humanCli.stdout}\n${humanCli.stderr}`);
+    assert.match(humanCli.stdout, /Upstream SHA parity: \d+\/\d+ \(\d+%\)/);
+    assert.equal(humanCli.stdout.includes("manifest-clean"), false);
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
+});
+
+test("v1.3.8 Slice 5: upstream drift on unmodified old tool upgrades to 100% parity and manifest-clean", () => {
+  const repo = initTempGitRepo("overwatch-v138-slice5-drift-");
+  try {
+    initRepo({ targetDir: repo, cockpit: "t3" });
+    const toolRel = "scripts/agent/query-reqs.mjs";
+    const toolPath = path.join(repo, ...toolRel.split("/"));
+    fs.writeFileSync(toolPath, "// simulated older upstream tool content\n", "utf8");
+    const manifest = v138ReadManifest(repo);
+    manifest.files[toolRel].sha256 = sha256File(toolPath);
+    manifest.version = "1.3.7";
+    v138WriteManifest(repo, manifest);
+    commitAll(repo, "test: simulate older unmodified tool with matching manifest hash");
+
+    const dry = upgradeRepo({ targetDir: repo });
+    assert.ok(dry.updated.includes(toolRel));
+    assert.equal(dry.conflicts.length, 0);
+    assert.equal(dry.upstreamShaParity.exact, true);
+    assert.equal(dry.upstreamShaParity.percent, 100);
+    assert.equal(dry.manifestClean, true);
+
+    const applied = upgradeRepo({ targetDir: repo, apply: true });
+    assert.equal(applied.applied, true);
+    assert.ok(applied.updated.includes(toolRel));
+    assert.equal(applied.conflicts.length, 0);
+    assert.equal(applied.upstreamShaParity.exact, true);
+    assert.equal(applied.upstreamShaParity.percent, 100);
+    assert.deepEqual(applied.upstreamShaParity.mismatches, []);
+    assert.equal(applied.manifestClean, true);
+    assert.equal(
+      sha256File(toolPath),
+      sha256File(path.join(REPO_ROOT, "harness", "tools", "query-reqs.mjs")),
+      "upgraded tool must match current upstream source hash",
+    );
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
+});
+
+test("v1.3.8 Slice 5 property: seeded upstreamShaParity and manifestClean decisions (80 iterations)", () => {
+  const rng = v138CreateRng(0x5eed1385);
+  for (let trial = 0; trial < 80; trial++) {
+    const total = rng.int(0, 15);
+    const mismatchCount = total === 0 ? 0 : rng.int(0, total);
+    const indices = new Set();
+    while (indices.size < mismatchCount) indices.add(rng.int(0, total - 1));
+    const mismatches = [...indices]
+      .sort((a, b) => a - b)
+      .map((index) => `scripts/agent/tool-${index}.mjs`);
+    const conflictCount = rng.int(0, 4);
+    const conflicts = Array.from({ length: conflictCount }, (_, index) => ({
+      path: `scripts/agent/conflict-${index}.mjs`,
+      reason: "locally-modified",
+    }));
+
+    const first = summarizeUpstreamShaParity(mismatches, total);
+    const second = summarizeUpstreamShaParity(mismatches, total);
+    assert.deepEqual(first, second, `trial ${trial}: parity must be deterministic`);
+    assert.equal(first.total, total);
+    assert.equal(first.matched, total - mismatchCount);
+    assert.equal(first.mismatches.length, mismatchCount);
+    assert.equal(first.mismatches.join(","), mismatches.join(","));
+    const expectedPercent = total > 0 ? Math.round(((total - mismatchCount) / total) * 100) : 0;
+    assert.equal(first.percent, expectedPercent);
+    assert.equal(first.exact, total > 0 && mismatchCount === 0);
+
+    const expectedClean = conflictCount === 0 && first.exact === true;
+    assert.equal(computeManifestClean(conflicts, first), expectedClean);
+    assert.equal(computeManifestClean(conflicts, first), conflictCount === 0 && first.exact);
+
+    const formatted = formatLifecycleResult({
+      mode: "upgrade",
+      dryRun: false,
+      targetRoot: "temp-repo",
+      cockpit: "t3",
+      version: "1.3.8",
+      gitSafety: { ok: true, reasons: [] },
+      actions: [],
+      conflicts,
+      backupDir: null,
+      backedUp: [],
+      upstreamShaParity: first,
+      manifestClean: expectedClean,
+      verifyTier: expectedClean ? "manifest-clean" : "standard",
+      created: [],
+      updated: [],
+      injected: [],
+      skipped: [],
+      unchanged: [],
+    });
+    assert.ok(formatted.includes(`Upstream SHA parity: ${first.matched}/${first.total} (${first.percent}%)`));
+    assert.equal(formatted.includes("manifest-clean"), expectedClean);
   }
 });

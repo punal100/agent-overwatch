@@ -68,7 +68,7 @@ Upgrade this repository's Agent Overwatch harness cleanly to the latest installe
 
 2. Preview first, then apply safely:
    - Run a dry-run upgrade: `agent-overwatch upgrade --repo .` (or `node <path-to-agent-overwatch>/bin/agent-overwatch.mjs upgrade --repo .`).
-   - Inspect every planned create/update/skip and any SHA-256 manifest conflicts.
+   - Inspect every planned create/update/skip and any SHA-256 manifest conflicts. Upgrade output reports `upstreamShaParity`; a clean upgrade with `0` conflicts and `100%` upstream SHA parity is marked with the `manifest-clean` verify tier (`Verify tier: manifest-clean`), and its post-apply `verify` includes a `manifest-clean` PASS check (not emitted when conflicts or parity mismatches exist).
    - Apply the upgrade: `agent-overwatch upgrade --repo . --apply` (same CLI path).
    - Conflict rule: only use `--force` if managed core tool files drifted without intentional repo-specific edits. If any managed tool file contains intentional local patches, do NOT overwrite blindly -- stop and report the exact diff so I can approve or port the patch first.
 
@@ -80,7 +80,7 @@ Upgrade this repository's Agent Overwatch harness cleanly to the latest installe
 4. Run post-upgrade verification gates:
    - `node scripts/agent/overwatch.mjs doctor --repo .`
    - `node scripts/agent/overwatch.mjs audit --repo . --stage all`
-   - `node scripts/agent/overwatch.mjs verify --repo .`
+   - `node scripts/agent/overwatch.mjs verify --repo .` (confirm the `manifest-clean` tier/check appears when the upgrade had `0` conflicts and `100%` upstream SHA parity)
    - `node scripts/agent/overwatch.mjs wakeup --repo . --strict`
 
 5. Report back concisely:
