@@ -192,7 +192,10 @@ function spawnRcloneSync(bin, args, options = {}) {
   return spawnSync(bin, commandArgs, { windowsHide: true, ...options });
 }
 
+const LOCAL_CONFIG_OVERRIDE_FILENAME = ".agent-harness.local.json";
+
 const SECRET_PATTERNS = [
+  { reason: "local-config-override", re: /(^|\/)\.agent-harness\.local\.json$/i },
   { reason: "env-file", re: /(^|\/)\.env(?:$|\.[^/]*$)/i },
   { reason: "credential-file", re: /(^|\/)(?:\.npmrc|\.netrc|\.git-credentials|\.pgpass|credentials\.json|secrets?\.(?:json|ya?ml|toml))$/i },
   { reason: "private-key", re: /\.(?:pem|key|p12|pfx|jks|keystore|ppk)$/i },
@@ -396,6 +399,11 @@ export function collectWhitelist(repoRoot, { excludeRegexes = [], forceInclude =
     }
     if (mode === "120000") {
       skipped.push({ path: rel, reason: "symlink" });
+      continue;
+    }
+    const lowerRel = rel.toLowerCase();
+    if (lowerRel === LOCAL_CONFIG_OVERRIDE_FILENAME || lowerRel.endsWith(`/${LOCAL_CONFIG_OVERRIDE_FILENAME}`)) {
+      skipped.push({ path: rel, reason: "local-config-override" });
       continue;
     }
     const verdict = classifyTrackedFile(rel);
@@ -1282,6 +1290,7 @@ export function buildRcloneArgs({
 } = {}) {
   const verb = mode === "sync" ? "sync" : "copy";
   const args = [verb, source, remote, "--files-from-raw", listPath];
+  args.push("--exclude", `/${LOCAL_CONFIG_OVERRIDE_FILENAME}`, "--exclude", `**/${LOCAL_CONFIG_OVERRIDE_FILENAME}`);
   if (verb === "sync") args.push("--delete-excluded");
   args.push(`--transfers=${transfers}`, `--checkers=${checkers}`, "--fast-list");
   args.push(`--drive-pacer-min-sleep=${pacerMinSleep}`, "--tpslimit=8");
