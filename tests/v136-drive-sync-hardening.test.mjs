@@ -1118,7 +1118,7 @@ test("v1.3.6 B: quoted-empty SCCACHE_DIR fires BOTH CACHE_ENV_EMPTY and SCCACHE_
 
 test("v1.3.6 docs + help parity: every new drive-sync flag and receipt docs are present", () => {
   const help = fs.readFileSync(path.join(REPO_ROOT, "harness", "tools", "drive-code-sync.mjs"), "utf8");
-  const cliDoc = fs.readFileSync(path.join(REPO_ROOT, "docs", "reference", "cli-tools.md"), "utf8");
+  const cliDoc = readCliReference();
   const skill = readSkillBundle("orchestrator/skills/project-drive-sync/SKILL.md");
   const taxonomy = fs.readFileSync(path.join(REPO_ROOT, "docs", "explanation", "recovery-taxonomy.md"), "utf8");
   const newFlags = [
@@ -1146,6 +1146,17 @@ test("v1.3.6 docs + help parity: every new drive-sync flag and receipt docs are 
 
 function readRepoFile(rel) {
   return fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+}
+
+function readCliReference() {
+  const parts = [readRepoFile("docs/reference/cli-tools.md")];
+  const cliDir = path.join(REPO_ROOT, "docs", "reference", "cli");
+  if (fs.existsSync(cliDir)) {
+    for (const entry of fs.readdirSync(cliDir).sort()) {
+      if (entry.endsWith(".md")) parts.push(fs.readFileSync(path.join(cliDir, entry), "utf8"));
+    }
+  }
+  return parts.join("\n");
 }
 
 function skillBundleFiles(rel) {
@@ -1456,8 +1467,8 @@ test("v1.3.6 release metadata, release notes, upgrade guide, docs index, README,
     "Read-Only high-reasoning tier auditor",
   ]);
 
-  const cliDoc = readRepoFile("docs/reference/cli-tools.md");
-  assertContainsAll("docs/reference/cli-tools.md", cliDoc, [
+  const cliDoc = readCliReference();
+  assertContainsAll("CLI reference", cliDoc, [
     `--tag v${shipVersion}`,
     "--allow-dirty",
     "--check-dedupe",

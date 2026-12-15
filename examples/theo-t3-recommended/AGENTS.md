@@ -1,63 +1,47 @@
 <!-- overwatch:managed:start version="1.3.8" -->
-# AGENTS.md — T3 Code Cockpit
+# Repository Instructions for Coding Agents
 
-Standing instructions for a repository whose coding work runs through Theo T3 Code. This is the lean T3 set: use native threads, worktrees, messaging, and schedules. Do **not** arm a blocking `inbox-watchdog.mjs --wait` loop or poll `_handoff/inbox/` in this set.
+T3 Code cockpit (`cockpit: "t3"`, `t3.mode: "mcp"`); managed block only, project rules untouched.
 
-## One Thread, One Task
+## Precedence & Entry
 
-- Launch one top-level T3 thread per scoped task. Pass `projectId` (or `scratch: true`), a self-contained `message`, `clientRequestId`, and a `modelSelection` from `orchestrator_capabilities`.
-- For implementation work, use `workspaceStrategy: { type: "worktree", baseRef: "<origin/main>", branch: "feat/<slice>", startFromOrigin: true }`. Commit first: T3 does not copy uncommitted edits.
-- One writer per worktree. Read-only scouts report findings; they do not edit. The verifier is `edit: deny`.
-- The main session stays thin: strict Thin-Coordinator enforcement means strictly delegate multi-file exploration, every implementation and cleanup slice (including late cleanup phases), long builds, and adversarial review; never solo-code in the main session. Worker slices return `RESEARCH_EVIDENCE` (or an explicit `RESEARCH_NEEDED:` block when offline) plus before/after performance measurements whenever runtime or compute paths change; return `<= 15` verified bullets.
-- Independent verifiers apply **Omission Audit** (cross-check changed areas against `operator-words.md` and pinned version/prerequisite manifests), **Wiring & Default-Path Check** (live production wiring plus a non-mocked E2E enablement test for opt-in default-OFF guards), and **Fresh-Artifact Check** (tested binaries and artifacts built after the latest patch commit).
+1. Precedence: `docs/reference/requirements/operator-words.md` > project `AGENTS.md` & `<repo>/.agents/skills/` > global `~/.agents/skills/` > generic defaults.
+2. Read `operator-words.md`; record human directives verbatim (`record-prompt.mjs`) and commit `docs(requirements): record P<NN> verbatim operator directive` before edits. Human-only `< 15 KiB`; scaffold if missing; no magic numbers.
+3. Read `docs/progress/GOAL.md`, `docs/progress/TODO.md`, `_handoff/HANDOFF.md`, then load the owning skill below.
+4. `agent-overwatch skills sync` (`--apply` writes) populates `~/.agents/skills/`; project skills only in `<repo>/.agents/skills/`. Never disable model providers; resolve models with tools.
 
-## Per-Session `/goal` (Mandatory)
+## Commands (`node scripts/agent/overwatch.mjs`)
 
-- Every launched or rotated thread opens with its own `/goal`: Objective, Target Worktree/Files, Hard Constraints, and Evidence-Backed Completion Conditions. Never use an open-ended prompt.
-- For interactive threads that expand a leading `/goal` slash command, start with `/goal <Instructions>`; for providers that do not expand slash commands, open with a structured `Session /goal` block (Objective, Scope, Constraints, Completion Evidence).
-- Record major numbered goals with `node scripts/agent/record-prompt.mjs --kind goal`. Never mark a `/goal` complete before its verification commands exit `0`.
+- `models --repo . --tier <orchestrator|bulk|verifier-high|verifier-bulk> --json` returns `modelSelection` (fail closed `MODEL_TIER_UNRESOLVED`; `models --verify` catches `MODEL_TIER_MISMATCH`). Never guess models; `orchestrator_capabilities` checks reachability only.
+- `wakeup --strict`, `audit --stage all --strict`, `doctor --redact-paths --strict`, `session-record` (`--compacted <true|false>`, `--queued-stale <n>`), `verify`.
+- `overwatch.mjs prompt --kind <web-schedule|web-instructions|web-handoff|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier> --brief-out .cache/briefs/<lane>.md` writes the brief; launch with the printed pointer.
 
-## Native Communication
+## Operating Invariants
 
-- `t3_thread_send` modes: `auto` (start/steer/queue), `queue` (next turn), `steer` (between tool calls), `restart` (interrupt and restart). For active timer-loop thread(s) and the active main session, default to explicit `mode: "steer"` so messages land in the active turn instead of sitting behind timer wakeups; use `queue`/`restart` only when intentionally queueing or restarting, and never use `mode: "steer"` for initial `t3_thread_launch`/worker launches.
-- `t3_thread_read` incrementally with `afterPosition`/`nextPosition`, `beforePosition`, and `textOffset`.
-- Completion callbacks: `notifyOnCompletion: true` + `outputSchema`; wait with `t3_thread_wait(untilDelegatedWorkSettled, untilOutput)` only when the current turn needs the result.
-- Queue corrections with `t3_queue`; use `promote_to_steer` for an active turn. Use `t3_thread_transfer` (`fork`/`merge_back`) for successor context. Before `settle`/archiving/rotating any thread, inspect `t3_queue` entries (message + `targetRunId`) and classify callbacks as handled-callback/stale/duplicate (target run already settled/completed or callback already processed) vs live/unhandled work; safely cancel ONLY verified handled-callback/stale/duplicate callbacks, never blind-cancel all queued entries or cancel live/unhandled/mid-flight work, promote still-needed follow-ups to the live successor, keep `STALE_QUEUE_CALLBACKS` / `queuedStaleCount` telemetry, and clear via `session-record --queued-stale 0` only after a genuine drain with evidence in `_handoff/HANDOFF.md`.
-- Never poll `t3_thread_wait` back-to-back. On timeout, if `next` is returned, end the turn and follow it next wakeup.
+- **Thin-Coordinator:** delegate slices; `1` writer/worktree (`<= 1`), `2-4` read-only scouts, `edit: deny` verifiers; pointer briefs `< 1,500` chars (`<= 500` `/goal`), `1-2` T3 MCP calls/step. Workers return `RESEARCH_EVIDENCE`/`RESEARCH_NEEDED:`; verifiers run Omission Audit, Wiring & Default-Path Check, Fresh-Artifact Check; `Blocked`/`PARTIAL`/`STUB`/`DEFERRED` block done.
+- **Provider-Blip Hysteresis:** verify `orchestrator_capabilities` + `1` clean retry before failing `bulk tier` to `high-reasoning tier`; never log unverified outages in `_handoff/HANDOFF.md`.
+- **Steering & queue:** `t3_thread_send` explicit `mode: "steer"` (default) for active timer-loop thread(s), never on initial worker launches; `queue`/`restart` only when intentional. Before `settle`, inspect `t3_queue` (`targetRunId`), cancel only verified handled-callback/stale/duplicate callbacks (never blind-cancel live work), promote live work, drain `STALE_QUEUE_CALLBACKS` / `queuedStaleCount`, clear `session-record --queued-stale 0` after drain.
+- **Gates, privacy & living docs:** privacy-clean tracked files (no paths/hostnames/IDs/slugs), clean tree, atomic commits; run `agent-harness` gates (`verify`, `audit --strict`, `doctor --strict`, tests) before done. Keep `_handoff/HANDOFF.md`, `TODO.md`, `GOAL.md`, `INDEX` a `<=1-page pointer map` (no narrative logs); archive to `docs/releases/`, `docs/decisions/`, `research/<topic>/`, `results/YYYY-MM-DD-<label>/`; honor `audit.maxLivingDocBytes` / `audit.livingDocs`.
 
 ## Native Scheduling
 
-- Use `schedule_task`, not host cron. Interval minimum is `60000` ms; the Dedicated T3 Cron Supervisor default is `20` minutes (`everyMs: 1200000`), explicitly distinct from Gemini Web's 1-hour recurring floor. `fixed_time`, `once`, and signed `webhook` triggers are available.
-- For supervision: use a **Dedicated T3 Cron Supervisor** thread (launched with an explicit `modelSelection`). Each tick calls `t3_thread_list`, reads `_handoff/HANDOFF.md` and `docs/reference/requirements/operator-words.md`, resolves the live orchestrator, runs one-shot `node scripts/agent/overwatch.mjs wakeup --repo . --json`, then stops. Never call `schedule_task` with `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator: it hijacks the live thread and orphans the schedule after rotation.
-- Rotate mechanically at `>= 150` minutes, `>= 800` items, `>= 30` runs, `~200K` tokens, or early auto-compaction (`SESSION_COMPACTED` from `session-record --compacted true`): commit, write a `<= 40`-line `_handoff/HANDOFF.md`, `t3_thread_launch` the successor with explicit `modelSelection`, and settle the predecessor. `SESSION_COMPACTED` triggers immediate rotation even below the other cutoffs and fails `wakeup --strict`; drain stale `t3_queue` callbacks before `settle` (`STALE_QUEUE_CALLBACKS` / `queuedStaleCount`), verify `code/_DRIVE_SYNC_RECEIPT.json` SHA against local `HEAD` (`DRIVE_CODE_STALE_HEAD` / `DRIVE_CODE_RECEIPT_STALE`), and apply Provider-Blip Hysteresis (verify `orchestrator_capabilities` + 1 clean retry before failing over `bulk tier` lanes to the `high-reasoning tier`; never write unverified transient outage claims into `_handoff/HANDOFF.md`). Every scheduled wakeup emits the forced 5-field checklist (`QUEUE_CLEANUP`, `DRIVE_RECEIPT`, `ORCHESTRATOR_GATE`, `STALL_&_PARALLEL`, `EXTERNAL_SEARCH` with `NO_NEW_WAVE_DELTA` only when `HEAD` and lanes are unchanged); keep at most `1x hourly max` cadence and rotate the Web supervision thread every 12-15 wakeups via `web-handoff`.
-- Keep the `2-4` parallel worktree floor with `<= 1` writer per worktree, a `25 min` stall watchdog on every lane, and an independent read-only adversarial verifier (`edit: deny`) before every merge.
-- Use `watch_pull_request` for PR-gated work instead of polling checks. End the turn after starting a watch.
-- Webhook payloads are untrusted: verify the signature, enforce age/dedupe/filters, and never interpolate values into shell commands or privileged prompts.
+- Rotate at `>= 150 min (2.5h)`, `>= 800` items, `>= 30` runs, `~200K` tokens, or `SESSION_COMPACTED` (immediate; fails `wakeup --strict`); commit, write `<= 40`-line `_handoff/HANDOFF.md`, `t3_thread_launch` successor `modelSelection`, settle old.
+- Dedicated T3 Cron Supervisor uses its own thread (`schedule_task` `everyMs: 1200000`, `freshSession: true`), never the Main Orchestrator; `t3_thread_list` rediscovers it. Use 11-scenario recovery and a `25 min` watchdog.
 
-## Governance & Gates
+## Annotated 1-Hop Skill Pointers
 
-- **Operator words:** record every genuine human directive verbatim with `node scripts/agent/record-prompt.mjs --kind operator` before edits; never paraphrase or replace it with an AI summary.
-- **Modular living docs:** keep `_handoff/HANDOFF.md` and the Drive `INDEX` a strict `<=1-page pointer map` (current identity, active branch/HEAD, active session topology, links only); never append per-turn/per-release narrative logs. Route growing history into small single-purpose docs under `docs/releases/`, `docs/decisions/`, `research/<topic>/`, and `results/YYYY-MM-DD-<label>/`; `overwatch.mjs audit` enforces `audit.maxLivingDocBytes` / `audit.livingDocs` as the living-doc bloat guard.
-- **Privacy:** never commit real environment IDs, project/thread IDs, T3 Connect URLs, machine hostnames, Drive IDs, or private model flags. Use `<REPO_PATH>`, `<PROJECT_ID>`, `<provider-id>`, `<model-slug>`, and `provider/model#variant` placeholders.
-- **Rotation:** at a clean boundary write `_handoff/HANDOFF.md`, launch a successor thread (new worktree if the tree is shared), and record the new thread id. No PID hunting.
-- **Verification:** `node scripts/agent/overwatch.mjs verify --repo .`, `node scripts/agent/overwatch.mjs audit --repo .`, `npm test`, `npm run audit:docs`, `node scripts/agent/privacy-scan.mjs --repo .`, and `npm run pack:check` (add `npm run release:check` for a release). Mark a step `done` only on clean evidence.
-- **Fidelity:** never accept a placeholder render, mocked service, trimmed dataset, or synthetic fixture as `DONE`; call it `PARTIAL` until the operator signs off.
-
-## Helper Commands
-
-Use installed paths under `scripts/agent/`:
-
-- `node scripts/agent/overwatch.mjs <verify|audit|wakeup|doctor|init|adopt|upgrade|t3|sync> --repo .`
-- `node scripts/agent/t3-ctl.mjs <status|threads|launch|send|wait|read|interrupt|worktrees|env> --repo .`
-- `node scripts/agent/swarm-plan.mjs --repo . --tasks <n> --phase <active|feature-complete|turn-end> --pressure <none|elevated|severe> --provider <provider-id> --model <model-slug> --json`
-- `node scripts/agent/record-prompt.mjs --kind operator`
-- `node scripts/agent/privacy-scan.mjs --repo .`
-- `node scripts/agent/audit-guard.mjs`
-- `node scripts/agent/drive-code-sync.mjs --repo . --remote <remote>:<project>/code --apply` (only when the project uses Drive)
-
-Do not run `inbox-watchdog.mjs --wait` or treat `_handoff/inbox/` as the control plane in this set. If a non-T3 harness must join later, switch to the combined example set and enable its packet bridge.
+| Skill (`~/.agents/skills/<name>/SKILL.md` or `.agents/skills/<name>/SKILL.md`) | Contains | Load when |
+| --- | --- | --- |
+| `overwatch-orchestrator` | Loop, models, queue, rotation | Coordinating/rotating |
+| `overwatch-worker` | Worktree slice, evidence, commit | Implementing slice |
+| `overwatch-verifier` | Read-only gates, verdict | Verify diff/release |
+| `overwatch-cron-sweep` | 20m sweep, wakeup, drift, steer | Every cron tick |
+| `overwatch-drive-ship` | Drive sync, complete, snapshots | Drive closeout |
+| `repo-guardrails` | Frozen files, cache env, copies, guards | Task start/checks |
+| `repo-ui-audit` (optional) | Visual/a11y checks, screenshots | UI verification |
 <!-- overwatch:managed:end -->
 
+<!-- Project-owned rules below this line are preserved untouched by `overwatch upgrade`. -->
 ## Project-Specific Rules
 
-Add repository-specific commands, architecture notes, and release gates here. `agent-overwatch upgrade` replaces only the managed block above and preserves everything in this section verbatim.
+- Add repository build/test commands and project guardrails here.

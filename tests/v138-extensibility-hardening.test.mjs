@@ -1488,8 +1488,11 @@ test("v1.3.8 generated supervisor prompts and pointers enforce steer-mode steeri
       }
       assert.equal(text.includes("never blind-cancel"), true, `${label} must forbid blind queue cancellation`);
       if (label.endsWith(" full")) {
-        for (const token of ["session-record --queued-stale 0", "_handoff/HANDOFF.md", "STALE_QUEUE_CALLBACKS", "queuedStaleCount"]) {
+        for (const token of ["session-record --queued-stale 0", "_handoff/HANDOFF.md", "STALE_QUEUE_CALLBACKS"]) {
           assert.equal(text.includes(token), true, `${label} must include "${token}"`);
+        }
+        if (kind === "cron-supervisor") {
+          assert.equal(text.includes("queuedStaleCount"), true, `${label} must include queuedStaleCount telemetry`);
         }
       }
       assert.equal(text.includes("\r"), false, `${label} must use LF only`);
@@ -1498,12 +1501,18 @@ test("v1.3.8 generated supervisor prompts and pointers enforce steer-mode steeri
       assert.equal([...text].every((ch) => ch.charCodeAt(0) < 128), true, `${label} must stay pure 7-bit ASCII`);
     }
     const flatFull = v138Squash(full).toLowerCase();
-    for (const token of [
-      'never use mode: "steer" for initial t3_thread_launch or worker launches',
-      "queue/restart only when intentionally queueing or restarting",
-    ]) {
-      assert.equal(flatFull.includes(token), true, `${kind} full prompt must preserve launch guardrail "${token}"`);
-    }
+    assert.equal(
+      flatFull.includes('never use mode: "steer" for initial t3_thread_launch or worker launches')
+        || flatFull.includes("never on initial worker launches")
+        || flatFull.includes("never on initial launches"),
+      true,
+      `${kind} full prompt must preserve the initial-launch steering guardrail`,
+    );
+    assert.equal(
+      flatFull.includes("queue/restart only when intentionally queueing or restarting"),
+      true,
+      `${kind} full prompt must keep the intentional queue/restart guardrail`,
+    );
     const flatPointer = v138Squash(pointer);
     assert.equal(
       flatPointer.includes("not on launch") || flatPointer.includes("on initial launches"),
@@ -2627,7 +2636,10 @@ test("v1.3.8 P16: active operational prompts and docs use Skills terminology and
     }
     assert.equal(/v1\.\d+\.\d+/.test(text), false, `prompt surface ${index} still contains a hardcoded v1.x gate tag`);
   }
-  assert.equal(generatePrompt("web-schedule").includes("## Required Skills - load on EVERY tick"), true);
+  const webPrompt = generatePrompt("web-schedule");
+  for (const token of ["supervisor-workflows", "hourly-wakeup", "supervision-check", "pc-dev-workspace", "t3-code-agent", "project-drive-sync"]) {
+    assert.equal(webPrompt.includes(token), true, `web-schedule prompt must invoke skill path token "${token}"`);
+  }
 
   for (const rel of V138_ACTIVE_FILES) {
     const text = v138ReadRepoFile(rel);
@@ -3105,7 +3117,12 @@ test("v1.3.8 Slice 6: example config and configuration/CLI reference document al
   }
   assert.equal(cfgDoc.includes("C:\\"), false, "configuration reference must not embed local machine paths");
 
-  const cliDoc = v138ReadRepoFile("docs/reference/cli-tools.md");
+  const cliDocParts = [v138ReadRepoFile("docs/reference/cli-tools.md")];
+  const cliRefDir = path.join(REPO_ROOT, "docs", "reference", "cli");
+  for (const entry of fs.readdirSync(cliRefDir).sort()) {
+    if (entry.endsWith(".md")) cliDocParts.push(fs.readFileSync(path.join(cliRefDir, entry), "utf8"));
+  }
+  const cliDoc = cliDocParts.join("\n");
   for (const token of [
     "privacy.allowRules",
     "privacy.ignorePathRegexes",
@@ -3126,7 +3143,7 @@ test("v1.3.8 Slice 6: example config and configuration/CLI reference document al
     "--tag v1.3.8",
     "--tag v1.3.7",
   ]) {
-    assert.equal(cliDoc.includes(token), true, `cli-tools.md missing required token "${token}"`);
+    assert.equal(cliDoc.includes(token), true, `CLI reference missing required token "${token}"`);
   }
   for (const token of ["privacy.allowRules", "privacy.ignorePathRegexes", "audit.customChecks", "requirements", 'mode: "steer"', "handled-callback", "schemaVersion", "DRIVE_CODE_RECEIPT_LEGACY_SCHEMA", "manifest-clean", "upstreamShaParity", "--dedupe-mode list", "maxLivingDocBytes", "livingDocs", "supervisor-workflows", "references/pre-live-audit.md", "agent-harness"]) {
     assert.equal(v138ReadRepoFile("scripts/verify-release.mjs").includes(token), true, `verify-release.mjs must enforce CLI doc token "${token}"`);

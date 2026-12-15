@@ -591,7 +591,7 @@ test("v1.3.3 prompt generator covers all seven kinds with privacy-clean generic 
   const worker = generatePrompt("worker-slice");
   assert.equal(worker.startsWith("## Session /goal\n"), true, "worker-slice must open with a plain Markdown heading");
   assert.equal(worker.startsWith("/goal"), false, "worker-slice must never start with the /goal command");
-  for (const token of ["single writer", "single-writer", "disjoint", "skeptical", "atomic commit", "PARTIAL", "STUB"]) {
+  for (const token of ["overwatch-worker", "single writer", "disjoint", "skeptical", "commit atomically", "RESEARCH_EVIDENCE", "RESEARCH_NEEDED:", "before/after", "PARTIAL", "STUB"]) {
     assert.equal(worker.includes(token), true, `worker-slice missing ${token}`);
   }
 
@@ -631,25 +631,25 @@ test("v1.3.3 prompt generator covers all seven kinds with privacy-clean generic 
   assert.equal(/\b(chat|tasks?)\b/i.test(instructions), false, "web-instructions must omit platform-specific mode names");
 
   const web = generatePrompt("web-schedule");
-  for (const token of ["pc-dev-workspace", "t3-code-agent", "project-drive-sync", "scripts/agent/overwatch.mjs wakeup --repo . --json", "90m", "hourly", "150m", "800", "30", "2-4", "modelSelection", "25m", "Dedicated Cron Supervisor", "NEVER run", "Anti-Substitution", "PARTIAL", "STUB", "INDEX", "1,500", "1-2", "#51506", "#53720", "4,000", "auto-compaction", "400"]) {
+  for (const token of ["supervisor-workflows", "hourly-wakeup", "supervision-check", "pc-dev-workspace", "t3-code-agent", "project-drive-sync", "scripts/agent/overwatch.mjs wakeup --repo . --json", "90m", "hourly", "150m", "800", "30", "2-4", "modelSelection", "25m", "Dedicated Cron Supervisor", "NEVER run", "Anti-Substitution", "PARTIAL", "STUB", "INDEX", "QUEUE_CLEANUP", "DRIVE_RECEIPT", "ORCHESTRATOR_GATE", "STALL_&_PARALLEL", "EXTERNAL_SEARCH", "1,500", "1-2", "#51506", "#53720", "4,000", "auto-compaction", "400"]) {
     assert.equal(web.includes(token), true, `web-schedule missing ${token}`);
   }
   assert.equal(web.toLowerCase().includes("single-plane t3 telemetry"), true, "web-schedule must name single-plane T3 telemetry");
 
   const cron = generatePrompt("cron-supervisor");
-  for (const token of ["scripts/agent/overwatch.mjs wakeup --repo . --json", "1200000", "20 minutes", "freshSession: true", "t3_thread_list", "t3_thread_launch", "_handoff/HANDOFF.md", "ageMin", "itemCount", "runCount", "stalledWorkers", "parallelismDeficit", "researchStale", "settles", "never wipes", "1,500", "1-2", "#51506", "#53720", "4,000", "auto-compaction", "400"]) {
+  for (const token of ["overwatch-cron-sweep", "scripts/agent/overwatch.mjs", "wakeup --repo . --strict --redact-paths --json", "t3_thread_list(includeSubagents=true, limit=20)", "models --verify", "session-record", "< 500", 'mode: "steer"', "t3_queue", "handled-callback", "targetRunId", "STALE_QUEUE_CALLBACKS", "queuedStaleCount", "SESSION_COMPACTED", "drive.receipt", "DRIVE_CODE_STALE_HEAD", "DRIVE_CODE_RECEIPT_STALE", "_handoff/HANDOFF.md", "never blind-cancel", "1200000", "freshSession: true", "1,500", "1-2", "#51506", "#53720", "4,000", "auto-compaction", "400"]) {
     assert.equal(cron.includes(token), true, `cron-supervisor missing ${token}`);
   }
   assert.equal(cron.toLowerCase().includes("never wipe"), true, "cron-supervisor must protect active orchestrator context");
 
   const orchestrator = generatePrompt("orchestrator-goal");
-  const orchestratorLower = orchestrator.toLowerCase();
-  for (const token of ["modelselection", "isolated", "25m", "150m", "4-stage", "3-stage", "proactive self-rotation", "ui/ux proof", "diataxis", "anti-substitution", "1,500", "1-2", "#51506", "#53720", "4,000", "auto-compaction", "400"]) {
-    assert.equal(orchestratorLower.includes(token), true, `orchestrator-goal missing ${token}`);
+  for (const token of ["overwatch-orchestrator", "models --repo . --tier <tier> --json", "modelSelection", "MODEL_TIER_UNRESOLVED", "isolated worktree", ".cache/briefs/<lane>.md", "< 1,500", "edit: deny", "150m", "SESSION_COMPACTED", "25m", "Provider-Blip Hysteresis", "orchestrator_capabilities", "high-reasoning tier", 'mode: "steer"', "t3_queue", "handled-callback", "targetRunId", "never blind-cancel", "STALE_QUEUE_CALLBACKS", "session-record --queued-stale 0", "_handoff/HANDOFF.md", "Blocked", "PARTIAL", "STUB", "DEFERRED", "1,500", "1-2", "#51506", "#53720", "4,000", "auto-compaction", "400"]) {
+    assert.equal(orchestrator.includes(token), true, `orchestrator-goal missing ${token}`);
   }
+  assert.equal(orchestrator.toLowerCase().includes("never guess models or disable providers"), true, "orchestrator-goal must forbid model guessing and provider disabling");
 
   const verifier = generatePrompt("adversarial-verifier");
-  for (const token of ["edit: deny", "git diff", "APPROVE_MERGE", "APPROVE_RELEASE", "HOLD_FOR_FIX", "Diataxis"]) {
+  for (const token of ["overwatch-verifier", "edit: deny", "git diff", "Omission Audit", "Wiring & Default-Path Check", "Fresh-Artifact Check", "agent-harness", "APPROVE_MERGE", "APPROVE_RELEASE", "HOLD_FOR_FIX", "Diataxis"]) {
     assert.equal(verifier.includes(token), true, `adversarial-verifier missing ${token}`);
   }
 

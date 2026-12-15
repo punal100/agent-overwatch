@@ -78,6 +78,10 @@ function createUntaggedReleaseRepo() {
   for (const rel of ["docs/reference/configuration.md", "docs/reference/cli-tools.md", "harness/templates/.agent-harness.example.json"]) {
     fs.copyFileSync(path.join(REPO_ROOT, rel), path.join(dir, rel));
   }
+  const cliRefSource = path.join(REPO_ROOT, "docs", "reference", "cli");
+  if (fs.existsSync(cliRefSource)) {
+    fs.cpSync(cliRefSource, path.join(dir, "docs", "reference", "cli"), { recursive: true });
+  }
   runGit(dir, ["init"]);
   runGit(dir, ["add", "-A"]);
   runGit(dir, ["-c", "user.name=Release Probe", "-c", "user.email=release-probe@example.com", "commit", "-m", "chore: untagged release fixture"]);

@@ -544,12 +544,12 @@ test("inbox-watchdog --check reports live watcher lock state and flags stale unc
 
 test("templates, explorer adapters, and orchestrator skills enforce Context7/research verification, confidence tiers, and RESEARCH_NEEDED", () => {
   const agentsTpl = fs.readFileSync(path.join(REPO_ROOT, "harness", "templates", "AGENTS.md"), "utf8");
+  const agentsT3Tpl = fs.readFileSync(path.join(REPO_ROOT, "harness", "templates", "AGENTS.t3.md"), "utf8");
   const promptTpl = fs.readFileSync(path.join(REPO_ROOT, "harness", "templates", "PROMPT.template.md"), "utf8");
   const pcSkill = readSkillBundle("orchestrator/skills/pc-dev-workspace/SKILL.md");
   const ocSkill = readSkillBundle("orchestrator/skills/opencode-agent/SKILL.md");
 
   for (const [label, text] of [
-    ["harness/templates/AGENTS.md", agentsTpl],
     ["harness/templates/PROMPT.template.md", promptTpl],
     ["orchestrator/skills/pc-dev-workspace/SKILL.md", pcSkill],
     ["orchestrator/skills/opencode-agent/SKILL.md", ocSkill],
@@ -562,6 +562,17 @@ test("templates, explorer adapters, and orchestrator skills enforce Context7/res
     assert.match(text, /HIGH/, `${label} must include HIGH confidence tier`);
     assert.match(text, /MEDIUM/, `${label} must include MEDIUM confidence tier`);
     assert.match(text, /LOW/, `${label} must include LOW confidence tier`);
+  }
+  for (const [label, text] of [
+    ["harness/templates/AGENTS.md", agentsTpl],
+    ["harness/templates/AGENTS.t3.md", agentsT3Tpl],
+  ]) {
+    assert.match(text, /RESEARCH_EVIDENCE/, `${label} must keep the worker evidence pointer`);
+    assert.match(text, /RESEARCH_NEEDED:/, `${label} must point to RESEARCH_NEEDED handling`);
+    assert.match(text, /overwatch-worker/, `${label} must route slice work through overwatch-worker`);
+    assert.match(text, /repo-guardrails/, `${label} must point to repo-guardrails`);
+    assert.equal(text.split("\n").length - 1 <= 100, true, `${label} must stay <= 100 lines`);
+    assert.equal(Buffer.byteLength(text, "utf8") <= 4608, true, `${label} must stay <= 4608 bytes`);
   }
 
   assert.match(ocSkill, /@upstash\/context7-opencode/, "opencode-agent skill must document OpenCode Context7 plugin option");
@@ -600,9 +611,8 @@ test("v1.1.5 hardening: minimal Remote MCP, six-part Drive layout with Freshness
   const releaseNotes = read("docs/releases/v1.1.5.md");
   const scaffoldWords = read("harness/templates/docs-scaffold/operator-words.md");
 
-  // Requirement 1: minimal Remote MCP with harness-first offload.
+  // Requirement 1: minimal Remote MCP with harness-first offload (detailed in owning skills; slim templates point to them).
   for (const [label, text] of [
-    ["harness/templates/AGENTS.md", agentsTpl],
     ["orchestrator/skills/pc-dev-workspace/SKILL.md", pcSkill],
     ["docs/how-to/supervise-from-web-ai.md", superviseDoc],
     ["orchestrator/workflows/scheduled-wakeup.md", wakeupWf],
@@ -610,6 +620,9 @@ test("v1.1.5 hardening: minimal Remote MCP, six-part Drive layout with Freshness
     assert.match(text, /Remote MCP/, `${label} must scope Remote MCP`);
     assert.match(text, /minimal/i, `${label} must keep Remote MCP minimal`);
     assert.match(text, /offload/i, `${label} must offload heavy lifting to the local harness`);
+  }
+  for (const token of ["overwatch-orchestrator", "overwatch-worker", "repo-guardrails", "Annotated 1-Hop Skill Pointers"]) {
+    assert.equal(agentsTpl.includes(token), true, `AGENTS template must keep slim skill pointer "${token}"`);
   }
   for (const [label, text] of [
     ["orchestrator/skills/pc-dev-workspace/SKILL.md", pcSkill],
@@ -671,27 +684,25 @@ test("v1.1.5 hardening: minimal Remote MCP, six-part Drive layout with Freshness
   assert.match(agentsTpl, /magic number/i, "AGENTS template must preserve zero-magic-numbers discipline");
   for (const text of [agentsTpl, promptTpl]) {
     assert.match(text, /15 KB|15 KiB|< 15 KB/, "operator-words.md must stay under the 15 KiB cap");
-    assert.match(text, /human-only/, "operator-words.md must stay strictly human-only");
+    assert.match(text, /human-only/i, "operator-words.md must stay strictly human-only");
   }
-  assert.match(agentsTpl, /before any code edit/i, "AGENTS template must gate edits on the requirements commit");
+  assert.match(agentsTpl, /before edits/i, "AGENTS template must gate edits on the requirements commit");
   assert.match(promptTpl, /first commit/i, "PROMPT template must allow the turn/milestone first commit");
   const firstCommitPhrase = "(or as the turn/milestone's first commit)";
   for (const [label, text] of [
-    ["harness/templates/AGENTS.md", agentsTpl],
     ["harness/templates/PROMPT.template.md", promptTpl],
     ["harness/templates/HANDOFF.template.md", handoffTpl],
     ["docs/releases/v1.1.5.md", releaseNotes],
   ]) {
     assert.equal(text.includes(firstCommitPhrase), true, `${label} must use the exact first-commit parenthetical`);
   }
-  assert.match(agentsTpl, /missing[^.]*scaffold/i, "AGENTS template must block work when operator-words.md is missing");
-  assert.match(agentsTpl, /never proceed without Rank-1 capture/i, "AGENTS template must enforce Rank-1 capture before work");
+  assert.match(agentsTpl, /scaffold if missing/i, "AGENTS template must block work when operator-words.md is missing");
+  assert.match(agentsTpl, /operator-words\.md` > project `AGENTS\.md`/i, "AGENTS template must rank operator-words.md first");
   assert.doesNotMatch(scaffoldWords, /### P\d+/, "operator-words scaffold must not seed synthetic directives");
   assert.match(scaffoldWords, /No genuine operator directives recorded yet/, "operator-words scaffold must ship a non-authoritative placeholder");
 
   // Requirement 4: OpenCode planning/research/audit/cross-check and dual-harness override.
   for (const [label, text] of [
-    ["harness/templates/AGENTS.md", agentsTpl],
     ["orchestrator/skills/pc-dev-workspace/SKILL.md", pcSkill],
     ["orchestrator/skills/opencode-agent/SKILL.md", ocSkill],
     ["orchestrator/skills/antigravity-agent/SKILL.md", agSkill],
@@ -700,13 +711,16 @@ test("v1.1.5 hardening: minimal Remote MCP, six-part Drive layout with Freshness
       assert.match(text, re, `${label} must document ${re}`);
     }
   }
+  for (const re of [/writer\/worktree/i, /worktree/i]) {
+    assert.match(agentsTpl, re, `AGENTS template must keep slim guardrail ${re}`);
+  }
+  assert.match(agentsTpl, /Never disable OpenCode providers/i, "AGENTS template must keep the no-provider-disabling rule");
   for (const re of [/planning/i, /research/i, /audit/i, /override/i]) {
     assert.match(ocSkill, re, `opencode-agent must document ${re}`);
   }
 
   // Requirement 5: one Main Coordinator Session while every session keeps its own subagent swarm.
   for (const [label, text] of [
-    ["harness/templates/AGENTS.md", agentsTpl],
     ["orchestrator/skills/pc-dev-workspace/SKILL.md", pcSkill],
     ["docs/how-to/rotate-sessions-safely.md", rotateDoc],
     ["docs/explanation/context-engineering.md", contextDoc],
@@ -714,12 +728,12 @@ test("v1.1.5 hardening: minimal Remote MCP, six-part Drive layout with Freshness
     assert.match(text, /Main Coordinator Session/, `${label} must define the Main Coordinator Session`);
   }
   for (const [label, text] of [
-    ["harness/templates/AGENTS.md", agentsTpl],
     ["orchestrator/skills/pc-dev-workspace/SKILL.md", pcSkill],
     ["harness/templates/HANDOFF.template.md", handoffTpl],
   ]) {
     assert.match(text, /subagent swarm/i, `${label} must distinguish per-session subagent swarms`);
   }
+  assert.match(agentsTpl, /Main Orchestrator/i, "AGENTS template must keep orchestrator rotation terminology");
   for (const text of [agentsTpl, handoffTpl, pcSkill]) {
     assert.match(text, /2-4/, "session swarm must define parallel reader bounds");
     assert.match(text, /<= 1/, "session swarm must define the single-writer bound");
@@ -799,9 +813,8 @@ test("v1.1.7 hardening: ultra-minimal 3-tool profile, job-quartet removal, 0-1 c
   assert.match(releaseNotes, /No standalone `get_system_info` probe/, "release notes must document the zero-probe rule");
   assert.match(releaseNotes, /forbid immediate or back-to-back polling/i, "release notes must document the no-polling rule");
 
-  // Requirement 3: initial AND in-between verbatim operator words, archived before the 15 KB cap.
+  // Requirement 3: initial AND in-between verbatim operator words, archived before the 15 KiB cap (detail in owning skill; slim template keeps verbatim commit gate and cap).
   for (const [label, text] of [
-    ["harness/templates/AGENTS.md", agentsTpl],
     ["harness/templates/PROMPT.template.md", promptTpl],
     ["harness/templates/HANDOFF.template.md", handoffTpl],
     ["orchestrator/skills/pc-dev-workspace/SKILL.md", pcSkill],
@@ -813,8 +826,10 @@ test("v1.1.7 hardening: ultra-minimal 3-tool profile, job-quartet removal, 0-1 c
     assert.match(text, /15 KB|15 KiB|< 15 KB/, `${label} must preserve the 15 KiB active cap`);
     assert.match(text, /verbatim/i, `${label} must require verbatim capture`);
   }
+  assert.match(agentsTpl, /verbatim/, "AGENTS template must keep verbatim operator-word capture");
+  assert.match(agentsTpl, /15 KiB/, "AGENTS template must keep the active operator-words cap");
   assert.match(pcSkill, /initial operator prompt.*every substantive in-between follow-up/is, "skill must cover initial and in-between prompts");
-  assert.match(agentsTpl, /never trim, summarize, or delete operator wording/, "AGENTS template must forbid trimming operator words");
+  assert.match(pcSkill, /never trim, summarize, or delete operator wording/, "pc-dev-workspace skill must forbid trimming operator words");
   assert.match(handoffTpl, /archived verbatim under `operator-words-archive\//, "HANDOFF template must record the archive state");
   assert.match(superviseDoc, /\/btw/, "supervision doc must include /btw notes in the capture rule");
   assert.match(releaseNotes, /Initial \+ In-Between Verbatim Operator-Words Capture/, "release notes must title the operator-words standard");
