@@ -1470,8 +1470,13 @@ Every scheduled wakeup MUST emit all five fields non-empty, verbatim by name. Th
 mandatory especially on scheduled/fast tier models; an omitted or empty field is a failed
 tick.
 
-1. QUEUE_CLEANUP: inspect and cancel stale t3_queue callbacks before settle; surface
-   STALE_QUEUE_CALLBACKS and queuedStaleCount.
+1. QUEUE_CLEANUP: before settle/archiving/rotating, inspect t3_queue entries (message
+   + targetRunId) and safely cancel ONLY verified handled-callback/stale/duplicate
+   callbacks (target run already settled/completed or callback already processed);
+   never blind-cancel all queued entries or cancel live/unhandled or mid-flight work;
+   promote still-needed follow-ups to the live successor. Surface
+   STALE_QUEUE_CALLBACKS and queuedStaleCount; clear via session-record --queued-stale 0
+   only after a genuine drain, recording evidence in _handoff/HANDOFF.md.
 2. DRIVE_RECEIPT: verify the live code/_DRIVE_SYNC_RECEIPT.json SHA against local HEAD,
    not just INDEX; surface DRIVE_CODE_STALE_HEAD or DRIVE_CODE_RECEIPT_STALE.
 3. ORCHESTRATOR_GATE: read single-plane T3 telemetry from
@@ -1493,6 +1498,20 @@ tick.
    treat research older than 90m as stale). Only when HEAD and all lanes are unchanged
    since the prior tick, emit explicit NO_NEW_WAVE_DELTA instead. Never reuse yesterday's
    answer for today's blocker.
+
+## Steering and queue hygiene
+- Steer the active T3 Code main session or any active timer-loop thread(s) with
+  t3_thread_send and explicit mode: "steer" (default mode: "steer") so the message lands
+  in the active turn instead of sitting behind timer wakeups; use queue/restart only when
+  intentionally queueing or restarting. Never use mode: "steer" for initial
+  t3_thread_launch or worker launches.
+- Before settle/archiving/rotating, inspect t3_queue entries (message + targetRunId):
+  safely cancel ONLY verified handled-callback/stale/duplicate callbacks whose target run
+  is already settled/completed or callback already processed; never blind-cancel all
+  queued entries or cancel live/unhandled/mid-flight work, and promote still-needed
+  follow-ups to the live successor. Keep STALE_QUEUE_CALLBACKS / queuedStaleCount
+  telemetry and clear via session-record --queued-stale 0 only after a genuine drain with
+  evidence in _handoff/HANDOFF.md.
 
 ## Cadence and thread rotation
 - Run at most 1x hourly max cadence (one slot per hour; no 4x staggered slots that cause
@@ -1516,14 +1535,23 @@ must never inherit its working context.
 ## Each cycle
 1. Discover the active Main Orchestrator dynamically with t3_thread_list. Match the
    project <project-id> and choose the thread that is currently orchestrating; never
-   hardcode a thread id, branch name, or delivery label.
+   hardcode a thread id, branch name, or delivery label. When steering the active
+   orchestrator or any active timer-loop thread(s), use t3_thread_send with explicit
+   mode: "steer" (default mode: "steer") so the message lands in the active turn instead
+   of sitting behind timer wakeups; use queue/restart only when intentionally queueing or
+   restarting, and never use mode: "steer" for initial t3_thread_launch or worker launches.
 2. Evaluate health with: node scripts/agent/overwatch.mjs wakeup --repo . --json
    Read sessionHealth: ageMin, itemCount, runCount, compacted, queuedStaleCount,
    rotationRequired, stalledWorkers, parallelismDeficit, researchStale, cronHijackRisk,
    drive.receipt, and warnings. Honor SESSION_COMPACTED for immediate rotation even when
    age < 150m, items < 800, and runs < 30.
-3. Inspect and drain stale t3_queue callbacks before settling threads; surface
-   STALE_QUEUE_CALLBACKS and queuedStaleCount in every cycle report.
+3. Before settle/archiving/rotating, inspect t3_queue entries (message + targetRunId)
+   and safely cancel ONLY verified handled-callback/stale/duplicate callbacks whose target
+   run is already settled/completed or callback already processed; never blind-cancel all
+   queued entries or cancel live/unhandled or mid-flight work, and promote still-needed
+   follow-ups to the live successor. Surface STALE_QUEUE_CALLBACKS and queuedStaleCount
+   in every cycle report; clear via session-record --queued-stale 0 only after a genuine
+   drain and record evidence in _handoff/HANDOFF.md.
 4. Inspect drive.receipt and report stale Drive code sync evidence
    (DRIVE_CODE_STALE_HEAD / DRIVE_CODE_RECEIPT_STALE) before declaring the cycle clean.
 5. When rotation is required (age >= 150m, itemCount >= 800, runCount >= 30, or
@@ -1583,6 +1611,18 @@ slice yourself.
 11. Provider-Blip Hysteresis: verify orchestrator_capabilities and run 1 clean retry
     before failing over bulk tier lanes to the high-reasoning tier; never write unverified
     transient outage claims into _handoff/HANDOFF.md.
+12. Steer active timer-loop thread(s) with t3_thread_send and explicit mode: "steer"
+    (default mode: "steer") so the message lands in the active turn instead of sitting
+    behind timer wakeups; use queue/restart only when intentionally queueing or
+    restarting, and never use mode: "steer" for initial t3_thread_launch or worker launches.
+13. Safe handled-callback t3_queue hygiene: before settle/archiving/rotating, inspect
+    t3_queue entries (message + targetRunId) and safely cancel ONLY verified
+    handled-callback/stale/duplicate callbacks whose target run is already
+    settled/completed or callback already processed; never blind-cancel all queued entries
+    or cancel live/unhandled or mid-flight work; promote still-needed follow-ups to the
+    live successor, keep STALE_QUEUE_CALLBACKS / queuedStaleCount telemetry, and clear via
+    session-record --queued-stale 0 only after a genuine drain with evidence in
+    _handoff/HANDOFF.md.
 
 ## Reporting
 Return a compact status: lanes, owners, modelSelection, verifier verdicts, audit results,
@@ -1700,22 +1740,24 @@ opens with Verified against:, then STOP.
 `,
   "web-schedule": `# Web Supervision Schedule pointer
 
-Read the full brief at {{BRIEF}} before starting this tick.
+Brief: {{BRIEF}}
 
-Apply pc-dev-workspace, t3-code-agent, and project-drive-sync on EVERY tick.
-Emit all 5 forced fields non-empty: QUEUE_CLEANUP (drain stale t3_queue callbacks
-before settle; STALE_QUEUE_CALLBACKS / queuedStaleCount), DRIVE_RECEIPT (live
+Apply pc-dev-workspace, t3-code-agent, project-drive-sync each tick.
+Steer active timer-loop thread(s) via t3_thread_send mode: "steer" (default; lands in
+active turn, not behind timer wakeups; queue/restart only if intentional; not on launch).
+Emit all 5 forced fields non-empty: QUEUE_CLEANUP (t3_queue message + targetRunId; cancel
+ONLY verified handled-callback/stale/duplicate callbacks; never blind-cancel live/unhandled; promote
+follow-ups; clear session-record --queued-stale 0 only after genuine drain with evidence
+in _handoff/HANDOFF.md; STALE_QUEUE_CALLBACKS / queuedStaleCount), DRIVE_RECEIPT (live
 code/_DRIVE_SYNC_RECEIPT.json SHA vs local HEAD, not just INDEX;
-DRIVE_CODE_STALE_HEAD / DRIVE_CODE_RECEIPT_STALE), ORCHESTRATOR_GATE (single-plane
-T3 telemetry via node scripts/agent/overwatch.mjs wakeup --repo . --json; rotate at
-150m / 800 items / 30 runs or early SESSION_COMPACTED; Dedicated Cron Supervisor
-healthy; NEVER run cron on Main Orchestrator), STALL_&_PARALLEL (2-4 isolated lanes,
-explicit modelSelection, 25m watchdog, thin coordinator, Split-by-Audit-Type bulk
-tier / high-reasoning tier, Anti-Substitution Blocked/PARTIAL/STUB), EXTERNAL_SEARCH
-(1 cited query + source URL, hourly, stale at 90m; NO_NEW_WAVE_DELTA only when HEAD
-and lanes are unchanged). Run 1x hourly max cadence; rotate the Web supervision
-thread every 12-15 wakeups via
-node scripts/agent/overwatch.mjs prompt --kind web-handoff.
+DRIVE_CODE_STALE_HEAD / DRIVE_CODE_RECEIPT_STALE), ORCHESTRATOR_GATE (T3 telemetry via
+node scripts/agent/overwatch.mjs wakeup --repo . --json; rotate at 150m/800/30 or early
+SESSION_COMPACTED; Dedicated Cron Supervisor healthy; NEVER run cron on Main Orchestrator),
+STALL_&_PARALLEL (2-4 lanes, explicit modelSelection, 25m watchdog, thin coordinator,
+Split-by-Audit-Type bulk tier / high-reasoning tier, Anti-Substitution
+Blocked/PARTIAL/STUB), EXTERNAL_SEARCH (1 cited query + source URL, hourly, stale 90m;
+NO_NEW_WAVE_DELTA only if HEAD/lanes unchanged). 1x hourly max; rotate thread every 12-15
+wakeups via node scripts/agent/overwatch.mjs prompt --kind web-handoff.
 `,
   "cron-supervisor": `# Dedicated T3 Cron Supervisor pointer
 
@@ -1724,24 +1766,29 @@ Read the full brief at {{BRIEF}} before the cycle.
 Run every ${DEFAULT_T3_CRON_INTERVAL_MIN} minutes (everyMs: ${DEFAULT_T3_CRON_INTERVAL_MS}; distinct from 1h Web schedules) with
 freshSession: true on your OWN thread, never bound to the Main Orchestrator.
 Discover the active Main Orchestrator with t3_thread_list, then evaluate
-node scripts/agent/overwatch.mjs wakeup --repo . --json. Read compacted and
-queuedStaleCount from sessionHealth; drain stale t3_queue callbacks before settling
-(STALE_QUEUE_CALLBACKS); honor SESSION_COMPACTED for immediate rotation even when
+node scripts/agent/overwatch.mjs wakeup --repo . --json. Steer active timer-loop thread(s)
+via t3_thread_send mode: "steer" (default; lands in active turn, not behind timer
+wakeups; queue/restart only if intentional; not on launch). Read compacted and
+queuedStaleCount from sessionHealth; before settling inspect t3_queue message +
+targetRunId and safely cancel ONLY verified handled-callback/stale/duplicate callbacks
+(never blind-cancel live/unhandled work; promote follow-ups; STALE_QUEUE_CALLBACKS;
+clear via session-record --queued-stale 0 only after genuine drain with evidence in
+_handoff/HANDOFF.md); honor SESSION_COMPACTED for immediate rotation even when
 age < 150m, items < 800, and runs < 30; inspect drive.receipt and report
 DRIVE_CODE_STALE_HEAD / DRIVE_CODE_RECEIPT_STALE. Rotate via _handoff/HANDOFF.md and
 t3_thread_launch with explicit modelSelection. Settle the old thread only after the
 handoff is durable; never wipe active context.
 `,
-  "orchestrator-goal": `# Thin Main Orchestrator pointer
+  "orchestrator-goal": `Orchestrator
 
-Brief: {{BRIEF}}
+{{BRIEF}}
 
-- Explicit modelSelection; isolated worktrees; 25m watchdog; proactive rotation;
-  early SESSION_COMPACTED below 150m / 800 / 30.
+- modelSelection; SESSION_COMPACTED <150m/800/30.
 - Thin coordinator: delegate all slices.
-- 4-stage audit, 3-stage perf, UI/UX proof, Diataxis.
-- Provider-Blip Hysteresis: verify orchestrator_capabilities + 1 clean retry.
-- Anti-Substitution: no silent PARTIAL, STUB, or Blocked.
+- Provider-Blip Hysteresis: orchestrator_capabilities + 1 clean retry.
+- No PARTIAL/STUB.
+- active timer-loop thread(s): t3_thread_send mode: "steer" default; queue/restart if intended; not on launch.
+- t3_queue handled-callback: targetRunId; cancel verified stale/duplicate only; never blind-cancel live; promote.
 `,
   "worker-slice": `## Session /goal
 

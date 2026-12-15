@@ -41,7 +41,7 @@ Stay strictly within `<target files>`, close the remaining criterion via a singl
 
 ## Scenario 5 — Abrupt Error, Crash, or Dead Watchdog Stopping Work
 
-1. **T3 cockpit branch (when declared):** read the thread and `t3_environment_read` pressure first; steer or restart with `t3_thread_send` (`steer`/`restart`), interrupt with `t3_thread_interrupt`, and escalate to `t3_thread_force_stop` only on explicit operator request. Do not PID-hunt while the thread API answers.
+1. **T3 cockpit branch (when declared):** read the thread and `t3_environment_read` pressure first; steer the active timer-loop thread(s) or active main session with `t3_thread_send` explicit `mode: "steer"` (default `mode: "steer"`) so the steer lands in the active turn instead of sitting behind timer wakeups, use `queue`/`restart` only when intentionally queueing or restarting (never `mode: "steer"` for initial `t3_thread_launch`/worker launches), interrupt with `t3_thread_interrupt`, and escalate to `t3_thread_force_stop` only on explicit operator request. Do not PID-hunt while the thread API answers.
 2. **Triage first (read-only, exactly one batched `run_command`):** Fold `node scripts/agent/inbox-watchdog.mjs --check` (`watcher.alive` and `staleReady.watcherMissing`), running processes (wedged build/test PIDs), system and project drive free space, `git status`, `git diff`, and the last harness log error into the single batched check. Do not spend separate `get_system_info` or polling calls.
 3. **Dead watcher with stale inbox packet (`watcher.alive: false` and `staleReady.count > 0`):** Confirm whether the worker session exited cleanly or stalled; if stalled/dead, write `_handoff/HANDOFF.md`, alert the operator (or dispatch a fresh OpenCode session), and re-arm `inbox-watchdog.mjs --wait`.
 4. **Transient stream/API drop with valid partial diff:** Resume in-place summarizing the exact uncommitted files already on disk so work finishes without duplicating edits.
@@ -97,7 +97,7 @@ Stay strictly within `<target files>`, close the remaining criterion via a singl
 2. If a cutoff fired (`>= 150` minutes / `>= 800` items / `>= 30` runs / `~200K` tokens), stop dispatch, commit cleanly, write a `<= 40`-line `_handoff/HANDOFF.md`, and `t3_thread_launch` the successor with an explicit `modelSelection` from `orchestrator_capabilities`; then settle the predecessor. Never rotate over uncommitted work and never wait for compaction.
 3. If a wakeup landed in the live thread, stop the schedule (`delete_scheduled_task` or `enabled: false`) and move it to the **Dedicated T3 Cron Supervisor** thread. Never re-arm it with `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator.
 4. If the schedule survived a rotation, re-point it: the cron rediscovers the successor via `t3_thread_list` plus `Active Sessions & Harness Topology`; record the new orchestrator id and cron task id in the handoff.
-5. Re-check the `25 min` stall watchdog on every lane: inspect, steer once, relaunch from the last clean commit. Never leave a silent lane wedged for the rest of the wave.
+5. Re-check the `25 min` stall watchdog on every lane: inspect, steer once with `t3_thread_send` explicit `mode: "steer"` (default `mode: "steer"` for active timer-loop thread(s); `queue`/`restart` only when intentionally queueing or restarting), relaunch from the last clean commit. Never leave a silent lane wedged for the rest of the wave.
 6. Only after the successor is live, the schedule is re-pointed, and the verifier reports `PASS` may you resume normal supervision.
 ```
 
@@ -115,10 +115,11 @@ Stay strictly within `<target files>`, close the remaining criterion via a singl
 
 ```text
 - Symptom: `wakeup --json` reports `sessionHealth.queuedStaleCount > 0` (`STALE_QUEUE_CALLBACKS` warning) or `t3_queue` still holds queued callbacks aimed at a finishing or rotating worker thread.
-1. Call `t3_queue` before `settle` or archiving any thread and list queued messages for the target run.
-2. Cancel stale queued callbacks targeting a settling or rotated thread, or promote/re-target still-needed work onto the live successor before `settle`; never settle a thread while stale callbacks remain queued to it.
-3. After genuinely draining the queue, re-run `node scripts/agent/overwatch.mjs wakeup --repo . --json` and clear the count with `node scripts/agent/overwatch.mjs session-record --repo . --queued-stale 0` only when the queue is empty.
-4. Record which queued follow-ups were cancelled versus promoted in `_handoff/HANDOFF.md` so the successor does not re-dispatch duplicates.
+1. Before `settle`/archiving/rotating any thread, call `t3_queue` to list/read queued entries (message + `targetRunId`) and classify each callback as handled-callback/stale/duplicate (target run already settled/completed or callback already processed) vs live/unhandled work.
+2. Safely cancel ONLY verified handled-callback/stale/duplicate callbacks; never blind-cancel all queued entries and never cancel a callback whose target run is live/unhandled or mid-flight.
+3. Promote/forward still-needed follow-ups to the live successor/active run before `settle`; never settle a thread while stale callbacks remain queued to it.
+4. After a genuine queue drain, re-run `node scripts/agent/overwatch.mjs wakeup --repo . --json`, clear the count with `session-record --queued-stale 0` (`node scripts/agent/overwatch.mjs session-record --repo . --queued-stale 0`) only when the queue is empty, and record the cancelled-versus-promoted evidence in `_handoff/HANDOFF.md` so the successor does not re-dispatch duplicates.
+5. Steer the active main session or any active timer-loop thread(s) with `t3_thread_send` explicit `mode: "steer"` (default `mode: "steer"`) so messages land in the active turn instead of sitting behind timer wakeups; use `queue`/`restart` only when intentionally queueing or restarting and never `mode: "steer"` for initial `t3_thread_launch`/worker launches.
 ```
 
 ## Scenario 11 - Provider-Blip Hysteresis (v1.3.7)

@@ -19,10 +19,10 @@ Standing instructions for a repository whose coding work runs through Theo T3 Co
 
 ## Native Communication
 
-- `t3_thread_send` modes: `auto` (start/steer/queue), `queue` (next turn), `steer` (between tool calls), `restart` (interrupt and restart).
+- `t3_thread_send` modes: `auto` (start/steer/queue), `queue` (next turn), `steer` (between tool calls), `restart` (interrupt and restart). For active timer-loop thread(s) and the active main session, default to explicit `mode: "steer"` so messages land in the active turn instead of sitting behind timer wakeups; use `queue`/`restart` only when intentionally queueing or restarting, and never use `mode: "steer"` for initial `t3_thread_launch`/worker launches.
 - `t3_thread_read` incrementally with `afterPosition`/`nextPosition`, `beforePosition`, and `textOffset`.
 - Completion callbacks: `notifyOnCompletion: true` + `outputSchema`; wait with `t3_thread_wait(untilDelegatedWorkSettled, untilOutput)` only when the current turn needs the result.
-- Queue corrections with `t3_queue`; use `promote_to_steer` for an active turn. Use `t3_thread_transfer` (`fork`/`merge_back`) for successor context.
+- Queue corrections with `t3_queue`; use `promote_to_steer` for an active turn. Use `t3_thread_transfer` (`fork`/`merge_back`) for successor context. Before `settle`/archiving/rotating any thread, inspect `t3_queue` entries (message + `targetRunId`) and classify callbacks as handled-callback/stale/duplicate (target run already settled/completed or callback already processed) vs live/unhandled work; safely cancel ONLY verified handled-callback/stale/duplicate callbacks, never blind-cancel all queued entries or cancel live/unhandled/mid-flight work, promote still-needed follow-ups to the live successor, keep `STALE_QUEUE_CALLBACKS` / `queuedStaleCount` telemetry, and clear via `session-record --queued-stale 0` only after a genuine drain with evidence in `_handoff/HANDOFF.md`.
 - Never poll `t3_thread_wait` back-to-back. On timeout, if `next` is returned, end the turn and follow it next wakeup.
 
 ## Native Scheduling
