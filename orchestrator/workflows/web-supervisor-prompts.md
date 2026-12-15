@@ -21,8 +21,8 @@ Replace only the angle-bracket placeholders inside your live Web AI chat or sche
 | 2 | [Full Supervision Check (Interactive Standard)](#2-full-supervision-check-interactive-standard) | Interactive Chat | Thorough mid-wave check of live threads, worktrees, rotation cutoffs, Drive sync, and verifier proof | Reports `Verified against:` + gaps, then steers active main session if needed |
 | 3 | [Full Supervision Check (Quick-Ping)](#3-full-supervision-check-quick-ping) | Interactive Fast Check | Low-token mid-run pulse check without dropping live-state verification | Reports `Verified against:` + gaps and steers if needed |
 | 4 | [Manual Web Session Handoff (Lean Pointer-Only)](#4-manual-web-session-handoff-lean-pointer-only) | Interactive Rollover | Closing a long Web AI chat cleanly to open a fresh session with zero stale recaps | Flushes durable docs first; incoming session verifies live state and STOPs for your next prompt |
-| 5 | [Scheduled Supervision Wakeup (Operator-Gated)](#5-scheduled-supervision-wakeup-operator-gated) | Recurring Web Schedule | Daytime or active-milestone recurring wakeups (1-hour recurring default on Gemini Web) | Takes one bounded steer; escalates in reply whenever a real human decision is needed or all gates pass |
-| 6 | [Unattended Scheduled Wakeup (Autonomous Decision + T3 Peer Review)](#6-unattended-scheduled-wakeup-autonomous-decision--t3-peer-review) | Overnight / AFK Schedule | Unattended runs when you cannot answer routine engineering questions in real time | Researches, picks safest reversible option, requires T3 read-only peer review (`edit: deny`), and halts only on hard safety boundaries or completion |
+| 5 | [Scheduled Supervision Wakeup (Operator-Gated)](#5-scheduled-supervision-wakeup-operator-gated) | Recurring Web Schedule | Daytime or active-milestone recurring wakeups (1x hourly max; 1-hour recurring floor on Gemini Web; rotate thread every 12-15 wakeups via `web-handoff`) | Takes one bounded steer; escalates in reply whenever a real human decision is needed or all gates pass |
+| 6 | [Unattended Scheduled Wakeup (Autonomous Decision + T3 Peer Review)](#6-unattended-scheduled-wakeup-autonomous-decision--t3-peer-review) | Overnight / AFK Schedule | Unattended runs when you cannot answer routine engineering questions in real time (1x hourly max; rotate thread every 12-15 wakeups via `web-handoff`) | Researches, picks safest reversible option, requires T3 read-only peer review (`edit: deny`), and halts only on hard safety boundaries or completion |
 
 ---
 
@@ -99,7 +99,16 @@ Verify assumptions, prior audit findings, and any stalled lanes or silently igno
 
 Take one bounded action to inform/steer the active T3 Code main session (never spawn a colliding duplicate or poll back-to-back), keeping work under isolated parallel worktrees (`<= 1` writer each, explicit models, independent read-only verifier) and enforcing: adversarial audit (`overwatch.mjs audit/verify/doctor/wakeup`, bug hunt, empirical repro, property-based/regression tests, prove/break implicit invariants, hardcodes, no synthetic/mocked proxies marked `DONE`), bottleneck profiling & hardware utilization (zero fidelity loss), first-time-user UI/UX discoverability (forum/issue proof + `read_image` spot-checks), and local ↔ Drive doc sync via the local harness.
 
-If a rotation cutoff fired, trigger a clean `HANDOFF.md` rotation; if all gates pass or a real human decision is needed, escalate clearly in this reply so I can pause the schedule (never report `DONE` while any gap remains). Return `Verified against:`, cited findings (if any), status/gaps (`file:line`), and steered/active T3 thread IDs.
+If a rotation cutoff fired (including early auto-compaction `SESSION_COMPACTED`), trigger a clean `HANDOFF.md` rotation; if all gates pass or a real human decision is needed, escalate clearly in this reply so I can pause the schedule (never report `DONE` while any gap remains). Return `Verified against:`, cited findings (if any), status/gaps (`file:line`), and steered/active T3 thread IDs.
+
+Required forced 5-field structured output checklist (emit EVERY field non-empty on every wakeup, especially on `scheduled/fast tier` models; a missing field is a failed wakeup):
+- `QUEUE_CLEANUP`: inspect and cancel stale `t3_queue` callbacks before `settle`; surface `STALE_QUEUE_CALLBACKS` / `queuedStaleCount`.
+- `DRIVE_RECEIPT`: verify live `code/_DRIVE_SYNC_RECEIPT.json` SHA against local `HEAD`, not just `INDEX`; surface `DRIVE_CODE_STALE_HEAD` / `DRIVE_CODE_RECEIPT_STALE`.
+- `ORCHESTRATOR_GATE`: single-plane T3 telemetry (`node scripts/agent/overwatch.mjs wakeup --repo . --json`); check age `>= 150m` / `>= 800` items / `>= 30` runs AND early auto-compaction (`SESSION_COMPACTED`) -> rotate via `_handoff/HANDOFF.md` if triggered; confirm the Dedicated T3 Cron Supervisor is healthy and `NEVER run` cron on the Main Orchestrator.
+- `STALL_&_PARALLEL`: `2-4` isolated lanes with explicit `modelSelection`, the `25 min` stall watchdog (`>= 25m` silent lanes), strict Thin-Coordinator delegation (delegate every implementation and cleanup slice; never solo-code), Split-by-Audit-Type verifier routing (`bulk tier` mechanical checks escalating Round-2+ math/CUDA/geometry/concurrency bugs vs independent Read-Only `high-reasoning tier` for visual/UI, doc-alignment/Diataxis, and milestone/release audits), and Anti-Substitution (`Blocked` / `PARTIAL` / `STUB` / `DEFERRED` surfaced, never `DONE`).
+- `EXTERNAL_SEARCH`: 1 concrete cited web/docs search query + source (Context7, official docs, papers, forums; hourly cadence, stale `>= 90m`) for the active slice's risk, OR explicit `NO_NEW_WAVE_DELTA` ONLY when `HEAD` and all lanes are unchanged since the prior tick.
+
+Cadence and template inertia: run at most `1x hourly max` (never 4x staggered slots that collide within 1-6 minutes), and rotate the Web supervision thread every 12-15 wakeups via `web-handoff` (`node scripts/agent/overwatch.mjs prompt --kind web-handoff`) so the standing prompt never ossifies.
 ```
 
 ---
@@ -117,7 +126,16 @@ When an ambiguity or engineering choice would normally wait for a human decision
 
 Keep work advancing in one bounded steer (no colliding duplicates or back-to-back polling) under isolated parallel worktrees (`<= 1` writer each, explicit models, independent read-only verifier) enforcing adversarial audit (`overwatch.mjs audit/verify/doctor/wakeup`, bug hunt, empirical repro, property-based/regression tests, prove/break implicit invariants, hardcodes), bottleneck profiling & hardware utilization (zero fidelity loss), first-time-user UI/UX discoverability (forum/issue proof + `read_image` spot-checks), and local ↔ Drive doc sync via the local harness.
 
-Trigger a clean `HANDOFF.md` rotation if a cutoff fired, and stop/escalate only on hard safety boundaries (irreversible/destructive action, missing credentials/billing, or an `operator-words.md` conflict unsolvable without lowering fidelity) or when all gates genuinely pass. Return `Verified against:`, autonomous decision(s) taken + T3 peer-review verdict, cited findings, status/gaps (`file:line`), and active T3 thread IDs.
+Trigger a clean `HANDOFF.md` rotation if a cutoff fired (including early auto-compaction `SESSION_COMPACTED`), and stop/escalate only on hard safety boundaries (irreversible/destructive action, missing credentials/billing, or an `operator-words.md` conflict unsolvable without lowering fidelity) or when all gates genuinely pass. Return `Verified against:`, autonomous decision(s) taken + T3 peer-review verdict, cited findings, status/gaps (`file:line`), and active T3 thread IDs.
+
+Required forced 5-field structured output checklist (emit EVERY field non-empty on every wakeup, especially on `scheduled/fast tier` models; a missing field is a failed wakeup):
+- `QUEUE_CLEANUP`: inspect and cancel stale `t3_queue` callbacks before `settle`; surface `STALE_QUEUE_CALLBACKS` / `queuedStaleCount`.
+- `DRIVE_RECEIPT`: verify live `code/_DRIVE_SYNC_RECEIPT.json` SHA against local `HEAD`, not just `INDEX`; surface `DRIVE_CODE_STALE_HEAD` / `DRIVE_CODE_RECEIPT_STALE`.
+- `ORCHESTRATOR_GATE`: single-plane T3 telemetry (`node scripts/agent/overwatch.mjs wakeup --repo . --json`); check age `>= 150m` / `>= 800` items / `>= 30` runs AND early auto-compaction (`SESSION_COMPACTED`) -> rotate via `_handoff/HANDOFF.md` if triggered; confirm the Dedicated T3 Cron Supervisor is healthy and `NEVER run` cron on the Main Orchestrator.
+- `STALL_&_PARALLEL`: `2-4` isolated lanes with explicit `modelSelection`, the `25 min` stall watchdog (`>= 25m` silent lanes), strict Thin-Coordinator delegation (delegate every implementation and cleanup slice; never solo-code), Split-by-Audit-Type verifier routing (`bulk tier` mechanical checks escalating Round-2+ math/CUDA/geometry/concurrency bugs vs independent Read-Only `high-reasoning tier` for visual/UI, doc-alignment/Diataxis, and milestone/release audits), and Anti-Substitution (`Blocked` / `PARTIAL` / `STUB` / `DEFERRED` surfaced, never `DONE`).
+- `EXTERNAL_SEARCH`: 1 concrete cited web/docs search query + source (Context7, official docs, papers, forums; hourly cadence, stale `>= 90m`) for the active slice's risk, OR explicit `NO_NEW_WAVE_DELTA` ONLY when `HEAD` and all lanes are unchanged since the prior tick.
+
+Cadence and template inertia: run at most `1x hourly max` (never 4x staggered slots that collide within 1-6 minutes), and rotate the Web supervision thread every 12-15 wakeups via `web-handoff` (`node scripts/agent/overwatch.mjs prompt --kind web-handoff`) so the standing prompt never ossifies.
 ```
 
 ---
@@ -129,7 +147,7 @@ Prompt 6 keeps overnight or AFK runs moving without relaxing verification or gov
 - **Allowed autonomously (must cite web research + pass independent T3 `edit: deny` peer review + log rationale/alternatives/rollback in `docs/` and `HANDOFF.md`):**
   - Reversible architecture, module layout, data-structure, or algorithm choices consistent with `operator-words.md`.
   - Regression/property-based test design, profiling optimizations with zero fidelity loss, and first-time-user UI/UX polish backed by docs/forum evidence.
-  - Worktree lane splits, stalled-lane restarts, mechanical `HANDOFF.md` rotation, and local-to-Drive doc reconciliation.
+  - Worktree lane splits, stalled-lane restarts, mechanical `HANDOFF.md` rotation, 12-15 wakeup `web-handoff` thread rotation, and local-to-Drive doc reconciliation.
 - **ALWAYS halts and escalates to the human operator:**
   - Destructive or irreversible actions (deleting user data, dropping branches/tags, `git push --force`, publishing packages or releases, mutating production state).
   - Touching secrets, credentials, OAuth tokens, API keys, or paid billing/wallet actions.

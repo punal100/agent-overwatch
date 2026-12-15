@@ -40,10 +40,11 @@ node scripts/agent/overwatch.mjs doctor --repo .
 ```bash
 cd /path/to/your-repo
 node scripts/agent/record-prompt.mjs --kind operator --text "Keep all build verification commands deterministic."
+node scripts/agent/overwatch.mjs session-record --repo . --compacted false --queued-stale 0 --json
 node scripts/agent/overwatch.mjs wakeup --repo . --json
 ```
 
-**Expected output:** the recorder prints a numbered `P-NN` confirmation, and `wakeup --json` returns a report with `"sessionHealth"` telemetry and a healthy `T3: MCP` state (zero legacy polling noise). Your directive is stored verbatim in `docs/reference/requirements/operator-words.md`.
+**Expected output:** the recorder prints a numbered `P-NN` confirmation, and `wakeup --json` returns a report with `"sessionHealth"` telemetry (including `compacted` and `queuedStaleCount`) and a healthy `T3: MCP` state (zero legacy polling noise). Your directive is stored verbatim in `docs/reference/requirements/operator-words.md`. If `sessionHealth.compacted` becomes `true`, `SESSION_COMPACTED` forces immediate rotation through `_handoff/HANDOFF.md` and fails `wakeup --strict`; if `queuedStaleCount > 0`, `STALE_QUEUE_CALLBACKS` warns you to drain stale `t3_queue` callbacks before `settle`. Scheduled Web supervision uses the forced 5-field checklist (`QUEUE_CLEANUP`, `DRIVE_RECEIPT`, `ORCHESTRATOR_GATE`, `STALL_&_PARALLEL`, `EXTERNAL_SEARCH`), at most `1x hourly max` cadence, and rotates its thread every 12-15 wakeups via `web-handoff`.
 
 ## 4. First-Run Troubleshooting
 
