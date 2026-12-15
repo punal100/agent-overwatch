@@ -2121,7 +2121,7 @@ test("v1.3.0 overwatch adds additive T3 telemetry, warnings, and fail-safe docto
       assert.equal(toolsCheck.status, "FAIL");
       assert.match(toolsCheck.detail, /t3-ctl\.mjs/);
       assert.match(toolsCheck.detail, /swarm-plan\.mjs/);
-      assert.equal(TOOL_FILES.length, 17);
+      assert.equal(TOOL_FILES.length, 18);
     } finally {
       fs.rmSync(installed, { recursive: true, force: true });
     }

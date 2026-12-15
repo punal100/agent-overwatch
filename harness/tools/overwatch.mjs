@@ -26,7 +26,7 @@ import {
   tokenPressure,
   HarnessConfigError,
 } from "./harness-config.mjs";
-import { auditDocs, auditDocsAsync, auditDiff, auditHardcodedValues, auditDiataxis, auditLivingDocs, auditRequirementBlocks, runCustomAuditChecks } from "./audit-guard.mjs";
+import { auditDocs, auditDocsAsync, auditDiff, auditHardcodedValues, auditDiataxis, auditLivingDocs, auditRequirementBlocks, auditDuplicateSkillDirs, auditAgentsMdHygiene, auditSkillSpecs, runCustomAuditChecks } from "./audit-guard.mjs";
 import {
   scanTrackedFilesForPrivacy,
   scanTrackedFilesForPrivacyAsync,
@@ -59,6 +59,7 @@ import {
   parseModelSpec,
 } from "./model-resolver.mjs";
 import { SKILLS_HELP } from "./skills-sync.mjs";
+import { ARCHIVE_HELP, archiveLivingDoc } from "./living-doc-archive.mjs";
 import {
   writeFileAtomicSync,
   runGitSync,
@@ -125,6 +126,7 @@ const OVERWATCH_COMMANDS = Object.freeze([
   "prompt",
   "models",
   "skills",
+  "archive",
   "help",
 ]);
 const OVERWATCH_KNOWN_FLAGS = Object.freeze([
@@ -195,6 +197,11 @@ const OVERWATCH_KNOWN_FLAGS = Object.freeze([
   "--actual-model",
   "--verify-model",
   "--dir",
+  "--file",
+  "--max-bytes",
+  "--watermark-bytes",
+  "--archive-dir",
+  "--date",
   "--help",
   "-h",
 ]);
@@ -2911,6 +2918,7 @@ export async function runDoctor(opts = {}) {
   const legacyProbesEnabled = opts.includeLegacy === true || cockpit !== "t3";
   const checks = [];
   const add = (name, status, detail, durationMs = 0) => checks.push({ name, status, detail, durationMs });
+  const strictHardening = Boolean(opts.strict);
 
   const nodeMajor = Number.parseInt(process.versions.node.split(".")[0], 10);
   add("node>=20", nodeMajor >= 20 ? "PASS" : "FAIL", process.versions.node, 0);
@@ -3029,6 +3037,50 @@ export async function runDoctor(opts = {}) {
     }
   }
 
+  const dupSkillStarted = Date.now();
+  const dupSkillDirs = auditDuplicateSkillDirs(repoRoot, { strict: strictHardening });
+  add(
+    "duplicate-skill-dirs",
+    dupSkillDirs.findings.length === 0 ? "PASS" : strictHardening ? "FAIL" : "WARN",
+    dupSkillDirs.findings.length === 0
+      ? "0 legacy provider skill dirs"
+      : `${dupSkillDirs.findings.length} legacy skill dir(s): ${dupSkillDirs.findings.map((f) => f.dir).join(", ")}`,
+    Date.now() - dupSkillStarted,
+  );
+
+  const agentsHygieneStarted = Date.now();
+  const agentsHygiene = auditAgentsMdHygiene(repoRoot, { cfg, strict: strictHardening });
+  add(
+    "agents-md-hygiene",
+    agentsHygiene.findings.length === 0 ? "PASS" : strictHardening ? "FAIL" : "WARN",
+    agentsHygiene.findings.length === 0
+      ? `${agentsHygiene.bytes}B (cap ${agentsHygiene.maxBytes === null ? "disabled" : `${agentsHygiene.maxBytes}B`})`
+      : `${agentsHygiene.findings.length} finding(s): ${agentsHygiene.findings.map((f) => f.code).filter((v, i, a) => a.indexOf(v) === i).join(", ")}`,
+    Date.now() - agentsHygieneStarted,
+  );
+
+  const livingDocsStarted = Date.now();
+  const livingDocs = auditLivingDocs(repoRoot, { cfg, strict: strictHardening });
+  add(
+    "living-doc-bloat",
+    livingDocs.findings.length === 0 ? "PASS" : strictHardening ? "FAIL" : "WARN",
+    livingDocs.findings.length === 0
+      ? `${livingDocs.filesScanned} file(s) scanned (cap ${livingDocs.maxBytes === null || livingDocs.maxBytes === undefined ? "disabled" : `${livingDocs.maxBytes}B`})`
+      : `${livingDocs.findings.length} over cap: ${livingDocs.findings.map((f) => `${f.file} (${f.bytes}B > ${f.maxBytes}B)`).join(", ")}`,
+    Date.now() - livingDocsStarted,
+  );
+
+  const skillSpecStarted = Date.now();
+  const skillSpecs = auditSkillSpecs(repoRoot, { cfg, strict: strictHardening });
+  add(
+    "skill-spec-hygiene",
+    skillSpecs.findings.length === 0 ? "PASS" : strictHardening ? "FAIL" : "WARN",
+    skillSpecs.findings.length === 0
+      ? `${skillSpecs.skillsScanned} skill(s) valid`
+      : `${skillSpecs.findings.length} finding(s): ${skillSpecs.findings.map((f) => f.rule || f.code).filter((v, i, a) => a.indexOf(v) === i).join(", ")}`,
+    Date.now() - skillSpecStarted,
+  );
+
   const handoff = fs.existsSync(path.join(repoRoot, "_handoff", "inbox"));
   if (cockpit === "t3" && !handoff) {
     add("handoff-inbox", "PASS", "not required in t3 cockpit", 0);
@@ -3105,8 +3157,6 @@ export async function runDoctor(opts = {}) {
       : `${forbiddenHits.length} violations: ${forbiddenHits.slice(0, MAX_DOCTOR_SAMPLE_ITEMS).join(" | ")}`,
     0,
   );
-
-  const strictHardening = Boolean(opts.strict);
 
   const cronStarted = Date.now();
   const cronGovernance = auditCronGovernance(repoRoot);
@@ -3968,11 +4018,41 @@ function runInvariantStage(repoRoot, cfg, { strict = false, redactPaths = false,
   // 6a. Optional living-doc bloat guard (advisory WARN by default, hard FAIL under --strict).
   const livingAudit = auditLivingDocs(repoRoot, { cfg, strict });
   const livingFindings = livingAudit.enabled && livingAudit.findings.length > 0
-    ? livingAudit.findings.map((f) => `living-doc-bloat: ${f.file} (${f.bytes}B > ${f.maxBytes}B) - split/archive into modular docs`)
+    ? livingAudit.findings.map((f) => `living-doc-bloat: ${f.file} (${f.bytes}B > ${f.maxBytes}B) - split/archive into modular docs; run \`node scripts/agent/overwatch.mjs archive --file ${f.file} --apply\``)
     : [];
   checks.push({ name: "living-docs", ok: livingFindings.length === 0 });
   if (livingFindings.length > 0 && !livingAudit.ok) {
     for (const line of livingFindings) failures.push(line);
+  }
+
+  // 6a2. Legacy/provider-specific project skill directory duplication guard.
+  const dupSkillAudit = auditDuplicateSkillDirs(repoRoot, { strict });
+  const dupSkillFindings = dupSkillAudit.findings.length > 0
+    ? dupSkillAudit.findings.map((f) => `duplicate-skill-dirs: ${f.message}`)
+    : [];
+  checks.push({ name: "duplicate-skill-dirs", ok: dupSkillFindings.length === 0 });
+  if (dupSkillFindings.length > 0 && !dupSkillAudit.ok) {
+    for (const line of dupSkillFindings) failures.push(line);
+  }
+
+  // 6a3. AGENTS.md anti-smell hygiene (context bloat, init fossilization, conflicting instructions).
+  const agentsHygieneAudit = auditAgentsMdHygiene(repoRoot, { cfg, strict });
+  const agentsHygieneFindings = agentsHygieneAudit.findings.length > 0
+    ? agentsHygieneAudit.findings.map((f) => `agents-md-hygiene: ${f.message}${f.line ? ` (line ${f.line})` : ""}`)
+    : [];
+  checks.push({ name: "agents-md-hygiene", ok: agentsHygieneFindings.length === 0 });
+  if (agentsHygieneFindings.length > 0 && !agentsHygieneAudit.ok) {
+    for (const line of agentsHygieneFindings) failures.push(line);
+  }
+
+  // 6a4. Skill spec hygiene (agentskills.io frontmatter, lean caps, strict 1-level references).
+  const skillSpecAudit = auditSkillSpecs(repoRoot, { cfg, strict });
+  const skillSpecFindings = skillSpecAudit.findings.length > 0
+    ? skillSpecAudit.findings.map((f) => `skill-spec-hygiene: ${f.message}${f.line ? ` (line ${f.line})` : ""}`)
+    : [];
+  checks.push({ name: "skill-spec-hygiene", ok: skillSpecFindings.length === 0 });
+  if (skillSpecFindings.length > 0 && !skillSpecAudit.ok) {
+    for (const line of skillSpecFindings) failures.push(line);
   }
 
   // 6b. Declarative audit.customChecks[] hooks (argv-only, fail-closed).
@@ -4011,6 +4091,9 @@ function runInvariantStage(repoRoot, cfg, { strict = false, redactPaths = false,
   const advisoryFindings = [
     ...(requirementFindings.length > 0 && reqAudit.ok ? requirementFindings : []),
     ...(livingFindings.length > 0 && livingAudit.ok ? livingFindings : []),
+    ...(dupSkillFindings.length > 0 && dupSkillAudit.ok ? dupSkillFindings : []),
+    ...(agentsHygieneFindings.length > 0 && agentsHygieneAudit.ok ? agentsHygieneFindings : []),
+    ...(skillSpecFindings.length > 0 && skillSpecAudit.ok ? skillSpecFindings : []),
     ...customAdvisoryFindings,
     ...(unknownConfigFindings.length > 0 && !strict ? unknownConfigFindings : []),
   ];
@@ -4029,7 +4112,7 @@ function runInvariantStage(repoRoot, cfg, { strict = false, redactPaths = false,
     name: "Formal Invariants & Safety Checks",
     status,
     durationMs: Date.now() - started,
-    detail: `${detailBase}; requirementBlocks=${reqAudit.findings.length}; livingDocs=${livingFindings.length}; customChecks=${customAudit.checks.length}; unknownConfigKeys=${unknownConfigFindings.length}`,
+    detail: `${detailBase}; requirementBlocks=${reqAudit.findings.length}; livingDocs=${livingFindings.length}; duplicateSkillDirs=${dupSkillFindings.length}; agentsMdHygiene=${agentsHygieneFindings.length}; skillSpecHygiene=${skillSpecFindings.length}; customChecks=${customAudit.checks.length}; unknownConfigKeys=${unknownConfigFindings.length}`,
     metrics: {
       total: checks.length,
       passed: passedCount,
@@ -4037,6 +4120,11 @@ function runInvariantStage(repoRoot, cfg, { strict = false, redactPaths = false,
       requirementBlocks: reqAudit.findings.length,
       livingDocs: livingFindings.length,
       livingDocsScanned: livingAudit.filesScanned,
+      duplicateSkillDirs: dupSkillFindings.length,
+      agentsMdHygiene: agentsHygieneFindings.length,
+      agentsMdBytes: agentsHygieneAudit.bytes,
+      skillSpecHygiene: skillSpecFindings.length,
+      skillsScanned: skillSpecAudit.skillsScanned,
       customChecks: customAudit.checks.length,
       customCheckFailures,
       customCheckWarnings,
@@ -4044,6 +4132,9 @@ function runInvariantStage(repoRoot, cfg, { strict = false, redactPaths = false,
     },
     requirementBlocks: reqAudit,
     livingDocs: livingAudit,
+    duplicateSkillDirs: dupSkillAudit,
+    agentsMdHygiene: agentsHygieneAudit,
+    skillSpecHygiene: skillSpecAudit,
     customChecks: customAudit,
     findings,
   };
@@ -4120,14 +4211,30 @@ export async function runAudit(opts = {}) {
     }
     if (agentsIssue) findings.push(agentsIssue);
 
+    // Local-config privacy guard (.agent-harness.local.json tracked or unignored).
+    const localConfigPrivacy = checkLocalConfigPrivacy({ repoRoot });
+    const localConfigWarnings = [];
+    const localConfigLine = (row) => {
+      const message = String(row.message || row.code || "LOCAL_CONFIG_TRACKED");
+      return message.startsWith(`${row.code}:`) ? message : `${row.code || "LOCAL_CONFIG_TRACKED"}: ${message}`;
+    };
+    if (localConfigPrivacy.status === "fail") {
+      findings.push(localConfigLine(localConfigPrivacy));
+    } else if (localConfigPrivacy.status === "warn") {
+      const strictTracked = Boolean(opts.strict) && localConfigPrivacy.strictCode === "LOCAL_CONFIG_TRACKED";
+      if (strictTracked) findings.push(localConfigLine(localConfigPrivacy));
+      else localConfigWarnings.push(localConfigLine(localConfigPrivacy));
+    }
+
+    const privacyStatus = findings.length > 0 ? "FAIL" : localConfigWarnings.length > 0 ? "WARN" : "PASS";
     stages.push({
       id: "privacy",
       name: "Bug, Hygiene & Privacy Scan",
-      status: findings.length === 0 ? "PASS" : "FAIL",
+      status: privacyStatus,
       durationMs: Date.now() - t0,
-      detail: findings.length === 0
+      detail: findings.length === 0 && localConfigWarnings.length === 0
         ? `docs=${docRes.docsCount} privacyFiles=${privacy.filesScanned} findings=0`
-        : `${findings.length} finding(s)`,
+        : `${findings.length} finding(s)${localConfigWarnings.length > 0 ? `, ${localConfigWarnings.length} warning(s)` : ""}`,
       metrics: {
         docsCount: docRes.docsCount,
         privacyFiles: privacy.filesScanned,
@@ -4136,8 +4243,10 @@ export async function runAudit(opts = {}) {
         encodingIssues: docRes.encodingIssues.length,
         forbiddenTerms: (docRes.forbiddenTerms || []).length,
         aiPackets: (docRes.aiPackets || []).length,
+        localConfigPrivacy: localConfigPrivacy.status,
       },
-      findings,
+      findings: [...findings, ...localConfigWarnings],
+      warnings: localConfigWarnings,
     });
   }
 
@@ -4316,6 +4425,11 @@ function parseArgs(argv) {
     verify: false,
     actual: null,
     redact: false,
+    file: null,
+    maxBytes: null,
+    watermarkBytes: null,
+    archiveDir: null,
+    archiveDate: null,
     session: {
       reset: false,
       startedAt: null,
@@ -4478,6 +4592,11 @@ function parseArgs(argv) {
     else if (a === "--reset") opts.session.reset = true;
     else if (a === "--redact-paths") opts.redactPaths = true;
     else if (a === "--redact") opts.redact = true;
+    else if (a === "--file") opts.file = requireVal(argv, i++, "--file");
+    else if (a === "--max-bytes") opts.maxBytes = parseNumericFlag(requireVal(argv, i++, "--max-bytes"), "--max-bytes", { min: 1, integer: true, max: 100000000 });
+    else if (a === "--watermark-bytes") opts.watermarkBytes = parseNumericFlag(requireVal(argv, i++, "--watermark-bytes"), "--watermark-bytes", { min: 1, integer: true, max: 100000000 });
+    else if (a === "--archive-dir") opts.archiveDir = requireVal(argv, i++, "--archive-dir");
+    else if (a === "--date") opts.archiveDate = requireVal(argv, i++, "--date");
     else if (a === "-h" || a === "--help") opts.help = true;
     else if (!a.startsWith("-") && !opts.commandExplicit) {
       throw new Error(formatUnknownCommandError(a, OVERWATCH_COMMANDS, { binName: "node scripts/agent/overwatch.mjs" }));
@@ -4530,6 +4649,8 @@ export const HELP = [
   "  skills   Opt-in sync/list for the five canonical global overwatch-* T3 role skills (dry-run default; --apply, --dir, --force, --redact-paths)",
   "           Example: node scripts/agent/overwatch.mjs skills sync --dir <path> --json",
   "           List:    node scripts/agent/overwatch.mjs skills list --json",
+  "  archive  Living-doc auto-archiver for TODO.md/GOAL.md (dry-run default; --file, --apply, --max-bytes, --watermark-bytes, --json)",
+  "           Example: node scripts/agent/overwatch.mjs archive --repo . --file TODO.md --apply",
   "  t3       Delegate to t3-ctl.mjs (pass flags after `t3`)",
   "  sync     Delegate to drive-code-sync.mjs (pass flags after `sync`)",
   "  oc       Delegate to opencode-ctl.mjs when installed (pass flags after `oc`)",
@@ -4541,7 +4662,7 @@ export const HELP = [
   "  --strict --staged --strict-diff --skip-hooks --skip-verify --include-legacy",
   "  --with-docs --no-docs --with-tests --no-tests --source <dir> --redact-paths --help",
   "  --ag-home <dir> --index <file> --index-max-age-h <n> --yellow <n> --red <n>",
-  "  --age-warn-min <n> --active-window-min <n> --timeout-ms <n> --min-free-gib <n>",
+  "  --age-warn-min <n> --active-window-min <n> --timeout-ms <n> --min-free-gib <n> --file <path> --max-bytes <n> --watermark-bytes <n>",
 ].join("\n");
 
 export async function runCli(argv = process.argv.slice(2), io = {}) {
@@ -4554,7 +4675,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
     const dashIdx = argv.indexOf("--");
     const beforeDash = dashIdx === -1 ? argv : argv.slice(0, dashIdx);
     const wantsJson = beforeDash.includes("--json");
-    const explicitNewCommand = beforeDash.includes("session-record") || beforeDash.includes("prompt") || beforeDash.includes("models");
+    const explicitNewCommand = beforeDash.includes("session-record") || beforeDash.includes("prompt") || beforeDash.includes("models") || beforeDash.includes("archive");
     if (explicitNewCommand) {
       const failure = nextErr instanceof SessionRecordError
         ? nextErr
@@ -4571,6 +4692,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
       if (cmd === "session-record") { out(SESSION_RECORD_HELP); return true; }
       if (cmd === "models") { out(MODELS_HELP); return true; }
       if (cmd === "skills") { out(SKILLS_HELP); return true; }
+      if (cmd === "archive") { out(ARCHIVE_HELP); return true; }
       if (cmd === "status" || alias === "status") {
         const docHelp = getSubcommandHelp("doctor", { binName: "node scripts/agent/overwatch.mjs" });
         if (docHelp) {
@@ -4707,6 +4829,47 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
     const mod = await import("./skills-sync.mjs");
     const forwarded = opts.json && !opts.passthrough.includes("--json") ? [...opts.passthrough, "--json"] : opts.passthrough;
     return mod.runSkillsCli(forwarded, { out, err: errOut });
+  }
+  if (opts.command === "archive") {
+    const redactor = buildRedactor(opts.repo || process.cwd());
+    try {
+      if (!opts.file) {
+        const err = new Error("Missing required --file <path>.");
+        err.code = "ARCHIVE_INVALID_ARGS";
+        throw err;
+      }
+      if (opts.apply && opts.dryRun) {
+        const err = new Error("Cannot combine --apply and --dry-run.");
+        err.code = "ARCHIVE_INVALID_ARGS";
+        throw err;
+      }
+      const result = archiveLivingDoc({
+        repoRoot: opts.repo || process.cwd(),
+        filePath: opts.file,
+        maxBytes: opts.maxBytes ?? undefined,
+        watermarkBytes: opts.watermarkBytes ?? undefined,
+        archiveDir: opts.archiveDir ?? undefined,
+        date: opts.archiveDate ?? undefined,
+        apply: Boolean(opts.apply),
+      });
+      const visible = opts.redactPaths ? redactValue(result, redactor) : result;
+      if (opts.json) {
+        out(JSON.stringify(visible, null, 2));
+      } else {
+        const mode = visible.dryRun ? "plan (dry-run; pass --apply to write)" : (visible.applied ? "applied" : "noop");
+        out(`Living-doc archive ${mode} for ${visible.file}: ${visible.beforeBytes}B -> ${visible.afterBytes}B`);
+        out(`  action=${visible.action} archived=${visible.archivedItems} openRemaining=${visible.remainingOpenItems} withinCap=${visible.withinCap}`);
+        if (visible.archivePath) out(`  archive=${visible.archivePath}`);
+        if (visible.warning) out(`  warning=${visible.warning}`);
+      }
+      return 0;
+    } catch (nextErr) {
+      const code = nextErr && nextErr.code ? nextErr.code : "ARCHIVE_ERROR";
+      const message = nextErr && nextErr.message ? nextErr.message : String(nextErr);
+      if (opts.json) errOut(JSON.stringify({ status: "error", ok: false, code, message }, null, 2));
+      else errOut(`Error [${code}]: ${message}`);
+      return 1;
+    }
   }
   if (opts.command === "sync") {
     const mod = await import("./drive-code-sync.mjs");

@@ -1412,6 +1412,10 @@ export function runModelsSubprocess(args = [], options = {}) {
   return runOverwatchPassthrough("models", args, options);
 }
 
+export function runArchiveSubprocess(args = [], options = {}) {
+  return runOverwatchPassthrough("archive", args, options);
+}
+
 export function runSkillsSubprocess(args = [], options = {}) {
   const overwatchBin = path.join(HARNESS_ROOT, "tools", "overwatch.mjs");
   const forwarded = (Array.isArray(args) ? args : [args]).map((arg) => String(arg));

@@ -212,7 +212,7 @@ export function verifyReleaseIntegrity({
         errors.push(`Undocumented DEFAULT_HARNESS_CONFIG key "${key}" in docs/reference/configuration.md.`);
       }
     }
-    for (const key of ["maxLivingDocBytes", "livingDocs", "customChecks", "allowRules", "ignorePathRegexes", "operatorWordsPath", "archiveDir", "requirementDir", "goalPromptsPath"]) {
+    for (const key of ["maxAgentsMdBytes", "maxLivingDocBytes", "livingDocs", "maxSkillLines", "maxSkillBytes", "customChecks", "allowRules", "ignorePathRegexes", "operatorWordsPath", "archiveDir", "requirementDir", "goalPromptsPath"]) {
       if (!cfgDoc.includes(key)) {
         errors.push(`Undocumented nested config key "${key}" in docs/reference/configuration.md.`);
       }
@@ -355,6 +355,16 @@ export function verifyReleaseIntegrity({
       "--dedupe-mode list",
       "maxLivingDocBytes",
       "livingDocs",
+      "maxAgentsMdBytes",
+      "maxSkillLines",
+      "maxSkillBytes",
+      "agent-overwatch archive",
+      "overwatch.mjs archive",
+      "duplicate-skill-dirs",
+      "agents-md-hygiene",
+      "living-doc-bloat",
+      "skill-spec-hygiene",
+      "LIVING_DOC_BLOAT",
       "supervisor-workflows",
       "references/pre-live-audit.md",
       "agent-harness",

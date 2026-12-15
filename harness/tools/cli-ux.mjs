@@ -212,6 +212,12 @@ export const AGENT_OVERWATCH_REVERSE_INDEX = [
     command: "node scripts/verify-release.mjs --allow-untagged",
     description: "Run the release gate: docs coverage, privacy, ASCII, and Diataxis.",
   },
+  {
+    task: "Archive living docs",
+    intent: "Archive living docs",
+    command: "agent-overwatch archive --repo . --file TODO.md --apply",
+    description: "Archive completed TODO.md/GOAL.md history into docs/progress/archive/.",
+  },
 ];
 
 export const OVERWATCH_REVERSE_INDEX = [
@@ -244,6 +250,12 @@ export const OVERWATCH_REVERSE_INDEX = [
     intent: "Prepare a release",
     command: "node scripts/agent/overwatch.mjs audit --repo . --stage all --strict",
     description: "Run the strict 4-stage adversarial audit before shipping.",
+  },
+  {
+    task: "Archive living docs",
+    intent: "Archive living docs",
+    command: "node scripts/agent/overwatch.mjs archive --repo . --file TODO.md --apply",
+    description: "Archive completed TODO.md/GOAL.md history into docs/progress/archive/.",
   },
 ];
 
@@ -535,6 +547,31 @@ export const SUBCOMMAND_HELP = {
     exitCodes: [
       { code: "0", meaning: "Sync plan, apply, or list succeeded." },
       { code: "1", meaning: "Invalid arguments, missing source, invalid manifest, or symlink/path refusal." },
+    ],
+  },
+  archive: {
+    commandPrefix: "node scripts/agent/overwatch.mjs",
+    purpose: "Archive completed sections and checked checklist items from living docs (TODO.md / GOAL.md) into docs/progress/archive/<stem>-YYYY-MM.md (dry-run default).",
+    usage: "--repo <dir> --file <path> [--dry-run | --apply] [--max-bytes <N>] [--watermark-bytes <N>] [--archive-dir <dir>] [--date <YYYY-MM-DD>] [--json]",
+    options: [
+      { flag: "--file <path>", description: "Living progress doc to archive (repo-relative; required)." },
+      { flag: "--dry-run", description: "Preview the archive plan without writing (default)." },
+      { flag: "--apply", description: "Write the archive shard and updated active file atomically." },
+      { flag: "--max-bytes <N>", description: "Byte cap that triggers archiving (default: 15360)." },
+      { flag: "--watermark-bytes <N>", description: "Target byte size after draining oldest completed blocks (default: 10752)." },
+      { flag: "--archive-dir <dir>", description: "Archive shard directory (default: docs/progress/archive)." },
+      { flag: "--date <YYYY-MM-DD>", description: "Deterministic date/month for the archive shard name." },
+      { flag: "--redact-paths", description: "Replace local repo paths with <repo> in output." },
+      { flag: "--json", description: "Emit machine-readable JSON output." },
+    ],
+    examples: [
+      "agent-overwatch archive --repo . --file TODO.md",
+      "agent-overwatch archive --repo . --file TODO.md --apply --json",
+      "node scripts/agent/overwatch.mjs archive --repo . --file docs/progress/TODO.md --apply",
+    ],
+    exitCodes: [
+      { code: "0", meaning: "Plan or archive succeeded (including advisory warnings)." },
+      { code: "1", meaning: "Invalid arguments, missing file, unsafe path, or write failure." },
     ],
   },
   sync: {

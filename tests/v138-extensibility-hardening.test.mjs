@@ -114,8 +114,11 @@ test("v1.3.8 config defaults, fail-closed validation, deep merge, example parity
   assert.deepEqual(DEFAULT_HARNESS_CONFIG.privacy, { allowRules: [], ignorePathRegexes: [] });
   assert.deepEqual(DEFAULT_HARNESS_CONFIG.audit, {
     customChecks: [],
-    maxLivingDocBytes: 12288,
-    livingDocs: ["_handoff/HANDOFF.md", "docs/progress/TODO.md"],
+    maxAgentsMdBytes: 6144,
+    maxLivingDocBytes: 15360,
+    livingDocs: ["TODO.md", "GOAL.md", "docs/progress/TODO.md", "docs/progress/GOAL.md"],
+    maxSkillLines: 150,
+    maxSkillBytes: 6144,
   });
   assert.deepEqual(DEFAULT_HARNESS_CONFIG.requirements, {
     operatorWordsPath: "docs/reference/requirements/operator-words.md",
@@ -2796,8 +2799,8 @@ test("v1.3.8 P20: supervisor-workflows uses only semantic reference slugs and ex
 });
 
 test("v1.3.8 P16: living-doc guard honors boundaries, custom paths, null disable, missing files, and fail-closed config", async () => {
-  assert.deepEqual(DEFAULT_HARNESS_CONFIG.audit.livingDocs, ["_handoff/HANDOFF.md", "docs/progress/TODO.md"]);
-  assert.equal(DEFAULT_HARNESS_CONFIG.audit.maxLivingDocBytes, 12288);
+  assert.deepEqual(DEFAULT_HARNESS_CONFIG.audit.livingDocs, ["TODO.md", "GOAL.md", "docs/progress/TODO.md", "docs/progress/GOAL.md"]);
+  assert.equal(DEFAULT_HARNESS_CONFIG.audit.maxLivingDocBytes, 15360);
   assert.equal(auditLivingDocs(REPO_ROOT).ok, true, "the default living-doc guard must pass this repository cleanly");
 
   const repo = initTempGitRepo("overwatch-v138-living-");
@@ -3094,8 +3097,8 @@ test("v1.3.8 Slice 6: example config and configuration/CLI reference document al
   assert.deepEqual(example.privacy, DEFAULT_HARNESS_CONFIG.privacy);
   assert.deepEqual(example.audit, DEFAULT_HARNESS_CONFIG.audit);
   assert.deepEqual(example.requirements, DEFAULT_HARNESS_CONFIG.requirements);
-  assert.equal(example.audit.maxLivingDocBytes, 12288);
-  assert.deepEqual(example.audit.livingDocs, ["_handoff/HANDOFF.md", "docs/progress/TODO.md"]);
+  assert.equal(example.audit.maxLivingDocBytes, 15360);
+  assert.deepEqual(example.audit.livingDocs, ["TODO.md", "GOAL.md", "docs/progress/TODO.md", "docs/progress/GOAL.md"]);
 
   const cfgDoc = v138ReadRepoFile("docs/reference/configuration.md");
   for (const key of Object.keys(DEFAULT_HARNESS_CONFIG)) {

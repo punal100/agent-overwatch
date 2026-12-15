@@ -14,6 +14,7 @@ import {
   runSessionRecordSubprocess,
   runModelsSubprocess,
   runSkillsSubprocess,
+  runArchiveSubprocess,
   GitSafetyError,
 } from "./install.mjs";
 import { PACKAGE_VERSION, getVersionPayload } from "./version.mjs";
@@ -35,7 +36,7 @@ import {
 installEpipeHandler();
 
 const VALID_AUDIT_STAGES = new Set(["all", "privacy", "invariants", "hardcodes", "diataxis"]);
-const PASSTHROUGH_COMMANDS = new Set(["prompt", "session-record", "models", "skills"]);
+const PASSTHROUGH_COMMANDS = new Set(["prompt", "session-record", "models", "skills", "archive"]);
 const RUNTIME_COMMANDS = new Set(["init", "adopt", "upgrade", "verify", "audit", "doctor", "status"]);
 const DISPATCHABLE_COMMANDS = [
   "init",
@@ -49,6 +50,7 @@ const DISPATCHABLE_COMMANDS = [
   "session-record",
   "models",
   "skills",
+  "archive",
   "version",
   "help",
 ];
@@ -99,6 +101,9 @@ Session & Prompt Recording:
       Example: agent-overwatch skills sync --dir <tmp>/skills --json
   agent-overwatch skills list [--source <path>] [--json]
       List the bundled global T3 role skills with line/byte sizes and descriptions.
+  agent-overwatch archive [--repo|--target <dir>] --file <path> [--dry-run | --apply] [--max-bytes <N>] [--watermark-bytes <N>] [--archive-dir <dir>] [--date <YYYY-MM-DD>] [--json]
+      Archive completed sections and checked items from TODO.md/GOAL.md into docs/progress/archive/<stem>-YYYY-MM.md (dry-run default; active file gains a ## Archive pointer).
+      Example: agent-overwatch archive --repo . --file TODO.md --apply --json
   These commands forward every remaining flag to harness/tools/overwatch.mjs and propagate its exit code.
 
 Diagnostics & Utility Commands:
@@ -395,7 +400,7 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
   }
 
   if (PASSTHROUGH_COMMANDS.has(sub)) {
-    // Prompt, session-record, models, and skills are thin synchronous passthroughs to overwatch.mjs.
+    // Prompt, session-record, models, skills, and archive are thin synchronous passthroughs to overwatch.mjs.
     // Every flag (including --json) is forwarded verbatim; --repo/--target selects the working repo.
     if (sub === "skills") {
       const forwarded = args.slice(1);
@@ -425,7 +430,9 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
       ? runPromptSubprocess(forwarded, { targetDir: passthroughTarget })
       : sub === "models"
         ? runModelsSubprocess(forwarded, { targetDir: passthroughTarget })
-        : runSessionRecordSubprocess(forwarded, { targetDir: passthroughTarget });
+        : sub === "archive"
+          ? runArchiveSubprocess(forwarded, { targetDir: passthroughTarget })
+          : runSessionRecordSubprocess(forwarded, { targetDir: passthroughTarget });
     const printedStdout = Boolean(res && typeof res.stdout === "string" && res.stdout);
     if (printedStdout) log(res.stdout);
     else if (res && res.exitCode === 0 && forwarded.includes("--json")) log(JSON.stringify(res, null, 2));
