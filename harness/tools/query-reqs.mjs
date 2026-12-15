@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, loadHarnessConfig } from "./harness-config.mjs";
+import { isMainModule, loadHarnessConfig, resolveRequirementsConfig } from "./harness-config.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -27,24 +27,26 @@ const RANK_REQUIREMENT_ARCHIVE = 6;
 
 function collectIndexedFiles(repoRoot, includeArchive = false) {
   const cfg = loadHarnessConfig(repoRoot);
+  const reqCfg = resolveRequirementsConfig(cfg);
   const ordered = [];
   const seen = new Set();
   const pushIf = (rel, rank) => {
-    const norm = rel.replace(/\\/g, "/");
-    if (seen.has(norm)) return;
-    const full = path.join(repoRoot, norm);
+    const norm = String(rel || "").replace(/\\/g, "/");
+    if (!norm || seen.has(norm)) return;
+    const full = path.join(repoRoot, ...norm.split("/"));
     if (fs.existsSync(full) && fs.statSync(full).isFile()) {
       seen.add(norm);
       ordered.push({ rel: norm, full, rank });
     }
   };
 
-  pushIf("docs/reference/requirements/operator-words.md", RANK_OPERATOR_WORDS);
-  const reqDir = path.join(repoRoot, "docs/reference/requirements");
+  pushIf(reqCfg.operatorWordsPath, RANK_OPERATOR_WORDS);
+  const owBaseName = path.posix.basename(reqCfg.operatorWordsPath);
+  const reqDir = path.join(repoRoot, ...reqCfg.requirementDir.split("/"));
   if (fs.existsSync(reqDir)) {
     for (const e of fs.readdirSync(reqDir, { withFileTypes: true })) {
-      if (e.isFile() && e.name.endsWith(".md") && e.name !== "operator-words.md") {
-        pushIf(`docs/reference/requirements/${e.name}`, RANK_REQUIREMENT_SHARD);
+      if (e.isFile() && e.name.endsWith(".md") && e.name !== "operator-words.md" && e.name !== owBaseName) {
+        pushIf(`${reqCfg.requirementDir}/${e.name}`, RANK_REQUIREMENT_SHARD);
       }
     }
   }
@@ -62,11 +64,11 @@ function collectIndexedFiles(repoRoot, includeArchive = false) {
   pushIf("CLAUDE.md", RANK_STANDING_DOC);
 
   if (includeArchive) {
-    const archDir = path.join(reqDir, "operator-words-archive");
+    const archDir = path.join(repoRoot, ...reqCfg.archiveDir.split("/"));
     if (fs.existsSync(archDir)) {
       for (const e of fs.readdirSync(archDir, { withFileTypes: true })) {
         if (e.isFile() && e.name.endsWith(".md")) {
-          pushIf(`docs/reference/requirements/operator-words-archive/${e.name}`, RANK_REQUIREMENT_ARCHIVE);
+          pushIf(`${reqCfg.archiveDir}/${e.name}`, RANK_REQUIREMENT_ARCHIVE);
         }
       }
     }

@@ -5,6 +5,13 @@
   },
   "verifyHooks": [],
   "privacyAllow": [],
+  "privacy": {
+    "allowRules": [],
+    "ignorePathRegexes": []
+  },
+  "audit": {
+    "customChecks": []
+  },
   "forbiddenHarnessTerms": [],
   "hardcodeAudit": {
     "enabled": true,
@@ -141,6 +148,16 @@
       "STUB",
       "DEFERRED",
       "SUBSTITUTED"
+    ]
+  },
+  "requirements": {
+    "operatorWordsPath": "docs/reference/requirements/operator-words.md",
+    "archiveDir": "docs/reference/requirements/operator-words-archive",
+    "requirementDir": "docs/reference/requirements",
+    "goalPromptsPath": "docs/reference/requirements/operator-words-archive/goal-prompts.md",
+    "ignorePathRegexes": [
+      "(?:^|/)operator-words\\.md$",
+      "(?:^|/)operator-words-archive(?:[/.]|$)"
     ]
   }
 }

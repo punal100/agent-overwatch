@@ -77,6 +77,9 @@ const NESTED_OBJECT_KEYS = Object.freeze({
   t3: Object.freeze(["mode"]),
   hardcodeAudit: Object.freeze(["enabled", "include", "exclude", "allowPatterns"]),
   requirementBlockAudit: Object.freeze(["enabled", "failOnFindings", "scanPaths", "markers"]),
+  privacy: Object.freeze(["allowRules", "ignorePathRegexes"]),
+  audit: Object.freeze(["customChecks"]),
+  requirements: Object.freeze(["operatorWordsPath", "archiveDir", "requirementDir", "goalPromptsPath", "ignorePathRegexes"]),
 });
 const VERIFY_HOOK_KEYS = Object.freeze([
   "name",
@@ -105,6 +108,7 @@ const ARRAY_ITEM_KEYS = Object.freeze({
   swarmRoles: SWARM_ROLE_KEYS,
   cmakeGateScripts: CMAKE_GATE_KEYS,
   privacyAllow: PRIVACY_ALLOW_ITEM_KEYS,
+  customChecks: VERIFY_HOOK_KEYS,
 });
 
 const EXECUTED_CHECK_STATUSES = new Set(["PASS", "FAIL", "WARN"]);
@@ -215,6 +219,15 @@ export function detectUnknownConfigKeys(rawConfig, defaultConfig = DEFAULT_HARNE
     const defaultNested = isPlainObject(baseConfig[nestedKey]) ? Object.keys(baseConfig[nestedKey]) : [];
     const allowedNested = new Set([...defaultNested, ...NESTED_OBJECT_KEYS[nestedKey]]);
     collectUnknownKeys(nestedValue, allowedNested, nestedKey, findings);
+    for (const [arrayKey, itemKeys] of Object.entries(ARRAY_ITEM_KEYS)) {
+      if (!allowedNested.has(arrayKey) || !Array.isArray(nestedValue[arrayKey])) continue;
+      const allowedItemKeys = new Set(itemKeys);
+      for (let index = 0; index < nestedValue[arrayKey].length; index++) {
+        const item = nestedValue[arrayKey][index];
+        if (!isPlainObject(item)) continue;
+        collectUnknownKeys(item, allowedItemKeys, `${nestedKey}.${arrayKey}[${index}]`, findings);
+      }
+    }
   }
 
   for (const [arrayKey, itemKeys] of Object.entries(ARRAY_ITEM_KEYS)) {

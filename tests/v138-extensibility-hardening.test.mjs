@@ -1,0 +1,832 @@
+// v1.3.8 Slice 1: declarative extensibility hardening (config validation, privacy
+// ignore/allow rules, configurable requirement paths, audit.customChecks hooks, and
+// nested unknown-key diagnostics). Zero runtime dependencies.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import {
+  DEFAULT_HARNESS_CONFIG,
+  HarnessConfigError,
+  loadHarnessConfig,
+  validateHarnessConfig,
+} from "../harness/tools/harness-config.mjs";
+import {
+  compileIgnorePathRegexes,
+  scanTrackedFilesForPrivacy,
+  scanTrackedFilesForPrivacyAsync,
+} from "../harness/tools/privacy-scan.mjs";
+import {
+  auditDiataxis,
+  auditDocs,
+  auditDocsAsync,
+  auditRequirementBlocks,
+  runCustomAuditChecks,
+} from "../harness/tools/audit-guard.mjs";
+import { nextPromptId, recordPrompt } from "../harness/tools/record-prompt.mjs";
+import { queryRequirements } from "../harness/tools/query-reqs.mjs";
+import { detectUnknownConfigKeys } from "../harness/tools/control-plane.mjs";
+import { adoptRepo } from "../installer/install.mjs";
+import { runAudit } from "../harness/tools/overwatch.mjs";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const OVERWATCH_BIN = path.join(REPO_ROOT, "harness", "tools", "overwatch.mjs");
+const RM_OPTS = { recursive: true, force: true, maxRetries: 5, retryDelay: 50 };
+
+function makeTempDir(prefix) {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function writeFile(root, rel, text) {
+  const full = path.join(root, ...rel.split("/"));
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  fs.writeFileSync(full, text, "utf8");
+  return full;
+}
+
+function writeConfig(root, value) {
+  return writeFile(root, ".agent-harness.json", typeof value === "string" ? value : `${JSON.stringify(value, null, 2)}\n`);
+}
+
+function runGit(cwd, args) {
+  execFileSync("git", args, { cwd, encoding: "utf8", windowsHide: true });
+}
+
+function initTempGitRepo(prefix) {
+  const repo = makeTempDir(prefix);
+  runGit(repo, ["init", "-q"]);
+  runGit(repo, ["config", "user.email", "test@example.com"]);
+  runGit(repo, ["config", "user.name", "Extensibility Test"]);
+  writeFile(repo, "README.md", "# Fixture repository\n");
+  runGit(repo, ["add", "-A"]);
+  runGit(repo, ["commit", "-qm", "chore: fixture"]);
+  return repo;
+}
+
+function commitAll(repo, message = "test: update fixture") {
+  runGit(repo, ["add", "-A"]);
+  runGit(repo, ["commit", "-qm", message]);
+}
+
+function cloneDefaultConfig() {
+  return structuredClone(DEFAULT_HARNESS_CONFIG);
+}
+
+function assertInvalidConfig(patch, pattern, label) {
+  assert.throws(
+    () => validateHarnessConfig({ ...cloneDefaultConfig(), ...patch }),
+    (err) => err instanceof HarnessConfigError && err.code === "INVALID_HARNESS_CONFIG" && pattern.test(err.message),
+    label || `invalid config patch must fail closed: ${JSON.stringify(patch)}`,
+  );
+}
+
+test("v1.3.8 config defaults, fail-closed validation, deep merge, example parity, and installer merge preservation", () => {
+  assert.deepEqual(DEFAULT_HARNESS_CONFIG.privacy, { allowRules: [], ignorePathRegexes: [] });
+  assert.deepEqual(DEFAULT_HARNESS_CONFIG.audit, { customChecks: [] });
+  assert.deepEqual(DEFAULT_HARNESS_CONFIG.requirements, {
+    operatorWordsPath: "docs/reference/requirements/operator-words.md",
+    archiveDir: "docs/reference/requirements/operator-words-archive",
+    requirementDir: "docs/reference/requirements",
+    goalPromptsPath: "docs/reference/requirements/operator-words-archive/goal-prompts.md",
+    ignorePathRegexes: [
+      "(?:^|/)operator-words\\.md$",
+      "(?:^|/)operator-words-archive(?:[/.]|$)",
+    ],
+  });
+  assert.deepEqual(DEFAULT_HARNESS_CONFIG.privacyAllow, []);
+  validateHarnessConfig(cloneDefaultConfig());
+
+  const invalidCases = [
+    [{ privacy: null }, /privacy must be a JSON object/],
+    [{ privacy: [] }, /privacy must be a JSON object/],
+    [{ privacy: { allowRules: [{}], ignorePathRegexes: [] } }, /privacy\.allowRules\[0\] must specify/],
+    [{ privacy: { allowRules: [{ pattern: "[unclosed" }], ignorePathRegexes: [] } }, /privacy\.allowRules\[0\]\.pattern is invalid regex/],
+    [{ privacy: { allowRules: ["re:[unclosed"], ignorePathRegexes: [] } }, /privacy\.allowRules\[0\] has invalid regex/],
+    [{ privacy: { allowRules: [{}], ignorePathRegexes: [] } }, /privacy\.allowRules\[0\]/],
+    [{ privacy: { allowRules: [], ignorePathRegexes: "not-array" } }, /privacy\.ignorePathRegexes must be an array/],
+    [{ privacy: { allowRules: [], ignorePathRegexes: [""] } }, /privacy\.ignorePathRegexes\[0\] must be a non-empty string/],
+    [{ privacy: { allowRules: [], ignorePathRegexes: ["[unclosed"] } }, /privacy\.ignorePathRegexes\[0\] is an invalid regex/],
+    [{ audit: null }, /audit must be a JSON object/],
+    [{ audit: { customChecks: "not-array" } }, /audit\.customChecks must be an array/],
+    [{ audit: { customChecks: [{ name: "a", command: "node" }, { name: "a", command: "node" }] } }, /audit\.customChecks contains duplicate name "a"/],
+    [{ audit: { customChecks: [{ name: "", command: "node" }] } }, /audit\.customChecks\[0\]\.name must be a non-empty string/],
+    [{ audit: { customChecks: [{ name: "a", command: "" }] } }, /audit\.customChecks\[0\]\.command must be a non-empty string/],
+    [{ audit: { customChecks: [{ name: "a", command: "node", args: ["ok", 2] }] } }, /audit\.customChecks\[0\]\.args must be an array of strings/],
+    [{ audit: { customChecks: [{ name: "a", command: "node", cwd: "../outside" }] } }, /audit\.customChecks\[0\]\.cwd must stay inside the repository/],
+    [{ audit: { customChecks: [{ name: "a", command: "node", cwd: "docs/../../escape" }] } }, /audit\.customChecks\[0\]\.cwd must stay inside the repository/],
+    [{ audit: { customChecks: [{ name: "a", command: "node", timeoutMs: 0 }] } }, /audit\.customChecks\[0\]\.timeoutMs must be a positive integer/],
+    [{ audit: { customChecks: [{ name: "a", command: "node", timeoutMs: 1.5 }] } }, /audit\.customChecks\[0\]\.timeoutMs must be a positive integer/],
+    [{ audit: { customChecks: [{ name: "a", command: "node", maxBuffer: 0 }] } }, /audit\.customChecks\[0\]\.maxBuffer must be an integer between 1 and 268435456/],
+    [{ audit: { customChecks: [{ name: "a", command: "node", maxBuffer: 268435457 }] } }, /audit\.customChecks\[0\]\.maxBuffer must be an integer between 1 and 268435456/],
+    [{ audit: { customChecks: [{ name: "a", command: "node", required: "yes" }] } }, /audit\.customChecks\[0\]\.required must be a boolean/],
+    [{ audit: { customChecks: [{ name: "a", command: "node", enabled: 1 }] } }, /audit\.customChecks\[0\]\.enabled must be a boolean/],
+    [{ requirements: null }, /requirements must be a JSON object/],
+    [{ requirements: { ...DEFAULT_HARNESS_CONFIG.requirements, operatorWordsPath: "" } }, /requirements\.operatorWordsPath must be a non-empty repo-relative path/],
+    [{ requirements: { ...DEFAULT_HARNESS_CONFIG.requirements, operatorWordsPath: "../escape.md" } }, /requirements\.operatorWordsPath must be a safe repo-relative path/],
+    [{ requirements: { ...DEFAULT_HARNESS_CONFIG.requirements, operatorWordsPath: ["C:", "abs", "words.md"].join("/") } }, /requirements\.operatorWordsPath must be a safe repo-relative path/],
+    [{ requirements: { ...DEFAULT_HARNESS_CONFIG.requirements, archiveDir: "/abs/archive" } }, /requirements\.archiveDir must be a safe repo-relative path/],
+    [{ requirements: { ...DEFAULT_HARNESS_CONFIG.requirements, requirementDir: "docs/\u0001bad" } }, /requirements\.requirementDir must be a safe repo-relative path/],
+    [{ requirements: { ...DEFAULT_HARNESS_CONFIG.requirements, goalPromptsPath: "docs/\0goal.md" } }, /requirements\.goalPromptsPath must be a safe repo-relative path/],
+    [{ requirements: { ...DEFAULT_HARNESS_CONFIG.requirements, goalPromptsPath: " docs/goal.md " } }, /requirements\.goalPromptsPath must be a non-empty repo-relative path/],
+    [{ requirements: { ...DEFAULT_HARNESS_CONFIG.requirements, ignorePathRegexes: ["[unclosed"] } }, /requirements\.ignorePathRegexes\[0\] is an invalid regex/],
+    [{ verifyHooks: [{ name: "dup", command: "node" }, { name: "dup", command: "node" }] }, /verifyHooks contains duplicate name "dup"/],
+    [{ verifyHooks: [{ name: "inf", command: "node", maxBuffer: Infinity }] }, /verifyHooks\[0\]\.maxBuffer must be an integer between 1 and 268435456/],
+  ];
+  for (const [patch, pattern] of invalidCases) assertInvalidConfig(patch, pattern);
+
+  const example = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "harness", "templates", ".agent-harness.example.json"), "utf8"));
+  assert.deepEqual(example.privacy, DEFAULT_HARNESS_CONFIG.privacy);
+  assert.deepEqual(example.audit, DEFAULT_HARNESS_CONFIG.audit);
+  assert.deepEqual(example.requirements, DEFAULT_HARNESS_CONFIG.requirements);
+  validateHarnessConfig({ ...cloneDefaultConfig(), ...example });
+
+  const repo = makeTempDir("overwatch-v138-config-");
+  try {
+    writeConfig(repo, {
+      cockpit: "generic",
+      privacy: { allowRules: ["tests/**"] },
+      audit: { customChecks: [{ name: "smoke", command: "node", args: ["-e", "process.exit(0)"] }] },
+      requirements: {
+        operatorWordsPath: "docs/req/custom-words.md",
+        archiveDir: "docs/req/archive",
+        requirementDir: "docs/req",
+      },
+    });
+    writeFile(repo, "docs/req/custom-words.md", "# Custom words\n");
+    writeFile(repo, "docs/req/extra.md", "# Extra\n");
+    writeFile(repo, "docs/req/archive/goal-prompts.md", "# Goals\n");
+    const loaded = loadHarnessConfig(repo);
+    assert.deepEqual(loaded.privacy.allowRules, ["tests/**"]);
+    assert.deepEqual(loaded.privacy.ignorePathRegexes, [], "partial privacy config must preserve default ignorePathRegexes");
+    assert.equal(loaded.audit.customChecks.length, 1);
+    assert.equal(loaded.requirements.operatorWordsPath, "docs/req/custom-words.md");
+    assert.equal(loaded.requirements.archiveDir, "docs/req/archive");
+    assert.equal(loaded.requirements.requirementDir, "docs/req");
+    assert.equal(loaded.requirements.goalPromptsPath, DEFAULT_HARNESS_CONFIG.requirements.goalPromptsPath);
+    assert.deepEqual(loaded.requirements.ignorePathRegexes, DEFAULT_HARNESS_CONFIG.requirements.ignorePathRegexes);
+    for (const rel of ["docs/req/custom-words.md", "docs/req/extra.md", "docs/req/archive/goal-prompts.md"]) {
+      assert.equal(loaded.standingPureDocs.includes(rel), true, `autoInclude must add configured requirement doc ${rel}`);
+    }
+    assert.deepEqual(DEFAULT_HARNESS_CONFIG.privacy.allowRules, [], "loadHarnessConfig must never mutate defaults");
+    assert.deepEqual(DEFAULT_HARNESS_CONFIG.requirements.ignorePathRegexes, DEFAULT_HARNESS_CONFIG.requirements.ignorePathRegexes);
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
+
+  const adoptRepoDir = initTempGitRepo("overwatch-v138-adopt-");
+  try {
+    const partial = {
+      cockpit: "generic",
+      privacy: { allowRules: ["tests/**"] },
+      audit: { customChecks: [{ name: "smoke", command: "node", args: ["-e", "process.exit(0)"] }] },
+      requirements: {
+        operatorWordsPath: "docs/req/custom-words.md",
+        archiveDir: "docs/req/archive",
+        requirementDir: "docs/req",
+        ignorePathRegexes: ["(?:^|/)custom-words\\.md$"],
+      },
+    };
+    writeConfig(adoptRepoDir, partial);
+    commitAll(adoptRepoDir, "test: add partial extensibility config");
+    adoptRepo({ targetDir: adoptRepoDir, apply: true, withDocs: false, withTests: false, cockpit: "generic" });
+    const persisted = JSON.parse(fs.readFileSync(path.join(adoptRepoDir, ".agent-harness.json"), "utf8"));
+    assert.deepEqual(persisted.privacy, partial.privacy);
+    assert.deepEqual(persisted.audit, partial.audit);
+    assert.deepEqual(persisted.requirements, partial.requirements);
+    const persistedLoaded = loadHarnessConfig(adoptRepoDir);
+    assert.equal(persistedLoaded.requirements.operatorWordsPath, "docs/req/custom-words.md");
+    assert.equal(persistedLoaded.audit.customChecks.length, 1);
+
+    writeConfig(adoptRepoDir, { cockpit: "generic", privacy: { allowRules: [{}], ignorePathRegexes: [] } });
+    assert.throws(
+      () => adoptRepo({ targetDir: adoptRepoDir, dryRun: true, cockpit: "generic" }),
+      (err) => err instanceof HarnessConfigError && /privacy\.allowRules\[0\]/.test(err.message),
+    );
+  } finally {
+    fs.rmSync(adoptRepoDir, RM_OPTS);
+  }
+});
+
+test("v1.3.8 privacy ignorePathRegexes, combined allowRules, sync/async parity, and auditDocs wiring", async () => {
+  const compiled = compileIgnorePathRegexes([
+    "^Docs/Secret/",
+    new RegExp("FOO\\.TXT$", "g"),
+    "nested/Bar",
+  ]);
+  assert.equal(compiled.length, 3);
+  assert.equal(compiled.some((re) => re.test("docs/secret/file.md")), true, "string regex must be case-insensitive");
+  assert.equal(compiled.some((re) => re.test("nested/foo.txt")), true, "RegExp input must be case-insensitive and stateless");
+  assert.equal(compiled.some((re) => re.test("nested/bar/baz.md")), true);
+  assert.equal(compiled.some((re) => re.test("docs/public/file.md")), false);
+  assert.throws(() => compileIgnorePathRegexes(["[unclosed"]));
+  assert.throws(() => compileIgnorePathRegexes([42]), TypeError);
+  assert.throws(() => compileIgnorePathRegexes("not-an-array"), TypeError);
+
+  const repo = initTempGitRepo("overwatch-v138-privacy-");
+  try {
+    const mountA = ["Z:", "SyntheticMount", "alpha"].join("/");
+    const mountB = ["Y:", "SyntheticMount", "beta"].join("/");
+    const realLeak = ["C:", "Users", "RealPerson", "secret-app", "notes.md"].join("/");
+    const token = "ghp_" + "a".repeat(36);
+    writeConfig(repo, {
+      cockpit: "generic",
+      privacyAllow: [
+        { file: "tests/allowed-a.md", pattern: mountA, kinds: ["personal-windows-path"], reason: "legacy fixture" },
+      ],
+      privacy: {
+        allowRules: [
+          { file: "tests/allowed-b.md", pattern: mountB, kinds: ["personal-windows-path"], reason: "declarative fixture" },
+          { file: "tests/secret.md", pattern: token, kinds: ["github-token"], reason: "must never waive hard kind" },
+        ],
+        ignorePathRegexes: ["^ignored/area/"],
+      },
+    });
+    writeFile(repo, "tests/allowed-a.md", `export const a = "${mountA}/file.dat";\n`);
+    writeFile(repo, "tests/allowed-b.md", `export const b = "${mountB}/file.dat";\n`);
+    writeFile(repo, "tests/secret.md", `export const token = "${token}";\n`);
+    writeFile(repo, "Ignored/Area/skip.md", `export const hidden = "${realLeak}";\n`);
+    writeFile(repo, "leaks/real.md", `export const visible = "${realLeak}";\n`);
+    writeFile(repo, "docs/guide.md", "# Guide\n\nClean prose.\n");
+    commitAll(repo, "test: privacy config fixture");
+
+    const syncRes = scanTrackedFilesForPrivacy(repo, { trackedOnly: true });
+    assert.equal(syncRes.filesIgnored, 1, "case-insensitive ignorePathRegexes must skip the ignored file");
+    assert.equal(syncRes.findings.some((f) => f.file === "Ignored/Area/skip.md"), false);
+    assert.equal(syncRes.findings.some((f) => f.file === "tests/allowed-a.md"), false, "legacy privacyAllow rule must still apply");
+    assert.equal(syncRes.findings.some((f) => f.file === "tests/allowed-b.md"), false, "privacy.allowRules must be merged");
+    assert.equal(syncRes.findings.some((f) => f.file === "leaks/real.md" && f.kind === "personal-windows-path"), true);
+    assert.equal(
+      syncRes.findings.some((f) => f.file === "tests/secret.md" && f.kind === "github-token"),
+      true,
+      "hard zero-tolerance kinds must remain unwaivable via privacy.allowRules",
+    );
+
+    for (const concurrency of [undefined, 1, 4]) {
+      const opts = concurrency === undefined ? { trackedOnly: true } : { trackedOnly: true, concurrency };
+      const asyncRes = await scanTrackedFilesForPrivacyAsync(repo, opts);
+      assert.deepEqual(
+        { ...asyncRes, durationMs: 0 },
+        { ...syncRes, durationMs: 0 },
+        `sync/async privacy parity with ignorePathRegexes and concurrency=${String(concurrency)}`,
+      );
+    }
+
+    const truncatedSync = scanTrackedFilesForPrivacy(repo, { trackedOnly: true, maxFindings: 1 });
+    const truncatedAsync = await scanTrackedFilesForPrivacyAsync(repo, { trackedOnly: true, maxFindings: 1 });
+    assert.equal(truncatedSync.truncated, true);
+    assert.deepEqual(
+      { ...truncatedAsync, durationMs: 0 },
+      { ...truncatedSync, durationMs: 0 },
+      "truncated sync/async scans must keep exact counts including filesIgnored",
+    );
+
+    const explicitAllow = scanTrackedFilesForPrivacy(repo, { trackedOnly: true, privacyAllow: [] });
+    assert.equal(explicitAllow.filesIgnored, 1, "explicit privacyAllow must still honor config ignorePathRegexes when null");
+    assert.equal(explicitAllow.findings.some((f) => f.file === "tests/allowed-b.md"), true, "explicit privacyAllow overrides combined config rules");
+    const explicitIgnore = scanTrackedFilesForPrivacy(repo, { trackedOnly: true, ignorePathRegexes: [] });
+    assert.equal(explicitIgnore.filesIgnored, 0);
+    assert.equal(explicitIgnore.findings.some((f) => f.file === "Ignored/Area/skip.md"), true, "explicit ignorePathRegexes=[] scans ignored files");
+
+    const explicitBothSync = scanTrackedFilesForPrivacy(repo, { trackedOnly: true, privacyAllow: [], ignorePathRegexes: ["^LEAKS/"] });
+    const explicitBothAsync = await scanTrackedFilesForPrivacyAsync(repo, { trackedOnly: true, privacyAllow: [], ignorePathRegexes: ["^LEAKS/"] });
+    assert.equal(explicitBothSync.filesIgnored, 1);
+    assert.equal(explicitBothSync.findings.some((f) => f.file === "leaks/real.md"), false);
+    assert.deepEqual({ ...explicitBothAsync, durationMs: 0 }, { ...explicitBothSync, durationMs: 0 });
+
+    const docsSync = auditDocs(repo);
+    assert.equal(docsSync.privacy.filesIgnored, 1);
+    assert.equal(docsSync.leaks.some((line) => line.includes("Ignored/Area/skip.md")), false);
+    assert.equal(docsSync.leaks.some((line) => line.includes("tests/allowed-b.md")), false);
+    assert.equal(docsSync.leaks.some((line) => line.includes("tests/secret.md")), true);
+    const docsAsync = await auditDocsAsync(repo);
+    assert.equal(docsAsync.privacy.filesIgnored, docsSync.privacy.filesIgnored);
+    assert.deepEqual(docsAsync.privacy.findings, docsSync.privacy.findings);
+    assert.deepEqual(docsAsync.leaks, docsSync.leaks);
+    assert.deepEqual(docsAsync.aiPackets, docsSync.aiPackets);
+    assert.deepEqual(docsAsync.brokenLinks, docsSync.brokenLinks);
+
+    writeConfig(repo, { privacy: { allowRules: [], ignorePathRegexes: ["[unclosed"] } });
+    assert.throws(
+      () => loadHarnessConfig(repo),
+      (err) => err instanceof HarnessConfigError && /privacy\.ignorePathRegexes\[0\] is an invalid regex/.test(err.message),
+    );
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
+});
+
+test("v1.3.8 configurable requirement/archive paths work end-to-end and invalid paths fail closed", async () => {
+  const repo = initTempGitRepo("overwatch-v138-reqpaths-");
+  try {
+    const reqConfig = {
+      cockpit: "generic",
+      diataxisEnforce: false,
+      maxOperatorWordsBytes: 240,
+      requirements: {
+        operatorWordsPath: "docs/req/custom-words.md",
+        archiveDir: "docs/archive/operator-archive",
+        requirementDir: "docs/req",
+        goalPromptsPath: "docs/archive/operator-archive/goals.md",
+        ignorePathRegexes: ["(?:^|/)custom-words\\.md$"],
+      },
+    };
+    writeConfig(repo, reqConfig);
+    const largeWords = [
+      "# Custom operator words",
+      "",
+      "CustomNeedle rank-one directive with enough prose to exceed the tiny active cap.",
+      "x".repeat(320),
+      "| x | BLOCKED |",
+      "",
+    ].join("\n");
+    writeFile(repo, "docs/req/custom-words.md", largeWords);
+    writeFile(repo, "docs/req/notes.md", "# Notes\n\n- [PARTIAL] CustomNeedle requierment shard\n");
+    writeFile(repo, "docs/archive/operator-archive/old.md", "### Old archived directive\n\nCustomNeedle archived text BLOCKED\n");
+    writeFile(repo, "docs/archive/operator-archive/goals.md", [
+      "### GP-01",
+      "",
+      "[SYSTEM]",
+      "From: AI",
+      "To: worker",
+      "packet_id: abc",
+      "STATUS: DONE",
+      "next_action: rotate",
+      "```json",
+      "{\"packet\":\"x\"}",
+      "```",
+      "",
+    ].join("\n"));
+    commitAll(repo, "test: custom requirement paths fixture");
+
+    const cfg = loadHarnessConfig(repo);
+    const reqAudit = auditRequirementBlocks(repo, {
+      cfg: { ...cfg, requirementBlockAudit: { ...cfg.requirementBlockAudit, scanPaths: ["docs"] } },
+    });
+    assert.equal(reqAudit.filesScanned, 1, "configured operatorWordsPath and archiveDir must be skipped automatically");
+    assert.equal(reqAudit.findings.length, 1);
+    assert.equal(reqAudit.findings[0].file, "docs/req/notes.md");
+    assert.equal(reqAudit.findings[0].marker, "PARTIAL");
+
+    const hitsNoArchive = queryRequirements(["CustomNeedle"], { repoRoot: repo });
+    assert.equal(hitsNoArchive[0].rank, 1);
+    assert.equal(hitsNoArchive[0].file, "docs/req/custom-words.md");
+    assert.equal(hitsNoArchive.some((hit) => hit.rank === 2 && hit.file === "docs/req/notes.md"), true);
+    assert.equal(hitsNoArchive.some((hit) => hit.file.startsWith("docs/archive/")), false);
+    assert.equal(hitsNoArchive.some((hit) => hit.file === "docs/req/custom-words.md" && hit.rank !== 1), false);
+    const hitsArchive = queryRequirements(["CustomNeedle"], { repoRoot: repo, includeArchive: true });
+    assert.equal(hitsArchive.some((hit) => hit.rank === 6 && hit.file === "docs/archive/operator-archive/old.md"), true);
+    assert.equal(hitsArchive.some((hit) => hit.file === "docs/reference/requirements/operator-words.md"), false);
+
+    const docs = auditDocs(repo);
+    assert.equal(docs.owExists, true, "auditDocs must size the configured operatorWordsPath");
+    assert.equal(docs.owSize, Buffer.byteLength(largeWords, "utf8"));
+    assert.equal(docs.owUnder15KB, false);
+    assert.equal(docs.brokenLinks.length, 0);
+    assert.equal(docs.aiPackets.some((packet) => packet.file === "docs/archive/operator-archive/goals.md"), true, "AI packet scan must include configured archiveDir");
+    const docsAsync = await auditDocsAsync(repo);
+    assert.equal(docsAsync.owSize, docs.owSize);
+    assert.deepEqual(docsAsync.aiPackets, docs.aiPackets);
+    assert.deepEqual(docsAsync.brokenLinks, docs.brokenLinks);
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
+
+  const recordRepo = initTempGitRepo("overwatch-v138-requiords-");
+  try {
+    const customReqConfig = {
+      cockpit: "generic",
+      archiveHysteresisBytes: 1000,
+      archiveWatermarkBytes: 300,
+      requirements: {
+        operatorWordsPath: "docs/req/custom-words.md",
+        archiveDir: "docs/archive/operator-archive",
+        requirementDir: "docs/req",
+        goalPromptsPath: "docs/archive/operator-archive/goals.md",
+      },
+    };
+    writeConfig(recordRepo, customReqConfig);
+    const scaffold = [
+      "# Operator words - verbatim (active)",
+      "",
+      "## Archive shards",
+      "",
+      "| Shard | Scope | Authority |",
+      "| --- | --- | --- |",
+      "",
+      "---",
+      "",
+      "## Active Directives",
+      "",
+    ].join("\n");
+    writeFile(recordRepo, "docs/req/custom-words.md", scaffold);
+
+    const dryRun = recordPrompt({ kind: "operator", text: "Dry run custom path directive.", repoRoot: recordRepo, dryRun: true });
+    assert.equal(dryRun.status, "recorded");
+    assert.equal(dryRun.file, "docs/req/custom-words.md");
+    assert.equal(fs.readFileSync(path.join(recordRepo, "docs/req/custom-words.md"), "utf8").includes("Dry run custom path directive."), false);
+    assert.equal(fs.existsSync(path.join(recordRepo, "docs/reference/requirements/operator-words.md")), false);
+
+    const first = recordPrompt({ kind: "operator", text: "CustomPathNeedle verbatim directive", repoRoot: recordRepo });
+    assert.equal(first.status, "recorded");
+    assert.equal(first.id, "P01");
+    assert.equal(first.file, "docs/req/custom-words.md");
+    assert.equal(fs.existsSync(path.join(recordRepo, "docs/reference/requirements/operator-words.md")), false);
+    assert.equal(nextPromptId("operator", recordRepo), "P02");
+
+    const second = recordPrompt({
+      kind: "operator",
+      text: "Second CustomPathNeedle directive " + "z".repeat(900),
+      repoRoot: recordRepo,
+      maxBytes: 3000,
+    });
+    assert.equal(second.status, "recorded");
+    assert.equal(second.id, "P02");
+    assert.equal(second.archived, 1);
+    assert.equal(second.shard.startsWith("docs/archive/operator-archive/archived-operator-prompts-"), true);
+    const shardName = path.posix.basename(second.shard);
+    const customWordsText = fs.readFileSync(path.join(recordRepo, "docs/req/custom-words.md"), "utf8");
+    const nestedLink = `../archive/operator-archive/${shardName}`;
+    assert.equal(customWordsText.includes(`| [\`${shardName}\`](${nestedLink}) |`), true, "index row must use a valid relative link to nested archiveDir");
+    const shardPath = path.join(recordRepo, ...second.shard.split("/"));
+    assert.equal(fs.existsSync(shardPath), true);
+    const shardText = fs.readFileSync(shardPath, "utf8");
+    assert.equal(shardText.includes("CustomPathNeedle verbatim directive"), true, "archived prompt must stay verbatim");
+    assert.equal(shardText.includes("[`../../req/custom-words.md`](../../req/custom-words.md)"), true, "shard header must link back to configured operatorWordsPath");
+
+    const goal = recordPrompt({ kind: "goal", text: "/goal Ship configured paths", repoRoot: recordRepo });
+    assert.equal(goal.status, "recorded");
+    assert.equal(goal.id, "GP-01");
+    assert.equal(goal.file, "docs/archive/operator-archive/goals.md");
+    const goalsText = fs.readFileSync(path.join(recordRepo, "docs/archive/operator-archive/goals.md"), "utf8");
+    assert.equal(goalsText.includes("[`../../req/custom-words.md`](../../req/custom-words.md)"), true);
+    const updatedWords = fs.readFileSync(path.join(recordRepo, "docs/req/custom-words.md"), "utf8");
+    assert.equal(updatedWords.includes(`| [\`goals.md\`](../archive/operator-archive/goals.md) |`), true);
+    assert.equal(nextPromptId("goal", recordRepo), "GP-02");
+    const recordDocs = auditDocs(recordRepo, { checkDiataxis: false });
+    assert.equal(recordDocs.brokenLinks.length, 0, `custom archive links must resolve: ${recordDocs.brokenLinks.join("; ")}`);
+  } finally {
+    fs.rmSync(recordRepo, RM_OPTS);
+  }
+
+  const diataxisRepo = makeTempDir("overwatch-v138-diataxis-");
+  try {
+    writeConfig(diataxisRepo, {
+      cockpit: "generic",
+      diataxisEnforce: true,
+      requirements: { requirementDir: "docs/reference/custom-reqs" },
+    });
+    writeFile(diataxisRepo, "docs/README.md", [
+      "# Docs",
+      "",
+      "[Tutorial](tutorials/intro.md)",
+      "[How](how-to/guide.md)",
+      "[Reference](reference/api.md)",
+      "[Explanation](explanation/why.md)",
+      "",
+    ].join("\n"));
+    writeFile(diataxisRepo, "docs/tutorials/intro.md", "# Intro\n\n1. Run the command.\n");
+    writeFile(diataxisRepo, "docs/how-to/guide.md", "# Guide\n\n- Step one.\n");
+    writeFile(diataxisRepo, "docs/reference/api.md", "# API\n\nReference text.\n");
+    writeFile(diataxisRepo, "docs/explanation/why.md", "# Why\n\nThis explanation provides enough conceptual prose to describe the design rationale clearly for readers.\n\nAnother paragraph explains trade-offs and constraints in sufficient detail for verification.\n\nA final paragraph covers alternatives and why they were not selected here.\n");
+    writeFile(diataxisRepo, "docs/reference/custom-reqs/words.md", "# Custom requirement words\n\nVerbatim directive text.\n");
+    const customCfg = loadHarnessConfig(diataxisRepo);
+    const customDiataxis = auditDiataxis(diataxisRepo, { cfg: customCfg });
+    assert.equal(customDiataxis.ok, true, `custom requirementDir must be exempted: ${customDiataxis.errors.join("; ")}`);
+    const defaultDiataxis = auditDiataxis(diataxisRepo, { cfg: { ...cloneDefaultConfig(), diataxisEnforce: true } });
+    assert.equal(defaultDiataxis.ok, false);
+    assert.equal(defaultDiataxis.errors.some((line) => line.includes("reference/custom-reqs/words.md")), true);
+  } finally {
+    fs.rmSync(diataxisRepo, RM_OPTS);
+  }
+
+  const invalidRepo = makeTempDir("overwatch-v138-invalid-req-");
+  try {
+    for (const [key, value] of [
+      ["operatorWordsPath", "../escape-words.md"],
+      ["archiveDir", "/abs/archive"],
+      ["requirementDir", "docs/\u0001bad"],
+      ["goalPromptsPath", "docs/\0bad.md"],
+    ]) {
+      writeConfig(invalidRepo, { requirements: { [key]: value } });
+      assert.throws(
+        () => loadHarnessConfig(invalidRepo),
+        (err) => err instanceof HarnessConfigError && err.code === "INVALID_HARNESS_CONFIG" && new RegExp(`requirements\\.${key}`).test(err.message),
+        `invalid requirements.${key} must fail closed`,
+      );
+    }
+  } finally {
+    fs.rmSync(invalidRepo, RM_OPTS);
+  }
+});
+
+test("v1.3.8 audit.customChecks runner and runInvariantStage wiring cover pass/fail/optional/disabled/env/cwd/truncation", async () => {
+  const repo = initTempGitRepo("overwatch-v138-custom-");
+  const outside = makeTempDir("overwatch-v138-outside-");
+  try {
+    writeFile(repo, "scripts/pass.cjs", "console.log('pass output'); process.exit(0);\n");
+    writeFile(repo, "scripts/fail.cjs", "console.error('req failure detail SECRET_OUTPUT'); process.exit(3);\n");
+    writeFile(repo, "scripts/optional.cjs", "console.error('optional detail'); process.exit(4);\n");
+    writeFile(repo, "scripts/disabled.cjs", "require('fs').writeFileSync('disabled-ran.txt', 'ran'); process.exit(0);\n");
+    writeFile(repo, "scripts/env.cjs", "console.log('env=' + (process.env.NODE_TEST_CONTEXT ? 'leaked' : 'clean')); process.exit(0);\n");
+    writeFile(repo, "scripts/verbose.cjs", "console.log('v'.repeat(5000)); process.exit(0);\n");
+    writeFile(outside, "escape.cjs", "require('fs').writeFileSync('escaped-ran.txt', 'ran'); process.exit(0);\n");
+
+    const passingConfig = {
+      cockpit: "generic",
+      diataxisEnforce: false,
+      requirementBlockAudit: { enabled: false, failOnFindings: false, scanPaths: [], markers: ["BLOCKED"] },
+      audit: {
+        customChecks: [
+          { name: "req-pass", command: "node", args: ["scripts/pass.cjs"], cwd: ".", timeoutMs: 5000, maxBuffer: 1024 * 1024, required: true, enabled: true },
+          { name: "opt-fail", command: "node", args: ["scripts/optional.cjs"], required: false },
+          { name: "off-skip", command: "node", args: ["scripts/disabled.cjs"], enabled: false },
+          { name: "env-clean", command: "node", args: ["env.cjs"], cwd: "scripts" },
+          { name: "verbose", command: "node", args: ["scripts/verbose.cjs"], maxBuffer: 1024 * 1024, required: false },
+        ],
+      },
+    };
+    writeConfig(repo, passingConfig);
+    commitAll(repo, "test: custom audit checks fixture");
+
+    const direct = runCustomAuditChecks(repo, { cfg: loadHarnessConfig(repo) });
+    assert.equal(direct.enabled, true);
+    assert.equal(direct.ok, true, "optional failure is advisory WARN when strict is false");
+    assert.equal(typeof direct.durationMs, "number");
+    assert.deepEqual(direct.checks.map((check) => check.name), ["req-pass", "opt-fail", "off-skip", "env-clean", "verbose"]);
+    assert.deepEqual(direct.checks.map((check) => check.status), ["PASS", "WARN", "SKIP", "PASS", "PASS"]);
+    assert.equal(direct.checks[0].exitCode, 0);
+    assert.equal(direct.checks[0].cwd, ".");
+    assert.equal(direct.checks[0].output, "pass output");
+    assert.equal(direct.checks[1].exitCode, 4);
+    assert.equal(direct.checks[1].required, false);
+    assert.equal(direct.checks[1].output, "optional detail");
+    assert.equal(direct.checks[2].enabled, false);
+    assert.equal(fs.existsSync(path.join(repo, "disabled-ran.txt")), false, "enabled:false checks must never spawn");
+    assert.equal(direct.checks[3].output, "env=clean", "NODE_TEST_CONTEXT must be stripped from child env");
+    assert.equal(direct.checks[4].output.length <= 4020, true, "check output must be bounded");
+    assert.equal(direct.checks[4].output.endsWith("...[truncated]"), true);
+    assert.deepEqual(direct.findings, ["audit-custom-check: opt-fail failed (exit 4)"]);
+
+    const strictDirect = runCustomAuditChecks(repo, { cfg: loadHarnessConfig(repo), strict: true });
+    assert.equal(strictDirect.ok, false);
+    assert.equal(strictDirect.checks.find((check) => check.name === "opt-fail").status, "FAIL");
+
+    const emptyDirect = runCustomAuditChecks(repo, { cfg: { ...loadHarnessConfig(repo), audit: { customChecks: [] } } });
+    assert.equal(emptyDirect.enabled, false);
+    assert.equal(emptyDirect.ok, true);
+    assert.deepEqual(emptyDirect.checks, []);
+    assert.deepEqual(emptyDirect.findings, []);
+
+    const advisory = await runAudit({ repo, stage: "invariants" });
+    assert.equal(advisory.ok, true, JSON.stringify(advisory));
+    const advisoryInv = advisory.stages.find((stage) => stage.id === "invariants");
+    assert.equal(advisoryInv.status, "WARN");
+    assert.equal(advisoryInv.metrics.customChecks, 5);
+    assert.equal(advisoryInv.metrics.customCheckWarnings, 1);
+    assert.equal(advisoryInv.metrics.customCheckFailures, 0);
+    assert.match(advisoryInv.detail, /customChecks=5/);
+    assert.equal(advisoryInv.requirementBlocks.enabled, false);
+    assert.equal(advisoryInv.customChecks.enabled, true);
+    assert.ok(advisoryInv.findings.some((line) => line.startsWith("audit-custom-check: opt-fail")));
+
+    const strictAdvisory = await runAudit({ repo, stage: "invariants", strict: true });
+    assert.equal(strictAdvisory.ok, false);
+    const strictInv = strictAdvisory.stages.find((stage) => stage.id === "invariants");
+    assert.equal(strictInv.status, "FAIL");
+    assert.equal(strictInv.metrics.customCheckFailures, 1);
+    assert.ok(strictInv.findings.some((line) => line.startsWith("audit-custom-check: opt-fail")));
+
+    const strictCli = spawnSync(process.execPath, [OVERWATCH_BIN, "audit", "--repo", repo, "--stage", "invariants", "--strict", "--json"], {
+      encoding: "utf8",
+      windowsHide: true,
+    });
+    assert.equal(strictCli.status, 1, `${strictCli.stdout}\n${strictCli.stderr}`);
+    const strictCliPayload = JSON.parse(strictCli.stdout);
+    assert.equal(strictCliPayload.ok, false);
+    assert.equal(strictCliPayload.stages.find((stage) => stage.id === "invariants").status, "FAIL");
+    const nonStrictCli = spawnSync(process.execPath, [OVERWATCH_BIN, "audit", "--repo", repo, "--stage", "invariants", "--json"], {
+      encoding: "utf8",
+      windowsHide: true,
+    });
+    assert.equal(nonStrictCli.status, 0, `${nonStrictCli.stdout}\n${nonStrictCli.stderr}`);
+    assert.equal(JSON.parse(nonStrictCli.stdout).ok, true);
+
+    writeConfig(repo, {
+      ...passingConfig,
+      audit: {
+        customChecks: [
+          { name: "req-fail", command: "node", args: ["scripts/fail.cjs"], required: true },
+          { name: "off-skip", command: "node", args: ["scripts/disabled.cjs"], enabled: false },
+        ],
+      },
+    });
+    const requiredFail = await runAudit({ repo, stage: "invariants" });
+    assert.equal(requiredFail.ok, false);
+    const requiredInv = requiredFail.stages.find((stage) => stage.id === "invariants");
+    assert.equal(requiredInv.status, "FAIL");
+    assert.equal(requiredInv.metrics.customCheckFailures, 1);
+    const requiredFinding = requiredInv.findings.find((line) => line.startsWith("audit-custom-check: req-fail"));
+    assert.equal(requiredFinding, "audit-custom-check: req-fail failed (exit 3)");
+    assert.equal(requiredInv.findings.join("\n").includes("SECRET_OUTPUT"), false, "findings must not include child output snippets");
+    assert.equal(requiredInv.customChecks.checks[0].output.includes("SECRET_OUTPUT"), true, "bounded output belongs in check result only");
+
+    const requiredStrict = await runAudit({ repo, stage: "invariants", strict: true });
+    assert.equal(requiredStrict.ok, false);
+    const requiredAll = await runAudit({ repo, stage: "all", strict: true });
+    assert.equal(requiredAll.ok, false);
+    assert.equal(requiredAll.stages.find((stage) => stage.id === "invariants").status, "FAIL");
+    const allCli = spawnSync(process.execPath, [OVERWATCH_BIN, "audit", "--repo", repo, "--stage", "all", "--strict", "--json"], {
+      encoding: "utf8",
+      windowsHide: true,
+    });
+    assert.equal(allCli.status, 1, `${allCli.stdout}\n${allCli.stderr}`);
+    const allPayload = JSON.parse(allCli.stdout);
+    assert.equal(allPayload.stages.find((stage) => stage.id === "invariants").status, "FAIL");
+    const invCli = spawnSync(process.execPath, [OVERWATCH_BIN, "audit", "--repo", repo, "--stage", "invariants", "--strict", "--json"], {
+      encoding: "utf8",
+      windowsHide: true,
+    });
+    assert.equal(invCli.status, 1, `${invCli.stdout}\n${invCli.stderr}`);
+
+    const traversal = runCustomAuditChecks(repo, {
+      cfg: {
+        audit: {
+          customChecks: [
+            { name: "traversal", command: "node", args: ["scripts/pass.cjs"], cwd: "../outside" },
+            { name: "absolute", command: "node", args: ["scripts/pass.cjs"], cwd: outside },
+            { name: "missing", command: "node", args: ["scripts/pass.cjs"], cwd: "does-not-exist" },
+          ],
+        },
+      },
+    });
+    assert.equal(traversal.ok, false);
+    assert.equal(traversal.checks[0].status, "FAIL");
+    assert.equal(traversal.checks[0].errorCode, "CWD_ESCAPE");
+    assert.equal(traversal.checks[1].errorCode, "UNSAFE_CWD");
+    assert.equal(traversal.checks[2].status, "FAIL");
+    assert.equal(traversal.checks[2].errorCode, "ENOENT");
+    assert.equal(traversal.findings.some((line) => line.includes("audit-custom-check: traversal failed (cwd escapes repository root)")), true);
+
+    let linkCreated = false;
+    try {
+      fs.symlinkSync(outside, path.join(repo, "linked-out"), process.platform === "win32" ? "junction" : "dir");
+      linkCreated = true;
+    } catch {}
+    if (linkCreated) {
+      const escapeCheck = runCustomAuditChecks(repo, {
+        cfg: {
+          audit: {
+            customChecks: [{ name: "symlink-escape", command: "node", args: ["escape.cjs"], cwd: "linked-out" }],
+          },
+        },
+      });
+      assert.equal(escapeCheck.ok, false);
+      assert.equal(escapeCheck.checks[0].status, "FAIL");
+      assert.equal(escapeCheck.checks[0].errorCode, "CWD_SYMLINK_ESCAPE");
+      assert.equal(fs.existsSync(path.join(outside, "escaped-ran.txt")), false, "symlink-escaped cwd check must never execute");
+    }
+
+    writeConfig(repo, {
+      cockpit: "generic",
+      diataxisEnforce: false,
+      requirementBlockAudit: { enabled: false, failOnFindings: false, scanPaths: [], markers: ["BLOCKED"] },
+      audit: { customChecks: [{ name: "typo-check", command: "node", args: ["-v"], comand: "typo" }] },
+    });
+    const typoWarn = await runAudit({ repo, stage: "invariants" });
+    assert.equal(typoWarn.ok, true);
+    const typoInv = typoWarn.stages.find((stage) => stage.id === "invariants");
+    assert.equal(typoInv.status, "WARN");
+    assert.ok(typoInv.findings.some((line) => line.includes('unknown key "audit.customChecks[0].comand"') && line.includes('did you mean "command"')));
+    const typoStrict = await runAudit({ repo, stage: "invariants", strict: true });
+    assert.equal(typoStrict.ok, false);
+    assert.equal(typoStrict.stages.find((stage) => stage.id === "invariants").status, "FAIL");
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+    fs.rmSync(outside, RM_OPTS);
+  }
+});
+
+test("v1.3.8 unknown-key catalog detects nested audit.customChecks and privacy/requirements typos with suggestions", () => {
+  assert.deepEqual(detectUnknownConfigKeys(cloneDefaultConfig()), { ok: true, unknownKeys: [] });
+  const rawConfig = {
+    ...cloneDefaultConfig(),
+    privacy: { allowRules: [], ignorePathRegexes: [], allowRule: [] },
+    audit: { customChecks: [{ name: "lint", command: "node", args: ["-v"], cwd: ".", comand: "typo" }] },
+    requirements: { operatorWordsPath: "docs/req/words.md", operatorWordPath: "typo" },
+  };
+  const result = detectUnknownConfigKeys(rawConfig);
+  assert.equal(result.ok, false);
+  const byPath = Object.fromEntries(result.unknownKeys.map((entry) => [entry.path, entry]));
+  assert.equal(byPath["audit.customChecks[0].comand"]?.key, "comand");
+  assert.equal(byPath["audit.customChecks[0].comand"]?.suggestion, "command");
+  assert.ok(byPath["privacy.allowRule"], "nested privacy typo must be reported");
+  assert.ok(byPath["requirements.operatorWordPath"], "nested requirements typo must be reported");
+  assert.equal(result.unknownKeys.some((entry) => entry.path.startsWith("audit.customChecks[0].name")), false);
+  assert.equal(result.unknownKeys.some((entry) => entry.path === "requirements.ignorePathRegexes"), false);
+});
+
+test("v1.3.8 seeded property: ignorePathRegexes, privacy.allowRules, and custom hook validation (80 iterations)", () => {
+  let seed = 0x5eed1234;
+  const rnd = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const pick = (items) => items[Math.floor(rnd() * items.length)];
+  const tokens = ["Alpha", "beta", "Gamma", "delta", "Epsilon", "zeta"];
+  for (let trial = 0; trial < 80; trial++) {
+    const token = `${pick(tokens)}${trial}Tok`;
+    const lowerToken = token.toLowerCase();
+    const marker = pick(["folder", "nested/folder", "docs/file"]);
+    let samplePath;
+    let pattern;
+    let negativePath;
+    if (marker === "folder") {
+      samplePath = `${token}/area/file.md`;
+      negativePath = `other${trial}/area/file.md`;
+      pattern = `^${lowerToken}/`;
+    } else if (marker === "nested/folder") {
+      samplePath = `root/${token}/file.txt`;
+      negativePath = `root/other${trial}/file.txt`;
+      pattern = `/${lowerToken}/`;
+    } else {
+      samplePath = `root/${token}.md`;
+      negativePath = `root/other${trial}.txt`;
+      pattern = `${lowerToken}\\.md$`;
+    }
+    const regexes = compileIgnorePathRegexes([pattern, new RegExp(pattern.toUpperCase())]);
+    assert.equal(regexes.some((re) => re.test(samplePath)), true, `trial ${trial}: pattern ${pattern} must match ${samplePath}`);
+    assert.equal(regexes.some((re) => re.test(negativePath)), false, `trial ${trial}: pattern ${pattern} must not match ${negativePath}`);
+    const direct = compileIgnorePathRegexes([pattern]);
+    assert.equal(direct[0].test(samplePath), direct[0].test(samplePath), `trial ${trial}: compiled regex must be stateless`);
+
+    const validAllowRule = trial % 2 === 0
+      ? `tests/fixtures-${trial}/**`
+      : { file: `tests/fixture-${trial}.mjs`, pattern: `Synthetic${trial}Token`, kinds: ["personal-windows-path"], reason: "seeded fixture" };
+    validateHarnessConfig({ ...cloneDefaultConfig(), privacy: { allowRules: [validAllowRule], ignorePathRegexes: [pattern] } });
+
+    const invalidAllowCases = [
+      [{}, /privacy\.allowRules\[0\] must specify/],
+      [{ file: "", pattern: "" }, /privacy\.allowRules\[0\] must specify/],
+      [{ pattern: `${token}[unclosed` }, /privacy\.allowRules\[0\]\.pattern is invalid regex/],
+      ["re:[unclosed", /privacy\.allowRules\[0\] has invalid regex/],
+      [17, /privacy\.allowRules\[0\] must be a string or object/],
+    ];
+    const [badAllow, badAllowRe] = pick(invalidAllowCases);
+    assertInvalidConfig({ privacy: { allowRules: [badAllow], ignorePathRegexes: [] } }, badAllowRe, `trial ${trial}: invalid privacy.allowRules must fail closed`);
+
+    const checkCount = 1 + Math.floor(rnd() * 3);
+    const entries = [];
+    for (let i = 0; i < checkCount; i++) {
+      const entry = {
+        name: `check-${trial}-${i}`,
+        command: pick(["node", "npm", "custom-tool"]),
+        args: [pick(["-v", "-e", "process.exit(0)", `--flag=${trial}`])],
+        cwd: pick([".", "scripts", "docs/nested"]),
+      };
+      if (rnd() < 0.7) entry.timeoutMs = 1 + Math.floor(rnd() * 10000);
+      if (rnd() < 0.7) entry.maxBuffer = 1 + Math.floor(rnd() * 268435455);
+      if (rnd() < 0.5) entry.required = rnd() < 0.5;
+      if (rnd() < 0.5) entry.enabled = rnd() < 0.5;
+      entries.push(entry);
+    }
+    validateHarnessConfig({ ...cloneDefaultConfig(), audit: { customChecks: entries } });
+
+    const mutated = entries.map((entry) => ({ ...entry }));
+    const mutation = pick(["duplicate", "empty-name", "empty-command", "bad-args", "bad-cwd", "bad-timeout", "bad-buffer", "bad-required", "bad-enabled"]);
+    let expectedRe = /audit\.customChecks\[/;
+    if (mutation === "duplicate") {
+      if (mutated.length < 2) mutated.push({ ...mutated[0] });
+      mutated[1].name = mutated[0].name;
+      expectedRe = /audit\.customChecks contains duplicate name/;
+    } else if (mutation === "empty-name") {
+      mutated[0].name = pick(["", "   "]);
+      expectedRe = /audit\.customChecks\[0\]\.name/;
+    } else if (mutation === "empty-command") {
+      mutated[0].command = pick(["", "   "]);
+      expectedRe = /audit\.customChecks\[0\]\.command/;
+    } else if (mutation === "bad-args") {
+      mutated[0].args = [123];
+      expectedRe = /audit\.customChecks\[0\]\.args/;
+    } else if (mutation === "bad-cwd") {
+      mutated[0].cwd = pick(["../outside", "/abs/path", "docs/../../escape"]);
+      expectedRe = /audit\.customChecks\[0\]\.cwd/;
+    } else if (mutation === "bad-timeout") {
+      mutated[0].timeoutMs = pick([0, -1, 1.5, "100"]);
+      expectedRe = /audit\.customChecks\[0\]\.timeoutMs/;
+    } else if (mutation === "bad-buffer") {
+      mutated[0].maxBuffer = pick([0, -5, 268435457, 1.5]);
+      expectedRe = /audit\.customChecks\[0\]\.maxBuffer/;
+    } else if (mutation === "bad-required") {
+      mutated[0].required = pick(["yes", 1, null]);
+      expectedRe = /audit\.customChecks\[0\]\.required/;
+    } else {
+      mutated[0].enabled = pick(["no", 0, null]);
+      expectedRe = /audit\.customChecks\[0\]\.enabled/;
+    }
+    assertInvalidConfig({ audit: { customChecks: mutated } }, expectedRe, `trial ${trial}: mutation ${mutation} must fail closed`);
+  }
+});

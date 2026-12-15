@@ -622,6 +622,13 @@ export const DEFAULT_HARNESS_CONFIG = {
   },
   verifyHooks: [],
   privacyAllow: [],
+  privacy: {
+    allowRules: [],
+    ignorePathRegexes: [],
+  },
+  audit: {
+    customChecks: [],
+  },
   forbiddenHarnessTerms: [],
   hardcodeAudit: {
     enabled: true,
@@ -697,6 +704,16 @@ export const DEFAULT_HARNESS_CONFIG = {
     failOnFindings: false,
     scanPaths: ["docs/reference/requirements", "docs/progress/TODO.md"],
     markers: ["BLOCKED", "PARTIAL", "STUB", "DEFERRED", "SUBSTITUTED"],
+  },
+  requirements: {
+    operatorWordsPath: "docs/reference/requirements/operator-words.md",
+    archiveDir: "docs/reference/requirements/operator-words-archive",
+    requirementDir: "docs/reference/requirements",
+    goalPromptsPath: "docs/reference/requirements/operator-words-archive/goal-prompts.md",
+    ignorePathRegexes: [
+      "(?:^|/)operator-words\\.md$",
+      "(?:^|/)operator-words-archive(?:[/.]|$)",
+    ],
   },
 };
 
@@ -790,6 +807,187 @@ function requireRegexArray(cfg, key) {
 }
 
 const PRIVACY_FILE_LIKE_RE = /^(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+$|^[A-Za-z0-9_.-]+\.(?:mjs|cjs|js|ts|tsx|jsx|json|md|txt|py|rs|go|ps1|sh|yml|yaml|toml|css|html)$/i;
+const REQUIREMENT_PATH_KEYS = ["operatorWordsPath", "archiveDir", "requirementDir", "goalPromptsPath"];
+
+function validateRegexStringArrayValue(value, label) {
+  if (!Array.isArray(value)) {
+    configError("INVALID_HARNESS_CONFIG", `${label} must be an array of strings.`);
+  }
+  for (const [index, pattern] of value.entries()) {
+    if (typeof pattern !== "string" || pattern.trim().length === 0) {
+      configError("INVALID_HARNESS_CONFIG", `${label}[${index}] must be a non-empty string.`);
+    }
+    try {
+      new RegExp(pattern, "i");
+    } catch (err) {
+      configError("INVALID_HARNESS_CONFIG", `${label}[${index}] is an invalid regex: ${err.message}`);
+    }
+  }
+}
+
+function validateCommandHookList(hooks, label) {
+  if (!Array.isArray(hooks)) {
+    configError("INVALID_HARNESS_CONFIG", `${label} must be an array.`);
+  }
+  const hookNames = new Set();
+  for (const [index, hook] of hooks.entries()) {
+    if (!hook || typeof hook !== "object" || Array.isArray(hook)) {
+      configError("INVALID_HARNESS_CONFIG", `${label}[${index}] must be an object.`);
+    }
+    if (typeof hook.name !== "string" || hook.name.trim().length === 0) {
+      configError("INVALID_HARNESS_CONFIG", `${label}[${index}].name must be a non-empty string.`);
+    }
+    if (hookNames.has(hook.name.trim())) {
+      configError("INVALID_HARNESS_CONFIG", `${label} contains duplicate name "${hook.name.trim()}".`);
+    }
+    hookNames.add(hook.name.trim());
+    if (typeof hook.command !== "string" || hook.command.trim().length === 0) {
+      configError("INVALID_HARNESS_CONFIG", `${label}[${index}].command must be a non-empty string.`);
+    }
+    if (hook.args !== undefined) {
+      if (!Array.isArray(hook.args) || !hook.args.every((arg) => typeof arg === "string")) {
+        configError("INVALID_HARNESS_CONFIG", `${label}[${index}].args must be an array of strings.`);
+      }
+    }
+    if (hook.cwd !== undefined) {
+      if (typeof hook.cwd !== "string") {
+        configError("INVALID_HARNESS_CONFIG", `${label}[${index}].cwd must be a repo-relative path.`);
+      }
+      const trimmedCwd = hook.cwd.trim();
+      if (
+        trimmedCwd.length === 0 ||
+        trimmedCwd.includes("\0") ||
+        /^[A-Za-z]:/.test(trimmedCwd) ||
+        path.isAbsolute(trimmedCwd) ||
+        path.win32.isAbsolute(trimmedCwd)
+      ) {
+        configError("INVALID_HARNESS_CONFIG", `${label}[${index}].cwd must be a repo-relative path.`);
+      }
+      const norm = path.posix.normalize(trimmedCwd.replace(/\\/g, "/"));
+      if (norm === ".." || norm.startsWith("../")) {
+        configError("INVALID_HARNESS_CONFIG", `${label}[${index}].cwd must stay inside the repository.`);
+      }
+      if (norm !== ".") {
+        const cleanNorm = norm.replace(/^\.\//, "").replace(/\/+$/, "");
+        const verdict = validateSafeRelativePath(cleanNorm);
+        if (!verdict.ok) {
+          configError("INVALID_HARNESS_CONFIG", `${label}[${index}].cwd contains an unsafe path segment (${verdict.reason}).`);
+        }
+      }
+    }
+    if (hook.timeoutMs !== undefined && (!Number.isInteger(hook.timeoutMs) || hook.timeoutMs < 1)) {
+      configError("INVALID_HARNESS_CONFIG", `${label}[${index}].timeoutMs must be a positive integer.`);
+    }
+    if (hook.maxBuffer !== undefined && (!Number.isInteger(hook.maxBuffer) || hook.maxBuffer < 1 || hook.maxBuffer > 256 * 1024 * 1024)) {
+      configError("INVALID_HARNESS_CONFIG", `${label}[${index}].maxBuffer must be an integer between 1 and 268435456.`);
+    }
+    if (hook.required !== undefined && typeof hook.required !== "boolean") {
+      configError("INVALID_HARNESS_CONFIG", `${label}[${index}].required must be a boolean.`);
+    }
+    if (hook.enabled !== undefined && typeof hook.enabled !== "boolean") {
+      configError("INVALID_HARNESS_CONFIG", `${label}[${index}].enabled must be a boolean.`);
+    }
+  }
+}
+
+function validatePrivacyAllowEntries(entries, label) {
+  if (!Array.isArray(entries)) {
+    configError("INVALID_HARNESS_CONFIG", `${label} must be an array.`);
+  }
+  for (const [index, entry] of entries.entries()) {
+    if (typeof entry === "string") {
+      const trimmed = entry.trim();
+      if (!trimmed) {
+        configError("INVALID_HARNESS_CONFIG", `${label}[${index}] must be a non-empty string or object.`);
+      }
+      if (/^(?:file|glob):/i.test(trimmed)) {
+        const rawTarget = trimmed.replace(/^(?:file|glob):/i, "").trim();
+        if (!rawTarget) {
+          configError("INVALID_HARNESS_CONFIG", `${label}[${index}] file/glob target cannot be empty.`);
+        }
+      } else if (/^(?:re|regex):/i.test(trimmed)) {
+        const rawRe = trimmed.replace(/^(?:re|regex):/i, "");
+        if (!rawRe) configError("INVALID_HARNESS_CONFIG", `${label}[${index}] regex cannot be empty.`);
+        try {
+          new RegExp(rawRe, "i");
+        } catch (err) {
+          configError("INVALID_HARNESS_CONFIG", `${label}[${index}] has invalid regex: ${err.message}`);
+        }
+      } else if (!trimmed.includes("*") && !PRIVACY_FILE_LIKE_RE.test(trimmed.replace(/\\/g, "/"))) {
+        try {
+          new RegExp(trimmed, "i");
+        } catch (err) {
+          configError("INVALID_HARNESS_CONFIG", `${label}[${index}] has invalid regex: ${err.message}`);
+        }
+      }
+    } else if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+      const hasFile = typeof entry.file === "string" && entry.file.trim().length > 0;
+      const hasPattern = typeof entry.pattern === "string" && entry.pattern.trim().length > 0;
+      if (!hasFile && !hasPattern) {
+        configError("INVALID_HARNESS_CONFIG", `${label}[${index}] must specify a non-empty file and/or pattern.`);
+      }
+      if (entry.file !== undefined && !hasFile) {
+        configError("INVALID_HARNESS_CONFIG", `${label}[${index}].file must be a non-empty string.`);
+      }
+      if (entry.pattern !== undefined) {
+        if (!hasPattern) {
+          configError("INVALID_HARNESS_CONFIG", `${label}[${index}].pattern must be a non-empty string.`);
+        }
+        try {
+          new RegExp(entry.pattern, "i");
+        } catch (err) {
+          configError("INVALID_HARNESS_CONFIG", `${label}[${index}].pattern is invalid regex: ${err.message}`);
+        }
+      }
+      if (entry.kinds !== undefined) {
+        if (!Array.isArray(entry.kinds) || entry.kinds.length === 0 || !entry.kinds.every((k) => typeof k === "string" && k.trim().length > 0)) {
+          configError("INVALID_HARNESS_CONFIG", `${label}[${index}].kinds must be a non-empty array of strings.`);
+        }
+      }
+      if (entry.reason !== undefined && typeof entry.reason !== "string") {
+        configError("INVALID_HARNESS_CONFIG", `${label}[${index}].reason must be a string.`);
+      }
+    } else {
+      configError("INVALID_HARNESS_CONFIG", `${label}[${index}] must be a string or object.`);
+    }
+  }
+}
+
+function validateRequirementsObject(reqCfg) {
+  if (!reqCfg || typeof reqCfg !== "object" || Array.isArray(reqCfg)) {
+    configError("INVALID_HARNESS_CONFIG", "requirements must be a JSON object.");
+  }
+  for (const key of REQUIREMENT_PATH_KEYS) {
+    const label = `requirements.${key}`;
+    const value = reqCfg[key];
+    if (typeof value !== "string" || value.trim().length === 0 || value !== value.trim()) {
+      configError("INVALID_HARNESS_CONFIG", `${label} must be a non-empty repo-relative path.`);
+    }
+    const verdict = validateSafeRelativePath(value.replace(/\\/g, "/"));
+    if (!verdict.ok) {
+      configError("INVALID_HARNESS_CONFIG", `${label} must be a safe repo-relative path (${verdict.reason}).`);
+    }
+  }
+  validateRegexStringArrayValue(reqCfg.ignorePathRegexes, "requirements.ignorePathRegexes");
+}
+
+export function resolveRequirementsConfig(config = null) {
+  const defaults = structuredClone(DEFAULT_HARNESS_CONFIG.requirements);
+  let merged = defaults;
+  if (config && typeof config === "object" && Object.prototype.hasOwnProperty.call(config, "requirements")) {
+    const raw = config.requirements;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      configError("INVALID_HARNESS_CONFIG", "requirements must be a JSON object.");
+    }
+    merged = { ...defaults, ...structuredClone(raw) };
+  }
+  validateRequirementsObject(merged);
+  const normalized = { ...merged };
+  for (const key of REQUIREMENT_PATH_KEYS) {
+    normalized[key] = merged[key].replace(/\\/g, "/");
+  }
+  return normalized;
+}
 
 export function validateHarnessConfig(config) {
   if (!config || typeof config !== "object" || Array.isArray(config)) {
@@ -803,129 +1001,24 @@ export function validateHarnessConfig(config) {
   }
   requireEnum(cfg.t3, "mode", T3_MODES);
 
-  if (!Array.isArray(cfg.verifyHooks)) {
-    configError("INVALID_HARNESS_CONFIG", "verifyHooks must be an array.");
-  }
-  const hookNames = new Set();
-  for (const [index, hook] of cfg.verifyHooks.entries()) {
-    if (!hook || typeof hook !== "object" || Array.isArray(hook)) {
-      configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}] must be an object.`);
-    }
-    if (typeof hook.name !== "string" || hook.name.trim().length === 0) {
-      configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].name must be a non-empty string.`);
-    }
-    if (hookNames.has(hook.name.trim())) {
-      configError("INVALID_HARNESS_CONFIG", `verifyHooks contains duplicate name "${hook.name.trim()}".`);
-    }
-    hookNames.add(hook.name.trim());
-    if (typeof hook.command !== "string" || hook.command.trim().length === 0) {
-      configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].command must be a non-empty string.`);
-    }
-    if (hook.args !== undefined) {
-      if (!Array.isArray(hook.args) || !hook.args.every((arg) => typeof arg === "string")) {
-        configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].args must be an array of strings.`);
-      }
-    }
-    if (hook.cwd !== undefined) {
-      if (typeof hook.cwd !== "string") {
-        configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].cwd must be a repo-relative path.`);
-      }
-      const trimmedCwd = hook.cwd.trim();
-      if (
-        trimmedCwd.length === 0 ||
-        trimmedCwd.includes("\0") ||
-        /^[A-Za-z]:/.test(trimmedCwd) ||
-        path.isAbsolute(trimmedCwd) ||
-        path.win32.isAbsolute(trimmedCwd)
-      ) {
-        configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].cwd must be a repo-relative path.`);
-      }
-      const norm = path.posix.normalize(trimmedCwd.replace(/\\/g, "/"));
-      if (norm === ".." || norm.startsWith("../")) {
-        configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].cwd must stay inside the repository.`);
-      }
-      if (norm !== ".") {
-        const cleanNorm = norm.replace(/^\.\//, "").replace(/\/+$/, "");
-        const verdict = validateSafeRelativePath(cleanNorm);
-        if (!verdict.ok) {
-          configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].cwd contains an unsafe path segment (${verdict.reason}).`);
-        }
-      }
-    }
-    if (hook.timeoutMs !== undefined && (!Number.isInteger(hook.timeoutMs) || hook.timeoutMs < 1)) {
-      configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].timeoutMs must be a positive integer.`);
-    }
-    if (hook.maxBuffer !== undefined && (!Number.isInteger(hook.maxBuffer) || hook.maxBuffer < 1 || hook.maxBuffer > 256 * 1024 * 1024)) {
-      configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].maxBuffer must be an integer between 1 and 268435456.`);
-    }
-    if (hook.required !== undefined && typeof hook.required !== "boolean") {
-      configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].required must be a boolean.`);
-    }
-    if (hook.enabled !== undefined && typeof hook.enabled !== "boolean") {
-      configError("INVALID_HARNESS_CONFIG", `verifyHooks[${index}].enabled must be a boolean.`);
-    }
-  }
+  validateCommandHookList(cfg.verifyHooks, "verifyHooks");
+  validatePrivacyAllowEntries(cfg.privacyAllow, "privacyAllow");
 
-  if (!Array.isArray(cfg.privacyAllow)) {
-    configError("INVALID_HARNESS_CONFIG", "privacyAllow must be an array.");
+  if (!cfg.privacy || typeof cfg.privacy !== "object" || Array.isArray(cfg.privacy)) {
+    configError("INVALID_HARNESS_CONFIG", "privacy must be a JSON object.");
   }
-  for (const [index, entry] of cfg.privacyAllow.entries()) {
-    if (typeof entry === "string") {
-      const trimmed = entry.trim();
-      if (!trimmed) {
-        configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}] must be a non-empty string or object.`);
-      }
-      if (/^(?:file|glob):/i.test(trimmed)) {
-        const rawTarget = trimmed.replace(/^(?:file|glob):/i, "").trim();
-        if (!rawTarget) {
-          configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}] file/glob target cannot be empty.`);
-        }
-      } else if (/^(?:re|regex):/i.test(trimmed)) {
-        const rawRe = trimmed.replace(/^(?:re|regex):/i, "");
-        if (!rawRe) configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}] regex cannot be empty.`);
-        try {
-          new RegExp(rawRe, "i");
-        } catch (err) {
-          configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}] has invalid regex: ${err.message}`);
-        }
-      } else if (!trimmed.includes("*") && !PRIVACY_FILE_LIKE_RE.test(trimmed.replace(/\\/g, "/"))) {
-        try {
-          new RegExp(trimmed, "i");
-        } catch (err) {
-          configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}] has invalid regex: ${err.message}`);
-        }
-      }
-    } else if (entry && typeof entry === "object" && !Array.isArray(entry)) {
-      const hasFile = typeof entry.file === "string" && entry.file.trim().length > 0;
-      const hasPattern = typeof entry.pattern === "string" && entry.pattern.trim().length > 0;
-      if (!hasFile && !hasPattern) {
-        configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}] must specify a non-empty file and/or pattern.`);
-      }
-      if (entry.file !== undefined && !hasFile) {
-        configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}].file must be a non-empty string.`);
-      }
-      if (entry.pattern !== undefined) {
-        if (!hasPattern) {
-          configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}].pattern must be a non-empty string.`);
-        }
-        try {
-          new RegExp(entry.pattern, "i");
-        } catch (err) {
-          configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}].pattern is invalid regex: ${err.message}`);
-        }
-      }
-      if (entry.kinds !== undefined) {
-        if (!Array.isArray(entry.kinds) || entry.kinds.length === 0 || !entry.kinds.every((k) => typeof k === "string" && k.trim().length > 0)) {
-          configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}].kinds must be a non-empty array of strings.`);
-        }
-      }
-      if (entry.reason !== undefined && typeof entry.reason !== "string") {
-        configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}].reason must be a string.`);
-      }
-    } else {
-      configError("INVALID_HARNESS_CONFIG", `privacyAllow[${index}] must be a string or object.`);
-    }
+  validatePrivacyAllowEntries(cfg.privacy.allowRules, "privacy.allowRules");
+  validateRegexStringArrayValue(cfg.privacy.ignorePathRegexes, "privacy.ignorePathRegexes");
+
+  if (!cfg.audit || typeof cfg.audit !== "object" || Array.isArray(cfg.audit)) {
+    configError("INVALID_HARNESS_CONFIG", "audit must be a JSON object.");
   }
+  validateCommandHookList(cfg.audit.customChecks, "audit.customChecks");
+
+  if (!Object.prototype.hasOwnProperty.call(cfg, "requirements")) {
+    configError("INVALID_HARNESS_CONFIG", "requirements must be a JSON object.");
+  }
+  validateRequirementsObject(cfg.requirements);
 
   if (!Array.isArray(cfg.forbiddenHarnessTerms)) {
     configError("INVALID_HARNESS_CONFIG", "forbiddenHarnessTerms must be an array of non-empty strings.");
@@ -1170,26 +1263,51 @@ export function loadHarnessConfig(repoRoot) {
       ? { ...defaults.requirementBlockAudit, ...structuredClone(userCfg.requirementBlockAudit) }
       : userCfg.requirementBlockAudit)
     : structuredClone(defaults.requirementBlockAudit);
+  const mergeNestedDefaults = (key) => {
+    const hasUser = Object.prototype.hasOwnProperty.call(userCfg, key);
+    if (!hasUser) return structuredClone(defaults[key]);
+    const value = userCfg[key];
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      return { ...structuredClone(defaults[key]), ...structuredClone(value) };
+    }
+    return value;
+  };
   const merged = {
     ...defaults,
     ...structuredClone(userCfg),
     t3: mergedT3,
     hardcodeAudit: mergedHardcode,
     requirementBlockAudit: mergedRequirementBlock,
+    privacy: mergeNestedDefaults("privacy"),
+    audit: mergeNestedDefaults("audit"),
+    requirements: mergeNestedDefaults("requirements"),
   };
-  if (merged.autoIncludeRequirementDocsAsStanding) {
-    const set = new Set(merged.standingPureDocs);
-    for (const sub of ["docs/reference/requirements", "docs/reference/requirements/operator-words-archive"]) {
-      const d = path.join(repoRoot, sub);
+  const validated = validateHarnessConfig(merged);
+  if (validated.autoIncludeRequirementDocsAsStanding) {
+    const normalizeRel = (value) => String(value || "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+    const set = new Set(validated.standingPureDocs);
+    const reqCfg = validated.requirements;
+    for (const subRaw of [reqCfg.requirementDir, reqCfg.archiveDir]) {
+      const sub = normalizeRel(subRaw);
+      if (!sub) continue;
+      const d = path.join(resolvedRoot, ...sub.split("/"));
       if (fs.existsSync(d)) {
         for (const e of fs.readdirSync(d, { withFileTypes: true })) {
           if (e.isFile() && e.name.endsWith(".md")) set.add(`${sub}/${e.name}`);
         }
       }
     }
-    merged.standingPureDocs = [...set];
+    for (const relRaw of [reqCfg.operatorWordsPath, reqCfg.goalPromptsPath]) {
+      const rel = normalizeRel(relRaw);
+      if (!rel || set.has(rel)) continue;
+      const full = path.join(resolvedRoot, ...rel.split("/"));
+      try {
+        if (fs.lstatSync(full).isFile()) set.add(rel);
+      } catch {}
+    }
+    validated.standingPureDocs = [...set];
   }
-  return validateHarnessConfig(merged);
+  return validated;
 }
 
 function escapeRegex(str) {

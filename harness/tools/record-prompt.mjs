@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, loadHarnessConfig, detectOperatorIdentities } from "./harness-config.mjs";
+import { isMainModule, loadHarnessConfig, detectOperatorIdentities, resolveRequirementsConfig } from "./harness-config.mjs";
 
 // Prefer the shared fs/git safety module; fall back gracefully when an older installed
 // scripts/agent copy does not yet ship it alongside this tool.
@@ -66,9 +66,25 @@ const writeFileAtomicSync = typeof fsSafety?.writeFileAtomicSync === "function"
   : fallbackWriteFileAtomicSync;
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const ARCHIVE_DIR_REL = "docs/reference/requirements/operator-words-archive";
-const OPERATOR_WORDS_REL = "docs/reference/requirements/operator-words.md";
-const GOAL_PROMPTS_REL = "docs/reference/requirements/operator-words-archive/goal-prompts.md";
+
+function posixDirname(relPath) {
+  const norm = String(relPath || "").replace(/\\/g, "/");
+  const idx = norm.lastIndexOf("/");
+  return idx === -1 ? "" : norm.slice(0, idx);
+}
+
+function relativePosixLink(fromDirRel, toRel) {
+  const from = String(fromDirRel || "").replace(/\\/g, "/") || ".";
+  const to = String(toRel || "").replace(/\\/g, "/");
+  const rel = path.posix.relative(from, to);
+  return rel || path.posix.basename(to);
+}
+
+function archiveShardLinkPath(owRel, archRel, shardFileName) {
+  const owDir = posixDirname(owRel);
+  const rel = path.posix.relative(owDir || ".", archRel);
+  return !rel || rel === "." ? shardFileName : `${rel}/${shardFileName}`;
+}
 
 function resolveSafeRepoRelative(repoRoot, relPath) {
   const verdict = validateSafeRelativePath(relPath);
@@ -203,18 +219,20 @@ export function analyzePromptText(text) {
   };
 }
 
-export function nextPromptId(kind, repoRoot = REPO_ROOT) {
-  const reqDir = path.join(repoRoot, "docs", "reference", "requirements");
-  const archDir = path.join(reqDir, "operator-words-archive");
+export function nextPromptId(kind, repoRoot = REPO_ROOT, options = {}) {
+  const reqCfg = options && options.requirements
+    ? options.requirements
+    : resolveRequirementsConfig(loadHarnessConfig(repoRoot));
+  const archDir = resolveSafeRepoRelative(repoRoot, reqCfg.archiveDir);
+  const owPath = resolveSafeRepoRelative(repoRoot, reqCfg.operatorWordsPath);
+  const gpPath = resolveSafeRepoRelative(repoRoot, reqCfg.goalPromptsPath);
   const prefix = kind === "goal" ? "GP-" : "P";
   const re = kind === "goal" ? /^###\s+GP-(\d+)\b/gm : /^###\s+P(\d+)\b/gm;
   const files = [];
   if (kind === "goal") {
-    const gp = path.join(archDir, "goal-prompts.md");
-    if (fs.existsSync(gp)) files.push(gp);
+    if (fs.existsSync(gpPath)) files.push(gpPath);
   } else {
-    const ow = path.join(reqDir, "operator-words.md");
-    if (fs.existsSync(ow)) files.push(ow);
+    if (fs.existsSync(owPath)) files.push(owPath);
     if (fs.existsSync(archDir)) {
       for (const e of fs.readdirSync(archDir)) if (e.endsWith(".md")) files.push(path.join(archDir, e));
     }
@@ -231,9 +249,10 @@ export function nextPromptId(kind, repoRoot = REPO_ROOT) {
   return `${prefix}${String(maxNum + 1).padStart(2, "0")}`;
 }
 
-function ensureArchiveShardRow(owContent, shardFileName, scopeLabel, authorityLabel) {
-  if (owContent.includes(`operator-words-archive/${shardFileName}`)) return owContent;
-  const row = `| [\`${shardFileName}\`](operator-words-archive/${shardFileName}) | ${scopeLabel} | ${authorityLabel} |`;
+function ensureArchiveShardRow(owContent, shardFileName, scopeLabel, authorityLabel, shardLinkPath = null) {
+  const linkPath = shardLinkPath || `operator-words-archive/${shardFileName}`;
+  if (owContent.includes(linkPath)) return owContent;
+  const row = `| [\`${shardFileName}\`](${linkPath}) | ${scopeLabel} | ${authorityLabel} |`;
   const lines = owContent.split(/\r?\n/);
   let insertAt = -1;
   let inTable = false;
@@ -247,7 +266,7 @@ function ensureArchiveShardRow(owContent, shardFileName, scopeLabel, authorityLa
   return lines.join("\n");
 }
 
-function rewriteAnchorLinks(repoRoot, oldSlug, shardFileName) {
+function rewriteAnchorLinks(repoRoot, oldSlug, shardFileName, reqCfg = null) {
   const mdFiles = [];
   for (const rootDoc of ["AGENTS.md", "CLAUDE.md", "README.md", "ARCHITECTURE.md"]) {
     const p = path.join(repoRoot, rootDoc);
@@ -263,8 +282,13 @@ function rewriteAnchorLinks(repoRoot, oldSlug, shardFileName) {
     }
   }
   walk(path.join(repoRoot, "docs"));
-  const target = `operator-words.md#${oldSlug}`;
-  const replacement = `operator-words-archive/${shardFileName}#${oldSlug}`;
+  const effectiveReq = reqCfg || resolveRequirementsConfig(loadHarnessConfig(repoRoot));
+  const owBaseName = path.posix.basename(String(effectiveReq.operatorWordsPath).replace(/\\/g, "/"));
+  const owDir = posixDirname(effectiveReq.operatorWordsPath);
+  const archiveRel = path.posix.relative(owDir || ".", String(effectiveReq.archiveDir).replace(/\\/g, "/"));
+  const archivePrefix = !archiveRel || archiveRel === "." ? "" : `${archiveRel}/`;
+  const target = `${owBaseName}#${oldSlug}`;
+  const replacement = `${archivePrefix}${shardFileName}#${oldSlug}`;
   let updatedFiles = 0;
   for (const f of mdFiles) {
     const raw = fs.readFileSync(f, "utf8");
@@ -332,6 +356,10 @@ export function recordPrompt({ kind, text, title, date, repoRoot = REPO_ROOT, ma
     throw new Error('--date must look like "YYYY-MM-DD" or "YYYY-MM-DD HH:MM UTC".');
   }
   const cfg = loadHarnessConfig(repoRoot);
+  const reqCfg = resolveRequirementsConfig(cfg);
+  const owRel = reqCfg.operatorWordsPath;
+  const archRel = reqCfg.archiveDir;
+  const gpRel = reqCfg.goalPromptsPath;
   const effectiveMaxBytes = maxBytes ?? cfg.maxOperatorWordsBytes ?? 15360;
   if (!Number.isInteger(effectiveMaxBytes) || effectiveMaxBytes <= 0) {
     throw new Error(`Invalid maxBytes "${effectiveMaxBytes}".`);
@@ -354,47 +382,51 @@ export function recordPrompt({ kind, text, title, date, repoRoot = REPO_ROOT, ma
 
   const stamp = date || formatUtcTimestamp();
   const monthTag = stamp.slice(0, 7);
-  const archDir = resolveSafeRepoRelative(repoRoot, ARCHIVE_DIR_REL);
-  const owPath = resolveSafeRepoRelative(repoRoot, OPERATOR_WORDS_REL);
-  const gpPath = resolveSafeRepoRelative(repoRoot, GOAL_PROMPTS_REL);
+  const archDir = resolveSafeRepoRelative(repoRoot, archRel);
+  const owPath = resolveSafeRepoRelative(repoRoot, owRel);
+  const gpPath = resolveSafeRepoRelative(repoRoot, gpRel);
   if (!dryRun) fs.mkdirSync(archDir, { recursive: true });
 
   const entryTitle = (title && title.trim()) || defaultTitle(cleanText);
-  const id = nextPromptId(kind, repoRoot);
+  const id = nextPromptId(kind, repoRoot, { requirements: reqCfg });
   const fence = chooseFence(cleanText);
   const entry = `### ${id} (${stamp}) \u2014 ${entryTitle}\n\n${fence}text\n${cleanText}\n${fence}\n`;
 
   if (kind === "goal") {
+    const owLink = relativePosixLink(posixDirname(gpRel), owRel);
     const header = [
       "# Recorded `/goal` prompts (numbered provenance archive)",
       "",
-      "> **Provenance notice:** Numbered `/goal` prompts recorded via `scripts/agent/record-prompt.mjs --kind goal`. These track session-level objectives and completion gates separately from Rank-1 verbatim human speech in [`../operator-words.md`](../operator-words.md).",
+      `> **Provenance notice:** Numbered \`/goal\` prompts recorded via \`scripts/agent/record-prompt.mjs --kind goal\`. These track session-level objectives and completion gates separately from Rank-1 verbatim human speech in [\`${owLink}\`](${owLink}).`,
       "",
     ].join("\n");
     const existing = fs.existsSync(gpPath) ? fs.readFileSync(gpPath, "utf8").replace(/\r\n/g, "\n") : header;
     if (extractFencedBlocks(existing).includes(normalizeForDupCheck(cleanText))) {
-      return { status: "duplicate", id: null, file: path.relative(repoRoot, gpPath).replace(/\\/g, "/"), archived: 0 };
+      return { status: "duplicate", id: null, file: gpRel, archived: 0 };
     }
     const nextGp = `${existing.trimEnd()}\n\n${entry}`;
     if (!dryRun) {
       writeFileAtomicSync(gpPath, nextGp, { encoding: "utf8" });
       if (fs.existsSync(owPath)) {
         const owRaw = fs.readFileSync(owPath, "utf8");
-        const owLinked = ensureArchiveShardRow(owRaw, "goal-prompts.md", "Numbered `/goal` prompts (`GP-NN`)", "Goal provenance");
+        const goalFileName = path.posix.basename(gpRel);
+        const goalRowLink = archiveShardLinkPath(owRel, archRel, goalFileName);
+        const owLinked = ensureArchiveShardRow(owRaw, goalFileName, "Numbered `/goal` prompts (`GP-NN`)", "Goal provenance", goalRowLink);
         if (owLinked !== owRaw) writeFileAtomicSync(owPath, owLinked, { encoding: "utf8" });
       }
     }
-    return { status: "recorded", id, file: path.relative(repoRoot, gpPath).replace(/\\/g, "/"), bytes: Buffer.byteLength(nextGp, "utf8"), archived: 0 };
+    return { status: "recorded", id, file: gpRel, bytes: Buffer.byteLength(nextGp, "utf8"), archived: 0 };
   }
 
   if (!fs.existsSync(owPath)) throw new Error(`Missing active operator words file: ${owPath}`);
   let owContent = fs.readFileSync(owPath, "utf8").replace(/\r\n/g, "\n");
   if (extractFencedBlocks(owContent).includes(normalizeForDupCheck(cleanText))) {
-    return { status: "duplicate", id: null, file: "docs/reference/requirements/operator-words.md", archived: 0 };
+    return { status: "duplicate", id: null, file: owRel, archived: 0 };
   }
 
   const shardFileName = `archived-operator-prompts-${monthTag}.md`;
-  const shardRel = `${ARCHIVE_DIR_REL}/${shardFileName}`;
+  const shardRel = `${archRel}/${shardFileName}`;
+  const shardLink = archiveShardLinkPath(owRel, archRel, shardFileName);
   const shardPath = resolveSafeRepoRelative(repoRoot, shardRel);
   const archivedBlocks = [];
   const hysteresisBytes = Number.isFinite(Number(cfg.archiveHysteresisBytes)) && Number(cfg.archiveHysteresisBytes) > 0
@@ -408,7 +440,7 @@ export function recordPrompt({ kind, text, title, date, repoRoot = REPO_ROOT, ma
     const popped = popOldestOperatorEntry(owContent);
     if (!popped) break;
     owContent = cleanEmptyH2Sections(popped.updated);
-    owContent = ensureArchiveShardRow(owContent, shardFileName, `Auto-archived verbatim operator prompts (${monthTag})`, "Historical verbatim");
+    owContent = ensureArchiveShardRow(owContent, shardFileName, `Auto-archived verbatim operator prompts (${monthTag})`, "Historical verbatim", shardLink);
     archivedBlocks.push(popped);
     candidate = `${owContent.trimEnd()}\n\n${entry}`;
     if (Buffer.byteLength(candidate, "utf8") <= watermarkBytes) break;
@@ -418,7 +450,7 @@ export function recordPrompt({ kind, text, title, date, repoRoot = REPO_ROOT, ma
     return {
       status: "over_ceiling",
       id: null,
-      file: "docs/reference/requirements/operator-words.md",
+      file: owRel,
       bytes: Buffer.byteLength(candidate, "utf8"),
       archived: archivedBlocks.length,
       message: `Entry is still ${Buffer.byteLength(candidate, "utf8")} bytes after draining to the watermark; split the directive and retry. Nothing was written.`,
@@ -427,10 +459,11 @@ export function recordPrompt({ kind, text, title, date, repoRoot = REPO_ROOT, ma
 
   if (!dryRun) {
     if (archivedBlocks.length > 0) {
-      const shardHeader = `# Archived verbatim operator prompts \u2014 ${monthTag}\n\n> Auto-archived from [\`../operator-words.md\`](../operator-words.md) to keep the active file compact (\`< 15 KB\`).\n`;
+      const owFromArchive = relativePosixLink(archRel, owRel);
+      const shardHeader = `# Archived verbatim operator prompts \u2014 ${monthTag}\n\n> Auto-archived from [\`${owFromArchive}\`](${owFromArchive}) to keep the active file compact (\`< 15 KB\`).\n`;
       const existingShard = fs.existsSync(shardPath) ? fs.readFileSync(shardPath, "utf8").replace(/\r\n/g, "\n") : shardHeader;
       writeFileAtomicSync(shardPath, `${existingShard.trimEnd()}\n\n${archivedBlocks.map((b) => b.block).join("\n\n")}\n`, { encoding: "utf8" });
-      for (const b of archivedBlocks) rewriteAnchorLinks(repoRoot, b.slug, shardFileName);
+      for (const b of archivedBlocks) rewriteAnchorLinks(repoRoot, b.slug, shardFileName, reqCfg);
     }
     writeFileAtomicSync(owPath, candidate, { encoding: "utf8" });
   }
@@ -438,7 +471,7 @@ export function recordPrompt({ kind, text, title, date, repoRoot = REPO_ROOT, ma
   return {
     status: "recorded",
     id,
-    file: "docs/reference/requirements/operator-words.md",
+    file: owRel,
     bytes: Buffer.byteLength(candidate, "utf8"),
     archived: archivedBlocks.length,
     shard: archivedBlocks.length > 0 ? shardRel : null,

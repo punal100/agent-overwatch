@@ -488,6 +488,29 @@ function defaultT3ModeForCockpit(cockpit) {
   return "disabled";
 }
 
+function mergeConfigSectionForValidation(parsed, defaults, key) {
+  const has = Object.prototype.hasOwnProperty.call(parsed, key);
+  if (!has) return structuredClone(defaults[key]);
+  const value = parsed[key];
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return { ...structuredClone(defaults[key]), ...structuredClone(value) };
+  }
+  return value;
+}
+
+function buildMergedConfigForValidation(parsed, defaults) {
+  return {
+    ...structuredClone(defaults),
+    ...structuredClone(parsed),
+    t3: mergeConfigSectionForValidation(parsed, defaults, "t3"),
+    hardcodeAudit: mergeConfigSectionForValidation(parsed, defaults, "hardcodeAudit"),
+    requirementBlockAudit: mergeConfigSectionForValidation(parsed, defaults, "requirementBlockAudit"),
+    privacy: mergeConfigSectionForValidation(parsed, defaults, "privacy"),
+    audit: mergeConfigSectionForValidation(parsed, defaults, "audit"),
+    requirements: mergeConfigSectionForValidation(parsed, defaults, "requirements"),
+  };
+}
+
 function mergeConfigNonDestructively(existingRaw, { cockpit, explicitCockpit = false }) {
   let parsed;
   try {
@@ -528,19 +551,7 @@ function mergeConfigNonDestructively(existingRaw, { cockpit, explicitCockpit = f
   }
   // Fail closed if merged config violates schema invariants (deep-merging nested objects just like loadHarnessConfig).
   const defaults = structuredClone(DEFAULT_HARNESS_CONFIG);
-  validateHarnessConfig({
-    ...defaults,
-    ...structuredClone(next),
-    t3: next.t3 && typeof next.t3 === "object" && !Array.isArray(next.t3)
-      ? { ...defaults.t3, ...structuredClone(next.t3) }
-      : next.t3,
-    hardcodeAudit: next.hardcodeAudit && typeof next.hardcodeAudit === "object" && !Array.isArray(next.hardcodeAudit)
-      ? { ...defaults.hardcodeAudit, ...structuredClone(next.hardcodeAudit) }
-      : (Object.prototype.hasOwnProperty.call(next, "hardcodeAudit") ? next.hardcodeAudit : defaults.hardcodeAudit),
-    requirementBlockAudit: next.requirementBlockAudit && typeof next.requirementBlockAudit === "object" && !Array.isArray(next.requirementBlockAudit)
-      ? { ...defaults.requirementBlockAudit, ...structuredClone(next.requirementBlockAudit) }
-      : (Object.prototype.hasOwnProperty.call(next, "requirementBlockAudit") ? next.requirementBlockAudit : defaults.requirementBlockAudit),
-  });
+  validateHarnessConfig(buildMergedConfigForValidation(next, defaults));
   return { changed, content: `${JSON.stringify(next, null, 2)}\n`, config: next };
 }
 
@@ -736,28 +747,7 @@ function executeLifecyclePlan({
         throw new Error("Root JSON value must be an object.");
       }
       const defaults = structuredClone(DEFAULT_HARNESS_CONFIG);
-      const hasT3 = Object.prototype.hasOwnProperty.call(parsed, "t3");
-      const hasHardcode = Object.prototype.hasOwnProperty.call(parsed, "hardcodeAudit");
-      const hasRequirementBlock = Object.prototype.hasOwnProperty.call(parsed, "requirementBlockAudit");
-      validateHarnessConfig({
-        ...defaults,
-        ...structuredClone(parsed),
-        t3: hasT3
-          ? (parsed.t3 && typeof parsed.t3 === "object" && !Array.isArray(parsed.t3)
-            ? { ...defaults.t3, ...structuredClone(parsed.t3) }
-            : parsed.t3)
-          : { ...defaults.t3 },
-        hardcodeAudit: hasHardcode
-          ? (parsed.hardcodeAudit && typeof parsed.hardcodeAudit === "object" && !Array.isArray(parsed.hardcodeAudit)
-            ? { ...defaults.hardcodeAudit, ...structuredClone(parsed.hardcodeAudit) }
-            : parsed.hardcodeAudit)
-          : { ...defaults.hardcodeAudit },
-        requirementBlockAudit: hasRequirementBlock
-          ? (parsed.requirementBlockAudit && typeof parsed.requirementBlockAudit === "object" && !Array.isArray(parsed.requirementBlockAudit)
-            ? { ...defaults.requirementBlockAudit, ...structuredClone(parsed.requirementBlockAudit) }
-            : parsed.requirementBlockAudit)
-          : { ...defaults.requirementBlockAudit },
-      });
+      validateHarnessConfig(buildMergedConfigForValidation(parsed, defaults));
       existingParsedCfg = parsed;
     } catch (err) {
       if (!force) {

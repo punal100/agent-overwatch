@@ -26,13 +26,14 @@ import {
   tokenPressure,
   HarnessConfigError,
 } from "./harness-config.mjs";
-import { auditDocs, auditDocsAsync, auditDiff, auditHardcodedValues, auditDiataxis, auditRequirementBlocks } from "./audit-guard.mjs";
+import { auditDocs, auditDocsAsync, auditDiff, auditHardcodedValues, auditDiataxis, auditRequirementBlocks, runCustomAuditChecks } from "./audit-guard.mjs";
 import {
   scanTrackedFilesForPrivacy,
   scanTrackedFilesForPrivacyAsync,
   scanTextForPrivacy,
   compilePrivacyAllow,
   isFindingAllowedByConfig,
+  resolvePrivacyScanOptionsFromConfig,
   listTrackedFiles,
   walkRepoFiles,
   collectIdentityPatterns,
@@ -3391,7 +3392,7 @@ export async function runVerify(opts = {}) {
     const tPrivacy = Date.now();
     privacy = await scanTrackedFilesForPrivacyAsync(repoRoot, {
       trackedOnly: true,
-      privacyAllow: cfg.privacyAllow,
+      ...resolvePrivacyScanOptionsFromConfig(cfg),
       trackedFiles,
       identities,
     });
@@ -3451,11 +3452,12 @@ export async function runVerify(opts = {}) {
       status: ok ? "PASS" : "FAIL",
       durationMs: privacyDurationMs,
       detail: ok
-        ? `files=${privacy.filesScanned} findings=0 allowed=${privacy.allowedCount || 0}`
+        ? `files=${privacy.filesScanned} findings=0 allowed=${privacy.allowedCount || 0} ignored=${privacy.filesIgnored || 0}`
         : `${privacy.findings.length} finding(s): ${privacy.findings.slice(0, MAX_DOCTOR_SAMPLE_ERRORS).map((f) => `${f.kind}@${f.file}:${f.line}`).join(", ")}`,
       metrics: {
         filesScanned: privacy.filesScanned,
         filesSkipped: privacy.filesSkipped,
+        filesIgnored: privacy.filesIgnored || 0,
         allowedCount: privacy.allowedCount || 0,
         findings: privacy.findings.length,
       },
@@ -3735,13 +3737,19 @@ function runInvariantStage(repoRoot, cfg, { strict = false, redactPaths = false,
     const origHardcodeLen = DEFAULT_HARNESS_CONFIG.hardcodeAudit.include.length;
     const origRolesLen = DEFAULT_HARNESS_CONFIG.swarmRoles.length;
     const origRole0Id = DEFAULT_HARNESS_CONFIG.swarmRoles[0].id;
+    const origPrivacyAllowLen = DEFAULT_HARNESS_CONFIG.privacy.allowRules.length;
+    const origReqIgnoreLen = DEFAULT_HARNESS_CONFIG.requirements.ignorePathRegexes.length;
     probe.hardcodeAudit.include.push("__overwatch_invariant_probe__");
     probe.swarmRoles.push({ id: "__probe__", kind: "scout", maxConcurrent: 1, readOnly: true });
     if (probe.swarmRoles[0]) probe.swarmRoles[0].id = "__mutated__";
+    probe.privacy.allowRules.push({ file: "__probe__" });
+    probe.requirements.ignorePathRegexes.push("__probe__");
     const intact =
       DEFAULT_HARNESS_CONFIG.hardcodeAudit.include.length === origHardcodeLen &&
       DEFAULT_HARNESS_CONFIG.swarmRoles.length === origRolesLen &&
-      DEFAULT_HARNESS_CONFIG.swarmRoles[0].id === origRole0Id;
+      DEFAULT_HARNESS_CONFIG.swarmRoles[0].id === origRole0Id &&
+      DEFAULT_HARNESS_CONFIG.privacy.allowRules.length === origPrivacyAllowLen &&
+      DEFAULT_HARNESS_CONFIG.requirements.ignorePathRegexes.length === origReqIgnoreLen;
     checks.push({ name: "config-immutability", ok: intact });
     if (!intact) failures.push("loadHarnessConfig mutated nested DEFAULT_HARNESS_CONFIG structures.");
   } catch (err) {
@@ -3841,6 +3849,23 @@ function runInvariantStage(repoRoot, cfg, { strict = false, redactPaths = false,
     for (const line of requirementFindings) failures.push(line);
   }
 
+  // 6b. Declarative audit.customChecks[] hooks (argv-only, fail-closed).
+  // Required failures are hard failures; optional failures are advisory WARN by default
+  // and promoted to hard failures under --strict (handled inside runCustomAuditChecks).
+  const customAudit = runCustomAuditChecks(repoRoot, { cfg, strict, redactPaths });
+  const customAdvisoryFindings = [];
+  for (const customCheck of customAudit.checks) {
+    checks.push({
+      name: `custom:${customCheck.name}`,
+      ok: customCheck.status === "PASS" || customCheck.status === "SKIP",
+    });
+    if (customCheck.status === "FAIL") {
+      failures.push(customCheck.finding || `audit-custom-check: ${customCheck.name} failed`);
+    } else if (customCheck.status === "WARN") {
+      customAdvisoryFindings.push(customCheck.finding || `audit-custom-check: ${customCheck.name} failed`);
+    }
+  }
+
   // 7. Unknown .agent-harness.json keys (advisory WARN by default; FAIL under --strict).
   const coverage = controlCoverage || buildControlCoverageSummary({ repoRoot, cfg, redactPaths });
   const unknownConfigFindings = [];
@@ -3859,6 +3884,7 @@ function runInvariantStage(repoRoot, cfg, { strict = false, redactPaths = false,
 
   const advisoryFindings = [
     ...(requirementFindings.length > 0 && reqAudit.ok ? requirementFindings : []),
+    ...customAdvisoryFindings,
     ...(unknownConfigFindings.length > 0 && !strict ? unknownConfigFindings : []),
   ];
   const hardFailures = failures.length > 0;
@@ -3868,21 +3894,27 @@ function runInvariantStage(repoRoot, cfg, { strict = false, redactPaths = false,
     ? `${failures.length} invariant failure(s): ${failures.slice(0, MAX_DOCTOR_SAMPLE_ERRORS).join(" | ")}`
     : `${passedCount}/${checks.length} invariants verified`;
   const findings = [...failures, ...advisoryFindings];
+  const customCheckWarnings = customAudit.checks.filter((c) => c.status === "WARN").length;
+  const customCheckFailures = customAudit.checks.filter((c) => c.status === "FAIL").length;
 
   return {
     id: "invariants",
     name: "Formal Invariants & Safety Checks",
     status,
     durationMs: Date.now() - started,
-    detail: `${detailBase}; requirementBlocks=${reqAudit.findings.length}; unknownConfigKeys=${unknownConfigFindings.length}`,
+    detail: `${detailBase}; requirementBlocks=${reqAudit.findings.length}; customChecks=${customAudit.checks.length}; unknownConfigKeys=${unknownConfigFindings.length}`,
     metrics: {
       total: checks.length,
       passed: passedCount,
       failed: failures.length,
       requirementBlocks: reqAudit.findings.length,
+      customChecks: customAudit.checks.length,
+      customCheckFailures,
+      customCheckWarnings,
       unknownConfigKeys: unknownConfigFindings.length,
     },
     requirementBlocks: reqAudit,
+    customChecks: customAudit,
     findings,
   };
 }

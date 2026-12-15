@@ -628,6 +628,54 @@ export function compilePrivacyAllow(entries = []) {
   return compiled;
 }
 
+export function compileIgnorePathRegexes(patterns = []) {
+  if (patterns === null || patterns === undefined) return [];
+  if (!Array.isArray(patterns)) {
+    throw new TypeError("ignorePathRegexes must be an array of regex strings or RegExp objects.");
+  }
+  const compiled = [];
+  for (const entry of patterns) {
+    if (entry instanceof RegExp) {
+      let flags = entry.flags.replace(/[gy]/g, "");
+      if (!flags.includes("i")) flags += "i";
+      compiled.push(new RegExp(entry.source, flags));
+    } else if (typeof entry === "string") {
+      const trimmed = entry.trim();
+      if (!trimmed) continue;
+      compiled.push(new RegExp(trimmed, "i"));
+    } else {
+      throw new TypeError("ignorePathRegexes entries must be regex strings or RegExp objects.");
+    }
+  }
+  return compiled;
+}
+
+export function resolvePrivacyScanOptionsFromConfig(cfg = null) {
+  const options = {};
+  if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) return options;
+  const hasLegacy = Object.prototype.hasOwnProperty.call(cfg, "privacyAllow");
+  const hasPrivacy = Boolean(cfg.privacy && typeof cfg.privacy === "object" && !Array.isArray(cfg.privacy));
+  if (hasLegacy || hasPrivacy) {
+    const legacy = hasLegacy && Array.isArray(cfg.privacyAllow) ? cfg.privacyAllow : [];
+    const declarative = hasPrivacy && Array.isArray(cfg.privacy.allowRules) ? cfg.privacy.allowRules : [];
+    options.privacyAllow = [...legacy, ...declarative];
+  }
+  if (hasPrivacy) {
+    options.ignorePathRegexes = Array.isArray(cfg.privacy.ignorePathRegexes) ? cfg.privacy.ignorePathRegexes : [];
+  }
+  return options;
+}
+
+function isIgnoredPrivacyPath(relPath, compiledIgnore) {
+  if (!compiledIgnore || compiledIgnore.length === 0) return false;
+  const normalized = String(relPath || "").replace(/\\/g, "/");
+  for (const re of compiledIgnore) {
+    re.lastIndex = 0;
+    if (re.test(normalized)) return true;
+  }
+  return false;
+}
+
 export function isFindingAllowedByConfig({ file = "", hit, compiledAllow = [] }) {
   if (!hit || HARD_ZERO_TOLERANCE_KINDS.has(hit.kind)) return false;
   if (!Array.isArray(compiledAllow) || compiledAllow.length === 0) return false;
@@ -1103,13 +1151,25 @@ export function scanFileTextForPrivacy(fileText, scanCtx = {}) {
   return out;
 }
 
-function prepareScanContext(repoRoot, { trackedOnly = true, privacyAllow = null, trackedFiles = null, identities = null, allowTokens = null } = {}) {
+function prepareScanContext(repoRoot, { trackedOnly = true, privacyAllow = null, ignorePathRegexes = null, trackedFiles = null, identities = null, allowTokens = null } = {}) {
   const started = Date.now();
   const root = path.resolve(repoRoot);
+  const needsConfig = !Array.isArray(privacyAllow) || ignorePathRegexes === null;
+  const cfgPath = path.join(root, ".agent-harness.json");
+  const loadedCfg = needsConfig && fs.existsSync(cfgPath) ? loadHarnessConfig(root) : null;
   const allowEntries = Array.isArray(privacyAllow)
     ? privacyAllow
-    : (fs.existsSync(path.join(root, ".agent-harness.json")) ? (loadHarnessConfig(root).privacyAllow || []) : []);
+    : (loadedCfg
+      ? [
+        ...(Array.isArray(loadedCfg.privacyAllow) ? loadedCfg.privacyAllow : []),
+        ...(loadedCfg.privacy && Array.isArray(loadedCfg.privacy.allowRules) ? loadedCfg.privacy.allowRules : []),
+      ]
+      : []);
+  const ignoreEntries = ignorePathRegexes === null
+    ? (loadedCfg && loadedCfg.privacy && Array.isArray(loadedCfg.privacy.ignorePathRegexes) ? loadedCfg.privacy.ignorePathRegexes : [])
+    : ignorePathRegexes;
   const compiledAllow = compilePrivacyAllow(allowEntries);
+  const compiledIgnore = compileIgnorePathRegexes(ignoreEntries);
   const files = Array.isArray(trackedFiles)
     ? trackedFiles
     : ((trackedOnly ? listTrackedFiles(root) : null) || walkRepoFiles(root));
@@ -1117,16 +1177,17 @@ function prepareScanContext(repoRoot, { trackedOnly = true, privacyAllow = null,
   const resolvedAllowTokens = Array.isArray(allowTokens) ? allowTokens : collectPublicAllowTokens(root);
   const allowTokenRes = compileAllowTokenRegexes(resolvedAllowTokens);
   const scanCtx = { identities: resolvedIdentities, allowTokens: resolvedAllowTokens, allowTokenRes };
-  return { started, root, compiledAllow, files, scanCtx };
+  return { started, root, compiledAllow, compiledIgnore, files, scanCtx };
 }
 
 export function scanTrackedFilesForPrivacy(
   repoRoot,
-  { trackedOnly = true, maxFindings = DEFAULT_MAX_FINDINGS, privacyAllow = null, trackedFiles = null, identities = null, allowTokens = null } = {},
+  { trackedOnly = true, maxFindings = DEFAULT_MAX_FINDINGS, privacyAllow = null, ignorePathRegexes = null, trackedFiles = null, identities = null, allowTokens = null } = {},
 ) {
-  const { started, root, compiledAllow, files, scanCtx } = prepareScanContext(repoRoot, {
+  const { started, root, compiledAllow, compiledIgnore, files, scanCtx } = prepareScanContext(repoRoot, {
     trackedOnly,
     privacyAllow,
+    ignorePathRegexes,
     trackedFiles,
     identities,
     allowTokens,
@@ -1134,10 +1195,15 @@ export function scanTrackedFilesForPrivacy(
   const findings = [];
   let filesScanned = 0;
   let filesSkipped = 0;
+  let filesIgnored = 0;
   let allowedCount = 0;
 
   for (const rel of files) {
     if (findings.length >= maxFindings) break;
+    if (isIgnoredPrivacyPath(rel, compiledIgnore)) {
+      filesIgnored++;
+      continue;
+    }
     const full = path.join(root, rel);
     let stat;
     try {
@@ -1174,6 +1240,7 @@ export function scanTrackedFilesForPrivacy(
   return {
     filesScanned,
     filesSkipped,
+    filesIgnored,
     allowedCount,
     findings,
     truncated: findings.length >= maxFindings,
@@ -1214,11 +1281,12 @@ async function scanOneFileForPrivacyAsync(root, rel, scanCtx) {
 
 export async function scanTrackedFilesForPrivacyAsync(
   repoRoot,
-  { trackedOnly = true, maxFindings = DEFAULT_MAX_FINDINGS, privacyAllow = null, trackedFiles = null, identities = null, allowTokens = null, concurrency = DEFAULT_SCAN_CONCURRENCY } = {},
+  { trackedOnly = true, maxFindings = DEFAULT_MAX_FINDINGS, privacyAllow = null, ignorePathRegexes = null, trackedFiles = null, identities = null, allowTokens = null, concurrency = DEFAULT_SCAN_CONCURRENCY } = {},
 ) {
-  const { started, root, compiledAllow, files, scanCtx } = prepareScanContext(repoRoot, {
+  const { started, root, compiledAllow, compiledIgnore, files, scanCtx } = prepareScanContext(repoRoot, {
     trackedOnly,
     privacyAllow,
+    ignorePathRegexes,
     trackedFiles,
     identities,
     allowTokens,
@@ -1231,7 +1299,12 @@ export async function scanTrackedFilesForPrivacyAsync(
       while (true) {
         const idx = nextIndex++;
         if (idx >= files.length) return;
-        outcomes[idx] = await scanOneFileForPrivacyAsync(root, files[idx], scanCtx);
+        const rel = files[idx];
+        if (isIgnoredPrivacyPath(rel, compiledIgnore)) {
+          outcomes[idx] = { status: "ignored" };
+          continue;
+        }
+        outcomes[idx] = await scanOneFileForPrivacyAsync(root, rel, scanCtx);
       }
     });
     await Promise.all(workers);
@@ -1240,12 +1313,17 @@ export async function scanTrackedFilesForPrivacyAsync(
   const findings = [];
   let filesScanned = 0;
   let filesSkipped = 0;
+  let filesIgnored = 0;
   let allowedCount = 0;
   for (let i = 0; i < files.length; i++) {
     if (findings.length >= maxFindings) break;
     const rel = files[i];
     const outcome = outcomes[i];
     if (!outcome || outcome.status === "error") continue;
+    if (outcome.status === "ignored") {
+      filesIgnored++;
+      continue;
+    }
     if (outcome.status === "skipped") {
       filesSkipped++;
       continue;
@@ -1263,6 +1341,7 @@ export async function scanTrackedFilesForPrivacyAsync(
   return {
     filesScanned,
     filesSkipped,
+    filesIgnored,
     allowedCount,
     findings,
     truncated: findings.length >= maxFindings,
@@ -1298,7 +1377,7 @@ if (isMainModule(import.meta.url)) {
   if (json) {
     console.log(JSON.stringify({ status: res.findings.length === 0 ? "clean" : "findings", ...res }));
   } else {
-    console.log(`Privacy scan: files=${res.filesScanned}, skipped=${res.filesSkipped}, allowed=${res.allowedCount}, findings=${res.findings.length}`);
+    console.log(`Privacy scan: files=${res.filesScanned}, skipped=${res.filesSkipped}, ignored=${res.filesIgnored}, allowed=${res.allowedCount}, findings=${res.findings.length}`);
     for (const f of res.findings) console.log(`  ${f.kind}: ${f.file}:${f.line} (${f.detail})`);
   }
   process.exit(res.findings.length === 0 ? 0 : 1);
