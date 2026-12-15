@@ -9,12 +9,155 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync, execFile } from "node:child_process";
-import { isMainModule, launchLease, loadHarnessConfig, cleanGitEnv } from "./harness-config.mjs";
+import { spawn, spawnSync } from "node:child_process";
+import { isMainModule, launchLease, loadHarnessConfig, cleanGitEnv as harnessCleanGitEnv } from "./harness-config.mjs";
 import { acquireSyncLock, releaseSyncLock } from "./drive-code-sync.mjs";
+
+// Prefer the shared fs/git safety module; fall back gracefully when an older installed
+// scripts/agent copy does not yet ship it alongside this tool.
+let fsSafety = null;
+try {
+  fsSafety = await import("./fs-git-safety.mjs");
+} catch {
+  fsSafety = null;
+}
+
+const FALLBACK_GIT_MAX_BUFFER = 16 * 1024 * 1024;
+const TASKKILL_TIMEOUT_MS = 5000;
+const MAX_VALID_PID = 0x7fffffff;
+const GIT_GLOBAL_VALUE_FLAGS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"]);
+
+function hasQuotepathArg(args) {
+  for (let index = 0; index < args.length; index++) {
+    const arg = String(args[index]);
+    if (arg === "--" || !arg.startsWith("-")) break;
+    if (/^-ccore\.quotepath=/i.test(arg)) return true;
+    if (arg === "-c" && index + 1 < args.length) {
+      if (/^core\.quotepath=/i.test(String(args[index + 1]))) return true;
+      index += 1;
+      continue;
+    }
+    if (GIT_GLOBAL_VALUE_FLAGS.has(arg)) index += 1;
+  }
+  return false;
+}
+
+function fallbackRunGitSync(args, opts = {}) {
+  const options = opts && typeof opts === "object" ? opts : {};
+  const rawArgs = Array.isArray(args) ? args.map(String) : [];
+  const finalArgs = hasQuotepathArg(rawArgs) || options.quotePath === true
+    ? rawArgs
+    : ["-c", "core.quotepath=false", ...rawArgs];
+  const baseEnv = options.env && typeof options.env === "object" ? { ...process.env, ...options.env } : process.env;
+  try {
+    return spawnSync("git", finalArgs, {
+      cwd: options.cwd || process.cwd(),
+      env: harnessCleanGitEnv(baseEnv),
+      encoding: options.encoding || "utf8",
+      timeout: options.timeout,
+      maxBuffer: Number.isFinite(options.maxBuffer) && options.maxBuffer > 0 ? options.maxBuffer : FALLBACK_GIT_MAX_BUFFER,
+      windowsHide: true,
+      shell: false,
+    });
+  } catch (error) {
+    return { status: null, signal: null, stdout: "", stderr: "", error };
+  }
+}
+
+function fallbackKillProcessTree(pid, opts = {}) {
+  if (!Number.isInteger(pid) || pid <= 0 || pid > MAX_VALID_PID) return { ok: false, reason: "INVALID_PID" };
+  const options = opts && typeof opts === "object" ? opts : {};
+  const platform = options._platform || process.platform;
+  const signal = typeof options.signal === "string" && options.signal ? options.signal : "SIGTERM";
+  const spawnFn = typeof options._spawnSync === "function" ? options._spawnSync : spawnSync;
+  const killFn = typeof options._kill === "function" ? options._kill : (target, sig) => process.kill(target, sig);
+  if (platform === "win32") {
+    let res = null;
+    try {
+      res = spawnFn("taskkill", ["/T", "/F", "/PID", String(pid)], {
+        shell: false,
+        windowsHide: true,
+        timeout: TASKKILL_TIMEOUT_MS,
+        stdio: "ignore",
+      });
+    } catch (error) {
+      res = { error };
+    }
+    if (res && !res.error && (res.status === 0 || res.status === undefined)) return { ok: true, pid, method: "taskkill" };
+    try {
+      killFn(pid, signal);
+      return { ok: true, pid, method: "kill", signal };
+    } catch (error) {
+      return { ok: false, pid, reason: error && error.code ? String(error.code) : "KILL_FAILED" };
+    }
+  }
+  try {
+    killFn(-pid, signal);
+    return { ok: true, pid, method: "process-group", signal };
+  } catch (error) {
+    if (!error || error.code !== "ESRCH") {
+      return { ok: false, pid, reason: error && error.code ? String(error.code) : "KILL_FAILED" };
+    }
+  }
+  try {
+    killFn(pid, signal);
+    return { ok: true, pid, method: "pid", signal };
+  } catch (error) {
+    return { ok: false, pid, reason: error && error.code ? String(error.code) : "KILL_FAILED" };
+  }
+}
+
+function fallbackWriteFileAtomicSync(targetPath, content, opts = {}) {
+  const options = typeof opts === "string"
+    ? { encoding: opts }
+    : (opts && typeof opts === "object" ? opts : {});
+  const target = path.resolve(targetPath);
+  const dir = path.dirname(target);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = path.join(dir, `.${path.basename(target)}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`);
+  const writeOpts = { encoding: options.encoding === undefined ? "utf8" : options.encoding };
+  if (options.mode !== undefined) writeOpts.mode = options.mode;
+  let renamed = false;
+  try {
+    fs.writeFileSync(tmp, content, writeOpts);
+    fs.renameSync(tmp, target);
+    renamed = true;
+    return target;
+  } finally {
+    if (!renamed) {
+      try {
+        fs.unlinkSync(tmp);
+      } catch {}
+    }
+  }
+}
+
+const DEFAULT_GIT_MAX_BUFFER = typeof fsSafety?.DEFAULT_GIT_MAX_BUFFER === "number"
+  ? fsSafety.DEFAULT_GIT_MAX_BUFFER
+  : FALLBACK_GIT_MAX_BUFFER;
+const cleanGitEnv = typeof fsSafety?.cleanGitEnv === "function" ? fsSafety.cleanGitEnv : harnessCleanGitEnv;
+const killProcessTree = typeof fsSafety?.killProcessTree === "function" ? fsSafety.killProcessTree : fallbackKillProcessTree;
+const runGitSync = typeof fsSafety?.runGitSync === "function" ? fsSafety.runGitSync : fallbackRunGitSync;
+const writeFileAtomicSync = typeof fsSafety?.writeFileAtomicSync === "function"
+  ? fsSafety.writeFileAtomicSync
+  : fallbackWriteFileAtomicSync;
 
 export const DEFAULT_BASE_URL = "http://127.0.0.1:4096";
 export const SCHEMA_ROUTE = "/openapi.json";
+
+// Documented defaults for token pressure, HTTP/CLI timeouts, pagination, and dwell windows.
+export const DEFAULT_TOKEN_PRESSURE_YELLOW = 180000;
+export const DEFAULT_TOKEN_PRESSURE_RED = 220000;
+export const DEFAULT_TOKEN_PRESSURE_WARN_PCT = 0.8;
+export const DEFAULT_TOKEN_PRESSURE_RED_PCT = 0.9;
+export const DEFAULT_OPENCODE_HTTP_TIMEOUT_MS = 15000;
+export const DEFAULT_OPENCODE_PROBE_TIMEOUT_MS = 1500;
+export const DEFAULT_OPENCODE_CLI_TIMEOUT_MS = 60000;
+export const DEFAULT_OPENCODE_CLI_MAX_BUFFER = 16 * 1024 * 1024;
+export const DEFAULT_SESSION_LIST_LIMIT = 200;
+export const DEFAULT_PERMISSION_DWELL_MS = 20000;
+export const DEFAULT_AGENT_AGE_WARN_MIN = 150;
+const OPENCODE_KILL_GRACE_MS = 200;
 
 const REPLY_VALUES = ["once", "always", "reject"];
 
@@ -39,32 +182,33 @@ export function isWithin(child, parent) {
 export function buildScope(repoPath) {
   const requested = path.resolve(repoPath);
   let root;
-  const gitEnv = cleanGitEnv();
   try {
-    root = execFileSync("git", ["rev-parse", "--show-toplevel"], {
+    const top = runGitSync(["rev-parse", "--show-toplevel"], {
       cwd: requested,
-      env: gitEnv,
+      env: cleanGitEnv(),
       encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      windowsHide: true,
-    }).trim();
+      maxBuffer: DEFAULT_GIT_MAX_BUFFER,
+    });
+    if (!top || top.error || top.status !== 0) throw new Error("git rev-parse failed");
+    root = String(top.stdout || "").trim();
   } catch (err) {
     throw new Error(`--repo "${repoPath}" is not inside a git repository.`);
   }
   if (!root) throw new Error(`Could not resolve the git top-level for "${repoPath}".`);
   const dirs = new Set([normalizeDir(root)]);
   try {
-    const out = execFileSync("git", ["worktree", "list", "--porcelain"], {
+    const out = runGitSync(["worktree", "list", "--porcelain"], {
       cwd: root,
-      env: gitEnv,
+      env: cleanGitEnv(),
       encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      windowsHide: true,
+      maxBuffer: DEFAULT_GIT_MAX_BUFFER,
     });
-    for (const line of out.split(/\r?\n/)) {
-      if (!line.startsWith("worktree ")) continue;
-      const wt = line.slice("worktree ".length).trim();
-      if (wt) dirs.add(normalizeDir(wt));
+    if (out && !out.error && out.status === 0) {
+      for (const line of String(out.stdout || "").split(/\r?\n/)) {
+        if (!line.startsWith("worktree ")) continue;
+        const wt = line.slice("worktree ".length).trim();
+        if (wt) dirs.add(normalizeDir(wt));
+      }
     }
   } catch {}
   return { root: normalizeDir(root), dirs: [...dirs] };
@@ -128,7 +272,12 @@ export function modelsEqual(requested, actual) {
   return true;
 }
 
-export function tokenPressure(input, { yellow = 180000, red = 220000, warnPct = 0.8, redPct = 0.9 } = {}) {
+export function tokenPressure(input, {
+  yellow = DEFAULT_TOKEN_PRESSURE_YELLOW,
+  red = DEFAULT_TOKEN_PRESSURE_RED,
+  warnPct = DEFAULT_TOKEN_PRESSURE_WARN_PCT,
+  redPct = DEFAULT_TOKEN_PRESSURE_RED_PCT,
+} = {}) {
   if (input && typeof input === "object") {
     const percent = Number(input.percent);
     if (Number.isFinite(percent)) {
@@ -137,7 +286,7 @@ export function tokenPressure(input, { yellow = 180000, red = 220000, warnPct = 
       if (fraction >= warnPct) return "YELLOW";
       return "OK";
     }
-    if (Number.isFinite(Number(input.tokens))) return tokenPressure(Number(input.tokens), { yellow, red });
+    if (Number.isFinite(Number(input.tokens))) return tokenPressure(Number(input.tokens), { yellow, red, warnPct, redPct });
     return "UNKNOWN";
   }
   const tokens = Number(input);
@@ -414,7 +563,7 @@ export class ApiError extends Error {
 }
 
 export class OpenCodeClient {
-  constructor({ baseUrl = DEFAULT_BASE_URL, timeoutMs = 15000, username = "opencode", password = "" } = {}) {
+  constructor({ baseUrl = DEFAULT_BASE_URL, timeoutMs = DEFAULT_OPENCODE_HTTP_TIMEOUT_MS, username = "opencode", password = "" } = {}) {
     this.baseUrl = String(baseUrl).replace(/\/+$/, "");
     this.timeoutMs = timeoutMs;
     this.schema = null;
@@ -474,12 +623,12 @@ export class OpenCodeClient {
     return res && res.data ? res.data : res;
   }
 
-  async listSessions({ limit = 200 } = {}) {
+  async listSessions({ limit = DEFAULT_SESSION_LIST_LIMIT } = {}) {
     const res = await this.request("GET", `/api/session?limit=${encodeURIComponent(String(limit))}&order=desc`);
     return (res && Array.isArray(res.data)) ? res.data : [];
   }
 
-  async listSessionsInDirs(scope, { limit = 200 } = {}) {
+  async listSessionsInDirs(scope, { limit = DEFAULT_SESSION_LIST_LIMIT } = {}) {
     const out = [];
     const seen = new Set();
     let ok = 0;
@@ -574,30 +723,109 @@ export function openCodeCliEnv(env = process.env) {
   return next;
 }
 
-export function defaultOpenCodeCliRunner({ bin, argv, timeoutMs = 60000, env = process.env, cwd = process.cwd() } = {}) {
+export function defaultOpenCodeCliRunner({
+  bin,
+  argv,
+  timeoutMs = DEFAULT_OPENCODE_CLI_TIMEOUT_MS,
+  env = process.env,
+  cwd = process.cwd(),
+} = {}) {
+  const bounded = Number.isInteger(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_OPENCODE_CLI_TIMEOUT_MS;
   return new Promise((resolve) => {
-    execFile(
-      bin,
-      argv,
-      { cwd, encoding: "utf8", timeout: timeoutMs, windowsHide: true, maxBuffer: 16 * 1024 * 1024, env },
-      (error, stdout, stderr) => {
-        const timedOut = Boolean(error && (error.killed || error.code === "ETIMEDOUT"));
-        let status = 0;
-        if (error) status = typeof error.code === "number" ? error.code : 1;
-        resolve({
-          stdout: stdout || "",
-          stderr: stderr || "",
-          status,
-          timedOut,
-          error: error ? { code: error.code === undefined ? null : error.code, message: error.message } : null,
-        });
-      },
-    );
+    let settled = false;
+    let timedOut = false;
+    let overflowed = false;
+    let child = null;
+    let timer = null;
+    let killTimer = null;
+    const outChunks = [];
+    const errChunks = [];
+    let totalBytes = 0;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
+      resolve(result);
+    };
+    const buildResult = ({ status = 1, error = null }) => ({
+      stdout: Buffer.concat(outChunks).toString("utf8"),
+      stderr: Buffer.concat(errChunks).toString("utf8"),
+      status,
+      timedOut,
+      error,
+    });
+    const killTree = (signal = "SIGTERM") => {
+      if (child && Number.isInteger(child.pid) && child.pid > 0) {
+        try {
+          killProcessTree(child.pid, { signal });
+        } catch {}
+      }
+    };
+    try {
+      child = spawn(bin, Array.isArray(argv) ? argv.map(String) : [], {
+        cwd,
+        env,
+        windowsHide: true,
+        shell: false,
+        detached: process.platform !== "win32",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (error) {
+      finish(buildResult({
+        status: 1,
+        error: { code: error && error.code !== undefined ? error.code : null, message: error && error.message ? error.message : String(error) },
+      }));
+      return;
+    }
+    const collect = (chunk, chunks) => {
+      if (overflowed) return;
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
+      if (totalBytes + buffer.length > DEFAULT_OPENCODE_CLI_MAX_BUFFER) {
+        overflowed = true;
+        killTree("SIGKILL");
+        return;
+      }
+      chunks.push(buffer);
+      totalBytes += buffer.length;
+    };
+    child.stdout.on("data", (chunk) => collect(chunk, outChunks));
+    child.stderr.on("data", (chunk) => collect(chunk, errChunks));
+    child.on("error", (error) => {
+      finish(buildResult({
+        status: typeof error.code === "number" ? error.code : 1,
+        error: { code: error.code === undefined ? null : error.code, message: error.message },
+      }));
+    });
+    child.on("close", (code, signal) => {
+      let error = null;
+      if (timedOut) {
+        error = { code: "ETIMEDOUT", killed: true, signal: "SIGTERM", message: `opencode command timed out after ${bounded}ms` };
+      } else if (overflowed) {
+        error = { code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER", message: `opencode output exceeded ${DEFAULT_OPENCODE_CLI_MAX_BUFFER} bytes` };
+      } else if (signal) {
+        error = { code: signal, killed: true, signal, message: `opencode command terminated by signal ${signal}` };
+      }
+      const status = timedOut || overflowed ? 1 : (typeof code === "number" ? code : 1);
+      finish(buildResult({ status, error }));
+    });
+    timer = setTimeout(() => {
+      timedOut = true;
+      killTree("SIGTERM");
+      killTimer = setTimeout(() => {
+        killTree("SIGKILL");
+        finish(buildResult({
+          status: 1,
+          error: { code: "ETIMEDOUT", killed: true, signal: "SIGTERM", message: `opencode command timed out after ${bounded}ms` },
+        }));
+      }, OPENCODE_KILL_GRACE_MS);
+      if (typeof killTimer.unref === "function") killTimer.unref();
+    }, bounded);
   });
 }
 
 export class CliOpenCodeClient extends OpenCodeClient {
-  constructor({ bin = null, env = process.env, timeoutMs = 60000, serverUrl = null, runner = defaultOpenCodeCliRunner, cwd = process.cwd(), platform = process.platform } = {}) {
+  constructor({ bin = null, env = process.env, timeoutMs = DEFAULT_OPENCODE_CLI_TIMEOUT_MS, serverUrl = null, runner = defaultOpenCodeCliRunner, cwd = process.cwd(), platform = process.platform } = {}) {
     super({ timeoutMs });
     this.transport = "cli";
     this.bin = openCodeCliBin({ bin, env });
@@ -665,11 +893,11 @@ export async function createClient(opts = {}, cfg = {}, deps = {}) {
     throw new Error(`Invalid OpenCode transport "${transport}". Expected auto, http, or cli.`);
   }
   const explicitUrl = Boolean(opts.url || env.OPENCODE_SERVER_URL);
-  const requestTimeoutMs = Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0 ? opts.timeoutMs : 15000;
-  const probeTimeoutMs = Number.isFinite(cfg.openCodeProbeTimeoutMs) && cfg.openCodeProbeTimeoutMs > 0 ? cfg.openCodeProbeTimeoutMs : 1500;
+  const requestTimeoutMs = Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0 ? opts.timeoutMs : DEFAULT_OPENCODE_HTTP_TIMEOUT_MS;
+  const probeTimeoutMs = Number.isFinite(cfg.openCodeProbeTimeoutMs) && cfg.openCodeProbeTimeoutMs > 0 ? cfg.openCodeProbeTimeoutMs : DEFAULT_OPENCODE_PROBE_TIMEOUT_MS;
   const cliTimeoutMs = transport === "cli" && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0
     ? opts.timeoutMs
-    : Number.isFinite(cfg.openCodeCliTimeoutMs) && cfg.openCodeCliTimeoutMs > 0 ? cfg.openCodeCliTimeoutMs : 60000;
+    : Number.isFinite(cfg.openCodeCliTimeoutMs) && cfg.openCodeCliTimeoutMs > 0 ? cfg.openCodeCliTimeoutMs : DEFAULT_OPENCODE_CLI_TIMEOUT_MS;
   const password = env.OPENCODE_SERVER_PASSWORD || "";
   const username = env.OPENCODE_SERVER_USERNAME || "opencode";
 
@@ -947,7 +1175,7 @@ export const DEFAULT_PERMISSION_DWELL_SEC = 20;
 // least `dwellMs`. First-sighting timestamps persist in `.cache/permission-dwell.json` because
 // approve-safe and wakeup are separate processes that run minutes-to-hours apart: a single
 // instantaneous poll can never settle, while a request still pending across invocations does.
-export function evaluatePermissionDwell(pending, seen, { nowMs = Date.now(), dwellMs = 20000 } = {}) {
+export function evaluatePermissionDwell(pending, seen, { nowMs = Date.now(), dwellMs = DEFAULT_PERMISSION_DWELL_MS } = {}) {
   const next = {};
   const transient = [];
   const settled = [];
@@ -987,7 +1215,7 @@ export function writePermissionDwell(repoRoot, state) {
   try {
     const file = permissionDwellPath(repoRoot);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, `${JSON.stringify(state || {})}\n`, "utf8");
+    writeFileAtomicSync(file, `${JSON.stringify(state || {})}\n`, { encoding: "utf8" });
   } catch {}
 }
 
@@ -1166,7 +1394,7 @@ export async function cmdContext(opts) {
     pressure,
     contextUsage: usage ? "ok" : "unavailable",
     ageMinutes: age,
-    ageWarning: Number.isFinite(age) ? age >= (cfg.agentAgeWarnMin || 150) : false,
+    ageWarning: Number.isFinite(age) ? age >= (cfg.agentAgeWarnMin || DEFAULT_AGENT_AGE_WARN_MIN) : false,
   };
   if (opts.json) printJson(payload);
   else console.log(`Context ${opts.id}: ${payload.pressure} ${tokens === null ? "(context usage unavailable)" : `tokens=${tokens} (${Math.round((usage.percent || 0) * 100)}% of ${usage.window})`} age=${age}m${payload.ageWarning ? " (rotate: age >= threshold)" : ""}`);
@@ -1180,7 +1408,7 @@ function requireVal(argv, idx, flag) {
 }
 
 function parseArgs(argv) {
-  const opts = { command: null, repo: null, json: false, dryRun: false, apply: false, timeoutMs: 15000, delivery: "steer", transport: null, bin: null, help: false };
+  const opts = { command: null, repo: null, json: false, dryRun: false, apply: false, timeoutMs: DEFAULT_OPENCODE_HTTP_TIMEOUT_MS, delivery: "steer", transport: null, bin: null, help: false };
   let i = 0;
   if (argv.length === 0 || argv[0] === "-h" || argv[0] === "--help") {
     opts.help = true;

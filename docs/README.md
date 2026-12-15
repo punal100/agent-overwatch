@@ -4,6 +4,7 @@ Documentation follows the four-quadrant layout: **tutorials** walk through setup
 
 ## Releases
 
+- [Agent Overwatch v1.3.6 Release Notes](releases/v1.3.6.md)
 - [Agent Overwatch v1.3.5 Release Notes](releases/v1.3.5.md)
 - [Agent Overwatch v1.3.4 Release Notes](releases/v1.3.4.md)
 - [Agent Overwatch v1.3.3 Release Notes](releases/v1.3.3.md)
@@ -34,6 +35,7 @@ Documentation follows the four-quadrant layout: **tutorials** walk through setup
 
 ## How-To Guides
 
+- [Use Lean Web AI Supervisor Prompts (6 Copy-Paste Prompts)](how-to/web-supervisor-prompts.md)
 - [Schedule Generic Web Supervision Wakeups](how-to/web-supervision-schedule.md)
 - [Set Up a Dedicated T3 Cron Supervisor and Mechanical Self-Rotation](how-to/t3-self-rotation-and-cron.md)
 - [Drop-In Auto-Upgrade Prompts (Projects & Web AI Orchestrators)](how-to/upgrade-prompts.md)
@@ -51,6 +53,6 @@ Documentation follows the four-quadrant layout: **tutorials** walk through setup
 - [Why Dedicated Cron Threads and Mechanical Rotation Exist](explanation/why-dedicated-cron-and-rotation.md)
 - [Multi-Stage Adversarial Audits, Formal Invariants, Performance & Diataxis](explanation/multi-stage-audit-and-invariants.md)
 - [Context Engineering, Thin Coordinators & Why Pre-Compaction Rotation Beats `/compact`](explanation/context-engineering.md)
-- [The 7-Scenario Failure & Drift Recovery Taxonomy](explanation/recovery-taxonomy.md)
+- [The 8-Scenario Failure & Drift Recovery Taxonomy](explanation/recovery-taxonomy.md)
 - [Multi-Project Compute Policy & Anti-Substitution Fidelity Gate](explanation/multi-project-compute-policy.md)
 - [Opt-In Swarm Overlay: Demand, Pressure & ToS Separation](explanation/swarm-overlay.md)

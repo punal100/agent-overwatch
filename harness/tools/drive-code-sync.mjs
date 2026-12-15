@@ -9,16 +9,185 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { isMainModule, loadHarnessConfig, cleanGitEnv } from "./harness-config.mjs";
+import { spawnSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { isMainModule, loadHarnessConfig, cleanGitEnv as harnessCleanGitEnv } from "./harness-config.mjs";
+
+// Prefer the shared fs/git safety module; fall back gracefully when an older installed
+// scripts/agent copy does not yet ship it alongside this tool.
+let fsSafety = null;
+try {
+  fsSafety = await import("./fs-git-safety.mjs");
+} catch {
+  fsSafety = null;
+}
+
+const DRIVE_SYNC_GIT_MAX_BUFFER = 64 * 1024 * 1024;
+const PROCESS_PROBE_MAX_BUFFER = 4 * 1024 * 1024;
+const RCLONE_PROBE_MAX_BUFFER = 4 * 1024 * 1024;
+
+const safeCleanGitEnv = typeof fsSafety?.cleanGitEnv === "function" ? fsSafety.cleanGitEnv : harnessCleanGitEnv;
+
+const GIT_GLOBAL_VALUE_FLAGS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"]);
+
+function hasQuotepathArg(args) {
+  for (let index = 0; index < args.length; index++) {
+    const arg = String(args[index]);
+    if (arg === "--" || !arg.startsWith("-")) break;
+    if (/^-ccore\.quotepath=/i.test(arg)) return true;
+    if (arg === "-c" && index + 1 < args.length) {
+      if (/^core\.quotepath=/i.test(String(args[index + 1]))) return true;
+      index += 1;
+      continue;
+    }
+    if (GIT_GLOBAL_VALUE_FLAGS.has(arg)) index += 1;
+  }
+  return false;
+}
+
+function fallbackRunGitSync(args, opts = {}) {
+  const options = opts && typeof opts === "object" ? opts : {};
+  const rawArgs = Array.isArray(args) ? args.map(String) : [];
+  const finalArgs = hasQuotepathArg(rawArgs) || options.quotePath === true
+    ? rawArgs
+    : ["-c", "core.quotepath=false", ...rawArgs];
+  const baseEnv = options.env && typeof options.env === "object" ? { ...process.env, ...options.env } : process.env;
+  try {
+    return spawnSync("git", finalArgs, {
+      cwd: options.cwd || process.cwd(),
+      env: safeCleanGitEnv(baseEnv),
+      encoding: options.encoding || "utf8",
+      timeout: options.timeout,
+      maxBuffer: Number.isFinite(options.maxBuffer) && options.maxBuffer > 0 ? options.maxBuffer : DRIVE_SYNC_GIT_MAX_BUFFER,
+      windowsHide: true,
+      shell: false,
+    });
+  } catch (error) {
+    return { status: null, signal: null, stdout: "", stderr: "", error };
+  }
+}
+
+const safeRunGitSync = typeof fsSafety?.runGitSync === "function" ? fsSafety.runGitSync : fallbackRunGitSync;
+
+function fallbackValidateSafeRelativePath(relPath) {
+  if (typeof relPath !== "string" || !relPath) return { ok: false, reason: "INVALID_PATH", value: null };
+  if (relPath.includes("\0") || /[\x00-\x1f\x7f]/.test(relPath)) return { ok: false, reason: "CONTROL_CHAR", value: null };
+  if (relPath.includes(":") || path.posix.isAbsolute(relPath) || path.win32.isAbsolute(relPath) || /^[\\/]/.test(relPath)) {
+    return { ok: false, reason: "ABSOLUTE_PATH", value: null };
+  }
+  const normalized = relPath.replace(/\\/g, "/");
+  for (const segment of normalized.split("/")) {
+    if (!segment || segment === "." || segment === ".." || /[. ]$/.test(segment)) {
+      return { ok: false, reason: "UNSAFE_SEGMENT", value: null };
+    }
+    const base = segment.split(".")[0].trimEnd().toUpperCase();
+    if (/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(base)) {
+      return { ok: false, reason: "RESERVED_DEVICE_NAME", value: null };
+    }
+  }
+  return { ok: true, reason: null, value: normalized };
+}
+
+const safeValidateSafeRelativePath = typeof fsSafety?.validateSafeRelativePath === "function"
+  ? fsSafety.validateSafeRelativePath
+  : fallbackValidateSafeRelativePath;
+
+function fallbackWriteFileAtomicSync(targetPath, content, opts = {}) {
+  const options = typeof opts === "string"
+    ? { encoding: opts }
+    : (opts && typeof opts === "object" ? opts : {});
+  const target = path.resolve(targetPath);
+  const dir = path.dirname(target);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = path.join(dir, `.${path.basename(target)}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`);
+  const writeOpts = { encoding: options.encoding === undefined ? "utf8" : options.encoding };
+  if (options.mode !== undefined) writeOpts.mode = options.mode;
+  let renamed = false;
+  try {
+    fs.writeFileSync(tmp, content, writeOpts);
+    fs.renameSync(tmp, target);
+    renamed = true;
+    return target;
+  } finally {
+    if (!renamed) {
+      try {
+        fs.unlinkSync(tmp);
+      } catch {}
+    }
+  }
+}
+
+const safeWriteFileAtomicSync = typeof fsSafety?.writeFileAtomicSync === "function"
+  ? fsSafety.writeFileAtomicSync
+  : fallbackWriteFileAtomicSync;
 
 export const LOCK_FILE_NAME = "agent-overwatch-drive-sync.lock";
 export const DEFAULT_MAX_MIB = 250;
 export const DEFAULT_TRANSFERS = 3;
 export const DEFAULT_CHECKERS = 6;
 export const DEFAULT_PACER_MIN_SLEEP = "100ms";
+export const DEFAULT_LOCK_MAX_AGE_MS = 6 * 3600 * 1000;
+export const DEFAULT_LOCK_HEARTBEAT_MS = 30000;
+export const DRIVE_SYNC_RECEIPT_FILE = "_DRIVE_SYNC_RECEIPT.json";
+export const LOCAL_SYNC_RECEIPT_REL = ".cache/drive-sync-receipt.json";
+export const COMPLETE_MARKER_FILE = "_COMPLETE.json";
 const LOCK_POLL_INTERVAL_MS = 1000;
+
+function asciiJsonStringify(value, space = 2) {
+  return JSON.stringify(value, null, space).replace(/[^\x00-\x7F]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+function sha256Hex(value) {
+  return createHash("sha256").update(String(value)).digest("hex");
+}
+
+function compareCodePoint(a, b) {
+  const left = String(a);
+  const right = String(b);
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function normalizePathList(files) {
+  const list = Array.isArray(files) ? files : [];
+  return list
+    .map((item) => {
+      if (typeof item === "string") return item.replace(/\\/g, "/");
+      if (item && typeof item === "object" && item.path !== undefined) return String(item.path).replace(/\\/g, "/");
+      return "";
+    })
+    .filter(Boolean);
+}
+
+function createRandomNonce() {
+  try {
+    return randomBytes(12).toString("hex");
+  } catch {
+    return `${Date.now().toString(16)}${Math.random().toString(16).slice(2, 14)}`;
+  }
+}
+
+export function isUnsupportedWindowsShim(bin, platform = process.platform) {
+  if (platform !== "win32") return false;
+  const candidate = Array.isArray(bin) ? bin[0] : bin;
+  return typeof candidate === "string" && /\.(?:cmd|bat)$/i.test(candidate.trim());
+}
+
+function spawnRcloneSync(bin, args, options = {}) {
+  const commandArgs = Array.isArray(args) ? args.map(String) : [];
+  if (isUnsupportedWindowsShim(bin)) {
+    const label = Array.isArray(bin) ? bin[0] : bin;
+    const error = Object.assign(
+      new Error(`Refusing Windows batch shim "${label}" (UNSUPPORTED_SHIM); pass native rclone.exe instead.`),
+      { code: "UNSUPPORTED_SHIM" },
+    );
+    return { status: null, signal: null, stdout: "", stderr: "", error };
+  }
+  if (Array.isArray(bin)) {
+    const [head, ...prefix] = bin.map(String);
+    return spawnSync(head, [...prefix, ...commandArgs], { windowsHide: true, ...options });
+  }
+  return spawnSync(bin, commandArgs, { windowsHide: true, ...options });
+}
 
 const SECRET_PATTERNS = [
   { reason: "env-file", re: /(^|\/)\.env(?:$|\.[^/]*$)/i },
@@ -67,18 +236,135 @@ export function classifyTrackedFile(relPath) {
   return { excluded: false, reason: null };
 }
 
+function defaultGitRunner(args, cwd) {
+  try {
+    return safeRunGitSync(args, {
+      cwd,
+      env: safeCleanGitEnv(),
+      encoding: "utf8",
+      maxBuffer: DRIVE_SYNC_GIT_MAX_BUFFER,
+    });
+  } catch {
+    return null;
+  }
+}
+
+function gitOutputText(result) {
+  if (result === null || result === undefined) return null;
+  if (typeof result === "string") return result;
+  if (typeof result === "object" && typeof result.stdout === "string") {
+    if (result.error || (Number.isInteger(result.status) && result.status !== 0)) return null;
+    return result.stdout;
+  }
+  return null;
+}
+
+function invokeGitRunner(run, args, cwd) {
+  try {
+    const direct = run(args, cwd);
+    if (direct !== undefined && direct !== null) return direct;
+  } catch {}
+  try {
+    const packaged = run({ args, cwd });
+    if (packaged !== undefined && packaged !== null) return packaged;
+  } catch {}
+  return null;
+}
+
+function gitArgsWithQuotepath(args) {
+  const list = Array.isArray(args) ? args.map(String) : [];
+  return hasQuotepathArg(list) ? list : ["-c", "core.quotepath=false", ...list];
+}
+
+export function inspectGitSyncState(repoRoot, { gitRunner } = {}) {
+  const root = path.resolve(repoRoot);
+  const run = typeof gitRunner === "function" ? gitRunner : defaultGitRunner;
+  const call = (args) => invokeGitRunner(run, gitArgsWithQuotepath(args), root);
+  const headRaw = gitOutputText(call(["rev-parse", "--short", "HEAD"]));
+  const branchRaw = gitOutputText(call(["rev-parse", "--abbrev-ref", "HEAD"]));
+  const statusRaw = gitOutputText(call(["status", "--porcelain", "--untracked-files=no"]));
+  const head = headRaw && headRaw.trim() ? headRaw.trim() : null;
+  const branch = branchRaw && branchRaw.trim() ? branchRaw.trim() : null;
+  const statusLines = statusRaw ? statusRaw.split(/\r?\n/).filter((line) => line.length > 0) : [];
+  const dirtyFiles = [];
+  for (const line of statusLines) {
+    let rel = line.length >= 4 ? line.slice(3) : line.trim();
+    const arrow = rel.indexOf(" -> ");
+    if (arrow >= 0) rel = rel.slice(arrow + 4);
+    rel = rel.replace(/^"|"$/g, "");
+    if (rel) dirtyFiles.push(rel.replace(/\\/g, "/"));
+  }
+  const dirtyTrackedCount = statusLines.length;
+  return {
+    head,
+    branch,
+    dirtyTrackedCount,
+    dirtyFiles,
+    isDirty: dirtyTrackedCount > 0,
+  };
+}
+
+export function detectCaseCollisions(files) {
+  const list = normalizePathList(files);
+  const groups = new Map();
+  for (const rel of list) {
+    const lower = rel.toLowerCase();
+    if (!groups.has(lower)) groups.set(lower, []);
+    groups.get(lower).push(rel);
+  }
+  const collisions = [];
+  for (const [lower, paths] of groups.entries()) {
+    if (paths.length > 1) {
+      const unique = [...new Set(paths)].sort(compareCodePoint);
+      if (unique.length > 1) collisions.push({ lower, paths: unique });
+    }
+  }
+  collisions.sort((a, b) => compareCodePoint(a.lower, b.lower));
+  return collisions;
+}
+
+export function detectCaseRenameDrift(currentPaths, previousPaths) {
+  const current = normalizePathList(currentPaths);
+  const previous = normalizePathList(previousPaths);
+  if (previous.length === 0) return [];
+  const previousByLower = new Map();
+  for (const rel of previous) {
+    const lower = rel.toLowerCase();
+    if (!previousByLower.has(lower)) previousByLower.set(lower, new Set());
+    previousByLower.get(lower).add(rel);
+  }
+  const drift = [];
+  const seen = new Set();
+  for (const cur of current) {
+    const candidates = previousByLower.get(cur.toLowerCase());
+    if (!candidates) continue;
+    for (const prev of candidates) {
+      if (prev === cur) continue;
+      const key = `${cur}\u0000${prev}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      drift.push({ current: cur, previous: prev });
+    }
+  }
+  drift.sort((a, b) => compareCodePoint(a.current, b.current) || compareCodePoint(a.previous, b.previous));
+  return drift;
+}
+
 export function collectWhitelist(repoRoot, { excludeRegexes = [], forceInclude = [], maxFileSize = 25 * 1024 * 1024 } = {}) {
   const root = path.resolve(repoRoot);
   let raw;
   try {
-    raw = execFileSync("git", ["ls-files", "-z"], {
+    const result = safeRunGitSync(["ls-files", "--stage", "-z"], {
       cwd: root,
-      env: cleanGitEnv(),
+      env: safeCleanGitEnv(),
       encoding: "buffer",
-      stdio: ["ignore", "pipe", "ignore"],
-      maxBuffer: 64 * 1024 * 1024,
-      windowsHide: true,
+      maxBuffer: DRIVE_SYNC_GIT_MAX_BUFFER,
     });
+    if (!result || result.error || result.status !== 0) {
+      const detail = result && result.error ? result.error.message : `exit ${result ? result.status : "unknown"}`;
+      throw new Error(detail);
+    }
+    raw = Buffer.isBuffer(result.stdout) ? result.stdout : Buffer.from(String(result.stdout || ""), "utf8");
   } catch (err) {
     throw new Error(`git ls-files failed in "${root}": ${err && err.message ? err.message : String(err)}`);
   }
@@ -86,12 +372,27 @@ export function collectWhitelist(repoRoot, { excludeRegexes = [], forceInclude =
   const allow = new Set(forceInclude.map((p) => String(p).replace(/\\/g, "/")));
   const files = [];
   const skipped = [];
+  const submodules = [];
+  const seenRel = new Set();
   let totalBytes = 0;
 
   for (const entry of entries) {
-    const rel = entry.replace(/\\/g, "/");
-    if (!rel || rel.includes("\n") || rel.includes("\r") || rel.includes("\u0000")) {
+    const match = entry.match(/^(\d{6}) ([0-9a-fA-F]+) ([0-3])\t([\s\S]*)$/);
+    const mode = match ? match[1] : null;
+    const rel = (match ? match[4] : entry).replace(/\\/g, "/");
+    if (!rel || !safeValidateSafeRelativePath(rel).ok) {
       skipped.push({ path: rel, reason: "unsafe-filename" });
+      continue;
+    }
+    if (seenRel.has(rel)) continue;
+    seenRel.add(rel);
+    if (mode === "160000") {
+      skipped.push({ path: rel, reason: "submodule" });
+      submodules.push(rel);
+      continue;
+    }
+    if (mode === "120000") {
+      skipped.push({ path: rel, reason: "symlink" });
       continue;
     }
     const verdict = classifyTrackedFile(rel);
@@ -149,11 +450,210 @@ export function collectWhitelist(repoRoot, { excludeRegexes = [], forceInclude =
     files.push({ path: rel, bytes: stat.size });
     totalBytes += stat.size;
   }
-  files.sort((a, b) => a.path.localeCompare(b.path));
-  return { files, skipped, totalBytes };
+  files.sort((a, b) => compareCodePoint(a.path, b.path));
+  submodules.sort(compareCodePoint);
+  const skippedByReason = {};
+  for (const item of skipped) {
+    const reason = item && item.reason ? String(item.reason) : "unknown";
+    skippedByReason[reason] = (skippedByReason[reason] || 0) + 1;
+  }
+  const caseCollisions = detectCaseCollisions(files);
+  return { files, skipped, skippedByReason, totalBytes, submodules, caseCollisions };
+}
+
+export function buildSyncReceipt({
+  head = null,
+  branch = null,
+  dirty = false,
+  mode = "copy",
+  remote = null,
+  files = [],
+  bytes = 0,
+  skipped = 0,
+  skippedByReason = {},
+  syncedAt = null,
+} = {}) {
+  const paths = normalizePathList(files).sort(compareCodePoint);
+  for (const relPath of paths) {
+    const verdict = safeValidateSafeRelativePath(relPath);
+    if (!verdict.ok) throw new Error(`Unsafe relative path "${relPath}" (${verdict.reason}).`);
+  }
+  const reasons = {};
+  if (skippedByReason && typeof skippedByReason === "object") {
+    for (const key of Object.keys(skippedByReason).sort(compareCodePoint)) {
+      const count = Number(skippedByReason[key]);
+      if (Number.isFinite(count) && count >= 0) reasons[key] = Math.floor(count);
+    }
+  }
+  const skippedCount = Array.isArray(skipped) ? skipped.length : (Number.isFinite(Number(skipped)) ? Math.max(0, Math.floor(Number(skipped))) : 0);
+  return {
+    schemaVersion: 1,
+    syncedAt: syncedAt || new Date().toISOString(),
+    head: head ? String(head) : null,
+    branch: branch ? String(branch) : null,
+    dirty: Boolean(dirty),
+    mode: String(mode || "copy"),
+    remote: remote ? String(remote) : null,
+    files: paths.length,
+    bytes: Number.isFinite(Number(bytes)) ? Math.max(0, Math.floor(Number(bytes))) : 0,
+    skipped: skippedCount,
+    skippedByReason: reasons,
+    manifestSha256: sha256Hex(paths.join("\n")),
+  };
+}
+
+export function writeLocalSyncReceipt(repoRoot, receipt) {
+  const root = path.resolve(repoRoot);
+  const target = path.join(root, LOCAL_SYNC_RECEIPT_REL);
+  safeWriteFileAtomicSync(target, `${asciiJsonStringify(receipt, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  return target;
+}
+
+export function readLocalSyncReceipt(repoRoot) {
+  const root = path.resolve(repoRoot);
+  const target = path.join(root, LOCAL_SYNC_RECEIPT_REL);
+  try {
+    const stat = fs.lstatSync(target);
+    if (!stat.isFile() || stat.isSymbolicLink()) return null;
+    const parsed = JSON.parse(fs.readFileSync(target, "utf8").replace(/^\uFEFF/, ""));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function isTempOrDotFile(name) {
+  if (!name || name.startsWith(".")) return true;
+  if (name === COMPLETE_MARKER_FILE) return true;
+  if (/\.(?:tmp|temp|part|swp|swx)(?:\.|$)/i.test(name) || name.endsWith("~")) return true;
+  return false;
+}
+
+export function buildBundleCompletePayload(bundleDir, { head = null, createdAt = null } = {}) {
+  const root = path.resolve(bundleDir);
+  const stat = fs.statSync(root);
+  if (!stat.isDirectory()) throw new Error(`Bundle path is not a directory: ${root}`);
+  const files = [];
+  function walk(dir) {
+    const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => compareCodePoint(a.name, b.name));
+    for (const entry of entries) {
+      if (isTempOrDotFile(entry.name)) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      const fileStat = fs.statSync(full);
+      const rel = path.relative(root, full).split(path.sep).join("/");
+      const verdict = safeValidateSafeRelativePath(rel);
+      if (!verdict.ok) throw new Error(`Unsafe bundle relative path "${rel}" (${verdict.reason}).`);
+      const content = fs.readFileSync(full);
+      files.push({
+        path: rel,
+        bytes: fileStat.size,
+        sha256: createHash("sha256").update(content).digest("hex"),
+      });
+    }
+  }
+  walk(root);
+  files.sort((a, b) => compareCodePoint(a.path, b.path));
+  const totalBytes = files.reduce((sum, row) => sum + row.bytes, 0);
+  const manifestSha256 = sha256Hex(files.map((row) => `${row.path}\t${row.sha256}`).join("\n"));
+  return {
+    schemaVersion: 1,
+    createdAt: createdAt || new Date().toISOString(),
+    head: head ? String(head) : null,
+    fileCount: files.length,
+    totalBytes,
+    files,
+    manifestSha256,
+  };
+}
+
+export function writeBundleCompleteMarker(bundleDir, opts = {}) {
+  const root = path.resolve(bundleDir);
+  const payload = buildBundleCompletePayload(root, opts);
+  const target = path.join(root, COMPLETE_MARKER_FILE);
+  safeWriteFileAtomicSync(target, `${asciiJsonStringify(payload, 2)}\n`, { encoding: "utf8", mode: 0o644 });
+  return payload;
+}
+
+export function buildDedupeCheckArgs({ remote, configPath = null } = {}) {
+  const args = ["dedupe", "--dedupe-mode", "list", "--dry-run", String(remote || "")];
+  if (configPath) args.push("--config", String(configPath));
+  return args;
+}
+
+export function parseDedupeOutput(output) {
+  const lines = String(output ?? "").split(/\r?\n/);
+  let headerCount = 0;
+  const pathCounts = new Map();
+  const pathSamples = [];
+  const entries = [];
+  for (const rawLine of lines) {
+    const line = rawLine.replace(/^\d{4}\/\d{2}\/\d{2}\s+\d{2}:\d{2}:\d{2}\s+(?:INFO|NOTICE|ERROR|DEBUG|WARNING)\s*:\s*/i, "").trim();
+    if (!line) continue;
+    const pathNotice = line.match(/^(.+?):\s+(?:found\s+)?(\d+)\s+(?:(?:files?|director(?:y|ies)|dirs?)\s+with\s+duplicate\s+names?|duplicate\s+(?:files?|director(?:y|ies)|dirs?)|duplicates?)\b/i);
+    if (pathNotice) {
+      const sample = pathNotice[1].trim();
+      const count = Number.parseInt(pathNotice[2], 10) || 0;
+      if (sample && count > 0) {
+        const previousCount = pathCounts.get(sample) || 0;
+        if (count > previousCount) pathCounts.set(sample, count);
+        if (!pathSamples.includes(sample)) pathSamples.push(sample);
+      }
+      continue;
+    }
+    const header = line.match(/^(?:found\s+)?(\d+)\s+(?:(?:files?|director(?:y|ies)|dirs?)\s+with\s+duplicate\s+names?|duplicate\s+(?:files?|director(?:y|ies)|dirs?)|duplicates?)\b/i);
+    if (header) {
+      headerCount += Number.parseInt(header[1], 10) || 0;
+      continue;
+    }
+    const numbered = line.match(/^\d+\)\s+(.+)$/);
+    if (numbered) {
+      let sample = numbered[1].trim();
+      sample = sample.replace(/\s+\(\s*\d+(?:\.\d+)?\s*(?:bytes?|b|k|m|g|t|ki|mi|gi|ti|kib|mib|gib|tib)?\s*\)$/i, "").trim();
+      if (sample) entries.push(sample);
+      continue;
+    }
+    const bullet = line.match(/^[-*]\s+(.+)$/);
+    if (bullet) {
+      let sample = bullet[1].trim();
+      sample = sample.replace(/\s+\(\s*\d+(?:\.\d+)?\s*(?:bytes?|b|k|m|g|t|ki|mi|gi|ti|kib|mib|gib|tib)?\s*\)$/i, "").trim();
+      if (sample) entries.push(sample);
+    }
+  }
+  const pathCount = [...pathCounts.values()].reduce((sum, count) => sum + count, 0);
+  const duplicateCount = Math.max(headerCount, pathCount, entries.length);
+  let samples;
+  if (pathSamples.length > 0) {
+    const seenSamples = new Set();
+    samples = [];
+    for (const sample of [...pathSamples, ...entries]) {
+      if (seenSamples.has(sample)) continue;
+      seenSamples.add(sample);
+      samples.push(sample);
+      if (samples.length >= 10) break;
+    }
+  } else {
+    samples = entries.slice(0, 10);
+  }
+  return {
+    hasDuplicates: duplicateCount > 0,
+    duplicateCount,
+    samples,
+  };
 }
 
 export function writeFileList(files, { dir = os.tmpdir(), name } = {}) {
+  for (const file of files) {
+    const relPath = file && typeof file === "object" ? file.path : file;
+    const verdict = safeValidateSafeRelativePath(relPath);
+    if (!verdict.ok) throw new Error(`Unsafe relative path "${relPath}" (${verdict.reason}).`);
+  }
   fs.mkdirSync(dir, { recursive: true });
   const fileName = name || `agent-overwatch-files-${process.pid}-${Date.now()}.txt`;
   const target = path.join(dir, fileName);
@@ -198,21 +698,33 @@ function createLockFileAtomically(target, jsonPayload) {
   }
 }
 
-export function acquireSyncLock({ lockPath, waitSec = 0, repoRoot = process.cwd(), nowMs = Date.now(), emptyGraceMs = EMPTY_LOCK_GRACE_MS } = {}) {
+export function acquireSyncLock({
+  lockPath,
+  waitSec = 0,
+  repoRoot = process.cwd(),
+  nowMs = null,
+  emptyGraceMs = EMPTY_LOCK_GRACE_MS,
+  maxAgeMs = DEFAULT_LOCK_MAX_AGE_MS,
+  heartbeatMs = DEFAULT_LOCK_HEARTBEAT_MS,
+  nonce = createRandomNonce(),
+} = {}) {
   const target = lockPath || path.join(os.tmpdir(), LOCK_FILE_NAME);
+  const startNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
   const payload = {
     pid: process.pid,
     host: os.hostname(),
     repo: path.resolve(repoRoot),
-    startedAt: new Date(nowMs).toISOString(),
+    startedAt: new Date(startNowMs).toISOString(),
     tool: "drive-code-sync",
+    nonce,
+    heartbeatMs,
   };
   const jsonPayload = JSON.stringify(payload);
   const deadline = Date.now() + Math.max(0, waitSec) * 1000;
   let reclaimAttempts = 0;
   for (;;) {
     if (createLockFileAtomically(target, jsonPayload)) {
-      return { acquired: true, lockPath: target, pid: process.pid };
+      return { acquired: true, lockPath: target, pid: process.pid, nonce };
     }
     let existing = null;
     let stat = null;
@@ -229,9 +741,19 @@ export function acquireSyncLock({ lockPath, waitSec = 0, repoRoot = process.cwd(
       } catch {}
     }
     const existingPid = existing && Number.isInteger(existing.pid) ? existing.pid : null;
+    const currentNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
     let alive = existingPid ? isPidAlive(existingPid) : false;
+    if (alive && Number.isFinite(maxAgeMs) && maxAgeMs > 0) {
+      let referenceMs = null;
+      if (existing && typeof existing.startedAt === "string") {
+        const parsed = Date.parse(existing.startedAt);
+        if (Number.isFinite(parsed)) referenceMs = parsed;
+      }
+      if (referenceMs === null && stat && stat.isFile()) referenceMs = stat.mtimeMs;
+      if (referenceMs !== null && currentNowMs - referenceMs > maxAgeMs) alive = false;
+    }
     if (!existing && stat && stat.isFile() && !stat.isSymbolicLink()) {
-      const ageMs = Date.now() - stat.mtimeMs;
+      const ageMs = currentNowMs - stat.mtimeMs;
       if (emptyGraceMs > 0 && ageMs < emptyGraceMs) {
         alive = true;
       }
@@ -249,7 +771,7 @@ export function acquireSyncLock({ lockPath, waitSec = 0, repoRoot = process.cwd(
         continue;
       }
       if (createLockFileAtomically(target, jsonPayload)) {
-        return { acquired: true, lockPath: target, pid: process.pid };
+        return { acquired: true, lockPath: target, pid: process.pid, nonce };
       }
       if (Date.now() >= deadline || reclaimAttempts >= MAX_LOCK_RECLAIM_ATTEMPTS) {
         return { acquired: false, lockPath: target, existingPid, existingRepo: existing && existing.repo };
@@ -263,11 +785,11 @@ export function acquireSyncLock({ lockPath, waitSec = 0, repoRoot = process.cwd(
   }
 }
 
-export function releaseSyncLock(lockPath) {
+export function releaseSyncLock(lockPath, { nonce } = {}) {
   if (!lockPath || !fs.existsSync(lockPath)) return;
   try {
     const existing = JSON.parse(fs.readFileSync(lockPath, "utf8"));
-    if (existing.pid === process.pid) fs.unlinkSync(lockPath);
+    if (existing.pid === process.pid && (!nonce || existing.nonce === nonce)) fs.unlinkSync(lockPath);
   } catch {}
 }
 
@@ -291,10 +813,128 @@ export function inspectSyncLock({ lockPath, nowMs = Date.now() } = {}) {
       ageSec: typeof existing.startedAt === "string"
         ? Math.max(0, Math.round((nowMs - Date.parse(existing.startedAt)) / 1000))
         : null,
+      nonce: typeof existing.nonce === "string" ? existing.nonce : null,
+      heartbeatMs: Number.isFinite(existing.heartbeatMs) ? existing.heartbeatMs : null,
     };
   } catch {
-    return { present: true, alive: false, pid: null, repo: null, startedAt: null, ageSec: null };
+    return { present: true, alive: false, pid: null, repo: null, startedAt: null, ageSec: null, nonce: null, heartbeatMs: null };
   }
+}
+
+function normalizeActiveRcloneCount(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return Math.max(0, Math.floor(value));
+  if (Array.isArray(value)) return value.length;
+  if (typeof value === "boolean") return value ? 1 : 0;
+  if (value && typeof value === "object") {
+    if (typeof value.count === "number" && Number.isFinite(value.count)) return Math.max(0, Math.floor(value.count));
+    if (Array.isArray(value.pids)) return value.pids.length;
+  }
+  return 0;
+}
+
+export function detectActiveRcloneProcesses({ platform = process.platform, runner } = {}) {
+  const run = typeof runner === "function"
+    ? runner
+    : (bin, args) => spawnSync(bin, args, {
+      encoding: "utf8",
+      timeout: 4000,
+      windowsHide: true,
+      maxBuffer: PROCESS_PROBE_MAX_BUFFER,
+    });
+  const invoke = (bin, args) => {
+    try {
+      const result = run(bin, args);
+      if (result !== undefined && result !== null) return result;
+    } catch {}
+    try {
+      const result = run({ command: bin, bin, args });
+      if (result !== undefined && result !== null) return result;
+    } catch {}
+    return null;
+  };
+  try {
+    if (platform === "win32") {
+      const res = invoke("tasklist", ["/FI", "IMAGENAME eq rclone.exe", "/FO", "CSV", "/NH"]);
+      if (res === null) return 0;
+      const stdout = typeof res === "string" ? res : (res && typeof res.stdout === "string" ? res.stdout : "");
+      const failed = res && typeof res === "object" && (res.error || (Number.isInteger(res.status) && res.status !== 0));
+      if (failed) return 0;
+      let count = 0;
+      for (const line of stdout.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        if (/^"rclone\.exe"/i.test(trimmed) || /(?:^|,)"?rclone\.exe"?/i.test(trimmed)) count++;
+      }
+      return count;
+    }
+    const res = invoke("pgrep", ["-x", "rclone"]);
+    if (res === null) return 0;
+    if (res && typeof res === "object" && res.error) return 0;
+    const status = res && typeof res === "object" ? res.status : 0;
+    if (status === 1) return 0;
+    if (status !== undefined && status !== 0) return 0;
+    const stdout = typeof res === "string" ? res : (res && typeof res.stdout === "string" ? res.stdout : "");
+    return stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).length;
+  } catch {
+    return 0;
+  }
+}
+
+export function classifyRcloneError(stderr = "", stdout = "", exitCode = 1) {
+  if (exitCode === 0) {
+    return { errorKind: "none", retryable: false, advice: "No rclone error." };
+  }
+  const text = `${String(stderr ?? "")}\n${String(stdout ?? "")}`;
+  if (/invalid_grant|token\s+(?:has\s+)?expired|expired\s+token|\b401\b|unauthorized|re-?authenticate|oauth2[^\n]*(?:expired|invalid)|credentials?\s+(?:have\s+)?expired/i.test(text)) {
+    return {
+      errorKind: "auth-expired",
+      retryable: false,
+      advice: "rclone authentication expired; re-run rclone config reconnect for the remote.",
+    };
+  }
+  if (/uploadLimitExceeded|upload\s*limit|daily\s+upload|\b750\s*GB\b|storageQuotaExceeded|storage\s*quota|quota[^\n]*storage|stop[-_]on[-_]upload[-_]limit|userRateLimitExceeded[^\n]*(?:upload|750|daily|stop)|(?:upload|750|daily|stop)[^\n]*userRateLimitExceeded/i.test(text)) {
+    return {
+      errorKind: "upload-limit",
+      retryable: false,
+      advice: "Google Drive upload limit or 750 GB/day storage quota reached; stop via --drive-stop-on-upload-limit and retry after the quota window resets.",
+    };
+  }
+  if (/userRateLimitExceeded|\brateLimitExceeded\b|rate\s*limit|too\s+many\s+requests|\b429\b|dailyLimitExceeded|userratelimit|quota\s+exceeded\s+for\s+quota\s+metric|queries\s+per\s+minute/i.test(text)) {
+    const sharedClientQuota = /\brateLimitExceeded\b/i.test(text) && !/\buserRateLimitExceeded\b/i.test(text);
+    return {
+      errorKind: "rate-limit",
+      retryable: true,
+      advice: sharedClientQuota
+        ? "Google Drive shared client ID rateLimitExceeded hit; configure a dedicated personal OAuth client_id and retry single-flight after a cool-down."
+        : "Google Drive userRateLimitExceeded/rate limit hit; keep single-flight, honor --drive-stop-on-upload-limit if at the 750 GB/day cap, and retry after a cool-down.",
+    };
+  }
+  if (/(?:remote|config|section|directory|file|bucket|object)[^\n]{0,40}\b(?:not\s+found|does\s+not\s+exist)\b|didn'?t\s+find\s+(?:section|remote|directory|file)|couldn'?t\s+find\s+(?:section|remote|directory|file)|(?:couldn'?t|could\s+not|can'?t|cannot)\s+find\s+(?:remote|config|section|directory|file)|no\s+such\s+remote|dirNotFound|\b404\b/i.test(text)) {
+    return {
+      errorKind: "remote-not-found",
+      retryable: false,
+      advice: "Verify the remote name, subdirectory, and --config path before retrying.",
+    };
+  }
+  if (/permission\s+denied|accessDenied|\b403\s+forbidden|forbidden|insufficient\s+permissions?|does\s+not\s+have\s+sufficient\s+permissions?|not\s+authorized|\bEACCES\b/i.test(text)) {
+    return {
+      errorKind: "permission-denied",
+      retryable: false,
+      advice: "Check Google Drive folder permissions and the OAuth scope for this remote.",
+    };
+  }
+  if (/dial\s+tcp|i\/o\s+timeout|timed?\s*out|\btimeout\b|deadline\s+exceeded|connection\s+refused|connection\s+reset|no\s+such\s+host|network\s+is\s+unreachable|temporary\s+failure|tls\s+handshake|\bEOF\b|broken\s+pipe|\bDNS\b/i.test(text)) {
+    return {
+      errorKind: "network",
+      retryable: true,
+      advice: "Transient network failure; verify connectivity and retry.",
+    };
+  }
+  return {
+    errorKind: "unknown",
+    retryable: false,
+    advice: "Inspect rclone stderr before retrying.",
+  };
 }
 
 export function listRcloneConfigs({ env = process.env, home = os.homedir(), platform = process.platform } = {}) {
@@ -362,6 +1002,7 @@ export function buildRcloneArgs({
   checkers = DEFAULT_CHECKERS,
   pacerMinSleep = DEFAULT_PACER_MIN_SLEEP,
   dryRun = false,
+  stopOnUploadLimit = true,
 } = {}) {
   const verb = mode === "sync" ? "sync" : "copy";
   const args = [verb, source, remote, "--files-from-raw", listPath];
@@ -369,6 +1010,7 @@ export function buildRcloneArgs({
   args.push(`--transfers=${transfers}`, `--checkers=${checkers}`, "--fast-list");
   args.push(`--drive-pacer-min-sleep=${pacerMinSleep}`, "--tpslimit=8");
   args.push("--stats=30s", "--stats-one-line");
+  if (stopOnUploadLimit) args.push("--drive-stop-on-upload-limit");
   if (dryRun) args.push("--dry-run", "-v");
   if (configPath) args.push("--config", configPath);
   return args;
@@ -397,9 +1039,31 @@ export function evaluateGuards({
   minFiles = 10,
   lastCount = null,
   minRatio = 0.5,
+  dirtyTrackedCount = 0,
+  allowDirty = false,
+  caseCollisions = [],
 }) {
   if (fileCount === 0) {
     return { ok: false, code: "EMPTY_LIST_ABORT", message: "Refusing to sync an empty file list (this would delete or skip the whole remote copy)." };
+  }
+  if (Number(dirtyTrackedCount) > 0 && !allowDirty) {
+    return {
+      ok: false,
+      code: "DIRTY_TREE_ABORT",
+      message: `Refusing to sync ${dirtyTrackedCount} dirty tracked file(s); commit/stash or pass --allow-dirty explicitly (--force never bypasses this guard).`,
+    };
+  }
+  const collisions = Array.isArray(caseCollisions) ? caseCollisions : [];
+  if (collisions.length > 0) {
+    const sample = collisions
+      .slice(0, 3)
+      .map((c) => (c && Array.isArray(c.paths) ? c.paths.join(" | ") : String(c)))
+      .join("; ");
+    return {
+      ok: false,
+      code: "CASE_COLLISION_ABORT",
+      message: `Refusing to sync ${collisions.length} case-insensitive path collision(s): ${sample} (--force never bypasses this guard).`,
+    };
   }
   if (fileCount < minFiles && !force) {
     return { ok: false, code: "MIN_FILES_ABORT", message: `Refusing to sync only ${fileCount} files (< --min-files ${minFiles}); pass --force to override.` };
@@ -449,6 +1113,12 @@ export function parseSyncArgs(argv) {
     allowMassDelete: false,
     dryRun: false,
     help: false,
+    allowDirty: false,
+    noReceipt: false,
+    writeComplete: null,
+    skipRcloneCheck: false,
+    stopOnUploadLimit: true,
+    checkDedupe: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -479,6 +1149,13 @@ export function parseSyncArgs(argv) {
     else if (a === "--max-delete-pct") opts.maxDeletePct = Number(val());
     else if (a === "--allow-mass-delete") opts.allowMassDelete = true;
     else if (a === "--dry-run") opts.dryRun = true;
+    else if (a === "--allow-dirty") opts.allowDirty = true;
+    else if (a === "--no-receipt") opts.noReceipt = true;
+    else if (a === "--write-complete") opts.writeComplete = val();
+    else if (a === "--skip-rclone-check") opts.skipRcloneCheck = true;
+    else if (a === "--no-stop-on-upload-limit") opts.stopOnUploadLimit = false;
+    else if (a === "--drive-stop-on-upload-limit") opts.stopOnUploadLimit = true;
+    else if (a === "--check-dedupe") opts.checkDedupe = true;
     else if (a === "-h" || a === "--help") opts.help = true;
     else throw new Error(`Unknown option "${a}". Run with --help for usage.`);
   }
@@ -487,12 +1164,14 @@ export function parseSyncArgs(argv) {
 
 export const SYNC_HELP = [
   "Usage: node scripts/agent/drive-code-sync.mjs --repo <path> --remote <name:subdir> [flags]",
+  "       node scripts/agent/drive-code-sync.mjs --write-complete <dir> [--remote <name:subdir> --apply]",
   "",
   "  --apply                 Actually run rclone (default: print the plan only)",
+  "  --allow-dirty           Allow --apply with dirty tracked files (default aborts DIRTY_TREE_ABORT)",
   "  --prune-remote          Mirror deletes with `sync --delete-excluded` (default: `copy`, no deletes)",
   "  --max-mib <N>           Payload cap in MiB (default 250, see .agent-harness.json)",
   "  --min-files <N>         Abort below N files (default 10)",
-  "  --force                 Override the min-files / payload / count cap (never the empty-list guard)",
+  "  --force                 Override min-files/payload/count/shrink caps (never empty-list/dirty/case-collision guards)",
   "  --wait-sec <N>          Queue behind the machine-wide lock for up to N seconds",
   "  --config <path>         Explicit rclone.conf path (never read or printed)",
   "  --transfers <N>         rclone transfers (default 3)",
@@ -503,6 +1182,12 @@ export const SYNC_HELP = [
   "  --dry-run               Run rclone with --dry-run",
   "  --exclude <regex>       Additional tracked-file exclusion (repeatable)",
   "  --include <path>        Force-include one tracked path (secrets are never overridable)",
+  "  --no-receipt            Skip local and remote _DRIVE_SYNC_RECEIPT.json writes after sync",
+  "  --write-complete <dir>  Write an atomic _COMPLETE.json marker for a bundle directory",
+  "  --skip-rclone-check     Skip the active-rclone process pre-flight check",
+  "  --drive-stop-on-upload-limit    Include --drive-stop-on-upload-limit (default)",
+  "  --no-stop-on-upload-limit       Omit --drive-stop-on-upload-limit from rclone args",
+  "  --check-dedupe          Run read-only `rclone dedupe --dry-run` before --apply (fail-closed)",
   "  --json                  Machine-readable summary",
 ].join("\n");
 
@@ -521,16 +1206,223 @@ function readSyncState(statePath) {
 
 function writeSyncState(statePath, payload) {
   try {
-    fs.writeFileSync(statePath, JSON.stringify(payload), "utf8");
+    safeWriteFileAtomicSync(statePath, JSON.stringify(payload), { encoding: "utf8" });
   } catch {}
 }
 
+function resolveSyncLockPath(opts) {
+  const custom = opts && typeof opts.lockPath === "string" ? opts.lockPath.trim() : "";
+  return custom ? path.resolve(custom) : path.join(os.tmpdir(), LOCK_FILE_NAME);
+}
+
+function hasReceiptDeleteNotice(output) {
+  const escaped = DRIVE_SYNC_RECEIPT_FILE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const noticeRe = new RegExp(`(?:NOTICE|INFO)\\s*:\\s*[^\\n]*${escaped}\\s*:\\s*(?:Skipped delete|Deleted)`, "i");
+  return noticeRe.test(String(output || ""));
+}
+
 function parseDeletedCount(output) {
-  const match = /Deleted:\s*(\d+)/i.exec(String(output || ""));
-  return match ? Number(match[1]) : null;
+  const text = String(output || "");
+  const match = /Deleted:\s*(\d+)/i.exec(text);
+  if (!match) return null;
+  let count = Number(match[1]);
+  if (count > 0 && hasReceiptDeleteNotice(text)) count -= 1;
+  return count;
+}
+
+function checkActiveRcloneGuard(opts) {
+  if (opts.skipRcloneCheck) return { skipped: true, active: 0 };
+  const detector = typeof opts.rcloneDetector === "function" ? opts.rcloneDetector : detectActiveRcloneProcesses;
+  let active = 0;
+  try {
+    active = normalizeActiveRcloneCount(detector({ platform: process.platform }));
+  } catch {
+    active = 0;
+  }
+  return { skipped: false, active };
+}
+
+function resolveConfigOrNull(opts) {
+  const configs = listRcloneConfigs();
+  let configPath = opts.config;
+  if (configPath) {
+    if (!fs.existsSync(configPath) || !fs.statSync(configPath).isFile()) {
+      return { error: `--config does not exist: ${configPath}` };
+    }
+    return { configPath };
+  }
+  if (configs.length === 0) {
+    return { error: `No rclone.conf found. Candidates: ${rcloneConfigCandidates().join(" | ")}. Pass --config <path>.` };
+  }
+  if (configs.length > 1) {
+    return { error: `Multiple rclone configs found (${configs.join(" | ")}); pass --config <path> to choose deliberately.` };
+  }
+  configPath = configs[0];
+  return { configPath };
+}
+
+function runWriteComplete(opts) {
+  const root = path.resolve(opts.repo || process.cwd());
+  const bundleDir = path.resolve(opts.writeComplete);
+  let head = null;
+  try {
+    head = inspectGitSyncState(root).head;
+  } catch {
+    head = null;
+  }
+  const remote = opts.remote ? validateRemote(opts.remote) : null;
+  const dryRun = Boolean(opts.dryRun);
+  const markerPath = path.join(bundleDir, COMPLETE_MARKER_FILE);
+  let tempMarkerPath = null;
+  const markerPayload = dryRun
+    ? buildBundleCompletePayload(bundleDir, { head })
+    : writeBundleCompleteMarker(bundleDir, { head });
+  const base = {
+    repo: root,
+    bundle: bundleDir,
+    files: markerPayload.fileCount,
+    bytes: markerPayload.totalBytes,
+    marker: markerPayload,
+  };
+  if (!opts.remote || !opts.apply) {
+    if (dryRun) {
+      if (opts.json) console.log(JSON.stringify({ status: "dry-run", ...base }, null, 2));
+      else console.log(`Bundle complete dry-run: ${markerPayload.fileCount} files, ${markerPayload.totalBytes} bytes (marker not written)`);
+      return 0;
+    }
+    if (opts.json) console.log(JSON.stringify({ status: "complete", ...base }, null, 2));
+    else console.log(`Bundle complete marker written: ${markerPath} (${markerPayload.fileCount} files, ${markerPayload.totalBytes} bytes)`);
+    return 0;
+  }
+  const waitSec = Number.isFinite(opts.waitSec) && opts.waitSec >= 0 ? opts.waitSec : 0;
+  const lock = acquireSyncLock({ lockPath: resolveSyncLockPath(opts), waitSec, repoRoot: root });
+  if (!lock.acquired) {
+    const message = `Another drive sync is running (pid ${lock.existingPid}, repo ${lock.existingRepo || "unknown"}). Re-run with --wait-sec <n> to queue.`;
+    if (opts.json) console.log(JSON.stringify({ status: "locked", message, remote, ...base }, null, 2));
+    else console.error(`Error: ${message}`);
+    return 3;
+  }
+  const cleanupTempMarker = () => {
+    if (tempMarkerPath) {
+      try { fs.unlinkSync(tempMarkerPath); } catch {}
+      tempMarkerPath = null;
+    }
+  };
+  const signalHandlers = [];
+  const installSignalHandlers = () => {
+    for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
+      const handler = () => {
+        cleanupTempMarker();
+        try { releaseSyncLock(lock.lockPath, { nonce: lock.nonce }); } catch {}
+        process.exit(code);
+      };
+      process.on(sig, handler);
+      signalHandlers.push([sig, handler]);
+    }
+  };
+  const removeSignalHandlers = () => {
+    for (const [sig, handler] of signalHandlers) {
+      try { process.removeListener(sig, handler); } catch {}
+    }
+    signalHandlers.length = 0;
+  };
+  installSignalHandlers();
+  try {
+    const active = checkActiveRcloneGuard(opts);
+    if (active.active > 0) {
+      const message = `Detected ${active.active} active rclone process(es); wait for them to finish or pass --skip-rclone-check.`;
+      if (opts.json) console.log(JSON.stringify({ status: "aborted", code: "ACTIVE_RCLONE_RUNNING", message, activeRclone: active.active, remote, ...base }, null, 2));
+      else console.error(`ABORT (ACTIVE_RCLONE_RUNNING): ${message}`);
+      return 3;
+    }
+    const childEnv = buildChildEnv();
+    const version = spawnRcloneSync(opts.rclone, ["version"], {
+      encoding: "utf8",
+      env: childEnv,
+      maxBuffer: RCLONE_PROBE_MAX_BUFFER,
+    });
+    if (version.error || version.status !== 0) {
+      const unsupportedShim = Boolean(version.error && version.error.code === "UNSUPPORTED_SHIM");
+      const message = unsupportedShim ? version.error.message : `rclone is not runnable ("${opts.rclone}"). Install rclone or pass --rclone <path>.`;
+      const failure = { status: "error", ...(unsupportedShim ? { code: "UNSUPPORTED_SHIM" } : {}), message, remote, ...base };
+      if (opts.json) console.log(JSON.stringify(failure, null, 2));
+      else console.error(`Error: ${message}`);
+      return 4;
+    }
+    const resolved = resolveConfigOrNull(opts);
+    if (resolved.error) {
+      if (opts.json) console.log(JSON.stringify({ status: "error", message: resolved.error, remote, ...base }, null, 2));
+      else console.error(`Error: ${resolved.error}`);
+      return 4;
+    }
+    const configPath = resolved.configPath;
+    const transfers = opts.transfers ?? DEFAULT_TRANSFERS;
+    const checkers = opts.checkers ?? DEFAULT_CHECKERS;
+    const pacerMinSleep = opts.pacerMinSleep ?? DEFAULT_PACER_MIN_SLEEP;
+    const stopOnUploadLimit = opts.stopOnUploadLimit !== false;
+    const bundleArgs = ["copy", bundleDir, remote, "--exclude", COMPLETE_MARKER_FILE];
+    for (const pattern of [".*", ".*/**", "*.tmp", "*.temp", "*.part", "*.swp", "*.swx", "*~"]) {
+      bundleArgs.push("--exclude", pattern);
+    }
+    bundleArgs.push(
+      "--fast-list",
+      "--transfers", String(transfers),
+      "--checkers", String(checkers),
+      "--drive-pacer-min-sleep", String(pacerMinSleep),
+      "--tpslimit=8",
+    );
+    if (stopOnUploadLimit) bundleArgs.push("--drive-stop-on-upload-limit");
+    if (dryRun) bundleArgs.push("--dry-run");
+    bundleArgs.push("--config", configPath);
+    const bundleResult = spawnRcloneSync(opts.rclone, bundleArgs, { encoding: "utf8", env: childEnv, maxBuffer: 32 * 1024 * 1024 });
+    if (!opts.json) {
+      if (bundleResult.stdout) process.stdout.write(bundleResult.stdout);
+      if (bundleResult.stderr) process.stderr.write(bundleResult.stderr);
+    }
+    const bundleOk = !bundleResult.error && bundleResult.status === 0;
+    if (!bundleOk) {
+      const classified = classifyRcloneError(bundleResult.stderr || "", bundleResult.stdout || "", bundleResult.status === null ? 1 : bundleResult.status);
+      const payload = { status: "failed", exitCode: bundleResult.status, remote, ...base, ...classified };
+      if (opts.json) console.log(JSON.stringify(payload, null, 2));
+      else console.log(`Bundle upload failed (rclone exit ${payload.exitCode}, ${classified.errorKind}).`);
+      return 4;
+    }
+    let uploadMarkerPath = markerPath;
+    if (dryRun) {
+      tempMarkerPath = path.join(os.tmpdir(), `agent-overwatch-complete-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}.json`);
+      fs.writeFileSync(tempMarkerPath, `${asciiJsonStringify(markerPayload, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+      uploadMarkerPath = tempMarkerPath;
+    }
+    const markerArgs = ["copyto", uploadMarkerPath, `${remote}/${COMPLETE_MARKER_FILE}`];
+    markerArgs.push("--drive-pacer-min-sleep", String(pacerMinSleep), "--tpslimit=8");
+    if (stopOnUploadLimit) markerArgs.push("--drive-stop-on-upload-limit");
+    if (dryRun) markerArgs.push("--dry-run");
+    markerArgs.push("--config", configPath);
+    const markerResult = spawnRcloneSync(opts.rclone, markerArgs, { encoding: "utf8", env: childEnv, maxBuffer: 32 * 1024 * 1024 });
+    if (!opts.json) {
+      if (markerResult.stdout) process.stdout.write(markerResult.stdout);
+      if (markerResult.stderr) process.stderr.write(markerResult.stderr);
+    }
+    const markerOk = !markerResult.error && markerResult.status === 0;
+    if (!markerOk) {
+      const classified = classifyRcloneError(markerResult.stderr || "", markerResult.stdout || "", markerResult.status === null ? 1 : markerResult.status);
+      const payload = { status: "failed", exitCode: markerResult.status, remote, ...base, ...classified };
+      if (opts.json) console.log(JSON.stringify(payload, null, 2));
+      else console.log(`Complete marker upload failed (rclone exit ${payload.exitCode}, ${classified.errorKind}).`);
+      return 4;
+    }
+    if (opts.json) console.log(JSON.stringify({ status: dryRun ? "dry-run" : "uploaded", exitCode: 0, configResolved: true, remote, ...base }, null, 2));
+    else console.log(`Bundle uploaded with ${COMPLETE_MARKER_FILE} last: ${markerPayload.fileCount} files, ${markerPayload.totalBytes} bytes (${remote})`);
+    return 0;
+  } finally {
+    removeSignalHandlers();
+    cleanupTempMarker();
+    releaseSyncLock(lock.lockPath, { nonce: lock.nonce });
+  }
 }
 
 export function runSync(opts) {
+  if (opts && opts.writeComplete) return runWriteComplete(opts);
   const cfg = loadHarnessConfig(opts.repo);
   const maxMiB = Number.isFinite(opts.maxMiB) && opts.maxMiB > 0
     ? opts.maxMiB
@@ -541,6 +1433,7 @@ export function runSync(opts) {
   const remote = validateRemote(opts.remote);
 
   const root = path.resolve(opts.repo);
+  const gitState = inspectGitSyncState(root);
   const whitelist = collectWhitelist(root, {
     excludeRegexes: opts.exclude,
     forceInclude: opts.include,
@@ -548,6 +1441,11 @@ export function runSync(opts) {
   });
   const statePath = syncStatePath(root, remote);
   const previous = readSyncState(statePath);
+  const previousPaths = previous && Array.isArray(previous.paths)
+    ? previous.paths.filter((relPath) => typeof relPath === "string" && safeValidateSafeRelativePath(relPath).ok)
+    : [];
+  const currentPaths = whitelist.files.map((f) => f.path);
+  const caseRenameDrift = detectCaseRenameDrift(currentPaths, previousPaths);
   const guard = evaluateGuards({
     fileCount: whitelist.files.length,
     totalBytes: whitelist.totalBytes,
@@ -555,21 +1453,25 @@ export function runSync(opts) {
     force: opts.force,
     minFiles: Number.isFinite(opts.minFiles) ? opts.minFiles : 10,
     lastCount: previous && Number.isFinite(previous.files) ? previous.files : null,
+    dirtyTrackedCount: gitState.dirtyTrackedCount,
+    allowDirty: Boolean(opts.allowDirty) || !opts.apply,
+    caseCollisions: whitelist.caseCollisions,
   });
   const mode = opts.pruneRemote ? "sync" : "copy";
+  const warningCodes = mode === "copy" && caseRenameDrift.length > 0 ? ["CASE_RENAME_DRIFT"] : [];
   const base = {
     repo: root,
     remote,
     mode,
     files: whitelist.files.length,
     skipped: whitelist.skipped.length,
+    skippedByReason: whitelist.skippedByReason,
+    submodules: whitelist.submodules,
+    caseCollisions: whitelist.caseCollisions,
     bytes: whitelist.totalBytes,
     mib: Number((whitelist.totalBytes / 1024 ** 2).toFixed(2)),
     maxMiB,
-    skippedByReason: whitelist.skipped.reduce((acc, item) => {
-      acc[item.reason] = (acc[item.reason] || 0) + 1;
-      return acc;
-    }, {}),
+    git: gitState,
   };
   if (!guard.ok) {
     const failure = { status: "aborted", code: guard.code, message: guard.message, ...base };
@@ -578,56 +1480,52 @@ export function runSync(opts) {
     return 2;
   }
   if (!opts.apply) {
+    const dirtyWarning = gitState.isDirty
+      ? `Working tree has ${gitState.dirtyTrackedCount} dirty tracked file(s); --apply aborts with DIRTY_TREE_ABORT unless --allow-dirty is passed.`
+      : null;
     const plan = {
       status: "plan",
       ...base,
-      transfers: opts.transfers,
-      checkers: opts.checkers,
-      pacerMinSleep: opts.pacerMinSleep,
+      ...(dirtyWarning ? { dirtyWarning } : {}),
+      caseRenameDrift,
+      warnings: warningCodes,
+      transfers: opts.transfers ?? DEFAULT_TRANSFERS,
+      checkers: opts.checkers ?? DEFAULT_CHECKERS,
+      pacerMinSleep: opts.pacerMinSleep ?? DEFAULT_PACER_MIN_SLEEP,
+      stopOnUploadLimit: opts.stopOnUploadLimit !== false,
       previousFiles: previous && Number.isFinite(previous.files) ? previous.files : null,
-      command: ["rclone", ...buildRcloneArgs({ mode, source: root, remote, listPath: "<list>", configPath: opts.config, transfers: opts.transfers, checkers: opts.checkers, pacerMinSleep: opts.pacerMinSleep })],
+      command: ["rclone", ...buildRcloneArgs({
+        mode,
+        source: root,
+        remote,
+        listPath: "<list>",
+        configPath: opts.config,
+        transfers: opts.transfers ?? DEFAULT_TRANSFERS,
+        checkers: opts.checkers ?? DEFAULT_CHECKERS,
+        pacerMinSleep: opts.pacerMinSleep ?? DEFAULT_PACER_MIN_SLEEP,
+        stopOnUploadLimit: opts.stopOnUploadLimit !== false,
+      })],
+      ...(opts.checkDedupe ? { checkDedupe: true, dedupeCommand: ["rclone", ...buildDedupeCheckArgs({ remote, configPath: opts.config })] } : {}),
     };
     if (opts.json) console.log(JSON.stringify(plan, null, 2));
     else {
       console.log(`Drive sync plan (${mode}): ${base.files} tracked files, ${base.mib} MiB (cap ${maxMiB} MiB), ${base.skipped} filtered out`);
+      if (base.submodules.length > 0) console.log(`  Submodules skipped: ${base.submodules.join(", ")}`);
+      if (Object.keys(base.skippedByReason).length > 0) {
+        const reasons = Object.keys(base.skippedByReason).sort().map((k) => `${k}=${base.skippedByReason[k]}`).join(", ");
+        console.log(`  Skipped by reason: ${reasons}`);
+      }
+      if (dirtyWarning) console.log(`  Warning (dirty tree): ${dirtyWarning}`);
+      if (warningCodes.includes("CASE_RENAME_DRIFT")) {
+        console.log(`  WARNING (CASE_RENAME_DRIFT): ${caseRenameDrift.length} case-only rename(s) detected; use --prune-remote to remove stale remote casing.`);
+      }
       console.log(`  ${plan.command.join(" ")}`);
       console.log("Plan only. Re-run with --apply to execute rclone.");
     }
     return 0;
   }
 
-  const version = spawnSync(opts.rclone, ["version"], { encoding: "utf8", env: buildChildEnv() });
-  if (version.error || version.status !== 0) {
-    const message = `rclone is not runnable ("${opts.rclone}"). Install rclone or pass --rclone <path>.`;
-    if (opts.json) console.log(JSON.stringify({ status: "error", message, ...base }, null, 2));
-    else console.error(`Error: ${message}`);
-    return 4;
-  }
-
-  const configs = listRcloneConfigs();
-  let configPath = opts.config;
-  if (configPath) {
-    if (!fs.existsSync(configPath) || !fs.statSync(configPath).isFile()) {
-      const message = `--config does not exist: ${configPath}`;
-      if (opts.json) console.log(JSON.stringify({ status: "error", message, ...base }, null, 2));
-      else console.error(`Error: ${message}`);
-      return 4;
-    }
-  } else if (configs.length === 0) {
-    const message = `No rclone.conf found. Candidates: ${rcloneConfigCandidates().join(" | ")}. Pass --config <path>.`;
-    if (opts.json) console.log(JSON.stringify({ status: "error", message, ...base }, null, 2));
-    else console.error(`Error: ${message}`);
-    return 4;
-  } else if (configs.length > 1) {
-    const message = `Multiple rclone configs found (${configs.join(" | ")}); pass --config <path> to choose deliberately.`;
-    if (opts.json) console.log(JSON.stringify({ status: "error", message, ...base }, null, 2));
-    else console.error(`Error: ${message}`);
-    return 4;
-  } else {
-    configPath = configs[0];
-  }
-
-  const lock = acquireSyncLock({ lockPath: path.join(os.tmpdir(), LOCK_FILE_NAME), waitSec, repoRoot: root });
+  const lock = acquireSyncLock({ lockPath: resolveSyncLockPath(opts), waitSec, repoRoot: root });
   if (!lock.acquired) {
     const message = `Another drive sync is running (pid ${lock.existingPid}, repo ${lock.existingRepo || "unknown"}). Re-run with --wait-sec <n> to queue.`;
     if (opts.json) console.log(JSON.stringify({ status: "locked", message, ...base }, null, 2));
@@ -635,15 +1533,105 @@ export function runSync(opts) {
     return 3;
   }
 
-  const listPath = writeFileList(whitelist.files);
+  let listPath = null;
+  let receiptTempPath = null;
+  const cleanupTemps = (forceList = false) => {
+    if (listPath && (!opts.keepList || forceList)) {
+      try { fs.unlinkSync(listPath); } catch {}
+    }
+    if (receiptTempPath) {
+      try { fs.unlinkSync(receiptTempPath); } catch {}
+      receiptTempPath = null;
+    }
+  };
+  const signalHandlers = [];
+  for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
+    const handler = () => {
+      cleanupTemps(true);
+      try { releaseSyncLock(lock.lockPath, { nonce: lock.nonce }); } catch {}
+      process.exit(code);
+    };
+    process.on(sig, handler);
+    signalHandlers.push([sig, handler]);
+  }
+  const removeSignalHandlers = () => {
+    for (const [sig, handler] of signalHandlers) {
+      try { process.removeListener(sig, handler); } catch {}
+    }
+    signalHandlers.length = 0;
+  };
+
   try {
+    const active = checkActiveRcloneGuard(opts);
+    if (active.active > 0) {
+      const message = `Detected ${active.active} active rclone process(es); wait for them to finish or pass --skip-rclone-check.`;
+      const failure = { status: "aborted", code: "ACTIVE_RCLONE_RUNNING", message, activeRclone: active.active, ...base };
+      if (opts.json) console.log(JSON.stringify(failure, null, 2));
+      else console.error(`ABORT (ACTIVE_RCLONE_RUNNING): ${message}`);
+      return 3;
+    }
+
     const childEnv = buildChildEnv();
+    const version = spawnRcloneSync(opts.rclone, ["version"], {
+      encoding: "utf8",
+      env: childEnv,
+      maxBuffer: RCLONE_PROBE_MAX_BUFFER,
+    });
+    if (version.error || version.status !== 0) {
+      const unsupportedShim = Boolean(version.error && version.error.code === "UNSUPPORTED_SHIM");
+      const message = unsupportedShim ? version.error.message : `rclone is not runnable ("${opts.rclone}"). Install rclone or pass --rclone <path>.`;
+      const failure = { status: "error", ...(unsupportedShim ? { code: "UNSUPPORTED_SHIM" } : {}), message, ...base };
+      if (opts.json) console.log(JSON.stringify(failure, null, 2));
+      else console.error(`Error: ${message}`);
+      return 4;
+    }
+
+    const resolved = resolveConfigOrNull(opts);
+    if (resolved.error) {
+      if (opts.json) console.log(JSON.stringify({ status: "error", message: resolved.error, ...base }, null, 2));
+      else console.error(`Error: ${resolved.error}`);
+      return 4;
+    }
+    const configPath = resolved.configPath;
+
+    if (opts.checkDedupe) {
+      const dedupeArgs = buildDedupeCheckArgs({ remote, configPath });
+      const dedupe = spawnRcloneSync(opts.rclone, dedupeArgs, { encoding: "utf8", env: childEnv, maxBuffer: 16 * 1024 * 1024 });
+      const dedupeOutput = `${dedupe.stdout || ""}\n${dedupe.stderr || ""}`;
+      const parsed = parseDedupeOutput(dedupeOutput);
+      if (parsed.hasDuplicates) {
+        const message = `rclone dedupe found ${parsed.duplicateCount} duplicate file(s); resolve them before syncing${parsed.samples.length ? ` (${parsed.samples.slice(0, 3).join(", ")})` : ""}.`;
+        const failure = { status: "aborted", code: "DRIVE_DUPLICATES_DETECTED", message, duplicateCount: parsed.duplicateCount, samples: parsed.samples, ...base };
+        if (opts.json) console.log(JSON.stringify(failure, null, 2));
+        else console.error(`ABORT (DRIVE_DUPLICATES_DETECTED): ${message}`);
+        return 2;
+      }
+      if (dedupe.error || (Number.isInteger(dedupe.status) && dedupe.status !== 0)) {
+        const exitCode = dedupe.status === null || dedupe.status === undefined ? 1 : dedupe.status;
+        const classified = classifyRcloneError(dedupe.stderr || "", dedupe.stdout || "", exitCode);
+        const message = `rclone dedupe check failed (exit ${exitCode}, ${classified.errorKind}); refusing to sync.`;
+        const failure = { status: "error", code: "DRIVE_DEDUPE_CHECK_FAILED", message, exitCode, ...classified, ...base };
+        if (opts.json) console.log(JSON.stringify(failure, null, 2));
+        else console.error(`Error (${failure.code}): ${message}`);
+        return 4;
+      }
+    }
+
+    listPath = writeFileList(whitelist.files);
     if (mode === "sync") {
       const preflightArgs = buildRcloneArgs({
-        mode, source: root, remote, listPath, configPath,
-        transfers: opts.transfers, checkers: opts.checkers, pacerMinSleep: opts.pacerMinSleep, dryRun: true,
+        mode,
+        source: root,
+        remote,
+        listPath,
+        configPath,
+        transfers: opts.transfers ?? DEFAULT_TRANSFERS,
+        checkers: opts.checkers ?? DEFAULT_CHECKERS,
+        pacerMinSleep: opts.pacerMinSleep ?? DEFAULT_PACER_MIN_SLEEP,
+        dryRun: true,
+        stopOnUploadLimit: opts.stopOnUploadLimit !== false,
       });
-      const preflight = spawnSync(opts.rclone, preflightArgs, { encoding: "utf8", env: childEnv });
+      const preflight = spawnRcloneSync(opts.rclone, preflightArgs, { encoding: "utf8", env: childEnv, maxBuffer: 32 * 1024 * 1024 });
       const deleted = parseDeletedCount(`${preflight.stdout || ""}\n${preflight.stderr || ""}`);
       const limit = Math.max(1, Math.ceil(whitelist.files.length * (Number.isFinite(opts.maxDeletePct) ? opts.maxDeletePct : 5) / 100));
       if (preflight.status !== 0) {
@@ -660,7 +1648,7 @@ export function runSync(opts) {
           return 2;
         }
       } else if (deleted > limit) {
-        const message = `Prune preflight would delete ${deleted} remote files (> ${limit}, ${opts.maxDeletePct}% of ${whitelist.files}). Use --allow-mass-delete if intended.`;
+        const message = `Prune preflight would delete ${deleted} remote files (> ${limit}, ${opts.maxDeletePct}% of ${whitelist.files.length}). Use --allow-mass-delete if intended.`;
         if (!opts.allowMassDelete) {
           if (opts.json) console.log(JSON.stringify({ status: "aborted", code: "DELETE_RATIO_ABORT", message, deleted, ...base }, null, 2));
           else console.error(`ABORT: ${message}`);
@@ -675,30 +1663,97 @@ export function runSync(opts) {
       remote,
       listPath,
       configPath,
-      transfers: opts.transfers,
-      checkers: opts.checkers,
-      pacerMinSleep: opts.pacerMinSleep,
+      transfers: opts.transfers ?? DEFAULT_TRANSFERS,
+      checkers: opts.checkers ?? DEFAULT_CHECKERS,
+      pacerMinSleep: opts.pacerMinSleep ?? DEFAULT_PACER_MIN_SLEEP,
       dryRun: Boolean(opts.dryRun),
+      stopOnUploadLimit: opts.stopOnUploadLimit !== false,
     });
-    const result = spawnSync(opts.rclone, args, { stdio: "inherit", env: childEnv });
-    const ok = result.status === 0;
-    if (ok && !opts.dryRun) {
-      writeSyncState(statePath, { repo: root, remote, files: whitelist.files.length, bytes: whitelist.totalBytes, at: new Date().toISOString() });
+    const result = spawnRcloneSync(opts.rclone, args, { encoding: "utf8", env: childEnv, maxBuffer: 32 * 1024 * 1024 });
+    if (!opts.json) {
+      if (result.stdout) process.stdout.write(result.stdout);
+      if (result.stderr) process.stderr.write(result.stderr);
     }
+    const exitCode = result.status === null || result.status === undefined ? (result.error ? 1 : 0) : result.status;
+    const ok = !result.error && exitCode === 0;
+    const receiptInfo = { written: false, uploaded: false };
+    if (ok && !opts.dryRun) {
+      const syncedAt = new Date().toISOString();
+      const receipt = buildSyncReceipt({
+        head: gitState.head,
+        branch: gitState.branch,
+        dirty: gitState.isDirty,
+        mode,
+        remote,
+        files: whitelist.files,
+        bytes: whitelist.totalBytes,
+        skipped: whitelist.skipped,
+        skippedByReason: whitelist.skippedByReason,
+        syncedAt,
+      });
+      writeSyncState(statePath, {
+        repo: root,
+        remote,
+        files: whitelist.files.length,
+        bytes: whitelist.totalBytes,
+        paths: currentPaths,
+        at: syncedAt,
+      });
+      if (!opts.noReceipt) {
+        try {
+          writeLocalSyncReceipt(root, receipt);
+          receiptInfo.written = true;
+        } catch {}
+        const tmp = path.join(os.tmpdir(), `agent-overwatch-receipt-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}.json`);
+        receiptTempPath = tmp;
+        try {
+          fs.writeFileSync(tmp, `${asciiJsonStringify(receipt, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+          const receiptArgs = ["copyto", tmp, `${remote}/${DRIVE_SYNC_RECEIPT_FILE}`];
+          if (configPath) receiptArgs.push("--config", configPath);
+          const receiptUpload = spawnRcloneSync(opts.rclone, receiptArgs, { encoding: "utf8", env: childEnv, maxBuffer: 16 * 1024 * 1024 });
+          receiptInfo.uploaded = !receiptUpload.error && receiptUpload.status === 0;
+        } catch {
+          receiptInfo.uploaded = false;
+        } finally {
+          try { fs.unlinkSync(tmp); } catch {}
+          receiptTempPath = null;
+        }
+      }
+    }
+    if (ok && !opts.dryRun && !opts.noReceipt && receiptInfo.uploaded === false) {
+      if (!warningCodes.includes("RECEIPT_UPLOAD_FAILED")) warningCodes.push("RECEIPT_UPLOAD_FAILED");
+    }
+    const failureClass = ok ? null : classifyRcloneError(result.stderr || "", result.stdout || "", exitCode);
     const payload = {
       status: ok ? (opts.dryRun ? "dry-run" : "synced") : "failed",
-      exitCode: result.status,
+      exitCode,
       configResolved: Boolean(configPath),
       ...base,
+      caseRenameDrift,
+      warnings: warningCodes,
+      ...(ok ? { receipt: receiptInfo } : { ...failureClass }),
     };
     if (opts.json) console.log(JSON.stringify(payload, null, 2));
-    else console.log(`Drive sync ${payload.status}: ${base.files} files, ${base.mib} MiB (${mode}, rclone exit ${payload.exitCode})`);
+    else {
+      console.log(`Drive sync ${payload.status}: ${base.files} files, ${base.mib} MiB (${mode}, rclone exit ${payload.exitCode})`);
+      if (base.submodules.length > 0) console.log(`  Submodules skipped: ${base.submodules.join(", ")}`);
+      if (Object.keys(base.skippedByReason).length > 0) {
+        const reasons = Object.keys(base.skippedByReason).sort().map((k) => `${k}=${base.skippedByReason[k]}`).join(", ");
+        console.log(`  Skipped by reason: ${reasons}`);
+      }
+      if (!ok && failureClass) console.log(`  errorKind=${failureClass.errorKind} retryable=${failureClass.retryable} advice=${failureClass.advice}`);
+      if (warningCodes.includes("CASE_RENAME_DRIFT")) {
+        console.log(`  WARNING (CASE_RENAME_DRIFT): ${caseRenameDrift.length} case-only rename(s) detected; use --prune-remote to remove stale remote casing.`);
+      }
+      if (warningCodes.includes("RECEIPT_UPLOAD_FAILED")) {
+        console.log(`  WARNING (RECEIPT_UPLOAD_FAILED): remote ${DRIVE_SYNC_RECEIPT_FILE} upload failed; local receipt written=${receiptInfo.written}.`);
+      }
+    }
     return ok ? 0 : 4;
   } finally {
-    if (!opts.keepList) {
-      try { fs.unlinkSync(listPath); } catch {}
-    }
-    releaseSyncLock(lock.lockPath);
+    removeSignalHandlers();
+    cleanupTemps(false);
+    releaseSyncLock(lock.lockPath, { nonce: lock.nonce });
   }
 }
 

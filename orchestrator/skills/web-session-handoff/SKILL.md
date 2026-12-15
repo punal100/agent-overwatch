@@ -1,6 +1,6 @@
 ---
 name: web-session-handoff
-description: Standing Web orchestrator protocol for manual session handoff, continuation, and context rollover between fresh sessions. Flushes durable state into repository and Drive artifacts first, then emits a pointer-only continuation prompt that passes the Stranger Test, and orients the successor from live tools instead of stale prose. Triggers on explicit or casual wrap-up, handoff, continuation, context-rollover, and fresh-session transition prompts such as "wrap up", "hand off", "continue in a new session", "roll over context", and "fresh session", plus any project, dataset, asset, requirement, or status prompt that implies the current session is ending.
+description: Use for manual handoff, continuation, context rollover, or a fresh session ("wrap up", "hand off", "continue in a new session", "roll over context") to flush durable state and emit a Stranger-Test pointer prompt.
 ---
 > **MANDATORY PRE-RESPONSE GATE (ZERO-PARROT):** Before answering any project, dataset, asset, requirement, or status question -- including leading or observational prompts without explicit mentions (`"should we / shouldn't we"`, `"could we / can we / can't we"`, `"is it / is X"`, `"i assume..."`, `"wait so..."`, `"did you..."`, `"why is..."`, `"which is better"`, `"seems like / looks idle / i noticed"`, `"question..."`, `"..., yes?"`) -- verify claims against live repo, Drive, or tool evidence, begin with a 1-line `Verified against:` header, never say features are "complete" without checking `TODO.md` + active roadmaps for unwired/deferred/blocked items, always inspect live T3 threads including child subagents (`t3_thread_list(includeSubagents=true)`) before claiming idle or recommending a rotation, let the newest `docs/reference/requirements/operator-words.md` override superseded terms, and flag hard governance violations (such as `freshSession: true` on the Main Orchestrator) directly as `VIOLATION`.
 # Web Session Handoff (Web Orchestrator Skill)
@@ -12,6 +12,10 @@ Carry a Web orchestrator session across a manual handoff without losing accepted
 - The operator says to wrap up, hand off, continue in a new session, roll over context, or open a fresh session.
 - The current session is approaching its rotation cutoffs and its successor must inherit exactly the same work.
 - A project, dataset, asset, requirement, or status prompt implies that the current session is ending.
+
+### Context-Rotted Outgoing-Session Escape Hatch
+
+If the outgoing session is already heavily context-rotted (repeated loops, contradictory claims, or lost decisions), skip asking it for a handoff and paste the blank template from [`web-session-handoff.md`](../../workflows/web-session-handoff.md) directly into a fresh session with only `<Project Name>` filled in, then let the successor verify live state and recover from durable artifacts.
 
 ## Artifact 1 - Flush Durable State First (Step 1)
 
@@ -70,3 +74,4 @@ Then:
 | Exceed `<= 20` pointer lines or `<= 5` constraints/dead ends with `WHY` | Long handoffs recreate the context rot they were meant to prevent |
 | Let the successor act on the handoff without a `Verified against:` header | Unverified continuation is indistinguishable from parroted memory |
 | Auto-dispatch or auto-launch the next slice from the successor | The operator owns the next prompt; a handoff is a pause, not a command |
+| Mix a recurring supervision loop (the periodic Web supervision prompt kind) into a manual `web-handoff` prompt | Recurring supervision loops have their own dedicated prompt and lifecycle; a manual handoff is a one-shot pause for the operator, and mixing the two breaks both contracts |

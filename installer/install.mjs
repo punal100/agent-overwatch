@@ -28,6 +28,7 @@ import {
   HarnessConfigError,
 } from "../harness/tools/harness-config.mjs";
 import { PACKAGE_NAME, PACKAGE_VERSION } from "./version.mjs";
+import { writeFileAtomicSync, detectGitLockFiles, validateSafeRelativePath } from "../harness/tools/fs-git-safety.mjs";
 
 export {
   PACKAGE_NAME,
@@ -77,24 +78,6 @@ function normRel(relPath) {
 function pathKey(relPath) {
   const norm = normRel(relPath);
   return process.platform === "win32" ? norm.toLowerCase() : norm;
-}
-
-function sleepSync(ms) {
-  const sab = new SharedArrayBuffer(4);
-  Atomics.wait(new Int32Array(sab), 0, 0, Math.max(1, ms));
-}
-
-function renameSyncWithRetry(src, dst, retries = 5) {
-  for (let attempt = 1; attempt <= retries; attempt++) {
-    try {
-      fs.renameSync(src, dst);
-      return;
-    } catch (err) {
-      const retryable = err && (err.code === "EPERM" || err.code === "EBUSY" || err.code === "EACCES");
-      if (!retryable || attempt === retries) throw err;
-      sleepSync(attempt * 60);
-    }
-  }
 }
 
 function assertNoSymlinkTarget(targetPath) {
@@ -177,11 +160,15 @@ function isOverwatchPackageRepo(repoRoot) {
   }
 }
 
-let atomicWriteSeq = 0;
-
 function writeTextAtomic(targetRoot, dst, content, { preserveEol = false } = {}) {
   assertNoSymlinkAncestors(targetRoot, dst);
-  fs.mkdirSync(path.dirname(dst), { recursive: true });
+  const relToRoot = path.relative(path.resolve(targetRoot), path.resolve(dst)).replace(/\\/g, "/");
+  if (relToRoot && relToRoot !== ".") {
+    const verdict = validateSafeRelativePath(relToRoot);
+    if (!verdict.ok) {
+      throw new HarnessConfigError("UNSAFE_PATH", `Refusing to write unsafe repository path "${relToRoot}" (${verdict.reason}).`);
+    }
+  }
   let finalText;
   if (preserveEol) {
     finalText = String(content || "");
@@ -189,19 +176,7 @@ function writeTextAtomic(targetRoot, dst, content, { preserveEol = false } = {})
     const normalized = normalizeLf(content);
     finalText = normalized.length === 0 ? "" : (normalized.endsWith("\n") ? normalized : `${normalized}\n`);
   }
-  const tmpPath = path.join(
-    path.dirname(dst),
-    `.${path.basename(dst)}.${process.pid}.${Date.now()}.${++atomicWriteSeq}.tmp`,
-  );
-  fs.writeFileSync(tmpPath, finalText, "utf8");
-  try {
-    renameSyncWithRetry(tmpPath, dst);
-  } catch (err) {
-    try {
-      fs.unlinkSync(tmpPath);
-    } catch {}
-    throw err;
-  }
+  writeFileAtomicSync(dst, finalText, { encoding: "utf8" });
 }
 
 function backupFile(targetRoot, dst, backupRoot, backedUp) {
@@ -267,11 +242,21 @@ function resolveGitLockCandidates(targetRoot, probeDir) {
   if (probeDir) {
     const gitDir = runGitSafe(["rev-parse", "--git-dir"], probeDir);
     if (gitDir && gitDir.trim()) {
-      candidates.add(path.resolve(probeDir, gitDir.trim(), "index.lock"));
+      const resolvedGitDir = path.resolve(probeDir, gitDir.trim());
+      candidates.add(path.join(resolvedGitDir, "index.lock"));
+      candidates.add(path.join(resolvedGitDir, "config.lock"));
     }
     const commonDir = runGitSafe(["rev-parse", "--git-common-dir"], probeDir);
     if (commonDir && commonDir.trim()) {
-      candidates.add(path.resolve(probeDir, commonDir.trim(), "index.lock"));
+      const resolvedCommonDir = path.resolve(probeDir, commonDir.trim());
+      candidates.add(path.join(resolvedCommonDir, "index.lock"));
+      candidates.add(path.join(resolvedCommonDir, "config.lock"));
+    }
+    const lockScan = detectGitLockFiles(probeDir, { _isGitProcessRunning: () => false });
+    if (lockScan.ok) {
+      for (const lockEntry of lockScan.locks) {
+        if (lockEntry && lockEntry.path) candidates.add(lockEntry.path);
+      }
     }
   }
   return [...candidates];

@@ -1,6 +1,6 @@
 ---
 name: opencode-agent
-description: Web Orchestrator skill for supervising and steering OpenCode Desktop (v2) via its official local shared background service over the self-hosted Remote MCP ultra-minimal 3-tool profile (run_command handles every launch and auto-promotes long runs into tracked background jobs; read_image and write_file complete the surface), Thin-Coordinator subagents, WAL-safe CLI inspection, single-quoted PowerShell dispatch, and direct 1.5-3h HANDOFF.md session rotation. Distinguishes T3-managed OpenCode threads from direct local daemon control with opencode-ctl.mjs --transport auto|http|cli and the opencode api fallback.
+description: Use when supervising, steering, rotating, or debugging OpenCode Desktop (v2) sessions over Remote MCP or opencode-ctl.mjs (--transport auto|http|cli and opencode api fallback).
 ---
 # OpenCode Agent (Web Orchestrator Skill)
 

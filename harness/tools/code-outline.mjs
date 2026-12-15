@@ -7,6 +7,17 @@ import { isMainModule, loadHarnessConfig } from "./harness-config.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
+// Default minimum UI font size in pixels when .agent-harness.json omits minUiFontPx.
+const DEFAULT_MIN_UI_FONT_PX = 12;
+// Maximum number of UI token findings printed by the CLI before truncating output.
+const MAX_CLI_TOKEN_FINDINGS = 15;
+// Line-number column width used by CLI outline output.
+const LINE_NUMBER_COLUMN_WIDTH = 4;
+// CSS declaration patterns reused by token definitions, hex colors, and font-size checks.
+const CSS_TOKEN_DECLARATION_RE = /^\s*(--[A-Za-z0-9_-]+)\s*:/;
+const CSS_HEX_COLOR_RE = /#[0-9a-fA-F]{3,8}\b/g;
+const CSS_FONT_SIZE_RE = /font-size\s*:\s*(\d+(?:\.\d+)?)px\b/i;
+
 const PATTERNS = {
   ts: [
     { kind: "component/fn", re: /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z0-9_]+)/ },
@@ -134,11 +145,11 @@ export function checkUiTokenHygiene(repoRoot = REPO_ROOT) {
   const tokensPath = tokensFile ? comparablePath(tokensFile) : null;
   if (tokensFile && fs.existsSync(tokensFile)) {
     for (const line of fs.readFileSync(tokensFile, "utf8").split(/\r?\n/)) {
-      const m = line.match(/^\s*(--[A-Za-z0-9_-]+)\s*:/);
+      const m = line.match(CSS_TOKEN_DECLARATION_RE);
       if (m) definedTokens.push(m[1]);
     }
   }
-  const minPx = cfg.minUiFontPx ?? 12;
+  const minPx = cfg.minUiFontPx ?? DEFAULT_MIN_UI_FONT_PX;
   const rawHex = [];
   const smallFonts = [];
   function walk(dir) {
@@ -160,9 +171,9 @@ export function checkUiTokenHygiene(repoRoot = REPO_ROOT) {
         const stripped = stripCodeComments(lines[i], inBlockComment, allowSlashComments);
         inBlockComment = stripped.inBlockComment;
         const ln = stripped.text;
-        const hexes = ln.match(/#[0-9a-fA-F]{3,8}\b/g);
+        const hexes = ln.match(CSS_HEX_COLOR_RE);
         if (hexes && e.name.endsWith(".css")) rawHex.push({ file: rel, line: i + 1, values: hexes, text: lines[i].trim() });
-        const fm = ln.match(/font-size\s*:\s*(\d+(?:\.\d+)?)px\b/i);
+        const fm = ln.match(CSS_FONT_SIZE_RE);
         if (fm && Number.parseFloat(fm[1]) < minPx) smallFonts.push({ file: rel, line: i + 1, px: Number.parseFloat(fm[1]), text: lines[i].trim() });
       }
     }
@@ -207,14 +218,14 @@ if (isMainModule(import.meta.url)) {
     if (tokensCheck) {
       const res = checkUiTokenHygiene(repoRoot);
       console.log(`tokens variables=${res.tokenCount}, CSS rawHex=${res.rawHex.length}, font<${res.minPx}px=${res.smallFonts.length}`);
-      for (const h of res.rawHex.slice(0, 15)) console.log(`  RAW_HEX ${h.file}:${h.line} [${h.values.join(",")}]: ${h.text}`);
-      for (const f of res.smallFonts.slice(0, 15)) console.log(`  SMALL_FONT ${f.file}:${f.line} [${f.px}px]: ${f.text}`);
+      for (const h of res.rawHex.slice(0, MAX_CLI_TOKEN_FINDINGS)) console.log(`  RAW_HEX ${h.file}:${h.line} [${h.values.join(",")}]: ${h.text}`);
+      for (const f of res.smallFonts.slice(0, MAX_CLI_TOKEN_FINDINGS)) console.log(`  SMALL_FONT ${f.file}:${f.line} [${f.px}px]: ${f.text}`);
       process.exit(strict && (res.rawHex.length > 0 || res.smallFonts.length > 0) ? 1 : 0);
     }
 
     const res = outlineFile(targetFile, repoRoot);
     console.log(`${res.file} (${res.totalLines} lines, ${res.symbols.length} symbols)`);
-    for (const s of res.symbols) console.log(`  ${String(s.startLine).padStart(4)}..${String(s.endLine).padStart(4)}  [${s.kind}] ${s.name}`);
+    for (const s of res.symbols) console.log(`  ${String(s.startLine).padStart(LINE_NUMBER_COLUMN_WIDTH)}..${String(s.endLine).padStart(LINE_NUMBER_COLUMN_WIDTH)}  [${s.kind}] ${s.name}`);
   } catch (err) {
     console.error(`Error: ${err && err.message ? err.message : String(err)}`);
     process.exit(1);

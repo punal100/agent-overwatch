@@ -7,7 +7,9 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { isMainModule, loadHarnessConfig, detectOperatorIdentities, cleanGitEnv, DEFAULT_HARNESS_CONFIG, stripInlineCodeSpans } from "./harness-config.mjs";
 import {
+  DEFAULT_SCAN_CONCURRENCY,
   scanTrackedFilesForPrivacy,
+  scanTrackedFilesForPrivacyAsync,
   listTrackedFiles,
   walkRepoFiles,
   collectIdentityPatterns,
@@ -17,6 +19,13 @@ import { analyzePromptText } from "./record-prompt.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const DIATAXIS_QUADRANTS = ["tutorials", "how-to", "reference", "explanation"];
+const BINARY_PROBE_BYTES = 4096;
+const SNIPPET_MAX_CHARS = 160;
+const MAX_TUTORIAL_TABLE_ROWS = 25;
+const DEFAULT_MAX_OPERATOR_WORDS_BYTES = 15360;
+const GIT_DIFF_MAX_BUFFER = 16 * 1024 * 1024;
+const CMAKE_MAX_BUFFER = 16 * 1024 * 1024;
+const DOC_READ_CONCURRENCY = DEFAULT_SCAN_CONCURRENCY;
 const MAX_HARDCODE_FILE_BYTES = 1 * 1024 * 1024;
 const HARDCODE_SOURCE_EXTS = new Set([".mjs", ".js", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".go", ".rs", ".sh", ".ps1"]);
 const JS_LIKE_EXTS = new Set([".mjs", ".js", ".cjs", ".ts", ".tsx", ".jsx"]);
@@ -65,8 +74,8 @@ function stripSourceCommentsFromLine(line, { ext, state = null }) {
   const templateFrames = Array.isArray(state && state.templateFrames)
     ? state.templateFrames.map((frame) => ({ inExpr: Boolean(frame.inExpr), braceDepth: Number(frame.braceDepth) || 0 }))
     : [];
-  let out = "";
-  let comments = "";
+  const outParts = [];
+  const commentParts = [];
   let inBlock = Boolean(state && state.inBlockComment);
   let quote = null;
   const topTemplate = () => (templateFrames.length > 0 ? templateFrames[templateFrames.length - 1] : null);
@@ -74,63 +83,87 @@ function stripSourceCommentsFromLine(line, { ext, state = null }) {
     const frame = topTemplate();
     return Boolean(frame && !frame.inExpr);
   };
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    const next = line[i + 1];
+  let i = 0;
+  while (i < line.length) {
     if (inBlock) {
-      comments += ch;
-      if (ch === "*" && next === "/") {
-        comments += next;
+      const close = line.indexOf("*/", i);
+      if (close === -1) {
+        commentParts.push(line.slice(i));
+        i = line.length;
+      } else {
+        commentParts.push(line.slice(i, close + 2));
         inBlock = false;
-        i++;
+        i = close + 2;
       }
       continue;
     }
     if (inTemplateText()) {
       const frame = topTemplate();
-      out += ch;
-      if (ch === "\\" && i + 1 < line.length) {
-        out += line[++i];
-      } else if (ch === "`") {
-        templateFrames.pop();
-      } else if (ch === "$" && next === "{") {
-        out += next;
+      const chunkStart = i;
+      while (i < line.length) {
+        const ch = line[i];
+        if (ch === "\\") {
+          i += i + 1 < line.length ? 2 : 1;
+          continue;
+        }
+        if (ch === "`") {
+          i++;
+          templateFrames.pop();
+          break;
+        }
+        if (ch === "$" && line[i + 1] === "{") {
+          i += 2;
+          frame.inExpr = true;
+          frame.braceDepth = 0;
+          break;
+        }
         i++;
-        frame.inExpr = true;
-        frame.braceDepth = 0;
       }
+      if (i > chunkStart) outParts.push(line.slice(chunkStart, i));
       continue;
     }
     if (quote) {
-      out += ch;
-      if (ch === "\\" && i + 1 < line.length) {
-        out += line[++i];
-      } else if (ch === quote) {
-        quote = null;
+      const chunkStart = i;
+      while (i < line.length) {
+        const ch = line[i];
+        if (ch === "\\") {
+          i += i + 1 < line.length ? 2 : 1;
+          continue;
+        }
+        i++;
+        if (ch === quote) {
+          quote = null;
+          break;
+        }
       }
+      if (i > chunkStart) outParts.push(line.slice(chunkStart, i));
       continue;
     }
+    const ch = line[i];
+    const next = line[i + 1];
     if (ch === "`" && jsLike) {
       templateFrames.push({ inExpr: false, braceDepth: 0 });
-      out += ch;
+      outParts.push(line.slice(i, i + 1));
+      i++;
       continue;
     }
     if (ch === '"' || ch === "'" || ch === "`") {
       quote = ch;
-      out += ch;
+      outParts.push(line.slice(i, i + 1));
+      i++;
       continue;
     }
     if (!hashComments && ch === "/" && next === "*") {
       inBlock = true;
-      comments += "/*";
-      i++;
+      commentParts.push("/*");
+      i += 2;
       continue;
     }
     if (!hashComments && ch === "/" && next === "/") {
-      comments += line.slice(i + 2);
+      commentParts.push(line.slice(i + 2));
       break;
     }
-    if (jsLike && ch === "/" && next !== "/" && next !== "*" && canStartRegexLiteral(out)) {
+    if (jsLike && ch === "/" && next !== "/" && next !== "*" && canStartRegexLiteral(outParts.join(""))) {
       // Consume regex literal including [...] character classes so /[/*]/ never opens a block comment.
       let j = i + 1;
       let inClass = false;
@@ -152,32 +185,42 @@ function stripSourceCommentsFromLine(line, { ext, state = null }) {
         j++;
       }
       if (closed) {
-        out += line.slice(i, j);
-        i = j - 1;
+        outParts.push(line.slice(i, j));
+        i = j;
         continue;
       }
     }
     if (hashComments && ch === "#") {
-      comments += line.slice(i + 1);
+      commentParts.push(line.slice(i + 1));
       break;
     }
     const exprFrame = topTemplate();
     if (exprFrame && exprFrame.inExpr) {
       if (ch === "{") {
         exprFrame.braceDepth += 1;
-        out += ch;
+        outParts.push(line.slice(i, i + 1));
+        i++;
         continue;
       }
       if (ch === "}") {
         if (exprFrame.braceDepth === 0) exprFrame.inExpr = false;
         else exprFrame.braceDepth -= 1;
-        out += ch;
+        outParts.push(line.slice(i, i + 1));
+        i++;
         continue;
       }
     }
-    out += ch;
+    const exprActive = Boolean(exprFrame && exprFrame.inExpr);
+    const start = i;
+    i++;
+    while (i < line.length) {
+      const c = line[i];
+      if (c === '"' || c === "'" || c === "`" || c === "/" || (hashComments && c === "#") || (exprActive && (c === "{" || c === "}"))) break;
+      i++;
+    }
+    outParts.push(line.slice(start, i));
   }
-  return { code: out, comments, state: { inBlockComment: inBlock, templateFrames } };
+  return { code: outParts.join(""), comments: commentParts.join(""), state: { inBlockComment: inBlock, templateFrames } };
 }
 
 // Characters that legitimately precede a JSX opening tag in expression position. A bare `<ident`
@@ -324,14 +367,26 @@ function globToRegExp(glob) {
   return new RegExp(out, "i");
 }
 
-function matchesIncludePrefix(rel, includes) {
-  const norm = rel.replace(/\\/g, "/").replace(/^\.\//, "");
-  for (const inc of includes) {
+function compileIncludePrefixes(includes) {
+  const compiled = [];
+  for (const inc of includes || []) {
     const clean = String(inc || "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
     if (!clean) continue;
     if (clean.includes("*")) {
-      if (globToRegExp(clean).test(norm)) return true;
-    } else if (norm === clean || norm.startsWith(`${clean}/`)) {
+      compiled.push({ globRe: globToRegExp(clean), prefix: null });
+    } else {
+      compiled.push({ globRe: null, prefix: clean });
+    }
+  }
+  return compiled;
+}
+
+function matchesIncludePrefix(rel, compiledIncludes) {
+  const norm = rel.replace(/\\/g, "/").replace(/^\.\//, "");
+  for (const spec of compiledIncludes) {
+    if (spec.globRe) {
+      if (spec.globRe.test(norm)) return true;
+    } else if (norm === spec.prefix || norm.startsWith(`${spec.prefix}/`)) {
       return true;
     }
   }
@@ -348,6 +403,7 @@ export function auditHardcodedValues(repoRoot = REPO_ROOT, { cfg = null, files =
   }
   const allFiles = Array.isArray(files) ? files : (listTrackedFiles(root) || walkRepoFiles(root));
   const includeList = Array.isArray(hcCfg.include) ? hcCfg.include : [];
+  const includePrefixes = compileIncludePrefixes(includeList);
   const excludeRes = (hcCfg.exclude || []).map((g) => globToRegExp(g));
   const allowRes = (hcCfg.allowPatterns || []).map((p) => new RegExp(p, "i"));
   const findings = [];
@@ -356,7 +412,7 @@ export function auditHardcodedValues(repoRoot = REPO_ROOT, { cfg = null, files =
   for (const rel of allFiles) {
     const ext = path.extname(rel).toLowerCase();
     if (!HARDCODE_SOURCE_EXTS.has(ext)) continue;
-    if (includeList.length > 0 && !matchesIncludePrefix(rel, includeList)) continue;
+    if (includePrefixes.length > 0 && !matchesIncludePrefix(rel, includePrefixes)) continue;
     if (excludeRes.some((re) => re.test(rel))) continue;
     const full = path.join(root, rel);
     let text;
@@ -364,7 +420,7 @@ export function auditHardcodedValues(repoRoot = REPO_ROOT, { cfg = null, files =
       const st = fs.lstatSync(full);
       if (!st.isFile() || st.isSymbolicLink() || st.size > MAX_HARDCODE_FILE_BYTES) continue;
       const buf = fs.readFileSync(full);
-      if (buf.subarray(0, Math.min(buf.length, 4096)).includes(0)) continue;
+      if (buf.subarray(0, Math.min(buf.length, BINARY_PROBE_BYTES)).includes(0)) continue;
       text = buf.toString("utf8");
     } catch {
       continue;
@@ -607,7 +663,7 @@ export function auditRequirementBlocks(repoRoot = REPO_ROOT, { cfg = null, stric
         let m;
         while ((m = re.exec(prose)) !== null) {
           if (!requirementMarkerHit(prose, m.index, m[0].length)) continue;
-          const snippet = prose.trim().slice(0, 160);
+          const snippet = prose.trim().slice(0, SNIPPET_MAX_CHARS);
           findings.push({ file: rel, line: i + 1, marker, snippet });
         }
       }
@@ -618,10 +674,36 @@ export function auditRequirementBlocks(repoRoot = REPO_ROOT, { cfg = null, stric
   return result;
 }
 
-export function auditDiataxis(repoRoot = REPO_ROOT, { cfg = null } = {}) {
+function docCacheKey(targetPath) {
+  const resolved = path.resolve(targetPath);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+export function auditDiataxis(repoRoot = REPO_ROOT, opts = {}) {
   const started = Date.now();
   const root = path.resolve(repoRoot);
+  const cfg = opts && opts.cfg ? opts.cfg : null;
   const effectiveCfg = cfg || loadHarnessConfig(root);
+  const docFileCache = opts && opts.docFileCache instanceof Map ? opts.docFileCache : new Map();
+  const missingDocFiles = new Set();
+  const readDocText = (absPath) => {
+    const resolved = path.resolve(absPath);
+    const key = docCacheKey(resolved);
+    if (docFileCache.has(key)) {
+      const value = docFileCache.get(key);
+      return typeof value === "string" ? value : null;
+    }
+    if (missingDocFiles.has(key)) return null;
+    try {
+      if (fs.statSync(resolved).isFile()) {
+        const text = fs.readFileSync(resolved, "utf8");
+        docFileCache.set(key, text);
+        return text;
+      }
+    } catch {}
+    missingDocFiles.add(key);
+    return null;
+  };
   const docsDir = path.join(root, "docs");
   const errors = [];
   const warnings = [];
@@ -701,7 +783,7 @@ export function auditDiataxis(repoRoot = REPO_ROOT, { cfg = null } = {}) {
   if (!indexIsFile) {
     errors.push("Missing docs/README.md regular file index mapping all four Diataxis quadrants.");
   } else {
-    const indexLines = stripFencedCode(fs.readFileSync(indexPath, "utf8"));
+    const indexLines = stripFencedCode(readDocText(indexPath) || "");
     const linkRe = /\[[^\]]*\]\(([^)]+)\)/g;
     for (const rawLine of indexLines) {
       const cleanLine = rawLine.includes("`") ? stripInlineCodeSpans(rawLine) : rawLine;
@@ -712,7 +794,7 @@ export function auditDiataxis(repoRoot = REPO_ROOT, { cfg = null } = {}) {
         const target = rawTarget.split("#")[0].split("?")[0].replace(/^\.\//, "");
         if (!target || /^(?:https?:|mailto:|data:|javascript:)/i.test(target)) continue;
         const resolved = path.resolve(docsDir, target);
-        if (fs.existsSync(resolved)) {
+        if (typeof docFileCache.get(docCacheKey(resolved)) === "string" || fs.existsSync(resolved)) {
           const relFromDocs = path.relative(docsDir, resolved).replace(/\\/g, "/");
           indexedLinks.add(relFromDocs);
         } else {
@@ -736,7 +818,7 @@ export function auditDiataxis(repoRoot = REPO_ROOT, { cfg = null } = {}) {
     for (const relDoc of quadrants[q]) {
       if (relDoc.startsWith("reference/requirements/")) continue;
       const full = path.join(docsDir, relDoc);
-      const nonCodeLines = stripFencedCode(fs.readFileSync(full, "utf8"));
+      const nonCodeLines = stripFencedCode(readDocText(full) || "");
       const nonCodeText = nonCodeLines.join("\n");
       const proseOnlyText = nonCodeLines
         .map((l) => (l.includes("`") ? stripInlineCodeSpans(l) : l))
@@ -751,7 +833,7 @@ export function auditDiataxis(repoRoot = REPO_ROOT, { cfg = null } = {}) {
           errors.push(`docs/${relDoc} (tutorial) must contain numbered walkthrough steps or 'Step' sections.`);
         }
         const tableRows = (nonCodeText.match(/^\|[^|\n]+\|[^|\n]+\|/gm) || []).length;
-        if (tableRows > 25) {
+        if (tableRows > MAX_TUTORIAL_TABLE_ROWS) {
           warnings.push(`docs/${relDoc} (tutorial) has ${tableRows} table rows; move exhaustive schemas to docs/reference/.`);
         }
       } else if (q === "how-to") {
@@ -872,9 +954,7 @@ export function detectLineEncodingCorruption(line, { inCode = false } = {}) {
   return null;
 }
 
-export function auditDocs(repoRoot = REPO_ROOT, opts = {}) {
-  const started = Date.now();
-  const cfg = opts.cfg || loadHarnessConfig(repoRoot);
+function collectAuditMarkdownFiles(repoRoot, cfg) {
   const mdSet = new Set();
   for (const rootDoc of ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "README.md", "ARCHITECTURE.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md"]) {
     const p = path.join(repoRoot, rootDoc);
@@ -896,31 +976,73 @@ export function auditDocs(repoRoot = REPO_ROOT, opts = {}) {
     }
   }
   for (const relDir of cfg.docScanDirs || ["docs"]) walkDocs(path.join(repoRoot, relDir));
-  const mdFiles = [...mdSet];
+  return [...mdSet];
+}
 
+function collectOperatorWordPaths(repoRoot) {
+  const paths = [path.resolve(path.join(repoRoot, "docs/reference/requirements/operator-words.md"))];
+  const archiveDir = path.join(repoRoot, "docs/reference/requirements/operator-words-archive");
+  try {
+    for (const entry of fs.readdirSync(archiveDir, { withFileTypes: true })) {
+      if (entry.isFile() && !entry.isSymbolicLink() && entry.name.endsWith(".md")) {
+        paths.push(path.resolve(path.join(archiveDir, entry.name)));
+      }
+    }
+  } catch {}
+  return paths;
+}
+
+export function auditDocs(repoRoot = REPO_ROOT, opts = {}) {
+  const started = Date.now();
+  const cfg = opts.cfg || loadHarnessConfig(repoRoot);
+  const mdFiles = collectAuditMarkdownFiles(repoRoot, cfg);
+  const docFileCache = opts.docFileCache instanceof Map ? opts.docFileCache : new Map();
+  const missingDocFiles = new Set();
+  const readDocTextCached = (resolvedPath) => {
+    const resolved = path.resolve(resolvedPath);
+    const key = docCacheKey(resolved);
+    if (docFileCache.has(key)) {
+      const value = docFileCache.get(key);
+      return typeof value === "string" ? value : null;
+    }
+    if (missingDocFiles.has(key)) return null;
+    try {
+      if (fs.statSync(resolved).isFile()) {
+        const text = fs.readFileSync(resolved, "utf8");
+        docFileCache.set(key, text);
+        return text;
+      }
+    } catch {}
+    missingDocFiles.add(key);
+    return null;
+  };
   const linesCache = new Map();
   const readLinesCached = (resolvedPath) => {
-    let cached = linesCache.get(resolvedPath);
+    const resolved = path.resolve(resolvedPath);
+    const key = docCacheKey(resolved);
+    let cached = linesCache.get(key);
     if (!cached) {
-      try {
-        if (!fs.statSync(resolvedPath).isFile()) {
-          cached = [];
-        } else {
-          cached = fs.readFileSync(resolvedPath, "utf8").split(/\r?\n/);
-        }
-      } catch {
-        cached = [];
-      }
-      linesCache.set(resolvedPath, cached);
+      const text = readDocTextCached(resolved);
+      cached = text === null ? [] : text.split(/\r?\n/);
+      linesCache.set(key, cached);
     }
     return cached;
   };
+  const existsCache = new Map();
+  const existsCached = (target) => {
+    const resolved = path.resolve(target);
+    const key = docCacheKey(resolved);
+    if (!existsCache.has(key)) existsCache.set(key, fs.existsSync(resolved));
+    return existsCache.get(key);
+  };
   const anchors = new Map();
   const getSlugsForFile = (resolvedPath) => {
-    if (!anchors.has(resolvedPath) && fs.existsSync(resolvedPath) && fs.statSync(resolvedPath).isFile() && resolvedPath.endsWith(".md")) {
-      anchors.set(resolvedPath, collectMarkdownSlugsFromLines(readLinesCached(resolvedPath)));
+    const resolved = path.resolve(resolvedPath);
+    const key = docCacheKey(resolved);
+    if (!anchors.has(key) && existsCached(resolved) && fs.statSync(resolved).isFile() && resolved.endsWith(".md")) {
+      anchors.set(key, collectMarkdownSlugsFromLines(readLinesCached(resolved)));
     }
-    return anchors.get(resolvedPath);
+    return anchors.get(key);
   };
   for (const md of mdFiles) getSlugsForFile(md);
 
@@ -950,7 +1072,7 @@ export function auditDocs(repoRoot = REPO_ROOT, opts = {}) {
     const [pathAndQuery, hashPart] = target.split("#");
     const relPart = pathAndQuery.split("?")[0];
     const resolved = relPart ? path.resolve(path.dirname(md), relPart) : path.resolve(md);
-    if (!fs.existsSync(resolved)) {
+    if (!existsCached(resolved)) {
       brokenLinks.push(`${rel}:${lineNo} -> ${target} (missing file)`);
       return;
     }
@@ -1019,7 +1141,7 @@ export function auditDocs(repoRoot = REPO_ROOT, opts = {}) {
     }
   }
 
-  const owPath = path.join(repoRoot, "docs/reference/requirements/operator-words.md");
+  const owPath = path.resolve(path.join(repoRoot, "docs/reference/requirements/operator-words.md"));
   let owExists = false;
   let owSize = 0;
   try {
@@ -1029,12 +1151,13 @@ export function auditDocs(repoRoot = REPO_ROOT, opts = {}) {
       owSize = owStat.size;
     }
   } catch {}
-  const maxBytes = cfg.maxOperatorWordsBytes ?? 15360;
+  const maxBytes = cfg.maxOperatorWordsBytes ?? DEFAULT_MAX_OPERATOR_WORDS_BYTES;
 
   const trackedFiles = Array.isArray(opts.trackedFiles)
     ? opts.trackedFiles
     : (listTrackedFiles(repoRoot) || walkRepoFiles(repoRoot));
-  const privacy = opts.privacy || scanTrackedFilesForPrivacy(repoRoot, {
+  const precomputedPrivacy = opts.privacy || opts.privacyResult || null;
+  const privacy = precomputedPrivacy || scanTrackedFilesForPrivacy(repoRoot, {
     trackedOnly: true,
     privacyAllow: cfg.privacyAllow,
     trackedFiles,
@@ -1049,17 +1172,14 @@ export function auditDocs(repoRoot = REPO_ROOT, opts = {}) {
   const scanTargets = [owPath];
   try {
     for (const entry of fs.readdirSync(archiveDir)) {
-      if (entry.endsWith(".md")) scanTargets.push(path.join(archiveDir, entry));
+      if (entry.endsWith(".md")) scanTargets.push(path.resolve(path.join(archiveDir, entry)));
     }
   } catch {}
   for (const target of scanTargets) {
-    try {
-      if (!fs.statSync(target).isFile()) continue;
-    } catch {
-      continue;
-    }
+    const targetText = readDocTextCached(target);
+    if (targetText === null) continue;
     const rel = path.relative(repoRoot, target).replace(/\\/g, "/");
-    const blocks = fs.readFileSync(target, "utf8").split(/^(?=###\s)/m);
+    const blocks = targetText.split(/^(?=###\s)/m);
     for (const block of blocks) {
       const heading = (block.match(/^###\s+([^\n]+)/) || [])[1] || "(preamble)";
       const verdict = analyzePromptText(block);
@@ -1081,7 +1201,7 @@ export function auditDocs(repoRoot = REPO_ROOT, opts = {}) {
   const runDiataxis = opts.checkDiataxis === false
     ? false
     : (opts.checkDiataxis === true || Boolean(cfg.diataxisEnforce));
-  const diataxis = runDiataxis ? auditDiataxis(repoRoot, { cfg }) : null;
+  const diataxis = runDiataxis ? auditDiataxis(repoRoot, { cfg, docFileCache }) : null;
 
   return {
     docsCount: mdFiles.length,
@@ -1099,19 +1219,87 @@ export function auditDocs(repoRoot = REPO_ROOT, opts = {}) {
   };
 }
 
+async function preloadDocTextsAsync(paths, docFileCache, concurrency) {
+  const uniqueByKey = new Map();
+  for (const p of paths) {
+    const resolved = path.resolve(p);
+    const key = docCacheKey(resolved);
+    if (!uniqueByKey.has(key)) uniqueByKey.set(key, resolved);
+  }
+  const unique = [...uniqueByKey.entries()];
+  if (unique.length === 0) return;
+  const workerCount = Math.max(1, Math.min(concurrency, unique.length));
+  let cursor = 0;
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (true) {
+      const idx = cursor++;
+      if (idx >= unique.length) return;
+      const [key, full] = unique[idx];
+      if (docFileCache.has(key)) continue;
+      try {
+        const st = await fs.promises.lstat(full);
+        if (!st.isFile() || st.isSymbolicLink()) continue;
+        const text = await fs.promises.readFile(full, "utf8");
+        docFileCache.set(key, text);
+      } catch {}
+    }
+  });
+  await Promise.all(workers);
+}
+
+export async function auditDocsAsync(repoRoot = REPO_ROOT, opts = {}) {
+  const started = Date.now();
+  const cfg = opts.cfg || loadHarnessConfig(repoRoot);
+  const docFileCache = opts.docFileCache instanceof Map ? opts.docFileCache : new Map();
+  const mdFiles = collectAuditMarkdownFiles(repoRoot, cfg);
+  const preloadPaths = [...mdFiles, ...collectOperatorWordPaths(repoRoot)];
+  const trackedFiles = Array.isArray(opts.trackedFiles)
+    ? opts.trackedFiles
+    : (listTrackedFiles(repoRoot) || walkRepoFiles(repoRoot));
+  const sharedIdentities = Array.isArray(opts.identities) ? opts.identities : collectIdentityPatterns(repoRoot);
+  let privacy = opts.privacy || opts.privacyResult || null;
+  const pending = [preloadDocTextsAsync(preloadPaths, docFileCache, DOC_READ_CONCURRENCY)];
+  if (!privacy) {
+    pending.push(
+      scanTrackedFilesForPrivacyAsync(repoRoot, {
+        trackedOnly: true,
+        privacyAllow: cfg.privacyAllow,
+        trackedFiles,
+        identities: sharedIdentities,
+      }).then((result) => {
+        privacy = result;
+      }),
+    );
+  }
+  await Promise.all(pending);
+  const result = auditDocs(repoRoot, {
+    ...opts,
+    cfg,
+    trackedFiles,
+    identities: sharedIdentities,
+    privacy,
+    privacyResult: privacy,
+    docFileCache,
+  });
+  return {
+    ...result,
+    durationMs: Date.now() - started,
+  };
+}
+
 export function auditDiff({ repoRoot = REPO_ROOT, staged = false } = {}) {
   const cfg = loadHarnessConfig(repoRoot);
-  const gitEnv = { ...process.env, GIT_OPTIONAL_LOCKS: "0" };
-  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR"]) {
-    delete gitEnv[key];
-  }
+  const gitEnv = cleanGitEnv();
   let rawDiff = "";
   try {
-    rawDiff = execFileSync("git", staged ? ["diff", "--cached", "-U0"] : ["diff", "-U0"], {
+    const diffArgs = staged
+      ? ["-c", "core.quotepath=false", "diff", "--cached", "-U0"]
+      : ["-c", "core.quotepath=false", "diff", "-U0"];
+    rawDiff = execFileSync("git", diffArgs, {
       cwd: repoRoot,
-      env: cleanGitEnv(),
+      env: gitEnv,
       encoding: "utf8",
-      maxBuffer: 16 * 1024 * 1024,
+      maxBuffer: GIT_DIFF_MAX_BUFFER,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -1122,6 +1310,7 @@ export function auditDiff({ repoRoot = REPO_ROOT, staged = false } = {}) {
         cwd: repoRoot,
         env: gitEnv,
         encoding: "utf8",
+        maxBuffer: GIT_DIFF_MAX_BUFFER,
         stdio: ["ignore", "pipe", "ignore"],
         windowsHide: true,
       }).trim();
@@ -1180,7 +1369,12 @@ export function runCmakeGates(repoRoot = REPO_ROOT) {
   const passed = [];
   for (const entry of cfg.cmakeGateScripts || []) {
     const args = entry.withSourceDir ? [`-DSOURCE_DIR=${repoRoot}`, "-P", entry.script] : ["-P", entry.script];
-    execFileSync("cmake", args, { cwd: repoRoot, encoding: "utf8", stdio: "pipe" });
+    execFileSync("cmake", args, {
+      cwd: repoRoot,
+      encoding: "utf8",
+      maxBuffer: CMAKE_MAX_BUFFER,
+      stdio: "pipe",
+    });
     passed.push(entry.script);
   }
   return passed;

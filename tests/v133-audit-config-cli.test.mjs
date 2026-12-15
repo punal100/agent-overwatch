@@ -33,7 +33,14 @@ import {
   runVerifySubprocess,
 } from "../installer/install.mjs";
 import { HELP_TEXT, runCli } from "../installer/cli.mjs";
-import { runAudit } from "../harness/tools/overwatch.mjs";
+import {
+  cleanupTrackedProbes,
+  isKillableChildProcess,
+  runAudit,
+  runDoctor,
+  runExecFileAsync,
+  runVerify,
+} from "../harness/tools/overwatch.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OVERWATCH_BIN = path.join(REPO_ROOT, "harness", "tools", "overwatch.mjs");
@@ -878,5 +885,111 @@ test("v1.3.3 audit Stage 4 wires requirementBlockAudit advisory WARN, strict/fai
     assert.match(cleanText.stdout, /\[PASS\] invariants/);
   } finally {
     fs.rmSync(repo, RM_OPTS);
+  }
+});
+
+test("V3 Bug #2: isKillableChildProcess and cleanupTrackedProbes skip invalid pids, exited, signaled, and killed children", async () => {
+  const makeChild = (overrides = {}) => {
+    const calls = { kill: 0 };
+    const child = {
+      pid: 4242,
+      exitCode: null,
+      signalCode: null,
+      killed: false,
+      kill() {
+        calls.kill += 1;
+        this.killed = true;
+        return true;
+      },
+      ...overrides,
+    };
+    return { child, calls };
+  };
+
+  const live = makeChild();
+  assert.equal(isKillableChildProcess(live.child), true, "a live positive-PID child must be killable");
+  assert.equal(isKillableChildProcess(null), false);
+  assert.equal(isKillableChildProcess(undefined), false);
+
+  const invalidCases = [
+    ["pid undefined", makeChild({ pid: undefined })],
+    ["pid 0", makeChild({ pid: 0 })],
+    ["pid -1", makeChild({ pid: -1 })],
+    ["pid 1.5", makeChild({ pid: 1.5 })],
+    ["already exited", makeChild({ exitCode: 0 })],
+    ["terminated by signal", makeChild({ signalCode: "SIGTERM" })],
+    ["already killed", makeChild({ killed: true })],
+  ];
+  for (const [label, mock] of invalidCases) {
+    assert.equal(isKillableChildProcess(mock.child), false, `${label} must never be killable`);
+  }
+
+  const tracker = new Set([live.child, ...invalidCases.map(([, mock]) => mock.child)]);
+  await cleanupTrackedProbes(tracker, Promise.resolve());
+  assert.equal(tracker.size, 0, "cleanupTrackedProbes must clear the tracker");
+  assert.equal(live.calls.kill, 1, "only the live positive-PID child may receive kill()");
+  for (const [label, mock] of invalidCases) {
+    assert.equal(mock.calls.kill, 0, `${label} must never receive kill()`);
+  }
+});
+
+test("V3 Bug #2 subprocess SIGTERM trap: missing repo, non-directory root, and failed spawn never signal pid 0", () => {
+  const root = makeRepo("overwatch-v133-kill-trap-");
+  try {
+    const regularFile = writeFile(root, "not-a-directory.txt", "plain file\n");
+    const missingRepo = path.join(root, "missing-repo");
+    const script = writeFile(root, "kill-trap.mjs", [
+      "import { pathToFileURL } from \"node:url\";",
+      "",
+      "const overwatch = await import(pathToFileURL(process.argv[2]).href);",
+      "const { cleanupTrackedProbes, runDoctor, runExecFileAsync, runVerify } = overwatch;",
+      "let sigtermCount = 0;",
+      "process.on(\"SIGTERM\", () => { sigtermCount += 1; });",
+      "const missingRepo = process.argv[3];",
+      "const regularFile = process.argv[4];",
+      "const results = {};",
+      "async function capture(name, fn) {",
+      "  try {",
+      "    const value = await fn();",
+      "    results[name] = { ok: Boolean(value && value.ok), code: value && value.code ? value.code : null };",
+      "  } catch (err) {",
+      "    results[name] = { ok: false, code: err && err.code ? err.code : null, message: err && err.message ? err.message : String(err) };",
+      "  }",
+      "}",
+      "await capture(\"verifyMissing\", () => runVerify({ repo: missingRepo, skipHooks: true }));",
+      "await capture(\"doctorMissing\", () => runDoctor({ repo: missingRepo }));",
+      "await capture(\"verifyFile\", () => runVerify({ repo: regularFile, skipHooks: true }));",
+      "const tracker = new Set();",
+      "const execPromise = runExecFileAsync(\"overwatch-no-such-bin-xyz\", [\"--version\"], { tracker, timeout: 5000 });",
+      "const cleanupPromise = cleanupTrackedProbes(tracker, execPromise);",
+      "const execRes = await execPromise;",
+      "await cleanupPromise;",
+      "results.execMissing = {",
+      "  ok: Boolean(execRes && execRes.ok),",
+      "  status: execRes && execRes.status,",
+      "  code: execRes && execRes.error && execRes.error.code ? execRes.error.code : null,",
+      "};",
+      "await new Promise((resolve) => setTimeout(resolve, 100));",
+      "process.stdout.write(JSON.stringify({ results, trackerSize: tracker.size, sigtermCount }));",
+      "",
+    ].join("\n"));
+    const res = spawnSync(process.execPath, [script, OVERWATCH_BIN, missingRepo, regularFile], {
+      encoding: "utf8",
+      timeout: 30000,
+      windowsHide: true,
+    });
+    assert.equal(res.error, undefined, res.error ? String(res.error) : "");
+    assert.equal(res.signal, null, `SIGTERM trap subprocess must exit normally, got signal ${res.signal}`);
+    assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+    const payload = JSON.parse(res.stdout);
+    assert.equal(payload.results.verifyMissing.code, "ENOENT", `verify missing repo: ${JSON.stringify(payload.results.verifyMissing)}`);
+    assert.equal(payload.results.doctorMissing.code, "ENOENT", `doctor missing repo: ${JSON.stringify(payload.results.doctorMissing)}`);
+    assert.equal(payload.results.verifyFile.code, "ENOTDIR", `verify regular file: ${JSON.stringify(payload.results.verifyFile)}`);
+    assert.equal(payload.results.execMissing.code, "ENOENT", `exec missing bin: ${JSON.stringify(payload.results.execMissing)}`);
+    assert.equal(payload.results.execMissing.ok, false);
+    assert.equal(payload.trackerSize, 0, "failed spawn must not remain in the tracker");
+    assert.equal(payload.sigtermCount, 0, "failed spawns must never trigger kill(0, SIGTERM)");
+  } finally {
+    fs.rmSync(root, RM_OPTS);
   }
 });

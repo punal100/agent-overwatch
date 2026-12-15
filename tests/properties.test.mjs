@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -28,8 +29,17 @@ import {
   HARD_ZERO_TOLERANCE_KINDS,
 } from "../harness/tools/privacy-scan.mjs";
 import { auditHardcodedValues, auditDiataxis, auditDocs, auditDiff, auditRequirementBlocks, detectLineEncodingCorruption } from "../harness/tools/audit-guard.mjs";
-import { auditBuildCacheEnv, auditCronGovernance, classifyStaleWorktrees, DEFAULT_T3_CRON_INTERVAL_MS, runAudit } from "../harness/tools/overwatch.mjs";
+import { auditBuildCacheEnv, auditCronGovernance, classifyStaleWorktrees, DEFAULT_T3_CRON_INTERVAL_MS, runAudit, trimSnippet } from "../harness/tools/overwatch.mjs";
 import { initRepo, adoptRepo, upgradeRepo, checkGitSafety, runAuditSubprocess } from "../installer/install.mjs";
+import {
+  detectCaseCollisions,
+  detectCaseRenameDrift,
+  classifyRcloneError,
+  evaluateGuards,
+  buildSyncReceipt,
+  buildBundleCompletePayload,
+  parseDedupeOutput,
+} from "../harness/tools/drive-code-sync.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const AUDIT_GUARD_BIN = path.join(REPO_ROOT, "harness", "tools", "audit-guard.mjs");
@@ -1210,6 +1220,17 @@ test("property 15: auditBuildCacheEnv maps randomized Windows and POSIX cache st
       }
     }
 
+    if (rng.bool(0.3)) {
+      env.SCCACHE_DIR = rng.bool() ? '""' : "''";
+      present.push("SCCACHE_DIR");
+      expected.push("CACHE_ENV_EMPTY:SCCACHE_DIR");
+      if (launcherState === "absent") {
+        env.RUSTC_WRAPPER = "sccache";
+        present.push("RUSTC_WRAPPER");
+        expected.push("SCCACHE_WRAPPER_MISSING_DIR:RUSTC_WRAPPER");
+      }
+    }
+
     const options = {
       platform,
       pathExists: (target) => existing.has(target),
@@ -1267,5 +1288,344 @@ test("property 16: classifyStaleWorktrees partitions randomized topologies disjo
     assert.equal(new Set(union).size, union.length, "classification categories must be disjoint");
     assert.equal(classified.removable.some((wt) => wt.main || wt.locked || wt.prunable || wt.missingPath || wt.dirtyTracked > 0 || wt.untracked > 0 || !wt.superseded), false);
     assert.deepEqual(classifyStaleWorktrees(worktrees), classified, "classification must be deterministic");
+  }
+});
+
+test("property 17: trimSnippet keeps bounded ordered tail context plus ranked diagnostic headlines across Node 22/24/25 output", () => {
+  const rng = createRng(PROP_SEED ^ 0x1717);
+  const rawLimits = [8, 8, 8, 8, 0, 1, 2, 3, 2.9, 12, -5, NaN];
+  for (let trial = 0; trial < 180; trial++) {
+    const mode = trial % 4;
+    const tag = rng.token(6);
+    const rawMax = mode === 2 || mode === 3 ? 8 : rng.pick(rawLimits);
+    const limit = Number.isFinite(rawMax) ? Math.max(1, Math.floor(rawMax)) : 8;
+    let lines;
+    let required = [];
+    if (mode === 1) {
+      const count = rng.int(limit + 1, limit + 12);
+      lines = Array.from({ length: count }, (_, i) => `plain info line ${trial}-${i}`);
+    } else if (mode === 2) {
+      const failureLine = `not ok 1 - core tool hash matches manifest ${tag}`;
+      lines = [
+        "TAP version 13",
+        `# Subtest: agentScripts-${tag}.test.mjs`,
+        failureLine,
+        "  ---",
+        "  duration_ms: 12.34",
+        "  type: 'test'",
+        `  location: 'scripts/agent/agentScripts.test.mjs:${rng.int(10, 99)}:3'`,
+        "  failureType: 'testCodeFailure'",
+        "  error: |-",
+        `    Hash mismatch for scripts/agent/code-outline.mjs (${tag})`,
+        "  code: 'ERR_ASSERTION'",
+        "  ...",
+        "# tests 1",
+        "# suites 0",
+        "# pass 0",
+        "# fail 1",
+        "# cancelled 0",
+        "# skipped 0",
+        "# todo 0",
+        "# duration_ms 123.45",
+      ];
+      required = [failureLine, "# fail 1"];
+    } else if (mode === 3) {
+      const nodeMajor = rng.bool() ? "24" : "25";
+      const testAtLine = `test at scripts/agent/agentScripts.test.mjs:${rng.int(10, 99)}:3`;
+      const errorHeadline = `${" ".repeat(rng.int(0, 4))}AssertionError [ERR_ASSERTION]: Hash mismatch for scripts/agent/code-outline.mjs ${tag}`;
+      const failingTestHeadline = `\u2716 hash mismatch check ${tag} (3.21ms)`;
+      const failingTestsHeader = "\u2716 failing tests:";
+      lines = [
+        `\u25B6 scripts/agent/agentScripts.test.mjs (node ${nodeMajor})`,
+        failingTestsHeader,
+        testAtLine,
+        errorHeadline,
+        `    expected: '${rng.token(8)}'`,
+        `    actual: '${rng.token(8)}'`,
+        "    operator: 'strictEqual'",
+        "    stack: |-",
+        `      at TestContext.<anonymous> (scripts/agent/agentScripts.test.mjs:42:3) [${tag}]`,
+        "      at Test.runInAsyncScope (node:internal/test_runner/test:1113:25)",
+        "      at Test.processPendingSubtests (node:internal/test_runner/test:788:12)",
+        "      at node:internal/test_runner/runner:123:4",
+        failingTestHeadline,
+        "\u2139 tests 1",
+        "\u2139 suites 0",
+        "\u2139 pass 0",
+        "\u2139 fail 1",
+        "\u2139 cancelled 0",
+        "\u2139 skipped 0",
+        "\u2139 todo 0",
+        "\u2139 duration_ms 123.45",
+      ];
+      required = [errorHeadline, "\u2139 fail 1", failingTestHeadline, failingTestsHeader];
+    } else {
+      const count = rng.int(limit + 1, limit + 18);
+      lines = [];
+      for (let i = 0; i < count; i++) {
+        const bucket = rng.int(0, 9);
+        if (bucket === 0) {
+          const errorIndent = " ".repeat(rng.int(0, 4));
+          const errorName = rng.bool() ? `TypeError [ERR_${tag}_${i}]` : "Error";
+          lines.push(`${errorIndent}${errorName}: synthetic failure ${i}`);
+        }
+        else if (bucket === 1) lines.push(`\u2139 fail ${i + 1}`);
+        else if (bucket === 2) lines.push(`not ok ${i + 1} - case ${tag}-${i}`);
+        else if (bucket === 3) lines.push(`\u2716 failing tests: case ${tag}-${i}`);
+        else if (bucket === 4) lines.push(`test at tests/case-${tag}-${i}.test.mjs:${i}:1`);
+        else if (bucket === 5) lines.push(`# fail ${i + 1}`);
+        else if (bucket === 6) lines.push(`# tests ${i + 1}`);
+        else if (bucket === 7) lines.push(`FAIL: case ${tag}-${i}`);
+        else lines.push(`plain line ${trial}-${i}`);
+      }
+    }
+    const crlf = rng.bool() ? "\r\n" : "\n";
+    const split = rng.int(0, lines.length);
+    const stdout = lines.slice(0, split).join(crlf);
+    const stderr = lines.slice(split).join(crlf);
+    const out = trimSnippet(stdout, stderr, rawMax);
+    const repeat = trimSnippet(stdout, stderr, rawMax);
+    assert.equal(out, repeat, `trial ${trial}: trimSnippet must be deterministic`);
+    const outLines = out === "" ? [] : out.split("\n");
+    assert.ok(outLines.length <= limit, `trial ${trial}: output ${outLines.length} lines exceeds limit ${limit}`);
+    if (lines.length <= limit) {
+      assert.deepEqual(outLines, lines, `trial ${trial}: short output must be preserved`);
+    } else {
+      assert.equal(outLines.length, limit, `trial ${trial}: clipped output must fill limit ${limit}`);
+      const indexByLine = new Map(lines.map((line, i) => [line, i]));
+      const indices = outLines.map((line) => {
+        assert.ok(indexByLine.has(line), `trial ${trial}: output line must come from input`);
+        return indexByLine.get(line);
+      });
+      for (let i = 1; i < indices.length; i++) {
+        assert.ok(indices[i] > indices[i - 1], `trial ${trial}: output order must match input order`);
+      }
+      assert.equal(new Set(indices).size, indices.length, `trial ${trial}: output must not duplicate lines`);
+      const tailCount = Math.max(1, Math.floor(limit / 2));
+      assert.deepEqual(outLines.slice(-tailCount), lines.slice(-tailCount), `trial ${trial}: tail must be preserved`);
+    }
+    if (mode === 1) {
+      assert.equal(out, lines.slice(-limit).join("\n"), `trial ${trial}: signal-free output must equal slice(-limit)`);
+    }
+    for (const line of required) {
+      assert.ok(outLines.includes(line), `trial ${trial}: expected diagnostic headline to be retained: ${line}`);
+    }
+  }
+});
+
+test("property 18: case collisions, case-rename drift, dirty-tree guards, and sync receipts are deterministic across randomized inputs", () => {
+  const rng = createRng(PROP_SEED ^ 0x1818);
+  const names = ["alpha", "beta", "gamma", "delta", "readme", "index"];
+  const exts = [".js", ".txt", ".md", ""];
+  const caseVariant = (text) => text.split("").map((ch) => (rng.bool() ? ch.toUpperCase() : ch.toLowerCase())).join("");
+
+  for (let trial = 0; trial < 120; trial++) {
+    const basePaths = [];
+    for (let i = 0; i < rng.int(1, 8); i++) basePaths.push(`${rng.pick(names)}${rng.pick(exts)}`);
+    const input = [];
+    for (const rel of basePaths) {
+      input.push(rel);
+      if (rng.bool(0.4)) input.push(caseVariant(rel));
+    }
+    const collisions = detectCaseCollisions(input);
+    const expectedMap = new Map();
+    for (const rel of input) {
+      const lower = rel.toLowerCase();
+      if (!expectedMap.has(lower)) expectedMap.set(lower, new Set());
+      expectedMap.get(lower).add(rel);
+    }
+    const expectedCollisions = [];
+    for (const [lower, set] of expectedMap.entries()) {
+      if (set.size > 1) expectedCollisions.push({ lower, paths: [...set].sort() });
+    }
+    expectedCollisions.sort((a, b) => (a.lower < b.lower ? -1 : a.lower > b.lower ? 1 : 0));
+    assert.deepEqual(collisions, expectedCollisions, `trial ${trial}: collisions must match grouping`);
+    assert.deepEqual(detectCaseCollisions(input.map((rel) => ({ path: rel }))), collisions, `trial ${trial}: object input must match string input`);
+    if (collisions.length > 0) {
+      for (const force of [false, true]) {
+        const verdict = evaluateGuards({ fileCount: 20, totalBytes: 100, maxMiB: 250, caseCollisions: collisions, force });
+        assert.equal(verdict.ok, false);
+        assert.equal(verdict.code, "CASE_COLLISION_ABORT");
+        assert.equal(typeof verdict.message, "string");
+      }
+    }
+
+    const previous = [];
+    for (const rel of basePaths) previous.push(caseVariant(rel));
+    const current = [];
+    for (const rel of previous) current.push(rng.bool(0.5) ? caseVariant(rel) : rel);
+    const drift = detectCaseRenameDrift(current, previous);
+    const expectedDrift = [];
+    const seenPairs = new Set();
+    for (const cur of current) {
+      for (const prev of previous) {
+        if (cur !== prev && cur.toLowerCase() === prev.toLowerCase()) {
+          const key = `${cur}\u0000${prev}`;
+          if (!seenPairs.has(key)) {
+            seenPairs.add(key);
+            expectedDrift.push({ current: cur, previous: prev });
+          }
+        }
+      }
+    }
+    expectedDrift.sort((a, b) => (a.current < b.current ? -1 : a.current > b.current ? 1 : a.previous < b.previous ? -1 : a.previous > b.previous ? 1 : 0));
+    assert.deepEqual(drift, expectedDrift, `trial ${trial}: case-rename drift must be exact`);
+    assert.deepEqual(detectCaseRenameDrift(current, []), []);
+
+    const dirtyCount = rng.int(0, 4);
+    const allowDirty = rng.bool();
+    const force = rng.bool();
+    const guard = evaluateGuards({
+      fileCount: 20,
+      totalBytes: 1024,
+      maxMiB: 250,
+      dirtyTrackedCount: dirtyCount,
+      allowDirty,
+      force,
+    });
+    if (dirtyCount > 0 && !allowDirty) {
+      assert.equal(guard.ok, false, `trial ${trial}: dirty tree must abort`);
+      assert.equal(guard.code, "DIRTY_TREE_ABORT", `trial ${trial}: force must not bypass dirty tree`);
+    } else {
+      assert.equal(guard.ok, true, `trial ${trial}: clean or allow-dirty tree must pass`);
+    }
+
+    const receiptPaths = basePaths.map((rel) => `${rng.pick(["src", "docs", "tests"])}/${rel}`);
+    const shuffled = [...receiptPaths].sort(() => rng.next() - 0.5);
+    const bytes = rng.int(0, 50000);
+    const skippedCount = rng.int(0, 9);
+    const syncedAt = "2026-12-14T00:00:00.000Z";
+    const receipt = buildSyncReceipt({
+      head: "abc1234",
+      branch: "main",
+      dirty: allowDirty,
+      mode: rng.bool() ? "copy" : "sync",
+      remote: "remote:Projects/App/code",
+      files: shuffled.map((rel) => ({ path: rel, bytes: rng.int(1, 500) })),
+      bytes,
+      skipped: skippedCount,
+      skippedByReason: { binary: skippedCount, submodule: 1 },
+      syncedAt,
+    });
+    const expectedSorted = [...receiptPaths].sort();
+    const expectedSha = createHash("sha256").update(expectedSorted.join("\n")).digest("hex");
+    assert.equal(receipt.schemaVersion, 1);
+    assert.equal(receipt.syncedAt, syncedAt);
+    assert.equal(receipt.head, "abc1234");
+    assert.equal(receipt.branch, "main");
+    assert.equal(receipt.dirty, allowDirty);
+    assert.equal(receipt.remote, "remote:Projects/App/code");
+    assert.equal(receipt.files, receiptPaths.length);
+    assert.equal(receipt.bytes, bytes);
+    assert.equal(receipt.skipped, skippedCount);
+    assert.equal(receipt.manifestSha256, expectedSha);
+    assert.deepEqual(Object.keys(receipt.skippedByReason), ["binary", "submodule"]);
+    assert.equal(/[^\x00-\x7F]/.test(JSON.stringify(receipt)), false);
+    const again = buildSyncReceipt({ files: expectedSorted, syncedAt, head: "abc1234", branch: "main", dirty: allowDirty, mode: receipt.mode, remote: receipt.remote, bytes, skipped: skippedCount, skippedByReason: receipt.skippedByReason });
+    assert.equal(again.manifestSha256, expectedSha, `trial ${trial}: manifest hash must not depend on input order or object shape`);
+  }
+});
+
+test("property 19: rclone error classification, bundle completion payloads, and dedupe parsing are deterministic and path-safe", () => {
+  const rng = createRng(PROP_SEED ^ 0x1919);
+
+  const errorFixtures = [
+    { kind: "none", retryable: false, exit: 0, text: "" },
+    { kind: "upload-limit", retryable: false, exit: 1, texts: ["googleapi: Error 403: Upload limit reached", "storageQuotaExceeded", "googleapi: Error 403: User rate limit exceeded, userRateLimitExceeded (750 GB/day)"] },
+    { kind: "rate-limit", retryable: true, exit: 1, texts: ["googleapi: Error 403: User rate limit exceeded, userRateLimitExceeded", "HTTP 429 too many requests", "googleapi: Error 403: Quota exceeded for quota metric 'Queries' and limit 'Queries per minute' of service 'drive.googleapis.com', rateLimitExceeded"] },
+    { kind: "auth-expired", retryable: false, exit: 1, texts: ["oauth2: token expired", "invalid_grant"] },
+    { kind: "remote-not-found", retryable: false, exit: 1, texts: ["directory not found", "didn't find section in config file"] },
+    { kind: "permission-denied", retryable: false, exit: 1, texts: ["googleapi: Error 403: Forbidden", "permission denied"] },
+    { kind: "network", retryable: true, exit: 1, texts: ["dial tcp: i/o timeout", "connection refused"] },
+    { kind: "unknown", retryable: false, exit: 1, texts: ["mysterious backend failure"] },
+  ];
+  for (let trial = 0; trial < 100; trial++) {
+    const fixture = rng.pick(errorFixtures);
+    const baseText = fixture.texts ? rng.pick(fixture.texts) : "";
+    const decorated = rng.bool() ? baseText.toUpperCase() : baseText;
+    const stderr = rng.bool() ? decorated : "";
+    const stdout = stderr ? "" : decorated;
+    const classified = classifyRcloneError(stderr, stdout, fixture.exit);
+    assert.equal(classified.errorKind, fixture.kind, `trial ${trial}: wrong errorKind for ${decorated}`);
+    assert.equal(classified.retryable, fixture.retryable, `trial ${trial}: wrong retryable for ${decorated}`);
+    assert.equal(typeof classified.advice, "string");
+    assert.ok(classified.advice.length > 0);
+    if (fixture.kind === "upload-limit") assert.match(classified.advice, /750 GB\/day/);
+    if (fixture.kind === "rate-limit") assert.match(classified.advice, /client_id|cool-down/);
+    if (fixture.kind === "auth-expired") assert.match(classified.advice, /rclone config reconnect/);
+  }
+
+  for (let trial = 0; trial < 25; trial++) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-prop19-"));
+    try {
+      const createdAt = "2026-12-14T00:00:00.000Z";
+      const expected = new Map();
+      const count = rng.int(0, 4);
+      for (let i = 0; i < count; i++) {
+        const dir = rng.pick(["", "nested", "nested/deep"]);
+        const rel = `${dir ? `${dir}/` : ""}file-${i}-${rng.token(3)}.txt`;
+        const content = `content-${trial}-${i}-${rng.token(6)}\n`;
+        const full = path.join(root, ...rel.split("/"));
+        fs.mkdirSync(path.dirname(full), { recursive: true });
+        fs.writeFileSync(full, content, "utf8");
+        expected.set(rel, { bytes: Buffer.byteLength(content), sha256: createHash("sha256").update(content).digest("hex") });
+      }
+      fs.writeFileSync(path.join(root, ".hidden"), "ignore", "utf8");
+      fs.writeFileSync(path.join(root, "scratch.tmp"), "ignore", "utf8");
+      fs.writeFileSync(path.join(root, "part.part"), "ignore", "utf8");
+      fs.writeFileSync(path.join(root, "_COMPLETE.json"), "{\"old\":true}\n", "utf8");
+      const payload = buildBundleCompletePayload(root, { head: "deadbee", createdAt });
+      assert.equal(payload.schemaVersion, 1);
+      assert.equal(payload.createdAt, createdAt);
+      assert.equal(payload.head, "deadbee");
+      assert.equal(payload.fileCount, expected.size);
+      assert.equal(payload.files.length, expected.size);
+      assert.deepEqual(payload.files.map((row) => row.path), [...expected.keys()].sort());
+      for (const row of payload.files) {
+        assert.equal(row.sha256, expected.get(row.path).sha256);
+        assert.equal(row.bytes, expected.get(row.path).bytes);
+        assert.equal(row.path.includes("\\"), false);
+        assert.equal(path.isAbsolute(row.path), false);
+      }
+      assert.equal(payload.totalBytes, [...expected.values()].reduce((sum, row) => sum + row.bytes, 0));
+      const json = JSON.stringify(payload);
+      assert.equal(/[^\x00-\x7F]/.test(json), false);
+      assert.equal(json.includes(root), false, `trial ${trial}: payload must never leak absolute bundle paths`);
+      assert.equal(json.includes(root.replace(/\\/g, "/")), false);
+      assert.equal(json.includes("scratch.tmp"), false);
+      assert.equal(json.includes(".hidden"), false);
+      assert.deepEqual(buildBundleCompletePayload(root, { head: "deadbee", createdAt }), payload, `trial ${trial}: payload must be deterministic`);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  }
+
+  for (let trial = 0; trial < 60; trial++) {
+    const groups = rng.int(1, 4);
+    const total = rng.int(2, 8);
+    const lines = [];
+    const samples = [];
+    for (let g = 0; g < groups; g++) {
+      const groupFiles = rng.int(2, 4);
+      lines.push(`${groupFiles} files with duplicate names:`);
+      for (let i = 0; i < groupFiles; i++) {
+        const rel = `folder-${g}/dup-${trial}-${i}.txt`;
+        lines.push(`    ${i + 1}) ${rel} (${rng.int(1, 900)} Bytes)`);
+        samples.push(rel);
+      }
+    }
+    const prefix = rng.bool() ? "2026/12/14 12:00:00 INFO : " : "";
+    const output = lines.map((line) => prefix + line).join("\n");
+    const parsed = parseDedupeOutput(output);
+    assert.equal(parsed.hasDuplicates, true, `trial ${trial}: duplicates must be detected`);
+    assert.ok(parsed.duplicateCount >= Math.max(2, samples.length - groups), `trial ${trial}: count must be positive`);
+    assert.equal(parsed.samples.length > 0, true);
+    assert.equal(parsed.samples.every((sample) => sample.includes("dup-")), true);
+    assert.ok(parsed.samples.length <= 10);
+    const clean = parseDedupeOutput(rng.bool() ? "" : "0 files with duplicate names:\n");
+    assert.equal(clean.hasDuplicates, false);
+    assert.equal(clean.duplicateCount, 0);
+    assert.deepEqual(clean.samples, []);
+    if (total < 0) assert.fail("unreachable");
   }
 });
