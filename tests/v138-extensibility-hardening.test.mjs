@@ -2781,3 +2781,247 @@ test("v1.3.8 P16: anti-bloat modular-doc tokens are present across skills, templ
     for (const token of tokens) assert.equal(text.includes(token), true, `${rel} missing anti-bloat token "${token}"`);
   }
 });
+
+// ---------------------------------------------------------------------------
+// v1.3.8 Slice 6 (Final): release metadata, Diataxis docs, CHANGELOG, upgrade
+// notes, configuration/CLI reference, templates, and verify-release parity.
+// ---------------------------------------------------------------------------
+
+test("v1.3.8 Slice 6: package, CHANGELOG, docs index, standing order, README, release notes, and templates stay in sync", () => {
+  const pkg = JSON.parse(v138ReadRepoFile("package.json"));
+  assert.equal(pkg.version, "1.3.8");
+  assert.equal(pkg.scripts.test.includes("tests/v138-extensibility-hardening.test.mjs"), true);
+  if (pkg.scripts.test.includes("tests/v135-doctor-hardening.test.mjs")) {
+    assert.equal(
+      pkg.scripts.test.indexOf("tests/v138-extensibility-hardening.test.mjs") < pkg.scripts.test.indexOf("tests/v135-doctor-hardening.test.mjs"),
+      true,
+      "v138 suite must run before v135 in npm test",
+    );
+  }
+
+  for (const rel of [
+    "harness/templates/AGENTS.md",
+    "harness/templates/AGENTS.t3.md",
+    "examples/theo-t3-recommended/AGENTS.md",
+  ]) {
+    const text = v138ReadRepoFile(rel);
+    assert.equal(text.split("\n")[0], '<!-- overwatch:managed:start version="1.3.8" -->', `${rel} line 1 must carry the 1.3.8 managed marker`);
+    v138AssertLfHygiene(rel, text);
+  }
+
+  const harnessCfg = JSON.parse(v138ReadRepoFile(".agent-harness.json"));
+  assert.equal(harnessCfg.autoIncludeRequirementDocsAsStanding, false);
+  const v138Index = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.3.8.md");
+  const v137Index = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.3.7.md");
+  const v136Index = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.3.6.md");
+  assert.equal(v138Index >= 0, true, "standingPureDocs must include docs/releases/v1.3.8.md");
+  assert.equal(v137Index >= 0, true, "standingPureDocs must preserve docs/releases/v1.3.7.md");
+  assert.equal(v136Index >= 0, true, "standingPureDocs must preserve docs/releases/v1.3.6.md");
+  assert.equal(v138Index, v137Index - 1, "v1.3.8 release notes must sit directly above v1.3.7");
+  assert.equal(v137Index, v136Index - 1, "v1.3.7 release notes must stay directly above v1.3.6");
+
+  const docsIndex = v138ReadRepoFile("docs/README.md");
+  assert.equal(docsIndex.includes("- [Agent Overwatch v1.3.8 Release Notes](releases/v1.3.8.md)"), true);
+  assert.equal(docsIndex.indexOf("releases/v1.3.8.md") < docsIndex.indexOf("releases/v1.3.7.md"), true);
+
+  const changelog = v138ReadRepoFile("CHANGELOG.md");
+  assert.equal(changelog.includes("## [1.3.8] - 2026-12-15"), true);
+  assert.equal(changelog.indexOf("## [1.3.8] - 2026-12-15") < changelog.indexOf("## [1.3.7] - 2026-12-15"), true);
+  assert.equal(changelog.includes("docs/releases/v1.3.8.md"), true);
+  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.8...HEAD"), true);
+  assert.equal(changelog.includes("[1.3.8]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.8"), true);
+  assert.equal(changelog.includes("[1.3.7]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.7"), true);
+  const v138Section = changelog.slice(changelog.indexOf("## [1.3.8] - 2026-12-15"), changelog.indexOf("## [1.3.7] - 2026-12-15"));
+  for (const token of ["P16", "P17", "P20", "supervisor-workflows", "privacy.allowRules", "manifest-clean"]) {
+    assert.equal(v138Section.includes(token), true, `CHANGELOG [1.3.8] missing "${token}"`);
+  }
+  v138AssertLfHygiene("CHANGELOG.md", changelog);
+
+  const readme = v138ReadRepoFile("README.md");
+  for (const token of [
+    "releases/tag/v1.3.8",
+    "Release v1.3.8",
+    "git clone --branch v1.3.8 ",
+    "verify-release.mjs --tag v1.3.8",
+    "docs/releases/v1.3.8.md",
+    "the P15 Option A 8-prompt Web AI supervisor pack",
+    "docs/releases/v1.3.7.md",
+    "supervisor-workflows",
+    "agent-harness",
+    "progressive-disclosure",
+  ]) {
+    assert.equal(readme.includes(token), true, `README.md missing v1.3.8/historical token "${token}"`);
+  }
+  v138AssertLfHygiene("README.md", readme);
+
+  const releaseRel = "docs/releases/v1.3.8.md";
+  const release = v138ReadRepoFile(releaseRel);
+  assert.equal(release.startsWith("# Agent Overwatch v1.3.8 Release Notes\n"), true);
+  assert.equal(release.includes("- **Release Date:** 2026-12-15"), true);
+  assert.equal(release.includes("- **Tag:** `v1.3.8`"), true);
+  const releaseLines = release.split("\n");
+  for (const heading of [
+    "## Release Highlights",
+    "## Install & Quickstart",
+    "## Architecture & Subsystem Notes",
+    "## Safety, Governance & Invariants",
+    "## Compatibility & Verification Matrix",
+  ]) {
+    assert.equal(releaseLines.includes(heading), true, `${releaseRel} missing mandatory heading ${heading}`);
+  }
+  for (const token of [
+    "privacy.allowRules",
+    "privacy.ignorePathRegexes",
+    "audit.customChecks",
+    "requirements",
+    "requirementBlockAudit",
+    'mode: "steer"',
+    "handled-callback",
+    "t3_queue",
+    "--dedupe-mode list",
+    "schemaVersion",
+    "DRIVE_CODE_RECEIPT_LEGACY_SCHEMA",
+    "manifest-clean",
+    "upstreamShaParity",
+    "supervisor-workflows",
+    "agent-harness",
+    "maxLivingDocBytes",
+    "livingDocs",
+    "references/",
+    "web-session-handoff",
+    "semantic slugs",
+    "tests/v138-extensibility-hardening.test.mjs",
+    "docs/releases/v1.3.8.md",
+    "v1.3.8",
+    "P16",
+    "P17",
+    "P20",
+  ]) {
+    assert.equal(release.includes(token), true, `${releaseRel} missing required token "${token}"`);
+  }
+  v138AssertLfHygiene(releaseRel, release, { requireAscii: true });
+
+  const upgrade = v138ReadRepoFile("docs/how-to/upgrade-prompts.md");
+  const v138Notes = upgrade.indexOf("## v1.3.8 Upgrade Notes");
+  const v137Notes = upgrade.indexOf("## v1.3.7 Upgrade Notes");
+  assert.equal(v138Notes >= 0, true, "upgrade-prompts.md must include v1.3.8 upgrade notes");
+  assert.equal(v137Notes >= 0, true, "upgrade-prompts.md must preserve v1.3.7 upgrade notes");
+  assert.equal(v138Notes < v137Notes, true, "v1.3.8 upgrade notes must sit above v1.3.7");
+  const v138UpgradeSection = upgrade.slice(v138Notes, v137Notes);
+  for (const token of [
+    "privacy.allowRules",
+    "privacy.ignorePathRegexes",
+    "audit.customChecks",
+    "requirements",
+    "requirementBlockAudit",
+    'mode: "steer"',
+    "handled-callback",
+    "t3_queue",
+    "--dedupe-mode list",
+    "schemaVersion",
+    "DRIVE_CODE_RECEIPT_LEGACY_SCHEMA",
+    "manifest-clean",
+    "upstreamShaParity",
+    "supervisor-workflows",
+    "agent-harness",
+    "maxLivingDocBytes",
+    "livingDocs",
+    "references/",
+    "web-session-handoff",
+  ]) {
+    assert.equal(v138UpgradeSection.includes(token), true, `v1.3.8 upgrade notes missing "${token}"`);
+  }
+  v138AssertLfHygiene("docs/how-to/upgrade-prompts.md", upgrade);
+});
+
+test("v1.3.8 Slice 6: example config and configuration/CLI reference document all new keys and nested contracts", () => {
+  const example = JSON.parse(v138ReadRepoFile("harness/templates/.agent-harness.example.json"));
+  assert.deepEqual(example.privacy, DEFAULT_HARNESS_CONFIG.privacy);
+  assert.deepEqual(example.audit, DEFAULT_HARNESS_CONFIG.audit);
+  assert.deepEqual(example.requirements, DEFAULT_HARNESS_CONFIG.requirements);
+  assert.equal(example.audit.maxLivingDocBytes, 12288);
+  assert.deepEqual(example.audit.livingDocs, ["_handoff/HANDOFF.md", "docs/progress/TODO.md"]);
+
+  const cfgDoc = v138ReadRepoFile("docs/reference/configuration.md");
+  for (const key of Object.keys(DEFAULT_HARNESS_CONFIG)) {
+    assert.equal(cfgDoc.includes(`\`${key}\``), true, `configuration.md must document top-level key \`${key}\` with backticks`);
+  }
+  for (const nested of [
+    "privacy.allowRules",
+    "privacy.ignorePathRegexes",
+    "audit.customChecks",
+    "audit.maxLivingDocBytes",
+    "audit.livingDocs",
+    "requirements.operatorWordsPath",
+    "requirements.archiveDir",
+    "requirements.requirementDir",
+    "requirements.goalPromptsPath",
+    "requirements.ignorePathRegexes",
+  ]) {
+    assert.equal(cfgDoc.includes(nested), true, `configuration.md must document nested key "${nested}"`);
+  }
+  assert.equal(cfgDoc.includes("C:\\"), false, "configuration reference must not embed local machine paths");
+
+  const cliDoc = v138ReadRepoFile("docs/reference/cli-tools.md");
+  for (const token of [
+    "privacy.allowRules",
+    "privacy.ignorePathRegexes",
+    "audit.customChecks",
+    "requirements",
+    'mode: "steer"',
+    "handled-callback",
+    "schemaVersion",
+    "DRIVE_CODE_RECEIPT_LEGACY_SCHEMA",
+    "manifest-clean",
+    "upstreamShaParity",
+    "--dedupe-mode list",
+    "maxLivingDocBytes",
+    "livingDocs",
+    "supervisor-workflows",
+    "references/pre-live-audit.md",
+    "agent-harness",
+    "--tag v1.3.8",
+    "--tag v1.3.7",
+  ]) {
+    assert.equal(cliDoc.includes(token), true, `cli-tools.md missing required token "${token}"`);
+  }
+  for (const token of ["privacy.allowRules", "privacy.ignorePathRegexes", "audit.customChecks", "requirements", 'mode: "steer"', "handled-callback", "schemaVersion", "DRIVE_CODE_RECEIPT_LEGACY_SCHEMA", "manifest-clean", "upstreamShaParity", "--dedupe-mode list", "maxLivingDocBytes", "livingDocs", "supervisor-workflows", "references/pre-live-audit.md", "agent-harness"]) {
+    assert.equal(v138ReadRepoFile("scripts/verify-release.mjs").includes(token), true, `verify-release.mjs must enforce CLI doc token "${token}"`);
+  }
+});
+
+test("v1.3.8 Slice 6: operator-words preserves P16/P17 verbatim, P20 recorded, and verify-release passes", () => {
+  const operatorWords = v138ReadRepoFile("docs/reference/requirements/operator-words.md");
+  const p16Start = operatorWords.indexOf("### P16 (2026-12-15 14:42 UTC)");
+  const p17Start = operatorWords.indexOf("### P17 (2026-12-15 14:43 UTC)");
+  const p18Start = operatorWords.indexOf("### P18 (");
+  assert.equal(p16Start >= 0, true, "P16 heading must be present");
+  assert.equal(p17Start > p16Start, true, "P17 must follow P16 chronologically");
+  const p16Body = v138Squash(operatorWords.slice(p16Start, p17Start));
+  const p17Body = v138Squash(operatorWords.slice(p17Start, p18Start === -1 ? operatorWords.length : p18Start));
+  assert.equal(
+    p16Body.includes(v138Squash("Many issues regarding the prompt engineering for agent-harness, so update v1.3.8 1. when i wrote the operator prompts, i mentioned web skills for reference, why is it called web skills here? it is just skills 2. for some unknown reason magic number`v1.3.7` gates is hardcoded into prompts, and i assume same hardcode is done for the internal toos, it should be called `agent-harness` gates 3. There are 8 web prompts, ideally there should be skill equivalent as well, so a user does not need to copy paste and rot the web context with same repeated copy of prompts, instead they can just reference the skill 4. the docs that get updated are bloated on every turn instead of having smaller dedicated docs and subfolders in gdrive")),
+    true,
+    "P16 directive must stay verbatim",
+  );
+  assert.equal(
+    p17Body.includes(v138Squash("would you agree that the current web skills we have are word salads and break every possible prompt engineering good pratices? yes make it part of v1.3.8")),
+    true,
+    "P17 directive must stay verbatim",
+  );
+  assert.equal(operatorWords.includes("### P20 (2026-12-15 15:32 UTC)"), true, "P20 directive must be recorded");
+  assert.equal(operatorWords.includes("what is this run 2,3,5 magic numbers? Absolute worst form of prompt engineering, this is anti pattern as well"), true, "P20 directive must stay verbatim");
+
+  const res = spawnSync(process.execPath, ["scripts/verify-release.mjs", "--allow-untagged"], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+    timeout: 180000,
+    windowsHide: true,
+  });
+  assert.equal(res.status, 0, `verify-release must pass:\n${res.stdout}\n${res.stderr}`);
+  assert.match(res.stdout, /v1\.3\.8/);
+  assert.match(res.stdout, /coverage=100%/);
+  assert.match(res.stdout, /ascii-mjs=true/);
+  assert.match(res.stdout, /diataxis=strict-ok/);
+  assert.match(res.stdout, /deps=0/);
+});

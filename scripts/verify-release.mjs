@@ -212,9 +212,9 @@ export function verifyReleaseIntegrity({
         errors.push(`Undocumented DEFAULT_HARNESS_CONFIG key "${key}" in docs/reference/configuration.md.`);
       }
     }
-    for (const key of ["maxLivingDocBytes", "livingDocs"]) {
+    for (const key of ["maxLivingDocBytes", "livingDocs", "customChecks", "allowRules", "ignorePathRegexes", "operatorWordsPath", "archiveDir", "requirementDir", "goalPromptsPath"]) {
       if (!cfgDoc.includes(key)) {
-        errors.push(`Undocumented audit config key "audit.${key}" in docs/reference/configuration.md.`);
+        errors.push(`Undocumented nested config key "${key}" in docs/reference/configuration.md.`);
       }
     }
   }
@@ -333,6 +333,22 @@ export function verifyReleaseIntegrity({
       "--yellow",
       "--red",
       "--strict",
+      "privacy.allowRules",
+      "privacy.ignorePathRegexes",
+      "audit.customChecks",
+      "requirements",
+      'mode: "steer"',
+      "handled-callback",
+      "schemaVersion",
+      "DRIVE_CODE_RECEIPT_LEGACY_SCHEMA",
+      "manifest-clean",
+      "upstreamShaParity",
+      "--dedupe-mode list",
+      "maxLivingDocBytes",
+      "livingDocs",
+      "supervisor-workflows",
+      "references/pre-live-audit.md",
+      "agent-harness",
     ]) {
       if (!cliDoc.includes(token)) {
         errors.push(`Undocumented CLI surface "${token}" in docs/reference/cli-tools.md.`);

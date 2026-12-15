@@ -85,7 +85,7 @@ function createUntaggedReleaseRepo() {
 }
 
 test("release integrity, SemVer tag parity, 100% CLI/config documentation coverage, and tracked-tree privacy pass", () => {
-  assert.equal(PACKAGE_VERSION, "1.3.7");
+  assert.equal(PACKAGE_VERSION, "1.3.8");
   const okRes = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: `v${PACKAGE_VERSION}` });
   assert.equal(okRes.ok, true, `release errors: ${okRes.errors.join("; ")}`);
   assert.equal(okRes.privacy.findings.length, 0);
@@ -96,7 +96,41 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
   assert.equal(untaggedRes.ok, true, `allowUntagged errors: ${untaggedRes.errors.join("; ")}`);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
+  assert.equal(pkg.version, "1.3.8");
   assert.equal(pkg.files.includes("examples/"), true, "package files must ship the example sets");
+  assert.equal(pkg.files.includes("orchestrator/"), true, "package files must ship orchestrator skills and references");
+
+  const v138Notes = fs.readFileSync(path.join(REPO_ROOT, "docs", "releases", "v1.3.8.md"), "utf8");
+  for (const token of [
+    "privacy.allowRules",
+    "privacy.ignorePathRegexes",
+    "audit.customChecks",
+    "requirements",
+    "requirementBlockAudit",
+    'mode: "steer"',
+    "handled-callback",
+    "t3_queue",
+    "--dedupe-mode list",
+    "schemaVersion",
+    "DRIVE_CODE_RECEIPT_LEGACY_SCHEMA",
+    "manifest-clean",
+    "upstreamShaParity",
+    "supervisor-workflows",
+    "agent-harness",
+    "maxLivingDocBytes",
+    "livingDocs",
+    "references/",
+    "web-session-handoff",
+    "semantic slugs",
+    "tests/v138-extensibility-hardening.test.mjs",
+    "docs/releases/v1.3.8.md",
+    "v1.3.8",
+    "P16",
+    "P17",
+    "P20",
+  ]) {
+    assert.equal(v138Notes.includes(token), true, `v1.3.8 release notes missing required token: ${token}`);
+  }
 
   const v137Notes = fs.readFileSync(path.join(REPO_ROOT, "docs", "releases", "v1.3.7.md"), "utf8");
   for (const token of [

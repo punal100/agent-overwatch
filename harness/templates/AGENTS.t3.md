@@ -1,4 +1,4 @@
-<!-- overwatch:managed:start version="1.3.7" -->
+<!-- overwatch:managed:start version="1.3.8" -->
 # Repository Instructions for Coding Agents (T3 Code Cockpit)
 
 Standing governance instructions managed by Agent Overwatch for a **T3 Code** cockpit (`cockpit: "t3"`, `t3.mode: "mcp"`). `overwatch upgrade` atomically replaces only this delimited block and leaves 100% of project-owned sections outside the markers untouched.

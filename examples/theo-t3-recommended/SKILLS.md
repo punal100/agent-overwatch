@@ -7,6 +7,7 @@
 | [`t3-code-agent`](../../orchestrator/skills/t3-code-agent/SKILL.md) | **Required** | OAuth MCP setup, thread/worktree launch, wait/read discipline, cross-session messaging, scheduling, access scopes, privacy rules |
 | [`pc-dev-workspace`](../../orchestrator/skills/pc-dev-workspace/SKILL.md) | **Required (host-level only)** | Cockpit precedence, one-plane budget, host diagnostics, Drive/process operations outside T3 |
 | [`project-drive-sync`](../../orchestrator/skills/project-drive-sync/SKILL.md) | Optional | Only when the repository uses the six-part Drive layout |
+| [`supervisor-workflows`](../../orchestrator/skills/supervisor-workflows/SKILL.md) | **Recommended primary path** | Semantic supervisor routing into lean `references/` playbooks instead of pasting prompt blocks; routes session handoffs directly to `web-session-handoff` |
 | [`web-session-handoff`](../../orchestrator/skills/web-session-handoff/SKILL.md) | Optional | Pointer-only manual session handoff: flush durable state first, then `<= 20` continuation lines |
 
 Do **not** import `opencode-agent` or `antigravity-agent` as control planes for this set. T3 owns thread lifecycle; if you also run a direct local daemon, switch to the standalone set or read the OpenCode transport section without letting both planes act on one worktree.
@@ -15,13 +16,15 @@ Do **not** import `opencode-agent` or `antigravity-agent` as control planes for 
 
 - `t3-code-agent`: **how** to launch, message, wait, read, interrupt, schedule, and verify T3 threads/worktrees. It also states the external-client tool boundary and the access-scope rules.
 - `pc-dev-workspace`: **when** to use T3 versus host-level Remote MCP versus a harness-native CLI, plus the batched-command and evidence rules.
-- `project-drive-sync`: one-way `code/` sync and Drive freshness checks, if applicable.
+- `project-drive-sync`: one-way `code/` sync and Drive freshness checks, if applicable, plus read-only dedupe and receipt schema migration.
+- `supervisor-workflows`: semantic intent routing to the progressive-disclosure references (`pre-live-audit`, `supervision-check`, `research-and-plan`, `hourly-wakeup`, `unattended-wakeup`, `deep-compliance-audit`, `harness-upgrade`) using generic `Skills` terminology and version-neutral `agent-harness` gates; session handoffs and 12-15 wakeup rollovers route directly to `web-session-handoff`.
+- `web-session-handoff`: pointer-only manual session handoff protocol and durable-state flush checklist.
 
 ## Prompt Starter (Copy-Paste)
 
 Replace the angle-bracket placeholders and keep live IDs out of tracked files.
 
-For the 8 lean Web AI supervisor prompts (interactive checks, handoffs, operator-gated schedules, unattended runs with T3 peer review, high-reasoning deep compliance & omission audit, and zero-interference `chore/overwatch-v<ver>` harness upgrades), see [`orchestrator/workflows/web-supervisor-prompts.md`](../../orchestrator/workflows/web-supervisor-prompts.md).
+For the Invoke the [`supervisor-workflows`](../../orchestrator/skills/supervisor-workflows/SKILL.md) skill by semantic intent as the primary path (session handoffs route directly to [`web-session-handoff`](../../orchestrator/skills/web-session-handoff/SKILL.md)); runtimes without skill loading can fall back to the 8 lean Web AI supervisor prompts (interactive checks, handoffs, operator-gated schedules, unattended runs with T3 peer review, high-reasoning deep compliance & omission audit, and zero-interference `chore/overwatch-v<ver>` harness upgrades), see [`orchestrator/workflows/web-supervisor-prompts.md`](../../orchestrator/workflows/web-supervisor-prompts.md).
 
 ```text
 Per-session /goal (mandatory)
