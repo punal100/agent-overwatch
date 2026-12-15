@@ -19,7 +19,7 @@ A clean-tree receipt is required before any rotation or handoff. `.cache/drive-s
 
 - `schemaVersion`, `syncedAt`, and `head` (the local `HEAD` SHA the upload represents).
 - `branch`, `dirty`, `mode`, and `remote` describing the exact sync invocation.
-- `files`, `bytes`, `skipped`, `skippedByReason`, `manifestSha256`, and `syncedAt` for auditability.
+- `files`, `bytes`, `skipped`, `skippedByReason`, and `manifestSha256` for auditability.
 
 Legacy receipts without `schemaVersion` normalize to a v1 shape on read (missing optional keys default safely), migrate atomically on the next successful sync, and `wakeup --json` warns instead of crashing on a malformed or partially written receipt. A failed or truncated write preserves the previous bytes and never leaves a half-written receipt.
 

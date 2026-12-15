@@ -12,6 +12,17 @@ Keep only `run_command`, `read_image`, and `write_file` enabled on the self-host
 - **`read_image` covers visual checks:** the local harness performs multi-image full-resolution audits, writes a `results/` bundle, and runs `project-drive-sync`; the Web AI reads `summary.md` and spot-checks `1-2` images with `read_image` (local path) or a sampled Drive `results/` image via `rclone copy` (or `gws` fallback). Never base64-encode or stream binaries over MCP stdout and never claim to inspect full-resolution pixels directly.
 - **`write_file` stages small packets:** use it for one small packet or scratch file in repo-local `.cache/` so shell quoting never mangles Markdown or backticks.
 
+## Singular Reactive Inbox Watchdog (Non-T3 Fallback Only)
+
+When a non-T3 harness opts into `_handoff/inbox/`, keep one reactive `scripts/agent/inbox-watchdog.mjs` process rather than polling in chat:
+
+- **Lock and watch scope:** guard with `.cache/inbox-watchdog.lock` (PID + heartbeat freshness + clean signal cleanup), watching `_handoff/inbox/*/PROMPT.md` at `0` idle LLM token cost while ignoring `_`- and `.`-prefixed directories (including `_handoff/inbox/_staging/`).
+- **Quiescence gate:** enforce a default `30`-second packet-wide quiescence gate (`minPacketAgeSec: 30`, checking all companion files and blocking scratch `*.tmp`/`*.part` files) so in-progress copies or edits never trigger premature cron consumption.
+- **Health reporting:** `--check` reports `watcher.alive` + `staleReady` (`stalePacketWarnSec: 300`) so supervisors detect dead workers and unconsumed packets immediately.
+- **Two-step CLI flow:** draft freely in `_handoff/inbox/_staging/<slug>/` (`node scripts/agent/inbox-watchdog.mjs --draft <slug>`), then promote atomically with `node scripts/agent/inbox-watchdog.mjs --send <slug>` (keeping a `30s` `--recall <slug>` undo window, or passing `--immediate` to skip the wait). Direct manual copy-paste into `_handoff/inbox/<slug>/` remains supported and is protected by the same `30s` settle gate.
+
+In the T3 cockpit (`cockpit: "t3"`), do not arm this loop; use native T3 threads and `schedule_task` instead.
+
 ## Windows PowerShell Backtick & UTF-8 Hygiene
 
 - **PowerShell quoting (mandatory):** PowerShell treats the backtick as an escape character inside double-quoted strings (`"..."` and `@"..."@`), silently stripping Markdown inline-code backticks or turning them into control characters. Always pass prompts in single-quoted literals (`'...'`) or single-quoted here-strings (`@'...'@`); never double-quoted `"..."` or `@"..."@`. When composing files, prefer `write_file`, `--body-file`, or `-F`.

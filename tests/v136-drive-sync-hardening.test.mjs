@@ -1342,7 +1342,8 @@ test("v1.3.6 P10: sanitized multi-project Web Skills carry every generic delta a
     "manual `web-handoff` prompt",
   ]);
   assert.equal(/\b(chat|tasks?)\b/i.test(handoff), false, "web-session-handoff must stay mode-neutral");
-  assert.equal(/\b(wakeup|wake-up|wake up|schedule[ds]?|cron)\b/i.test(handoff), false, "web-session-handoff must stay free of recurring-schedule wording");});
+  assert.equal(/\b(wakeup|wake-up|wake up|schedule[ds]?|cron)\b/i.test(handoff), false, "web-session-handoff must stay free of recurring-schedule wording");
+});
 
 test("v1.3.6 release metadata, release notes, upgrade guide, docs index, README, and template versions stay in sync", () => {
   const pkg = JSON.parse(readRepoFile("package.json"));
