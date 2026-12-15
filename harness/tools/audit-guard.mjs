@@ -2,14 +2,24 @@
 // Harness-agnostic pre-commit / pre-gate discipline guard:
 // <15 KB operator-words.md, GFM & HTML links/anchors, dynamic path/identity leaks, UTF-8 / HTML-alt / '?' encoding corruption, diff hygiene, and optional CMake gates.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { isMainModule, loadHarnessConfig, detectOperatorIdentities, cleanGitEnv, DEFAULT_HARNESS_CONFIG, stripInlineCodeSpans } from "./harness-config.mjs";
+import {
+  isMainModule,
+  loadHarnessConfig,
+  detectOperatorIdentities,
+  cleanGitEnv,
+  DEFAULT_HARNESS_CONFIG,
+  stripInlineCodeSpans,
+  resolveRequirementsConfig,
+} from "./harness-config.mjs";
 import {
   DEFAULT_SCAN_CONCURRENCY,
   scanTrackedFilesForPrivacy,
   scanTrackedFilesForPrivacyAsync,
+  resolvePrivacyScanOptionsFromConfig,
   listTrackedFiles,
   walkRepoFiles,
   collectIdentityPatterns,
@@ -27,6 +37,9 @@ const GIT_DIFF_MAX_BUFFER = 16 * 1024 * 1024;
 const CMAKE_MAX_BUFFER = 16 * 1024 * 1024;
 const DOC_READ_CONCURRENCY = DEFAULT_SCAN_CONCURRENCY;
 const MAX_HARDCODE_FILE_BYTES = 1 * 1024 * 1024;
+const DEFAULT_CUSTOM_CHECK_TIMEOUT_MS = 120000;
+const DEFAULT_CUSTOM_CHECK_MAX_BUFFER = 16 * 1024 * 1024;
+const CUSTOM_CHECK_OUTPUT_MAX_CHARS = 4000;
 const HARDCODE_SOURCE_EXTS = new Set([".mjs", ".js", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".go", ".rs", ".sh", ".ps1"]);
 const JS_LIKE_EXTS = new Set([".mjs", ".js", ".cjs", ".ts", ".tsx", ".jsx"]);
 const HARDCODE_ALLOW_RE = /(?<![A-Za-z0-9_-])hardcode-allow(?![A-Za-z0-9_-])/i;
@@ -575,9 +588,35 @@ function requirementMarkerHit(text, index, markerLength) {
   return bracketed || firstAfter === ":" || REQUIREMENT_STATUS_LABEL_RE.test(before);
 }
 
-function collectRequirementScanFiles(root, scanPaths) {
+function compileRequirementIgnoreRegexes(reqCfg) {
+  const compiled = [];
+  for (const pattern of Array.isArray(reqCfg.ignorePathRegexes) ? reqCfg.ignorePathRegexes : []) {
+    compiled.push(new RegExp(pattern, "i"));
+  }
+  const operatorWords = String(reqCfg.operatorWordsPath || "").replace(/\\/g, "/");
+  const archiveDir = String(reqCfg.archiveDir || "").replace(/\\/g, "/");
+  if (operatorWords) compiled.push(new RegExp(`^${escapeRegex(operatorWords)}$`, "i"));
+  if (archiveDir) compiled.push(new RegExp(`^${escapeRegex(archiveDir)}(?:[/.]|$)`, "i"));
+  return compiled;
+}
+
+function isIgnoredRequirementPath(relPath, compiledIgnore) {
+  if (!compiledIgnore || compiledIgnore.length === 0) return false;
+  const normalized = String(relPath || "").replace(/\\/g, "/").replace(/^\.\//, "");
+  for (const re of compiledIgnore) {
+    re.lastIndex = 0;
+    if (re.test(normalized)) return true;
+  }
+  return false;
+}
+
+function repoPathFromRel(root, relPath) {
+  return path.resolve(path.join(root, ...String(relPath).replace(/\\/g, "/").split("/")));
+}
+
+function collectRequirementScanFiles(root, scanPaths, compiledIgnore = []) {
   const files = [];
-  const isSkippedName = (name) => name === "operator-words.md" || name === "operator-words-archive" || name.startsWith("operator-words-archive.");
+  const relOf = (full) => path.relative(root, full).replace(/\\/g, "/");
   const walk = (dir) => {
     let entries;
     try {
@@ -587,7 +626,7 @@ function collectRequirementScanFiles(root, scanPaths) {
     }
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
-      if (isSkippedName(entry.name)) continue;
+      if (isIgnoredRequirementPath(relOf(full), compiledIgnore)) continue;
       if (entry.isSymbolicLink()) continue;
       if (entry.isDirectory()) {
         if (entry.name.startsWith(".")) continue;
@@ -609,8 +648,8 @@ function collectRequirementScanFiles(root, scanPaths) {
     }
     if (stat.isSymbolicLink()) continue;
     // Skip verbatim operator prose even when a scan path names operator-words.md or
-    // operator-words-archive directly.
-    if (isSkippedName(path.basename(target))) continue;
+    // operator-words-archive directly (including custom configured paths).
+    if (isIgnoredRequirementPath(relOf(target), compiledIgnore)) continue;
     if (stat.isDirectory()) walk(target);
     else if (stat.isFile() && target.endsWith(".md")) files.push(target);
   }
@@ -634,7 +673,9 @@ export function auditRequirementBlocks(repoRoot = REPO_ROOT, { cfg = null, stric
     result.durationMs = Date.now() - started;
     return result;
   }
-  const files = collectRequirementScanFiles(root, Array.isArray(rbCfg.scanPaths) ? rbCfg.scanPaths : []);
+  const reqCfg = resolveRequirementsConfig(activeCfg);
+  const compiledIgnore = compileRequirementIgnoreRegexes(reqCfg);
+  const files = collectRequirementScanFiles(root, Array.isArray(rbCfg.scanPaths) ? rbCfg.scanPaths : [], compiledIgnore);
   const markerRes = markers.map((marker) => ({
     marker,
     re: new RegExp(`${REQUIREMENT_MARKER_START}${escapeRegex(marker)}${REQUIREMENT_MARKER_END}`, "gi"),
@@ -709,6 +750,12 @@ export function auditDiataxis(repoRoot = REPO_ROOT, opts = {}) {
   const warnings = [];
   const quadrants = {};
   for (const q of DIATAXIS_QUADRANTS) quadrants[q] = [];
+  const reqConfig = resolveRequirementsConfig(effectiveCfg);
+  const requirementDirRel = reqConfig.requirementDir;
+  const requirementDocPrefix = requirementDirRel.startsWith("docs/")
+    ? `${requirementDirRel.slice("docs/".length).replace(/\/+$/, "")}/`
+    : null;
+  const isRequirementDoc = (relDoc) => Boolean(requirementDocPrefix && relDoc.startsWith(requirementDocPrefix));
 
   if (!fs.existsSync(docsDir) || !fs.statSync(docsDir).isDirectory()) {
     errors.push("Missing docs/ directory required for Diataxis documentation structure.");
@@ -754,10 +801,11 @@ export function auditDiataxis(repoRoot = REPO_ROOT, opts = {}) {
     const mdList = collectMd(qDir, q);
     quadrants[q] = mdList;
     const substantiveDocs = q === "reference"
-      ? mdList.filter((relDoc) => !relDoc.startsWith("reference/requirements/"))
+      ? mdList.filter((relDoc) => !isRequirementDoc(relDoc))
       : mdList;
     if (substantiveDocs.length === 0) {
-      errors.push(`Empty placeholder Diataxis quadrant directory: docs/${q}/ must contain at least one Markdown document${q === "reference" ? " outside reference/requirements/" : ""}.`);
+      const reqNote = q === "reference" ? ` outside ${requirementDocPrefix || "reference/requirements/"}` : "";
+      errors.push(`Empty placeholder Diataxis quadrant directory: docs/${q}/ must contain at least one Markdown document${reqNote}.`);
     }
   }
 
@@ -805,7 +853,7 @@ export function auditDiataxis(repoRoot = REPO_ROOT, opts = {}) {
     for (const q of DIATAXIS_QUADRANTS) {
       for (const relDoc of quadrants[q]) {
         // Ignore nested requirements/ archive shards if auto-scaffolded; index all direct quadrant docs.
-        if (relDoc.startsWith("reference/requirements/")) continue;
+        if (isRequirementDoc(relDoc)) continue;
         if (!indexedLinks.has(relDoc)) {
           errors.push(`Unindexed Diataxis document docs/${relDoc} is not linked from docs/README.md.`);
         }
@@ -816,7 +864,7 @@ export function auditDiataxis(repoRoot = REPO_ROOT, opts = {}) {
   // 4. Quadrant-purity lint checks (outside fenced code blocks).
   for (const q of DIATAXIS_QUADRANTS) {
     for (const relDoc of quadrants[q]) {
-      if (relDoc.startsWith("reference/requirements/")) continue;
+      if (isRequirementDoc(relDoc)) continue;
       const full = path.join(docsDir, relDoc);
       const nonCodeLines = stripFencedCode(readDocText(full) || "");
       const nonCodeText = nonCodeLines.join("\n");
@@ -979,9 +1027,9 @@ function collectAuditMarkdownFiles(repoRoot, cfg) {
   return [...mdSet];
 }
 
-function collectOperatorWordPaths(repoRoot) {
-  const paths = [path.resolve(path.join(repoRoot, "docs/reference/requirements/operator-words.md"))];
-  const archiveDir = path.join(repoRoot, "docs/reference/requirements/operator-words-archive");
+function collectOperatorWordPaths(repoRoot, reqCfg = resolveRequirementsConfig(null)) {
+  const paths = [repoPathFromRel(repoRoot, reqCfg.operatorWordsPath)];
+  const archiveDir = repoPathFromRel(repoRoot, reqCfg.archiveDir);
   try {
     for (const entry of fs.readdirSync(archiveDir, { withFileTypes: true })) {
       if (entry.isFile() && !entry.isSymbolicLink() && entry.name.endsWith(".md")) {
@@ -995,6 +1043,7 @@ function collectOperatorWordPaths(repoRoot) {
 export function auditDocs(repoRoot = REPO_ROOT, opts = {}) {
   const started = Date.now();
   const cfg = opts.cfg || loadHarnessConfig(repoRoot);
+  const reqCfg = resolveRequirementsConfig(cfg);
   const mdFiles = collectAuditMarkdownFiles(repoRoot, cfg);
   const docFileCache = opts.docFileCache instanceof Map ? opts.docFileCache : new Map();
   const missingDocFiles = new Set();
@@ -1141,7 +1190,7 @@ export function auditDocs(repoRoot = REPO_ROOT, opts = {}) {
     }
   }
 
-  const owPath = path.resolve(path.join(repoRoot, "docs/reference/requirements/operator-words.md"));
+  const owPath = repoPathFromRel(repoRoot, reqCfg.operatorWordsPath);
   let owExists = false;
   let owSize = 0;
   try {
@@ -1157,9 +1206,10 @@ export function auditDocs(repoRoot = REPO_ROOT, opts = {}) {
     ? opts.trackedFiles
     : (listTrackedFiles(repoRoot) || walkRepoFiles(repoRoot));
   const precomputedPrivacy = opts.privacy || opts.privacyResult || null;
+  const privacyOptions = resolvePrivacyScanOptionsFromConfig(cfg);
   const privacy = precomputedPrivacy || scanTrackedFilesForPrivacy(repoRoot, {
     trackedOnly: true,
-    privacyAllow: cfg.privacyAllow,
+    ...privacyOptions,
     trackedFiles,
     identities: sharedIdentities,
   });
@@ -1168,7 +1218,7 @@ export function auditDocs(repoRoot = REPO_ROOT, opts = {}) {
   }
 
   const aiPackets = [];
-  const archiveDir = path.join(repoRoot, "docs/reference/requirements/operator-words-archive");
+  const archiveDir = repoPathFromRel(repoRoot, reqCfg.archiveDir);
   const scanTargets = [owPath];
   try {
     for (const entry of fs.readdirSync(archiveDir)) {
@@ -1252,7 +1302,8 @@ export async function auditDocsAsync(repoRoot = REPO_ROOT, opts = {}) {
   const cfg = opts.cfg || loadHarnessConfig(repoRoot);
   const docFileCache = opts.docFileCache instanceof Map ? opts.docFileCache : new Map();
   const mdFiles = collectAuditMarkdownFiles(repoRoot, cfg);
-  const preloadPaths = [...mdFiles, ...collectOperatorWordPaths(repoRoot)];
+  const reqCfg = resolveRequirementsConfig(cfg);
+  const preloadPaths = [...mdFiles, ...collectOperatorWordPaths(repoRoot, reqCfg)];
   const trackedFiles = Array.isArray(opts.trackedFiles)
     ? opts.trackedFiles
     : (listTrackedFiles(repoRoot) || walkRepoFiles(repoRoot));
@@ -1263,7 +1314,7 @@ export async function auditDocsAsync(repoRoot = REPO_ROOT, opts = {}) {
     pending.push(
       scanTrackedFilesForPrivacyAsync(repoRoot, {
         trackedOnly: true,
-        privacyAllow: cfg.privacyAllow,
+        ...resolvePrivacyScanOptionsFromConfig(cfg),
         trackedFiles,
         identities: sharedIdentities,
       }).then((result) => {
@@ -1378,6 +1429,241 @@ export function runCmakeGates(repoRoot = REPO_ROOT) {
     passed.push(entry.script);
   }
   return passed;
+}
+
+function cleanCustomAuditCheckEnv(baseEnv = process.env) {
+  const env = {};
+  for (const [key, value] of Object.entries(baseEnv || {})) {
+    const upper = key.toUpperCase();
+    if (upper === "NODE_TEST_CONTEXT" || upper.startsWith("NODE_TEST_")) continue;
+    env[key] = value;
+  }
+  return env;
+}
+
+function resolveCustomAuditCheckInvocation(command, args = [], { env = process.env, platform = process.platform } = {}) {
+  const cmd = String(command || "").trim();
+  const rawArgs = Array.isArray(args) ? args : [];
+  if (cmd === "node") {
+    return { bin: process.execPath, argv: rawArgs };
+  }
+  if ((cmd === "npm" || cmd === "npx") && platform === "win32") {
+    const targetCli = cmd === "npm" ? "npm-cli.js" : "npx-cli.js";
+    const candidates = [];
+    if (typeof env.npm_execpath === "string" && env.npm_execpath.trim()) {
+      const execPath = env.npm_execpath.trim();
+      const base = path.basename(execPath).toLowerCase();
+      if (base === targetCli) {
+        candidates.push(execPath);
+      } else if (cmd === "npx" && base === "npm-cli.js") {
+        candidates.push(path.join(path.dirname(execPath), "npx-cli.js"));
+      } else if (cmd === "npm" && base === "npx-cli.js") {
+        candidates.push(path.join(path.dirname(execPath), "npm-cli.js"));
+      }
+    }
+    candidates.push(path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", targetCli));
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        return { bin: process.execPath, argv: [candidate, ...rawArgs] };
+      }
+    }
+  }
+  return { bin: cmd, argv: rawArgs };
+}
+
+function isCustomCheckRealpathInside(parentReal, childReal) {
+  const normParent = process.platform === "win32" ? parentReal.toLowerCase() : parentReal;
+  const normChild = process.platform === "win32" ? childReal.toLowerCase() : childReal;
+  const rel = path.relative(normParent, normChild);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+function combineCustomCheckOutput(stdout, stderr) {
+  return [stdout, stderr]
+    .filter((part) => typeof part === "string" && part.length > 0)
+    .join("\n")
+    .trim();
+}
+
+function redactCustomCheckOutput(text, repoRoot, redactPaths) {
+  let output = String(text || "");
+  if (redactPaths) {
+    const entries = [
+      { value: repoRoot, replacement: "<repo>" },
+      { value: os.homedir(), replacement: "<home>" },
+      { value: os.tmpdir(), replacement: "<tmp>" },
+    ].filter((entry) => typeof entry.value === "string" && entry.value.length > 0);
+    entries.sort((left, right) => right.value.length - left.value.length);
+    for (const entry of entries) {
+      if (process.platform === "win32") {
+        output = output.replace(new RegExp(escapeRegex(entry.value), "gi"), entry.replacement);
+        output = output.replace(new RegExp(escapeRegex(entry.value.replace(/\\/g, "/")), "gi"), entry.replacement);
+      } else {
+        output = output.split(entry.value).join(entry.replacement);
+      }
+    }
+  }
+  if (output.length > CUSTOM_CHECK_OUTPUT_MAX_CHARS) {
+    return `${output.slice(0, CUSTOM_CHECK_OUTPUT_MAX_CHARS)}\n...[truncated]`;
+  }
+  return output;
+}
+
+function describeCustomCheckFailure(res, timedOut) {
+  if (timedOut) return "timeout";
+  if (res.error && res.error.code === "ENOBUFS") return "output exceeded maxBuffer";
+  if (res.error) return res.error.code ? `spawn ${res.error.code}` : "spawn failed";
+  if (res.signal) return `signal ${res.signal}`;
+  return `exit ${typeof res.status === "number" ? res.status : "unknown"}`;
+}
+
+// Executes declarative audit.customChecks[] hooks argv-only (shell:false), confined
+// to realpath-verified repo-relative cwd directories with bounded timeout/maxBuffer.
+// Optional failures are WARN-advisory unless strict:true promotes them to FAIL.
+export function runCustomAuditChecks(repoRoot = REPO_ROOT, { cfg = null, strict = false, redactPaths = false } = {}) {
+  const started = Date.now();
+  const root = path.resolve(repoRoot);
+  const effectiveCfg = cfg || loadHarnessConfig(root);
+  const rawChecks = effectiveCfg && effectiveCfg.audit && Array.isArray(effectiveCfg.audit.customChecks)
+    ? effectiveCfg.audit.customChecks
+    : [];
+  const strictMode = Boolean(strict);
+  let rootReal = null;
+  try {
+    rootReal = fs.realpathSync(root);
+  } catch {}
+  const checks = [];
+  const findings = [];
+  for (let index = 0; index < rawChecks.length; index++) {
+    const checkCfg = rawChecks[index] && typeof rawChecks[index] === "object" && !Array.isArray(rawChecks[index])
+      ? rawChecks[index]
+      : null;
+    const name = checkCfg && typeof checkCfg.name === "string" && checkCfg.name.trim().length > 0
+      ? checkCfg.name.trim()
+      : `check-${index}`;
+    const required = !checkCfg || checkCfg.required !== false;
+    const enabled = Boolean(checkCfg) && checkCfg.enabled !== false;
+    const command = checkCfg && typeof checkCfg.command === "string" ? checkCfg.command.trim() : "";
+    const args = checkCfg && Array.isArray(checkCfg.args) ? checkCfg.args.map((item) => String(item)) : [];
+    const requestedCwd = checkCfg && typeof checkCfg.cwd === "string" ? checkCfg.cwd.trim() : ".";
+    const timeoutMs = checkCfg && Number.isInteger(checkCfg.timeoutMs) && checkCfg.timeoutMs > 0
+      ? checkCfg.timeoutMs
+      : DEFAULT_CUSTOM_CHECK_TIMEOUT_MS;
+    const maxBuffer = checkCfg && Number.isInteger(checkCfg.maxBuffer) && checkCfg.maxBuffer > 0
+      ? checkCfg.maxBuffer
+      : DEFAULT_CUSTOM_CHECK_MAX_BUFFER;
+    const checkStart = Date.now();
+    const base = { name, kind: "auditCustomCheck", enabled, required, command, args, cwd: requestedCwd, timeoutMs, maxBuffer };
+    const pushResult = (status, fields = {}, finding = null) => {
+      const entry = {
+        ...base,
+        status,
+        exitCode: null,
+        errorCode: null,
+        signal: null,
+        timedOut: false,
+        durationMs: Date.now() - checkStart,
+        output: "",
+        finding,
+        ...fields,
+      };
+      checks.push(entry);
+      if (finding) findings.push(finding);
+    };
+    if (!checkCfg) {
+      const status = required || strictMode ? "FAIL" : "WARN";
+      pushResult(status, { errorCode: "INVALID_CHECK", durationMs: 0 }, `audit-custom-check: ${name} failed (INVALID_CHECK)`);
+      continue;
+    }
+    if (!enabled) {
+      pushResult("SKIP", { durationMs: 0 });
+      continue;
+    }
+    const failureStatus = required || strictMode ? "FAIL" : "WARN";
+    const fail = (reason, fields = {}) => {
+      pushResult(failureStatus, fields, `audit-custom-check: ${name} failed (${reason})`);
+    };
+    if (!command) {
+      fail("missing command", { errorCode: "INVALID_COMMAND" });
+      continue;
+    }
+    if (!rootReal) {
+      fail("repository root unavailable", { errorCode: "REPO_ROOT_UNAVAILABLE" });
+      continue;
+    }
+    if (
+      !requestedCwd ||
+      requestedCwd.includes("\0") ||
+      /^[A-Za-z]:/.test(requestedCwd) ||
+      path.isAbsolute(requestedCwd) ||
+      path.win32.isAbsolute(requestedCwd)
+    ) {
+      fail("cwd must be a repo-relative path", { errorCode: "UNSAFE_CWD" });
+      continue;
+    }
+    const cwdAbs = path.resolve(root, requestedCwd);
+    const relCwd = path.relative(root, cwdAbs);
+    if (relCwd === ".." || relCwd.startsWith(`..${path.sep}`) || relCwd.startsWith("../") || path.isAbsolute(relCwd)) {
+      fail("cwd escapes repository root", { errorCode: "CWD_ESCAPE" });
+      continue;
+    }
+    let cwdReal = null;
+    try {
+      const cwdStat = fs.statSync(cwdAbs);
+      if (!cwdStat.isDirectory()) {
+        fail("cwd is not a directory", { errorCode: "CWD_NOT_DIRECTORY" });
+        continue;
+      }
+      cwdReal = fs.realpathSync(cwdAbs);
+    } catch (err) {
+      const code = err && err.code ? err.code : "CWD_UNAVAILABLE";
+      fail(`cwd unavailable (${code})`, { errorCode: code });
+      continue;
+    }
+    if (!isCustomCheckRealpathInside(rootReal, cwdReal)) {
+      fail("cwd escapes repository root via symbolic link", { errorCode: "CWD_SYMLINK_ESCAPE" });
+      continue;
+    }
+    const { bin, argv } = resolveCustomAuditCheckInvocation(command, args);
+    let res;
+    try {
+      res = spawnSync(bin, argv, {
+        cwd: cwdReal,
+        env: cleanCustomAuditCheckEnv(),
+        encoding: "utf8",
+        timeout: timeoutMs,
+        maxBuffer,
+        shell: false,
+        windowsHide: true,
+      });
+    } catch (err) {
+      const code = err && err.code ? err.code : "SPAWN_ERROR";
+      fail(`spawn ${code}`, { errorCode: code });
+      continue;
+    }
+    const timedOut = Boolean(res.error && res.error.code === "ETIMEDOUT");
+    const output = redactCustomCheckOutput(combineCustomCheckOutput(res.stdout, res.stderr), root, Boolean(redactPaths));
+    if (!res.error && res.status === 0) {
+      pushResult("PASS", { exitCode: 0, output });
+    } else {
+      const reason = describeCustomCheckFailure(res, timedOut);
+      fail(reason, {
+        exitCode: typeof res.status === "number" ? res.status : null,
+        errorCode: res.error ? res.error.code || "SPAWN_ERROR" : null,
+        signal: res.signal || null,
+        timedOut,
+        output,
+      });
+    }
+  }
+  return {
+    enabled: rawChecks.length > 0,
+    strict: strictMode,
+    ok: !checks.some((check) => check.status === "FAIL"),
+    checks,
+    findings,
+    durationMs: Date.now() - started,
+  };
 }
 
 if (isMainModule(import.meta.url)) {
