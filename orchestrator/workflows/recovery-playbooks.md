@@ -1,4 +1,4 @@
-# 8-Scenario Preemptive & Reactive Recovery Playbooks
+# 11-Scenario Preemptive & Reactive Recovery Playbooks
 
 Concrete steering templates for the Web AI Orchestrator when a scheduled supervision wakeup detects trouble.
 

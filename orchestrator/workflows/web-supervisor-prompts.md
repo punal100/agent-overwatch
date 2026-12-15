@@ -159,5 +159,5 @@ Prompt 6 keeps overnight or AFK runs moving without relaxing verification or gov
 - [`scheduled-wakeup.md`](scheduled-wakeup.md) — Canonical `overwatch.mjs prompt --kind web-schedule` contract and Dedicated T3 Cron Supervisor arming steps
 - [`web-session-handoff.md`](web-session-handoff.md) — Canonical `overwatch.mjs prompt --kind web-handoff` pointer-only handoff template
 - [`web-custom-instructions.md`](web-custom-instructions.md) — Drop-in 3-rule vendor-neutral Web AI custom instructions (`overwatch.mjs prompt --kind web-instructions`)
-- [`recovery-playbooks.md`](recovery-playbooks.md) — 8-scenario failure, drift, and missed-rotation recovery playbooks
+- [`recovery-playbooks.md`](recovery-playbooks.md) — 11-scenario failure, drift, and missed-rotation recovery playbooks
 - [`docs/how-to/web-supervisor-prompts.md`](../../docs/how-to/web-supervisor-prompts.md) — How-to guide for selecting, pasting, and running these 6 prompts
