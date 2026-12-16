@@ -13,7 +13,7 @@ Owned by `opencode-agent`. Load `pc-dev-workspace` plus the standing `Skills` be
 
 ## T3-Managed vs Direct Local Daemon
 
-- **T3-managed (`provider = opencode` inside a T3 Code thread):** the T3 thread is the control surface. Use `t3_thread_send` / `t3_thread_read` / `t3_thread_wait` / `t3_thread_interrupt` / `t3_thread_configure` (see [`../../t3-code-agent/SKILL.md`](../../t3-code-agent/SKILL.md)). Do not spawn a second `opencode-ctl.mjs` writer against the same worktree.
+- **T3-managed (`provider = opencode` inside a T3 Code thread):** the T3 thread is the control surface. Use `t3_thread_send` / `t3_thread_read` / `t3_thread_wait` / `t3_thread_interrupt` / `t3_thread_configure` (see [`../../t3-code-agent/SKILL.md`](../../t3-code-agent/SKILL.md)); pin `projectId` on `t3_thread_list(projectId=..., includeSubagents=true)` in single-project chats, prefer event-driven `delegate_task` with linked `parentThreadId` and completion callbacks over `360s` timer polling, and resolve tiers via `overwatch.mjs models --tier <tier> --json`. Do not spawn a second `opencode-ctl.mjs` writer against the same worktree.
 - T3 enforces one running turn per thread, not one writer per path; the shared launch lease and `git worktree list` check still apply.
 - **Shared launch lease:** `opencode-ctl.mjs spawn` and host-local `t3-ctl.mjs launch` contend on the same OS-temp lease `agent-overwatch-launch-<sha256>.lock` (canonical realpath, trailing separators stripped, lowercased on Windows). T3 assigns worktree paths server-side, so reconcile launched worktree paths with `t3_worktree_list` after the lease releases.
 
@@ -68,4 +68,4 @@ Every v2.5+ HTTP route carries the `/api/...` prefix. Legacy v1 paths (`/session
 - Inspect live turns via `& $cli session list` and `& $cli session export <session_id>` inside the repo working directory instead of raw `sqlite3 ?mode=ro` on `opencode.db` (active v2 turns stay in `opencode.db-wal` until checkpointed).
 - Additional read-only commands: `service status`, `stats` (`--days`, `--models`, `--cost`, `--tools`), `debug agents`, `debug config`, `models`, `auth list`, `mcp list`.
 - **Never** run `opencode uninstall`, never read `auth.json` or secret tables (`credential`, `env_secret`, `account`), and never open `opencode.db` read-write.
-- **`agent-harness` gates:** verify `/api/session/active` before dispatch and run the normal verification commands before completion; T3 wrapper calls keep `mode: "steer"` explicit for active timer-loop thread(s) and drain `t3_queue` only after inspecting message + `targetRunId`.
+- **`agent-harness` gates:** verify `/api/session/active` before dispatch and run the normal verification commands before completion; follow sole-owner `t3-code-agent` rules for `mode: "steer"` and safe `t3_queue` drain instead of duplicating them here.

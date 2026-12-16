@@ -1,20 +1,11 @@
 ---
 name: supervisor-workflows
-description: Use when running a Web AI supervisor workflow by semantic intent - pre-live audit, supervision check, research and plan, wakeup, compliance audit, or harness upgrade - instead of pasting a prompt block.
+description: Use when running a supervisor workflow by semantic intent - pre-live audit, supervision check, research and plan, wakeup, compliance audit, or harness upgrade - instead of pasting a prompt block.
 ---
 > **MANDATORY PRE-RESPONSE GATE (ZERO-PARROT):** Before answering any project, dataset, asset, requirement, or status question -- including leading or observational prompts without explicit mentions (`"should we / shouldn't we"`, `"could we / can we / can't we"`, `"is it / is X"`, `"i assume..."`, `"wait so..."`, `"did you..."`, `"why is..."`, `"which is better"`, `"seems like / looks idle / i noticed"`, `"question..."`, `"..., yes?"`) -- verify claims against live repo, Drive, or tool evidence, begin with a 1-line `Verified against:` header, never say features are "complete" without checking `TODO.md` + active roadmaps for unwired/deferred/blocked items, always inspect live T3 threads including child subagents (`t3_thread_list(includeSubagents=true)`) before claiming idle or recommending a rotation, let the newest `docs/reference/requirements/operator-words.md` override superseded terms, and flag hard governance violations (such as `freshSession: true` on the Main Orchestrator) directly as `VIOLATION`.
 # Supervisor Workflows (Web Orchestrator Skill)
 
-Route a supervisor request by intent instead of pasting a multi-KB prompt. Each playbook below is one small reference file, loaded only when that intent applies, so the standing Skills stay lean and the prompt never rots in chat.
-
-## Required Skills
-
-Load these standing Skills first, then load only the playbook reference for the current intent:
-
-- `pc-dev-workspace` - workspace health, cockpit precedence, budgets, and Thin-Coordinator rules.
-- `t3-code-agent` - T3 thread, worktree, queue, and schedule control.
-- `project-drive-sync` - Drive layout, freshness gate, and single-flight transport.
-- `supervisor-workflows` - this semantic router.
+Route a supervisor request by semantic intent instead of pasting a multi-KB prompt. Load the standing `Skills` (`pc-dev-workspace`, `t3-code-agent`, `project-drive-sync`, `supervisor-workflows`) plus the five synced `overwatch-*` T3 role skills, then load only the playbook reference for the current intent.
 
 ## Semantic Routing
 
@@ -28,23 +19,20 @@ Load these standing Skills first, then load only the playbook reference for the 
 | Deep compliance and omission audit | [`references/deep-compliance-audit.md`](references/deep-compliance-audit.md) | Milestone or release audit on the high-reasoning tier |
 | Zero-interference harness upgrade | [`references/harness-upgrade.md`](references/harness-upgrade.md) | Upgrade `agent-overwatch` in an active repository |
 
-Route session handoffs and the 12-15 wakeup rollover directly to the `web-session-handoff` skill at [`../web-session-handoff/SKILL.md`](../web-session-handoff/SKILL.md). Do not wrap the handoff protocol in a duplicate playbook.
+Route session handoffs and the 12-15 wakeup rollover directly to the `web-session-handoff` skill at [`../web-session-handoff/SKILL.md`](../web-session-handoff/SKILL.md), opening a brand-new session for every handoff instead of wrapping the protocol in a duplicate playbook.
 
 ## Non-Negotiable Gates
 
-- Open every report with a 1-line `Verified against:` header backed by live repo, Drive, or tool evidence.
-- Apply `agent-harness` gates before any completion claim: audit, verify, doctor, tests, and an independent read-only adversarial verifier (`edit: deny`).
-- Steer the active main session or any active timer-loop thread(s) with `t3_thread_send` explicit `mode: "steer"` (default `mode: "steer"`); use `queue`/`restart` only when intentionally queueing or restarting, and never `mode: "steer"` for initial `t3_thread_launch`/worker launches.
-- Before `settle`/archiving/rotating, inspect `t3_queue` entries (message + `targetRunId`) and classify callbacks as handled-callback/stale/duplicate vs live/unhandled. Safely cancel ONLY verified handled-callback/stale/duplicate callbacks, never blind-cancel all queued entries or live/mid-flight work, promote still-needed follow-ups to the live successor, keep `STALE_QUEUE_CALLBACKS` / `queuedStaleCount` telemetry, and clear via `session-record --queued-stale 0` only after a genuine drain with evidence in `_handoff/HANDOFF.md`.
-- Every `delegate_task`, `t3_thread_launch`, and `schedule_task` carries an explicit `modelSelection` from `orchestrator_capabilities`; never infer a provider or model.
-- Rotate on `>= 150` minutes, `>= 800` items, `>= 30` runs, `~200K` tokens, or early `SESSION_COMPACTED`, whichever hits first.
-- Keep worker prompts in `.cache/briefs/<lane>.md` with a `<= 500`-char pointer and every launch message `< 1,500` chars.
-- Provider-Blip Hysteresis: verify `orchestrator_capabilities` and spend one clean retry before moving `bulk tier` work to the `high-reasoning tier`.
-
-## Modular Docs
-
-Keep `_handoff/HANDOFF.md`, `TODO.md`, and the Drive `INDEX` as `<=1-page pointer map` documents. Route growing history into small single-purpose docs under `docs/releases/`, `docs/decisions/`, `research/<topic>/`, or `results/YYYY-MM-DD-<label>/`; never append per-turn/per-release narrative logs to one monolithic doc. `overwatch.mjs audit` enforces `audit.maxLivingDocBytes` and `audit.livingDocs` as a living-doc bloat guard.
+- Open every report with a 1-line `Verified against:` header backed by live evidence, and keep healthy/unchanged wakeups to a compact delta-only `<= 12` lines.
+- Bind every single-project supervision chat to one explicit `projectId` in `t3_thread_list(projectId=..., includeSubagents=true)` even on short recovery messages (`"check again"`, `"they stopped"`); use `allProjects=true` only for an explicit cross-project fleet view.
+- Prefer event-driven `delegate_task` with linked `parentThreadId` and automatic completion callbacks (`notifyOnCompletion: true`) over disconnected `t3_thread_launch` plus `sleep`/timer polling (`360s` timers), and keep each thread on explicit Completion Conditions plus `agent-harness` gates.
+- Resolve every `delegate_task`, `t3_thread_launch`, and `schedule_task` `modelSelection` with `node scripts/agent/overwatch.mjs models --repo . --tier <orchestrator|bulk|verifier-high|verifier-bulk|cron> --json` and local `.agent-harness.local.json` overrides; the `cron` tier serves routine 20m sweeps while high-reasoning/`xhigh` covers escalations, visual/UI, Diataxis, and release audits.
+- Follow sole-owner `t3-code-agent` rules for `mode: "steer"` and safe `t3_queue` drain; keep `STALE_QUEUE_CALLBACKS` / `queuedStaleCount` telemetry and clear with `session-record --queued-stale 0` only after evidence in `_handoff/HANDOFF.md`.
+- Rotate at `>= 150` minutes, `>= 800` items, `>= 30` runs, `~200K` tokens, or early `SESSION_COMPACTED`, whichever hits first; run Web supervision at `1x/hour` while a 20m T3 Cron Supervisor is active instead of `4x` staggered slots every `15m`.
+- Keep raw `.md` `INDEX.md` + mandatory `docs/` fresh with `drive-code-sync.mjs --audit-workspace`; treat `DRIVE_CODE_MIDWAVE_LAG` as advisory when clean `< 6h`, escalating to `DRIVE_CODE_STALE_HEAD` at `>= 6h` and `DRIVE_CODE_RECEIPT_STALE` at `>= 24h`.
+- Keep worker prompts in `.cache/briefs/<lane>.md` with a `<= 500`-char pointer and launch messages `< 1,500` chars; run `overwatch.mjs archive` before living-doc bloat, sync `overwatch-*` role skills with `agent-overwatch skills sync`, resolve `duplicate-skill-dirs`, and keep `_handoff/HANDOFF.md`, `TODO.md`, `GOAL.md`, and raw `.md` `INDEX.md` modular pointer maps with `docs/releases/`, `docs/decisions/`, `research/<topic>/`, and `results/YYYY-MM-DD-<label>/` instead of narrative logs.
+- Apply Provider-Blip Hysteresis: verify `orchestrator_capabilities` and spend one clean retry before moving `bulk tier` work to the `high-reasoning tier`; require independent read-only `edit: deny` verifier evidence for completion claims.
 
 ## Legacy Fallback
 
-Runtimes without skill loading can copy the eight prompt cards from [`../../workflows/web-supervisor-prompts.md`](../../workflows/web-supervisor-prompts.md). The semantic playbooks above are the primary path; the cards exist only as a fallback.
+Runtimes without skill loading can copy lean prompt cards from [`../../workflows/web-supervisor-prompts.md`](../../workflows/web-supervisor-prompts.md); semantic playbooks above are primary, cards a fallback.

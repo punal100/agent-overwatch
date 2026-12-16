@@ -1831,3 +1831,31 @@ test("v1.3.7 P15 web prompt docs stay privacy-clean and vendor-neutral and the r
   assert.equal(privacyStage.metrics.leaks, 0);
   assert.equal(privacyStage.metrics.privacyFiles > 0, true, "privacy stage must scan tracked files");
 });
+
+test("v1.3.10 single-owner skill pin: t3-code-agent owns full steer/queue protocol while non-owner skills point to it", () => {
+  const owner = readSkillBundle("orchestrator/skills/t3-code-agent/SKILL.md");
+  for (const token of [
+    ...TELEMETRY_TOKENS,
+    'mode: "steer"',
+    "active timer-loop thread(s)",
+    "t3_queue",
+    "handled-callback/stale/duplicate",
+    "targetRunId",
+    "never blind-cancel all queued entries",
+    "promote",
+    "session-record --queued-stale 0",
+    "_handoff/HANDOFF.md",
+  ]) {
+    assert.equal(owner.includes(token), true, `t3-code-agent must own full steer/queue token "${token}"`);
+  }
+  for (const rel of [
+    "orchestrator/skills/pc-dev-workspace/SKILL.md",
+    "orchestrator/skills/project-drive-sync/SKILL.md",
+    "orchestrator/skills/supervisor-workflows/SKILL.md",
+  ]) {
+    const text = readSkillBundle(rel);
+    assert.equal(text.includes("t3-code-agent"), true, `${rel} must point to sole-owner t3-code-agent`);
+    assert.equal(text.includes("handled-callback/stale/duplicate"), false, `${rel} must not duplicate full callback classification boilerplate`);
+    assert.equal(text.includes("never blind-cancel all queued entries or cancel a live/unhandled/mid-flight callback"), false, `${rel} must not duplicate full queue-drain procedure`);
+  }
+});

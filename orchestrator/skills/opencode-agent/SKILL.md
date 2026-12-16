@@ -1,59 +1,42 @@
 ---
 name: opencode-agent
-description: Use when supervising, steering, rotating, or debugging non-T3 legacy OpenCode Desktop (v2) direct-daemon sessions; inside T3 Code use t3-code-agent from the T3 thread surface instead.
+description: Use when supervising, steering, rotating, or debugging non-T3 legacy OpenCode Desktop direct-daemon sessions; inside T3 Code use t3-code-agent from the T3 thread surface instead.
 ---
 # OpenCode Agent (Web Orchestrator Skill)
 
-Tool-specific instructions for **OpenCode Desktop** (v2). Combine with `pc-dev-workspace`, `t3-code-agent`, and `project-drive-sync`.
+**OpenCode Desktop** instructions; combine with `pc-dev-workspace`, `t3-code-agent`, and `project-drive-sync`; load [`references/control-surface.md`](references/control-surface.md) and [`references/subagents-and-research.md`](references/subagents-and-research.md).
 
 ## T3-Managed Threads vs. Legacy Direct Local Daemon
 
-> **LEGACY - Non-T3 Only; banned inside T3 Code:** T3 threads use [`t3-code-agent`](../t3-code-agent/SKILL.md) (`t3_thread_*`); never run `inbox-watchdog.mjs --wait` or direct-daemon `opencode-ctl.mjs`. Legacy playbooks: [`legacy-tools.md`](../../../docs/reference/cli/legacy-tools.md).
+- **LEGACY - Non-T3 Only; banned inside T3 Code:** T3 threads use [`t3-code-agent`](../t3-code-agent/SKILL.md) (`t3_thread_*`) instead of `inbox-watchdog.mjs --wait` or direct-daemon `opencode-ctl.mjs`; legacy playbooks live in [`legacy-tools.md`](../../../docs/reference/cli/legacy-tools.md).
+- **T3-managed (`provider = opencode` inside a T3 Code thread):** the T3 thread is the control surface: use `t3_thread_*`, pin `projectId` on `t3_thread_list(projectId=..., includeSubagents=true)`, prefer event-driven `delegate_task` (`parentThreadId` + callbacks) over `360s` timer polling, and resolve tiers via `overwatch.mjs models --tier <tier> --json` (5 tiers incl `cron`, `.agent-harness.local.json`). Do not spawn a second `opencode-ctl.mjs` writer.
+- **Direct local daemon (LEGACY - Non-T3 only):** use `opencode-ctl.mjs` with `--transport <auto|http|cli>`; `auto` probes HTTP then falls back to `cli` on `ECONNREFUSED`, `401`, or timeout; explicit `--url`/`OPENCODE_SERVER_URL` disables fallback. Spawn and `t3-ctl.mjs launch` share the OS-temp lease `agent-overwatch-launch-<sha256>.lock`.
 
-- **T3-managed session (`provider = opencode` inside a T3 Code thread):** the T3 thread is the control surface. Use `t3_thread_send` / `t3_thread_read` / `t3_thread_wait` / `t3_thread_interrupt` / `t3_thread_configure` (see [`t3-code-agent`](../t3-code-agent/SKILL.md)) and do not spawn a second `opencode-ctl.mjs` writer against the same worktree. T3 enforces one running turn per thread, not one writer per path, so the shared launch lease and `git worktree list` check still apply.
-- **Direct local daemon (LEGACY - Non-T3 only; see [`legacy-tools.md`](../../../docs/reference/cli/legacy-tools.md)):** outside T3 Code, use `opencode-ctl.mjs` with `--transport <auto|http|cli>`; `auto` (default) probes HTTP first and falls back to `cli` on `ECONNREFUSED`, `401`, or probe timeout. Explicit `--url` / `OPENCODE_SERVER_URL` **disables fallback** so a supervisor never acts on a different daemon; `OPENCODE_BIN` points at a non-PATH CLI.
-- **Shared launch lease:** `opencode-ctl.mjs spawn` and host-local `t3-ctl.mjs launch` contend on the same OS-temp lease `agent-overwatch-launch-<sha256>.lock`; T3 worktree paths are reconciled after release. Structured JSON carries `transport: "http" | "cli"`; `overwatch.mjs wakeup` stays HTTP-only under `auto` unless `openCodeTransport: "cli"` is explicit.
+## Legacy Non-T3 Dispatch, Rotation & `/goal`
 
-## Legacy Non-T3 Direct Dispatch, Rotation & `/goal`
-
-OpenCode Desktop runs against an official local shared background service (`opencode service status` -> `http://127.0.0.1:<port>`).
-
-- **CLI resolution & auth:** resolve `opencode` on `PATH`, else the bundled Desktop CLI sidecar (`opencode-cli.exe` / `opencode-cli`). Check providers read-only with `& $cli auth list`; have the operator connect them in **OpenCode Desktop Settings -> Providers** (or `/connect`).
-- **PowerShell quoting (mandatory):** pass prompts in single-quoted literals (`'...'`) or single-quoted here-strings (`@'...'@`), never double-quoted `"..."`, so Markdown backticks survive.
-- **Launch / steer / rotate (legacy non-T3 direct-daemon; see [`legacy-tools.md`](../../../docs/reference/cli/legacy-tools.md)):** outside T3 Code only, pipe `"" | & $cli run -m '<PROVIDER/MODEL#VARIANT>' --auto --title '<STEP-ID>: <short goal>' $prompt`; steer in place (`-s <session_id>`) only for `< 3`-strike nudges or transient stream drops; rotate at `>= 150 min (2.5h)` or `~200K` tokens via a directly written `_handoff/HANDOFF.md` and a fresh `--title`; flags include `-w`/`--worktree`, `--format json`, `--thinking`, `--auto`.
-- **No native `/goal` expansion in `run`:** `opencode run` posts to `/api/session/{sessionID}/prompt` and never expands leading slash commands (`--command` removed in v2); `/openapi.json` has no `/goal` endpoint. Open every session with a structured `Session /goal` block (Objective, Scope, Hard Constraints, Evidence-Backed Completion Conditions); never mark complete before verification exits `0`. Record numbered goals with `record-prompt.mjs --kind goal`. Trigger `.opencode/commands/` via `opencode api session.command --param sessionID=<id> --data '{"name":"<cmd>","text":"<args>"}'`.
+- **CLI and auth:** prefer `opencode` on `PATH`, else the bundled Desktop CLI sidecar; check providers read-only via `auth list` and let the operator connect them in Desktop **Settings -> Providers**; pass PowerShell prompts single-quoted.
+- **Launch and rotate:** `"" | & $cli run -m '<PROVIDER/MODEL#VARIANT>' --auto --title '<STEP-ID>: <goal>' $prompt`; steer in place (`-s <id>`) for nudges or transient drops; rotate at `>= 150 min (2.5h)` or `~200K` tokens via `_handoff/HANDOFF.md` and fresh `--title`.
+- **No native `/goal` expansion in `run`:** `opencode run` posts to `/api/session/{sessionID}/prompt` and ignores slash commands; open every session with a structured `Session /goal` block (Objective, Scope, Constraints, Evidence-Backed Completion Conditions), never mark complete before verification exits `0`, and invoke `.opencode/commands/` via `opencode api session.command`.
 
 ## Legacy Non-T3 `opencode api` Control Surface
 
-Every v2.5+ HTTP route carries the `/api/...` prefix; legacy v1 paths (`/session/...`, `/abort`) answer with HTML or `HTTP 405`. Always go through `opencode api` (which discovers the auth-gated port), or `opencode-ctl.mjs --transport auto|cli`, rather than hand-rolled HTTP:
+Every v2.5+ HTTP route carries the `/api/...` prefix; legacy v1 paths (`/session/...`, `/abort`) answer HTML or `HTTP 405`. Prefer `opencode api` or `opencode-ctl.mjs --transport auto|cli` over hand-rolled HTTP:
 
-1. **Anti-collision:** `opencode api GET /api/session/active` lacks a directory field and is scoped to this OpenCode process. Intersect with `?directory=<abs repo>` listings via `opencode-ctl.mjs active --repo <path>`; an empty intersection is `liveness=unknown`, never idle. Interrupt the lingering session instead of launching a colliding duplicate.
-2. **Interrupt:** `opencode api POST /api/session/<id>/interrupt` stops the turn in place; `interrupted:false` means this daemon had nothing to stop (treat as `unknown`). Only if a child subprocess survives the interrupt, inspect and kill orphaned child PIDs.
-3. **Durable-inbox dispatch:** `opencode api POST /api/session` (`session.create`; optional `title`, `agent`, `model`, `parentID`, `location.directory`) then `POST /api/session/<id>/prompt --data '{"text":"..."}'` (`session.prompt`); long runs stream into Desktop and Remote MCP `run_command` never blocks to timeout.
-4. **Health probes while live:** `GET /api/experimental/session/<id>/context/usage` (use window `percent`, never cumulative tokens), `GET /api/session/<id>/inbox`, `GET /api/session/<id>/permission`, `GET /api/session/<id>/form`, and `POST /api/session/<id>/background` to push a blocking tool call into background.
-5. **Degrade gracefully:** on a pre-v2.5 CLI without `api`, fall back to `run`/`session` verbs after reading `/openapi.json`; only use operation IDs that exist there.
+1. **Anti-collision:** `opencode api GET /api/session/active` lacks a directory field; intersect with `?directory=<abs repo>` listings via `opencode-ctl.mjs active --repo <path>`, treat empty intersection as `liveness=unknown` never idle, and interrupt lingering same-step sessions instead of a colliding duplicate.
+2. **Interrupt and dispatch:** `POST /api/session/<id>/interrupt` stops the turn in place (`interrupted:false` means `unknown`); kill orphaned child PIDs only if a child survives. Create via `POST /api/session` and send with `POST /api/session/<id>/prompt --data '{"text":"..."}'`; long runs stream into Desktop so Remote MCP `run_command` never blocks.
+3. **Probes and fallback:** use `GET /api/experimental/session/<id>/context/usage` (`percent`, never cumulative tokens), `GET /api/session/<id>/inbox`, `GET /api/session/<id>/permission`, `GET /api/session/<id>/form`, and `POST /api/session/<id>/background`; on pre-v2.5 read `/openapi.json` and use only existing operation IDs.
 
-## Legacy `opencode-ctl.mjs` (Non-T3; banned in T3) Workspace & Permissions
+## Legacy CLI Workspace, Permissions & Pairing
 
-- **Always pass `--repo <path>`:** every command (`active`, `spawn`, `steer`, `interrupt`, `approve-safe`, `dedup`, `context`) refuses sessions outside the repo and its registered worktrees.
-- **Spawn:** `spawn --repo <path> --dir <abs-path> --model <provider/model#variant>` refuses home/roots/outside paths, takes a per-worktree single-writer lock, sends `location.directory` + full model tuple, and verifies the result (`DIR_DRIFT`/`MODEL_DRIFT` exit `3`; missing `--model` emits `MODEL_UNPINNED`).
-- **Dedup:** `dedup --repo <path>` reports keeper and duplicates; `--apply` interrupts all but the keeper (oldest by default, or `--keep <id>`).
-- **Approve-safe:** `approve-safe --repo <path>` is a dry run until `--apply`; it rejects chained/piped commands, credential reads, destructive deletes, force pushes, traversal, out-of-repo access, and dangerous flags. Only a narrow read/test/git allowlist is approved, always `"once"`, never `"always"`. Deadlock relief for owned repos, not a security sandbox.
-- **Context pressure:** `context <id>` reports `tokens`, `window`, `percent`, and `OK`/`YELLOW`/`RED`; missing experimental endpoint is `UNKNOWN`, never `OK`.
+- **Always pass `--repo <path>`:** `active`, `spawn`, `steer`, `interrupt`, `approve-safe`, `dedup`, and `context` refuse outside-repo sessions; `spawn --dir <abs>` rejects home/roots/outside paths, takes a per-worktree single-writer lock, verifies `DIR_DRIFT`/`MODEL_DRIFT` (exit `3`), and requires `--model` (`MODEL_UNPINNED`).
+- **Dedup, approvals, context:** `dedup --repo <path> --apply` interrupts all but the oldest keeper (`--keep <id>`); `approve-safe --repo <path>` dry-runs until `--apply`, approves a narrow read/test/git allowlist `"once"`, and rejects chained commands, credentials, destructive deletes, force pushes, traversal, and out-of-repo access; `context <id>` reports `tokens`/`window`/`percent` (`UNKNOWN`, never `OK`, when missing).
+- **Dual-harness and Thin Coordinator:** pair OpenCode for planning, research verification, adversarial audits, and cross-checking with `single-harness`/`dual-harness` overrides and `git worktree` isolation; `@explore`/`@implementer`/`@verifier` (`edit: deny`) run `2-4` read-only lanes or one writer per tree.
+- **Context7 and research:** configure `@upstash/context7-opencode` or `mcp.servers` in `opencode.json`; use `resolve-library-id` -> `query-docs` (installed `ctx7` CLI fallback, never `npx --yes`), tag `HIGH`/`MEDIUM`/`LOW`, and emit `RESEARCH_NEEDED` when unavailable.
+- **Steering, queue and security:** follow sole-owner `t3-code-agent` rules for `mode: "steer"` and safe `t3_queue` drain; use `session list`/`export` instead of raw `sqlite3` on `opencode.db`, and confirm `agent-harness` verification commands exit `0` before claiming complete.
 
 ## Reference Index
 
 | Reference | Owns |
 | --- | --- |
-| [`references/control-surface.md`](references/control-surface.md) | Service/transport resolution, T3 vs direct daemon, PowerShell dispatch, `/goal` limits, native `/api` routes, repo scope, WAL-safe inspection |
-| [`references/subagents-and-research.md`](references/subagents-and-research.md) | Dual-harness pairing, Thin-Coordinator delegates, Context7 setup, 11-scenario steering, queue interface |
-
-## Dual-Harness Pairing, Subagents, Research & Steering
-
-- **Role beyond writer:** when Antigravity is primary, pair OpenCode for planning, external research verification (Context7, primary docs, papers, forums), adversarial auditing, and independent cross-checking of diffs/logs/visual outputs. One writer per shared tree or isolate in `git worktree` (`-w`); operator may override `single-harness` or `dual-harness`.
-- **Thin Coordinator:** primary `build` delegates scouting (`> 2` files), research to `@explore` (`.opencode/agents/explorer.md`, `2-4` parallel), implementation slices to `@implementer`/`general` (or isolated `-w` worktrees), and read-only verification (`edit: deny`) to `@verifier` (OpenCode v2 removed `@scout`).
-- **Context7 setup:** `opencode plugin add @upstash/context7-opencode` or `mcp.servers` in `opencode.json`; use `resolve-library-id` -> `query-docs`, fall back to installed `ctx7` CLI (`ctx7 library` -> `ctx7 docs`, never `npx --yes`) or local `--help`/headers; tag findings `HIGH`/`MEDIUM`/`LOW`, guard 4 pitfalls, and emit `RESEARCH_NEEDED` if unavailable.
-- **11-scenario CLI steering:** follow canonical [11-scenario recovery playbooks](../../workflows/recovery-playbooks.md) (`references/subagents-and-research.md` maps CLI variants); non-T3 direct-daemon steering quarantined in [`legacy-tools.md`](../../../docs/reference/cli/legacy-tools.md).
-- **WAL-safe inspection:** use `& $cli session list` and `& $cli session export <session_id>` inside the repo working directory rather than raw `sqlite3 ?mode=ro` on `opencode.db` (active v2 turns use `opencode.db-wal`). Extra read-only commands: `service status`, `stats`, `debug agents`, `debug config`, `models`, `auth list`, `mcp list`.
-- **Security:** never run `opencode uninstall`, never read `auth.json` or secret tables (`credential`, `env_secret`, `account`), never open `opencode.db` read-write.
-- **`agent-harness` gates:** confirm `/api/session/active`, live context, and verification commands exit `0` before claiming complete. Steer the active main session or active timer-loop thread(s) with explicit `mode: "steer"` when using T3 tools; keep `t3_queue` handled only after inspecting message + `targetRunId`.
+| [`references/control-surface.md`](references/control-surface.md) | Service, transport, T3 vs daemon, quoting, `/goal`, routes, scope, WAL |
+| [`references/subagents-and-research.md`](references/subagents-and-research.md) | Dual-harness pairing, delegates, Context7, 11-scenario steering, queue |

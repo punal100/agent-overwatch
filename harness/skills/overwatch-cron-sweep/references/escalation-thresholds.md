@@ -6,17 +6,22 @@ Load this reference when a wakeup tick is not ok, a cutoff or stall triggers, or
 
 | Signal | Threshold | Action |
 | --- | --- | --- |
-| Cron sweep cadence | `20 min` | Run one sweep per tick and exit |
+| Cron sweep cadence | `20 min` | Run one read-only sweep from repo root per tick and exit |
+| Cron model tier | `models --tier cron --json` | Resolve the routine sweep model; reserve high-reasoning/`xhigh` for escalations, UI/visual, Diataxis, and release audits |
+| Cron thread rotation | `>= 100` runs or `>= 1,500` items | Record via `session-record --cron-runs <n> --cron-items <n>`, handle `CRON_ROTATION_DUE`, rotate the cron thread |
 | Worker stall | `>= 25 min` silent | Read once, steer once, relaunch from last clean commit if still silent |
 | Age rotation | `>= 150 min (2.5h)` | Commit, handoff, rotate to successor |
 | Item rotation | `>= 800` items | Commit, handoff, rotate to successor |
 | Run rotation | `>= 30` runs | Commit, handoff, rotate to successor |
 | Compaction rotation | `SESSION_COMPACTED` | Immediate stop, commit, handoff, rotate |
-| Stale queue callbacks | `queuedStaleCount > 0` | Drain handled callbacks, promote live work, then settle |
+| Stale queue callbacks | `queuedStaleCount > 0` | Follow sole-owner `t3-code-agent` drain rules, promote live work, then settle |
 | Steer message size | `< 500` chars | Rewrite until it fits before sending |
 | Dispatch pointer size | `< 1,500` chars | Move details to `.cache/briefs/<lane>.md` |
+| Drive clean lag | `< 6h` clean | Emit advisory `DRIVE_CODE_MIDWAVE_LAG` only |
+| Drive head mismatch | `>= 6h` or dirty | Escalate to `DRIVE_CODE_STALE_HEAD` |
+| Drive receipt age | `>= 24h` | Escalate to `DRIVE_CODE_RECEIPT_STALE` |
 
-## 11-Scenario Recovery Routing
+## Recovery Routing
 
 Route each failure class by its primary symptom and keep the response proportional to evidence.
 
@@ -27,10 +32,17 @@ Route each failure class by its primary symptom and keep the response proportion
 - **Abrupt crash, dead watchdog, or stalled worker:** read the thread and liveness evidence once, steer the active thread if alive, or write the handoff and relaunch from the last clean commit.
 - **Duplicate writer or cross-project interrupt:** compare thread and worktree inventory, interrupt only the duplicate, and reconcile its worktree before relaunching one writer.
 - **Silent fidelity substitution or stale Drive handoff:** mark the deliverable PARTIAL with the exact substitution, refresh the one-way Drive sync, verify the real artifact, and keep it blocked until fixed or signed off.
-- **Missed rotation, hijacked thread, or orphaned schedule:** read `sessionHealth` and rotation reasons, rotate with a resolved `modelSelection`, and move the schedule to the Dedicated T3 Cron Supervisor.
+- **Missed rotation, hijacked thread, or orphaned schedule:** read `sessionHealth` and rotation reasons, rotate with a resolved `modelSelection`, and move the schedule to the Dedicated T3 Cron Supervisor on its own thread.
 - **Early auto-compaction:** treat `SESSION_COMPACTED` as an immediate hard stop, commit cleanly, record compaction telemetry, and rotate without waiting for other cutoffs.
-- **Stale queue callbacks:** inspect `t3_queue` message and `targetRunId`, cancel only verified handled callbacks, promote live follow-ups, and clear telemetry only after a genuine drain.
-- **Provider blip:** confirm reachability, spend one clean retry on the same resolved model, then fail over only the affected bulk lane to the high-reasoning tier; never disable OpenCode providers.
+- **Stale queue callbacks:** follow sole-owner `t3-code-agent` classification and drain rules; clear telemetry only after a genuine drain.
+- **Provider blip or model drift:** verify reachability with `orchestrator_capabilities`, spend one clean retry on the same resolved model, verify with `models --verify --tier <tier> --actual <spec> --json`, then fail over only the affected bulk lane to the high-reasoning tier while keeping providers enabled.
+
+## Cadence & Scope Lock
+
+- Run the Web supervision prompt at `1x/hour` while the 20m T3 Cron Supervisor is active; avoid `4x` staggered schedules every `15m`.
+- Pin `projectId` on every `t3_thread_list(projectId=..., includeSubagents=true)` in a single-project chat, including short recovery messages; use `allProjects=true` only for an explicit cross-project fleet view.
+- Keep healthy wakeup output delta-only (`<= 12` lines) and rotate Web supervision sessions through `web-session-handoff` every 12-15 wakeups.
+- Verify raw `.md` `INDEX.md` + mandatory `docs/` freshness with `drive-code-sync.mjs --audit-workspace`; sync the five `overwatch-*` role skills via `agent-overwatch skills sync`, resolve `duplicate-skill-dirs`, and run `overwatch.mjs archive` before living docs bloat.
 
 ## Steer Contract (`< 500` Chars)
 
@@ -39,7 +51,7 @@ Route each failure class by its primary symptom and keep the response proportion
 - Evidence: cite the command result or `file:line` that proves it.
 - Single action: give one executable instruction, not a menu.
 - Completion condition: state the observable result that ends the intervention.
-- Count characters before sending; keep the total strictly under `500` chars and avoid history, greetings, or repeated context.
+- Count characters before sending; keep the total strictly under `500` chars and omit history, greetings, or repeated context. Follow sole-owner `t3-code-agent` for `mode: "steer"` and `t3_queue` drain rules.
 
 Template:
 
@@ -49,4 +61,4 @@ STOP <symptom> at <file:line or command result>. <Single action>. Report <comple
 
 ## Quiet-Exit Rule
 
-When wakeup is ok, no threshold fired, model verification matches, and the Drive receipt is fresh, send no steer and exit with at most a one-line OK receipt. Escalate to the operator only for a hard blocker such as expired auth, exhausted disk headroom, or a repeated failure loop.
+When wakeup is ok, no threshold fired, model verification matches, and the Drive receipt is fresh, send no steer and exit with at most a compact delta-only OK receipt (`<= 12` lines). Escalate to the operator only for a hard blocker such as expired auth, exhausted disk headroom, or a repeated failure loop.

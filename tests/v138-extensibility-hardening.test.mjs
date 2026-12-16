@@ -1617,8 +1617,6 @@ test("v1.3.8 supervisor templates, skills, scheduled-wakeup, recovery Scenario 1
     "harness/templates/AGENTS.t3.md",
     "examples/theo-t3-recommended/AGENTS.md",
     "orchestrator/skills/t3-code-agent/SKILL.md",
-    "orchestrator/skills/pc-dev-workspace/SKILL.md",
-    "orchestrator/skills/project-drive-sync/SKILL.md",
     "orchestrator/workflows/scheduled-wakeup.md",
     "orchestrator/workflows/recovery-playbooks.md",
     "docs/how-to/web-supervision-schedule.md",
@@ -1656,6 +1654,24 @@ test("v1.3.8 supervisor templates, skills, scheduled-wakeup, recovery Scenario 1
         assert.equal([...line].every((ch) => ch.charCodeAt(0) < 128), true, `${rel} new guidance line must stay pure ASCII: ${line.slice(0, 80)}`);
       }
     }
+  }
+
+  // Single-owner deduplication: t3-code-agent owns the full steer/queue protocol,
+  // while non-owner skills carry a crisp pointer to it instead of copy-pasted boilerplate.
+  const ownerSkill = v138Squash(v138SkillBundle("t3-code-agent"));
+  for (const token of [
+    ...sharedTokens,
+    "handled-callback/stale/duplicate",
+    "never blind-cancel all queued entries or cancel a live/unhandled/mid-flight callback",
+  ]) {
+    assert.equal(ownerSkill.includes(token), true, `t3-code-agent sole owner must include "${token}"`);
+  }
+  for (const dirName of ["pc-dev-workspace", "project-drive-sync", "supervisor-workflows"]) {
+    const bundleText = v138SkillBundle(dirName);
+    const flat = v138Squash(bundleText);
+    assert.equal(bundleText.includes("t3-code-agent"), true, `${dirName} must point to sole-owner t3-code-agent`);
+    assert.equal(flat.includes("handled-callback/stale/duplicate"), false, `${dirName} must not duplicate the full callback classification boilerplate`);
+    assert.equal(flat.includes("never blind-cancel all queued entries or cancel a live/unhandled/mid-flight callback"), false, `${dirName} must not duplicate the full queue-drain procedure`);
   }
 
   const recovery = v138ReadRepoFile("orchestrator/workflows/recovery-playbooks.md");
