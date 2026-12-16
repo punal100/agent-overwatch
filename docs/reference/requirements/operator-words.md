@@ -183,3 +183,13 @@ disabling provides is not the solution, our agent-harness has to be robust enoug
 SKILLs and MCP are different, those are recommendations that we applied, even disabling providers is a recommendations, but a bad one
 yes
 ```
+
+### P23 (2026-12-16 07:33 UTC) — v1.3.9 P23 strict raw .md Google Drive standard, mandatory docs folder, and read-only Drive workspace hygiene audit
+
+```text
+check the gdrive of the 2 Projects are they up to standards?
+is the good pratcice of multiple sub directly and focused documents used? or is still one single big document being used
+and i assume a Dedicated docs folder is there per project
+and all the formats are in agent friendly .md format instead of .doc or .docx
+yes good for v1.3.9 release
+```
