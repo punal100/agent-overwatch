@@ -1317,7 +1317,7 @@ export function writeFileList(files, { dir = os.tmpdir(), name } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const fileName = name || `agent-overwatch-files-${process.pid}-${Date.now()}.txt`;
   const target = path.join(dir, fileName);
-  const content = `${files.map((f) => f.path).join("\n")}\n`;
+  const content = `${files.map((f) => (f && typeof f === "object" ? f.path : f)).join("\n")}\n`;
   fs.writeFileSync(target, content, { encoding: "utf8", mode: 0o600 });
   const buffer = fs.readFileSync(target);
   if (buffer.length === 0) throw new Error("Refusing to use an empty --files-from-raw list.");
