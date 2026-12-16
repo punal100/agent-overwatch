@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/punal100/agent-overwatch/releases/tag/v1.3.8"><img alt="Release v1.3.8" src="https://img.shields.io/github/v/release/punal100/agent-overwatch?label=release"></a>
+  <a href="https://github.com/punal100/agent-overwatch/releases/tag/v1.3.9"><img alt="Release v1.3.9" src="https://img.shields.io/github/v/release/punal100/agent-overwatch?label=release"></a>
   <img alt="Node 20+ zero dependencies" src="https://img.shields.io/badge/node-%3E%3D20.0.0%20%7C%20deps-0-brightgreen">
 </p>
 
@@ -57,7 +57,7 @@ HARNESS PLANE (harness/ - T3 Code default; adapters for other harnesses)
 | [`harness/skills/`](harness/README.md) | Five canonical global T3 role skills synced opt-in to `~/.agents/skills/` via `agent-overwatch skills sync --apply` |
 | [`harness/templates/`](harness/README.md) | Slim managed-block `AGENTS.md` & `AGENTS.t3.md`, `.agent-harness.example.json`, `agentScripts.test.mjs`, `HANDOFF.template.md`, `PROMPT.template.md`, `docs-scaffold/`, and `.agents/skills/` scaffolds (`repo-guardrails`, `repo-ui-audit`) |
 | [`scripts/verify-release.mjs`](scripts/verify-release.mjs) | SemVer, `CHANGELOG.md`, release-notes, and 100% CLI/config documentation coverage gate |
-| [`docs/`](docs/README.md) | Strict Diataxis four-quadrant documentation and [`releases/`](docs/releases/v1.3.8.md) |
+| [`docs/`](docs/README.md) | Strict Diataxis four-quadrant documentation and [`releases/`](docs/releases/v1.3.9.md) |
 
 ## Unified T3-First MCP & Canonical Skill Roots
 
@@ -97,7 +97,7 @@ Per-project skills live only in `<repo>/.agents/skills/` (`repo-guardrails` plus
 
 [`supervisor-workflows`](orchestrator/skills/supervisor-workflows/SKILL.md) is the primary Web supervision path; its `references/` cover hourly wakeup, supervision checks, deep audits, research/planning, unattended wakeups, and harness upgrades. For runtimes without skill loading, use the 8 lean copy-paste prompts in [`orchestrator/workflows/web-supervisor-prompts.md`](orchestrator/workflows/web-supervisor-prompts.md) and the guide [`docs/how-to/web-supervisor-prompts.md`](docs/how-to/web-supervisor-prompts.md). Generate prompts with `overwatch.mjs prompt --kind <web-schedule|web-instructions|web-handoff|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier>`; `web-handoff` pairs with [`web-session-handoff`](orchestrator/skills/web-session-handoff/SKILL.md) and [`web-session-handoff.md`](orchestrator/workflows/web-session-handoff.md). Upgrading older projects? Use [`docs/how-to/upgrade-prompts.md`](docs/how-to/upgrade-prompts.md).
 
-The v1.3.8 release keeps the P15 Option A 8-prompt Web AI supervisor pack and adds strict `agent-harness` gates, Skills terminology, and modular living docs. Archived releases: [v1.3.8](docs/releases/v1.3.8.md), [v1.3.7](docs/releases/v1.3.7.md), [v1.3.6](docs/releases/v1.3.6.md), [v1.3.5](docs/releases/v1.3.5.md), [v1.3.4](docs/releases/v1.3.4.md); full history in [docs/README.md](docs/README.md) and [CHANGELOG.md](CHANGELOG.md).
+v1.3.9 adds unified T3 MCP/skills, `models` tiers, 5 global role skills, anti-smell guards, and living-doc archiving plus the P15 Option A 8-prompt Web AI supervisor pack. Releases: [v1.3.9](docs/releases/v1.3.9.md), [v1.3.8](docs/releases/v1.3.8.md), [v1.3.7](docs/releases/v1.3.7.md), [v1.3.6](docs/releases/v1.3.6.md), [v1.3.5](docs/releases/v1.3.5.md), [v1.3.4](docs/releases/v1.3.4.md); all: [docs/README.md](docs/README.md).
 
 ## Safety, Governance & Invariants
 
@@ -114,7 +114,7 @@ Keep `_handoff/HANDOFF.md`, `TODO.md`, `GOAL.md`, and the Drive `INDEX` a strict
 ## Install
 
 ```bash
-git clone --branch v1.3.8 https://github.com/punal100/agent-overwatch.git
+git clone --branch v1.3.9 https://github.com/punal100/agent-overwatch.git
 cd agent-overwatch && node bin/agent-overwatch.mjs --version
 
 # Greenfield / brownfield / upgrade (preview first; --apply writes):
@@ -143,7 +143,7 @@ npm run audit:docs
 node harness/tools/overwatch.mjs audit --repo .
 node harness/tools/overwatch.mjs verify --repo .
 npm run pack:check
-node scripts/verify-release.mjs --tag v1.3.8
+node scripts/verify-release.mjs --tag v1.3.9
 ```
 
 Released under the [MIT License](LICENSE).

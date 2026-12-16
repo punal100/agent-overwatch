@@ -11,6 +11,8 @@ import { VALID_HARNESSES } from "../installer/install.mjs";
 
 const MAX_SKILL_LINES = 180;
 const MAX_SKILL_BYTES = 9728;
+const MAX_GLOBAL_SKILL_LINES = 150;
+const MAX_GLOBAL_SKILL_BYTES = 6144;
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
@@ -119,6 +121,122 @@ function collectSkillBundleErrors(repoRoot) {
   return errors;
 }
 
+function hasSkillReferenceAnnotation(line) {
+  const withoutLinks = String(line).replace(/\[[^\]]*\]\([^)]*\)/g, " ");
+  const cleaned = withoutLinks
+    .replace(/[`*_~>[\]()|:;,.!?\-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return (cleaned.match(/[A-Za-z0-9]/g) || []).length >= 3;
+}
+
+function collectGlobalSkillBundleErrors(repoRoot) {
+  const errors = [];
+  const skillsDir = path.join(repoRoot, "harness", "skills");
+  if (!fs.existsSync(skillsDir) || !fs.statSync(skillsDir).isDirectory()) return errors;
+  const forbiddenTermRe = /Web [Ss]kills?|Required Web|standing Web [Ss]kills?/;
+  const versionGateRe = /v1\.\d+\.\d+/;
+  const positionalRe = /\brun [1-8]\b|\bWorkflow 0\d\b|(?:^|[\/\s`(])0[1-8]-[a-z]/m;
+  const dirs = fs.readdirSync(skillsDir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).sort((a, b) => a.name.localeCompare(b.name));
+  if (dirs.length === 0) {
+    errors.push("harness/skills must contain canonical overwatch-* skill bundles.");
+    return errors;
+  }
+  for (const entry of dirs) {
+    const skillDir = path.join(skillsDir, entry.name);
+    const skillRel = `harness/skills/${entry.name}/SKILL.md`;
+    const skillPath = path.join(skillDir, "SKILL.md");
+    if (!fs.existsSync(skillPath)) {
+      errors.push(`Missing global skill file "${skillRel}".`);
+      continue;
+    }
+    const files = [skillRel];
+    const refsDir = path.join(skillDir, "references");
+    if (fs.existsSync(refsDir) && fs.statSync(refsDir).isDirectory()) {
+      for (const refEntry of fs.readdirSync(refsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+        if (refEntry.isDirectory()) {
+          errors.push(`harness/skills/${entry.name}/references/${refEntry.name} must stay 1-level-deep (nested reference directory forbidden).`);
+        } else if (refEntry.isFile() && refEntry.name.endsWith(".md")) {
+          files.push(`harness/skills/${entry.name}/references/${refEntry.name}`);
+        }
+      }
+    }
+    const referenced = new Set();
+    for (const rel of files) {
+      const full = path.join(repoRoot, ...rel.split("/"));
+      const raw = fs.readFileSync(full, "utf8");
+      if (!/^[\x00-\x7F]*$/.test(raw)) errors.push(`${rel} must stay pure 7-bit ASCII.`);
+      if (raw.includes("\r")) errors.push(`${rel} must use LF line endings only.`);
+      if (forbiddenTermRe.test(raw)) errors.push(`${rel} must use Skills terminology (removed Web Skills phrasing).`);
+      if (versionGateRe.test(raw)) errors.push(`${rel} must use version-neutral agent-harness gates (found v1.x tag).`);
+      if (positionalRe.test(raw)) errors.push(`${rel} must not contain positional workflow numbering.`);
+      if (rel.endsWith("/SKILL.md")) {
+        const lines = raw.replace(/\r\n/g, "\n").split("\n");
+        const lineCount = raw.endsWith("\n") ? lines.length - 1 : lines.length;
+        if (lineCount > MAX_GLOBAL_SKILL_LINES) {
+          errors.push(`${rel} must stay at or under ${MAX_GLOBAL_SKILL_LINES} lines (found ${lineCount}).`);
+        }
+        if (Buffer.byteLength(raw, "utf8") > MAX_GLOBAL_SKILL_BYTES) {
+          errors.push(`${rel} must stay at or under ${MAX_GLOBAL_SKILL_BYTES} bytes.`);
+        }
+        const fmMatch = raw.match(/^---\n([\s\S]*?)\n---\n/);
+        if (!fmMatch) {
+          errors.push(`${rel} must open with YAML frontmatter.`);
+        } else {
+          const nameLine = fmMatch[1].match(/^name:\s*(.+)$/m);
+          if (!nameLine || nameLine[1].trim() !== entry.name) {
+            errors.push(`${rel} frontmatter name must match directory "${entry.name}".`);
+          }
+        }
+        const desc = raw.match(/^description:\s*(.+)$/m);
+        if (!desc || desc[1].trim().length >= 260 || desc[1].trim().split(/\.\s+/).length > 1) {
+          errors.push(`${rel} must carry a 1-sentence description under 260 chars.`);
+        }
+        for (const line of lines) {
+          for (const match of line.matchAll(/\]\(([^)]+)\)/g)) {
+            const target = match[1].trim();
+            if (!target || target.startsWith("#") || /^(?:https?|mailto):/i.test(target)) continue;
+            const clean = target.split("#")[0].trim();
+            if (!clean.toLowerCase().endsWith(".md")) continue;
+            const normalized = clean.replace(/\\/g, "/").replace(/^\.\//, "");
+            const resolved = path.resolve(path.dirname(full), ...clean.split(/[\\/]/));
+            const relResolved = path.relative(repoRoot, resolved).replace(/\\/g, "/");
+            if (relResolved.startsWith("..") || path.isAbsolute(relResolved)) {
+              errors.push(`${rel} links outside the repository: ${target}`);
+              continue;
+            }
+            if (!fs.existsSync(resolved)) errors.push(`${rel} links a missing reference: ${target}`);
+            if (normalized.startsWith("references/")) {
+              if (!/^references\/[^/]+\.md$/.test(normalized)) {
+                errors.push(`${rel} reference link must stay 1-level-deep (references/<file>.md): ${target}`);
+              }
+              if (!hasSkillReferenceAnnotation(line)) {
+                errors.push(`${rel} reference link must be annotated with what it contains and when to load it: ${target}`);
+              }
+              referenced.add(path.posix.basename(clean));
+            }
+          }
+        }
+      } else {
+        for (const match of raw.matchAll(/\]\(([^)]+)\)/g)) {
+          const target = match[1].trim();
+          if (!target || target.startsWith("#") || /^(?:https?|mailto):/i.test(target)) continue;
+          const clean = target.split("#")[0].trim();
+          if (!clean.toLowerCase().endsWith(".md")) continue;
+          errors.push(`${rel} must stay 1-level-deep (references must not link other Markdown files): ${target}`);
+        }
+      }
+    }
+    if (files.length > 1) {
+      for (const rel of files.slice(1)) {
+        const name = path.posix.basename(rel);
+        if (!referenced.has(name)) errors.push(`${rel} is an orphan reference (not linked from ${skillRel}).`);
+      }
+    }
+  }
+  return errors;
+}
+
 export function verifyReleaseIntegrity({
   repoRoot = REPO_ROOT,
   expectedTag = null,
@@ -160,6 +278,12 @@ export function verifyReleaseIntegrity({
       errors.push('package.json "files" must ship "orchestrator/" so skill references are packaged.');
     }
     for (const err of collectSkillBundleErrors(repoRoot)) errors.push(err);
+  }
+  if (fs.existsSync(path.join(repoRoot, "harness", "skills"))) {
+    if (!(pkg.files || []).includes("harness/")) {
+      errors.push('package.json "files" must ship "harness/" so global role skills are packaged.');
+    }
+    for (const err of collectGlobalSkillBundleErrors(repoRoot)) errors.push(err);
   }
 
   const changelogPath = path.join(repoRoot, "CHANGELOG.md");
@@ -359,6 +483,7 @@ export function verifyReleaseIntegrity({
       "maxSkillLines",
       "maxSkillBytes",
       "agent-overwatch archive",
+      "archive",
       "overwatch.mjs archive",
       "duplicate-skill-dirs",
       "agents-md-hygiene",
@@ -371,10 +496,12 @@ export function verifyReleaseIntegrity({
       "skills-sync.mjs",
       "agent-overwatch skills sync",
       "agent-overwatch skills list",
+      "skills sync",
       "overwatch.mjs skills",
       ".overwatch-skills-manifest.json",
       "repo-guardrails",
       "repo-ui-audit",
+      "models",
       "overwatch.mjs models",
       "--tier",
       "--all",
@@ -385,6 +512,7 @@ export function verifyReleaseIntegrity({
       "MODEL_TIER_UNRESOLVED",
       "MODEL_TIER_MISMATCH",
       "LOCAL_CONFIG_TRACKED",
+      ".agent-harness.local.json",
     ]) {
       if (!cliDoc.includes(token)) {
         errors.push(`Undocumented CLI surface "${token}" in docs/reference/cli-tools.md.`);

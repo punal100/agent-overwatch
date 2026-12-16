@@ -2947,7 +2947,7 @@ test("v1.3.8 P16: anti-bloat modular-doc tokens are present across skills, templ
 
 test("v1.3.8 Slice 6: package, CHANGELOG, docs index, standing order, README, release notes, and templates stay in sync", () => {
   const pkg = JSON.parse(v138ReadRepoFile("package.json"));
-  assert.equal(pkg.version, "1.3.8");
+  assert.equal(pkg.version, "1.3.9");
   assert.equal(pkg.scripts.test.includes("tests/v138-extensibility-hardening.test.mjs"), true);
   if (pkg.scripts.test.includes("tests/v135-doctor-hardening.test.mjs")) {
     assert.equal(
@@ -2963,7 +2963,7 @@ test("v1.3.8 Slice 6: package, CHANGELOG, docs index, standing order, README, re
     "examples/theo-t3-recommended/AGENTS.md",
   ]) {
     const text = v138ReadRepoFile(rel);
-    assert.equal(text.split("\n")[0], '<!-- overwatch:managed:start version="1.3.8" -->', `${rel} line 1 must carry the 1.3.8 managed marker`);
+    assert.equal(text.split("\n")[0], '<!-- overwatch:managed:start version="1.3.9" -->', `${rel} line 1 must carry the 1.3.9 managed marker`);
     v138AssertLfHygiene(rel, text);
   }
 
@@ -2986,7 +2986,7 @@ test("v1.3.8 Slice 6: package, CHANGELOG, docs index, standing order, README, re
   assert.equal(changelog.includes("## [1.3.8] - 2026-12-15"), true);
   assert.equal(changelog.indexOf("## [1.3.8] - 2026-12-15") < changelog.indexOf("## [1.3.7] - 2026-12-15"), true);
   assert.equal(changelog.includes("docs/releases/v1.3.8.md"), true);
-  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.8...HEAD"), true);
+  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.9...HEAD"), true);
   assert.equal(changelog.includes("[1.3.8]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.8"), true);
   assert.equal(changelog.includes("[1.3.7]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.7"), true);
   const v138Section = changelog.slice(changelog.indexOf("## [1.3.8] - 2026-12-15"), changelog.indexOf("## [1.3.7] - 2026-12-15"));
@@ -2997,10 +2997,11 @@ test("v1.3.8 Slice 6: package, CHANGELOG, docs index, standing order, README, re
 
   const readme = v138ReadRepoFile("README.md");
   for (const token of [
-    "releases/tag/v1.3.8",
-    "Release v1.3.8",
-    "git clone --branch v1.3.8 ",
-    "verify-release.mjs --tag v1.3.8",
+    "releases/tag/v1.3.9",
+    "Release v1.3.9",
+    "git clone --branch v1.3.9 ",
+    "verify-release.mjs --tag v1.3.9",
+    "docs/releases/v1.3.9.md",
     "docs/releases/v1.3.8.md",
     "the P15 Option A 8-prompt Web AI supervisor pack",
     "docs/releases/v1.3.7.md",
@@ -3182,7 +3183,7 @@ test("v1.3.8 Slice 6: operator-words preserves P16/P17 verbatim, P20 recorded, a
     windowsHide: true,
   });
   assert.equal(res.status, 0, `verify-release must pass:\n${res.stdout}\n${res.stderr}`);
-  assert.match(res.stdout, /v1\.3\.8/);
+  assert.match(res.stdout, /v1\.3\.9/);
   assert.match(res.stdout, /coverage=100%/);
   assert.match(res.stdout, /ascii-mjs=true/);
   assert.match(res.stdout, /diataxis=strict-ok/);
