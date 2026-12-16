@@ -53,7 +53,7 @@ Write a compact `<= 40`-line `_handoff/HANDOFF.md` (`HEAD` SHA, clean `git statu
 
 1. **T3 cockpit:** `t3_thread_launch` successor whose message points at `_handoff/HANDOFF.md` with explicit `modelSelection` from `orchestrator_capabilities`; use a fresh `workspaceStrategy` worktree when the tree is shared. Record the new thread id before archiving the predecessor (`t3_thread_organize`/`archive`).
 2. **Direct harness CLI:** start the harness's own fresh session (`opencode-ctl.mjs spawn`, host-local `t3-ctl.mjs launch`, or the harness-native command).
-3. **Antigravity:** in-session `conversations` self-rotation only (see `../antigravity-agent/SKILL.md`).
+3. **Antigravity:** in-session `conversations` self-rotation only (see `../../antigravity-agent/SKILL.md`).
 
 Never rotate over uncommitted work, never wait for auto-compaction to decide, and never hunt or kill PIDs as the rotation mechanism. Every successor re-declares its own per-session `/goal`.
 

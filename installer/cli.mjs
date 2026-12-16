@@ -553,8 +553,33 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
         force,
         sourceDir,
       });
+      const manifestClean = Boolean(
+        Array.isArray(res.conflicts) &&
+        res.conflicts.length === 0 &&
+        res.upstreamShaParity &&
+        res.upstreamShaParity.exact === true,
+      );
+      res.verifyTier = manifestClean ? "manifest-clean" : "standard";
       if (!res.dryRun && !skipVerify) {
         res.verify = runVerifySubprocess(targetDir, { skipHooks, minSystemFreeGiB });
+        if (manifestClean) {
+          res.verify.tier = "manifest-clean";
+          res.verify.verifyTier = "manifest-clean";
+          res.verify.manifestClean = true;
+          res.verify.checks.push({
+            name: "manifest-clean",
+            kind: "upgrade",
+            status: "PASS",
+            durationMs: 0,
+            detail: "0 conflicts + 100% upstream SHA parity",
+          });
+          res.verify.summary.total += 1;
+          res.verify.summary.passed += 1;
+        } else {
+          res.verify.manifestClean = false;
+          res.verify.tier = "standard";
+          res.verify.verifyTier = "standard";
+        }
       }
       if (asJson) {
         log(JSON.stringify(res, null, 2));

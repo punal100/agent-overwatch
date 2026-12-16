@@ -1071,6 +1071,7 @@ function executeLifecyclePlan({
     backedUp,
     upstreamShaParity,
     manifestClean,
+    verifyTier: manifestClean ? "manifest-clean" : "standard",
   };
 }
 

@@ -50,7 +50,7 @@ Execution:
 - Commit first, then use workspaceStrategy { type: "worktree", baseRef: "<origin/main>", startFromOrigin: true } for implementation lanes.
 - Use read-only scouts and one verifier; never let two writers share a worktree.
 - Communicate with t3_thread_send (auto|queue|steer|restart), read incrementally, and use notifyOnCompletion/outputSchema for callbacks.
-- Wait once with t3_thread_wait. If it returns next on timeout, end the turn and follow next next wakeup. Do not poll.
+- Wait once with t3_thread_wait. If it returns `next` on timeout, end the turn and follow it on the next wakeup. Do not poll.
 - Schedule supervision from a Dedicated T3 Cron Supervisor thread (launched with an explicit `modelSelection`): each tick calls `t3_thread_list`, reads HANDOFF + operator words, runs one-shot `node scripts/agent/overwatch.mjs wakeup --repo . --json`, and stops. Never call `schedule_task` with `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator.
 - Apply the mechanical gates: rotation at `>= 150` minutes / `>= 800` items / `>= 30` runs / `~200K` tokens, a `25 min` stall watchdog per lane, the `2-4` parallel worktree floor with `<= 1` writer per worktree, and an independent read-only adversarial verifier (`edit: deny`) before merges.
 - Do not arm inbox-watchdog.mjs --wait or poll _handoff/inbox/ in this T3 set.

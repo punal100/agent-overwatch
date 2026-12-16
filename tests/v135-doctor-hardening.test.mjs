@@ -608,7 +608,7 @@ test("v1.3.5 release notes, docs index, CLI reference, upgrade guide, changelog,
   assert.equal(read("README.md").includes("docs/releases/v1.3.5.md"), true);
 
   const cliDoc = read("docs/reference/cli-tools.md");
-  for (const token of ["cron-governance", "build-cache-env", "stale-worktrees", "doctor [--strict]", `--tag v${shipVersion}`, "### Payload, Compaction & Brief Caps (v1.3.3)"]) {
+  for (const token of ["cron-governance", "build-cache-env", "stale-worktrees", "doctor [--strict]", `--tag v${shipVersion}`, "### Payload, Compaction & Brief Caps\n"]) {
     assert.equal(cliDoc.includes(token), true, `cli-tools.md must document ${token}`);
   }
 

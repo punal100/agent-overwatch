@@ -45,6 +45,6 @@ See [`examples/README.md`](../examples/README.md) for the comparison. `inbox-wat
 - **Split into small single-purpose docs:** route growing history into `docs/releases/`, `docs/decisions/`, `research/<topic>/`, and `results/YYYY-MM-DD-<label>/` instead of rewriting one monolithic doc.
 - **Configurable repo guard:** `audit.maxLivingDocBytes` (default `12288`; `null` disables) and `audit.livingDocs` (default `["_handoff/HANDOFF.md", "docs/progress/TODO.md"]`) run as the `living-docs` check inside `overwatch.mjs audit --stage invariants` (advisory WARN normally, FAIL under `--strict`). The modular `supervisor-workflows/SKILL.md` + `references/` layout is the concrete model.
 
-## Upgrading Existing Web AI Skills & Adopted Projects
+## Upgrading Existing Skills & Adopted Projects
 
-To update saved Web AI skills (Gemini Web, Claude Web, ChatGPT Web) while preserving private local paths, model preferences, Drive folder IDs, and MCP endpoints — and optionally dispatch safe upgrades to your target repositories — use the copy-paste prompts in [`docs/how-to/upgrade-prompts.md`](../docs/how-to/upgrade-prompts.md).
+To update saved Skills (Gemini Web, Claude Web, ChatGPT Web) while preserving private local paths, model preferences, Drive folder IDs, and MCP endpoints — and optionally dispatch safe upgrades to your target repositories — use the copy-paste prompts in [`docs/how-to/upgrade-prompts.md`](../docs/how-to/upgrade-prompts.md).
