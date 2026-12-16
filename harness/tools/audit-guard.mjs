@@ -1192,10 +1192,19 @@ const STALE_ROTATION_RES = [
 const CANONICAL_ROTATION_RE = /\b150\s*min(?:utes?)?\b|\b150m\b/i;
 const STALE_RECOVERY_RE = /\b(?:7|seven)[\s-]*scenarios?\b/i;
 const CANONICAL_RECOVERY_RE = /\b11[\s-]*scenarios?\b/i;
-const POSITIONAL_MAGIC_RE = /\b(?:runs?|steps?|phases?|workflows?)\s+\d+(?:\s*(?:,|and|&|\/)\s*\d+)+\b/i;
+const AGENTS_STALE_NEGATION_RE = /\b(?:never|avoid|do\s+not|don't|dont|deprecated|legacy|replaces?|replacing|instead\s+of|banned|forbidden|removed|no\s+longer)\b/i;
+const AGENTS_POST_NEGATION_RE = /^[\s-]*(?:is|are|was|were|be)?\s*(?:deprecated|legacy|obsolete|banned|removed|forbidden|replaced)\b/i;
+const POSITIONAL_MAGIC_RE = /\brun\s+[1-8]\b|\bworkflow\s+0\d\b|(?:^|[\/\s`(])0[1-8]-[a-z]|\b(?:runs?|steps?|phases?|workflows?)\s+\d+(?:\s*(?:,|and|&|\/)\s*\d+)+\b/i;
 const FORBIDDEN_WEB_SKILLS_RE = /web\s+skills?/i;
-const VERSION_GATE_TAG_RE = /v1\.\d+\.\d+\s+gates?/i;
+const VERSION_GATE_TAG_RE = /v1\.\d+\.\d+/i;
 const MARKDOWN_LINK_RE = /(!?)\[([^\]]*)\]\(\s*(<[^>]*>|[^)\s]+)(?:\s+["'][^)]*["'])?\s*\)/g;
+
+function isStaleReferenceNegated(line, matchIndex, matchLength) {
+  const before = line.slice(0, matchIndex);
+  if (AGENTS_STALE_NEGATION_RE.test(before)) return true;
+  const after = line.slice(matchIndex + matchLength);
+  return AGENTS_POST_NEGATION_RE.test(after);
+}
 
 function normalizeGuardOptions(repoRoot, input) {
   let cfg = null;
@@ -1320,6 +1329,13 @@ export function auditAgentsMdHygiene(repoRoot = REPO_ROOT, configOrOptions = {})
   raw = fs.readFileSync(agentsPath, "utf8");
   const bytes = Buffer.byteLength(raw, "utf8");
   const lines = raw.replace(/\r\n/g, "\n").replace(/\r/g, "").split("\n");
+  const fencedLines = [];
+  let agentsFence = null;
+  for (const line of lines) {
+    const stepped = stepFenceState(line, agentsFence);
+    agentsFence = stepped.fence;
+    fencedLines.push(stepped.isDelimiter || Boolean(agentsFence));
+  }
   const findings = [...base.findings];
   if (maxBytes !== null && bytes > maxBytes) {
     findings.push({
@@ -1331,9 +1347,10 @@ export function auditAgentsMdHygiene(repoRoot = REPO_ROOT, configOrOptions = {})
       remediation: "Trim AGENTS.md to non-discoverable invariants and annotated 1-hop skill pointers.",
     });
   }
-  const managedEndIndex = lines.findIndex((line) => /<!--\s*overwatch:managed:end\s*-->/.test(line));
+  const managedEndIndex = lines.findIndex((line, index) => !fencedLines[index] && /<!--\s*overwatch:managed:end\s*-->/.test(line));
   if (managedEndIndex !== -1) {
     for (let i = managedEndIndex + 1; i < lines.length; i++) {
+      if (fencedLines[i]) continue;
       const heading = lines[i].match(/^#{1,6}\s+(.+?)\s*#*\s*$/);
       if (!heading) continue;
       const title = heading[1].trim();
@@ -1353,10 +1370,12 @@ export function auditAgentsMdHygiene(repoRoot = REPO_ROOT, configOrOptions = {})
   const canonicalRotation = CANONICAL_ROTATION_RE.test(raw);
   const canonicalRecovery = CANONICAL_RECOVERY_RE.test(raw);
   for (let i = 0; i < lines.length; i++) {
+    if (fencedLines[i]) continue;
     const line = lines[i];
     for (const staleRe of STALE_ROTATION_RES) {
       const match = line.match(staleRe);
       if (!match) continue;
+      if (isStaleReferenceNegated(line, match.index, match[0].length)) continue;
       findings.push({
         code: "AGENTS_MD_CONFLICT",
         kind: "rotation-cutoff",
@@ -1369,7 +1388,7 @@ export function auditAgentsMdHygiene(repoRoot = REPO_ROOT, configOrOptions = {})
       });
     }
     const recoveryMatch = line.match(STALE_RECOVERY_RE);
-    if (recoveryMatch) {
+    if (recoveryMatch && !isStaleReferenceNegated(line, recoveryMatch.index, recoveryMatch[0].length)) {
       findings.push({
         code: "AGENTS_MD_CONFLICT",
         kind: "recovery-matrix",
@@ -1605,10 +1624,11 @@ export function auditSkillSpecs(repoRoot = REPO_ROOT, configOrOptions = {}) {
               `description must be < ${MAX_SKILL_DESCRIPTION_CHARS} chars (${description.length})`,
             );
           }
-          if (/\b(?:you|your|yours|yourself|we|our|ours|us|i|my|me|let's|lets)\b/i.test(description)) {
+          const descriptionForHygiene = description.replace(/\b(?:e\.g|i\.e)\./gi, "X");
+          if (/\b(?:you|your|yours|yourself|we|our|ours|us|i|my|me|let's|lets)\b/i.test(descriptionForHygiene)) {
             addFinding("frontmatter-description", "description must be third-person (no first/second-person pronouns)");
           }
-          const sentenceSource = description.replace(/\b(?:e\.g|i\.e|etc|vs)\./gi, "X");
+          const sentenceSource = descriptionForHygiene.replace(/\b(?:etc|vs)\./gi, "X");
           const sentences = sentenceSource.split(/[.!?]+(?:\s+|$)/).map((part) => part.trim()).filter(Boolean);
           if (sentences.length > 1) {
             addFinding("frontmatter-description", "description must be a single sentence");

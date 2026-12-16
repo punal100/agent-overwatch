@@ -48,7 +48,7 @@ HARNESS PLANE (harness/ - T3 Code default; adapters for other harnesses)
 
 | Path | Role |
 | --- | --- |
-| [`bin/agent-overwatch.mjs`](bin/agent-overwatch.mjs) | CLI entrypoint (`init`, `adopt`, `upgrade`, `verify`, `audit`, `doctor`, `prompt`, `session-record`, `skills`, `version`) |
+| [`bin/agent-overwatch.mjs`](bin/agent-overwatch.mjs) | CLI (`init`, `adopt`, `upgrade`, `verify`, `audit`, `doctor`, `prompt`, `session-record`, `models`, `skills`, `archive`, `version`) |
 | [`installer/`](installer/install.mjs) | T3-first adoption engine: managed `AGENTS.md` blocks, SHA-256 manifests, Git safety guards, symlink refusal, `--force` backups |
 | [`orchestrator/`](orchestrator/README.md) | Skills (`supervisor-workflows`, `web-session-handoff`, `t3-code-agent`, `pc-dev-workspace`, `opencode-agent`, `antigravity-agent`, `project-drive-sync`), workflows (`web-custom-instructions.md`, `web-session-handoff.md`), 8 lean prompts, 11-scenario recovery playbooks |
 | [`harness/tools/`](harness/README.md) | 18 zero-dependency harness-agnostic `.mjs` CLI helpers (16 T3 core tools installed by default into `<repo>/scripts/agent/`) |

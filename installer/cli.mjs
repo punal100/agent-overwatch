@@ -72,7 +72,7 @@ What do you want to do?
 ${formatReverseIndex(AGENT_OVERWATCH_REVERSE_INDEX)}
 
 Focused subcommand help:
-  agent-overwatch <command> --help    (or -h; works for init, adopt, upgrade, verify, audit, doctor, wakeup, prompt, session-record, sync, t3, oc, ag, plan, query, outline, record)
+  agent-overwatch <command> --help    (or -h; works for init, adopt, upgrade, verify, audit, doctor, wakeup, prompt, session-record, models, skills, archive, sync, t3, oc, ag, plan, query, outline, record)
 
 Everyday Commands:
   agent-overwatch init [--repo|--target <dir>] [--cockpit t3|opencode|antigravity|claude-code|kilo|codex|generic|all] [--no-docs] [--no-tests] [--dry-run] [--force] [--json]

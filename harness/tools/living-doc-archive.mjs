@@ -94,6 +94,45 @@ function resolveInsideRepo(repoRoot, rawPath, label) {
   return { root, abs: resolved, rel: rel.replace(/\\/g, "/") };
 }
 
+function isInsideRootPath(root, target) {
+  const rel = path.relative(root, target);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !rel.startsWith("../") && !path.isAbsolute(rel));
+}
+
+function assertArchiveDirSafe(repoRoot, archiveDirInfo, rootReal) {
+  const segments = archiveDirInfo.rel.split("/").filter(Boolean);
+  let current = repoRoot;
+  const traversed = [];
+  for (const segment of segments) {
+    current = path.join(current, segment);
+    traversed.push(segment);
+    const label = traversed.join("/");
+    let stat;
+    try {
+      stat = fs.lstatSync(current);
+    } catch (err) {
+      if (err && err.code === "ENOENT") return;
+      throw archiveError("ARCHIVE_UNSAFE_PATH", `Unable to verify --archive-dir segment ${label}: ${err && err.message ? err.message : String(err)}`);
+    }
+    if (stat.isSymbolicLink()) {
+      throw archiveError("ARCHIVE_UNSAFE_PATH", `--archive-dir must not traverse a symbolic link or junction: ${label}`);
+    }
+    if (!stat.isDirectory()) {
+      throw archiveError("ARCHIVE_UNSAFE_PATH", `--archive-dir path segment must be a directory: ${label}`);
+    }
+  }
+  let realDir;
+  try {
+    realDir = fs.realpathSync(archiveDirInfo.abs);
+  } catch (err) {
+    if (err && err.code === "ENOENT") return;
+    throw archiveError("ARCHIVE_UNSAFE_PATH", `Unable to resolve --archive-dir: ${err && err.message ? err.message : String(err)}`);
+  }
+  if (!isInsideRootPath(rootReal, realDir)) {
+    throw archiveError("ARCHIVE_UNSAFE_PATH", `--archive-dir resolves outside the repository root: ${archiveDirInfo.rel}`);
+  }
+}
+
 function normalizeMonthTag(dateInput) {
   if (dateInput instanceof Date) {
     if (Number.isNaN(dateInput.getTime())) throw archiveError("ARCHIVE_INVALID_DATE", "date must be a valid Date.");
@@ -232,6 +271,14 @@ function parseArchivableBlocks(lines) {
     }
     let blockEnd = end;
     while (blockEnd > i + 1 && lines[blockEnd - 1].trim() === "") blockEnd -= 1;
+    let hasOpenSubtask = false;
+    for (let j = i + 1; j < blockEnd; j++) {
+      if (!isFencedAt(j) && OPEN_ITEM_RE.test(lines[j])) {
+        hasOpenSubtask = true;
+        break;
+      }
+    }
+    if (hasOpenSubtask) continue;
     blocks.push({ start: i, end: blockEnd, kind: "item", text: lines.slice(i, blockEnd).join("\n").trimEnd() });
     for (let j = i; j < blockEnd; j++) covered.add(j);
     i = Math.max(i, blockEnd - 1);
@@ -354,6 +401,7 @@ function buildPlan(options = {}) {
   let watermarkBytes = normalizePositiveInteger(options.watermarkBytes, defaultWatermark, "watermarkBytes");
   if (watermarkBytes > maxBytes) watermarkBytes = maxBytes;
   const archiveDirInfo = resolveInsideRepo(repoRoot, options.archiveDir || DEFAULT_LIVING_ARCHIVE_DIR, "--archive-dir");
+  assertArchiveDirSafe(repoRoot, archiveDirInfo, rootReal);
   const monthTag = normalizeMonthTag(options.date);
   const raw = fs.readFileSync(fileInfo.abs, "utf8");
   const beforeBytes = Buffer.byteLength(raw, "utf8");
@@ -489,6 +537,17 @@ export function archiveLivingDoc(options = {}) {
   const activeRel = plan.file;
   const shardRel = plan.archivePath;
   const archiveDirRel = path.posix.dirname(shardRel);
+  const repoRoot = path.resolve(opts.repoRoot || REPO_ROOT);
+  let rootReal = repoRoot;
+  try {
+    rootReal = fs.realpathSync(repoRoot);
+  } catch {}
+  const archiveDirInfo = {
+    root: repoRoot,
+    abs: path.resolve(repoRoot, ...archiveDirRel.split("/")),
+    rel: archiveDirRel === "." ? "" : archiveDirRel,
+  };
+  assertArchiveDirSafe(repoRoot, archiveDirInfo, rootReal);
   let activeLinkFromArchive = path.posix.relative(archiveDirRel === "." ? "" : archiveDirRel, activeRel);
   if (!activeLinkFromArchive) activeLinkFromArchive = path.posix.basename(activeRel);
   const monthTag = normalizeMonthTag(opts.date);
@@ -497,6 +556,16 @@ export function archiveLivingDoc(options = {}) {
 
   try {
     fs.mkdirSync(path.dirname(shardAbs), { recursive: true });
+    assertArchiveDirSafe(repoRoot, archiveDirInfo, rootReal);
+    let shardParentReal;
+    try {
+      shardParentReal = fs.realpathSync(path.dirname(shardAbs));
+    } catch (err) {
+      throw archiveError("ARCHIVE_UNSAFE_PATH", `Unable to resolve archive directory: ${err && err.message ? err.message : String(err)}`);
+    }
+    if (!isInsideRootPath(rootReal, shardParentReal)) {
+      throw archiveError("ARCHIVE_UNSAFE_PATH", `Archive directory resolves outside the repository root: ${archiveDirRel}`);
+    }
     let shardExisting = "";
     try {
       const shardStat = fs.lstatSync(shardAbs);

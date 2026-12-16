@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { modelsMatch } from "./t3-ctl.mjs";
+import { cleanGitEnv } from "./fs-git-safety.mjs";
 
 export const VALID_MODEL_TIERS = Object.freeze(["orchestrator", "bulk", "verifier-high", "verifier-bulk"]);
 export const LOCAL_CONFIG_FILENAME = ".agent-harness.local.json";
@@ -27,7 +28,7 @@ const OPTION_ALIAS_KEYS = new Set(["variant", "thought_level", "option"]);
 const GIT_MAX_BUFFER = 4 * 1024 * 1024;
 
 function normalizeOptionKey(key) {
-  return String(key ?? "").trim().toLowerCase().replace(/-/g, "_");
+  return String(key ?? "").trim().replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().replace(/-/g, "_");
 }
 
 function normalizeOptionValue(value) {
@@ -679,7 +680,7 @@ function defaultGitRunner(args, cwd) {
     encoding: "utf8",
     maxBuffer: GIT_MAX_BUFFER,
     windowsHide: true,
-    env: process.env,
+    env: cleanGitEnv(),
   });
 }
 
@@ -776,7 +777,7 @@ export function checkLocalConfigPrivacy({ repoRoot = process.cwd(), gitRunner } 
       message: `${MODEL_CODES.LOCAL_CONFIG_TRACKED}: ${LOCAL_CONFIG_FILENAME} exists on disk but is not ignored by git; add it to .gitignore.`,
     };
   }
-  if (gitignorePresent && !gitignoreHasEntry) {
+  if (!ignored && gitignorePresent && !gitignoreHasEntry) {
     return {
       status: "warn",
       code: GITIGNORE_MISSING_CODE,

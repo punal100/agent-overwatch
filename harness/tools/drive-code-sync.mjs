@@ -253,6 +253,13 @@ function isArchiveFolder(folder) {
   return folder.split("/").some((segment) => isArchivePathSegment(segment));
 }
 
+function isProjectTextDocScope(entry) {
+  if (!entry || typeof entry !== "object") return false;
+  if (entry.folder === "") return true;
+  const topSegment = entry.folder ? entry.folder.split("/")[0].toLowerCase() : "";
+  return topSegment === "docs" || topSegment === "research" || topSegment === "results";
+}
+
 export function auditDriveWorkspace(snapshot, opts = {}) {
   const options = opts && typeof opts === "object" ? opts : {};
   const maxDocBytes = Number.isFinite(Number(options.maxDocBytes)) && Number(options.maxDocBytes) > 0
@@ -267,7 +274,7 @@ export function auditDriveWorkspace(snapshot, opts = {}) {
   else if (snapshot && typeof snapshot === "object" && Array.isArray(snapshot.files)) rawEntries = snapshot.files;
 
   const entries = [];
-  const seenPaths = new Set();
+  const seenEntries = new Set();
   let ignoredUnsafeEntries = 0;
   for (const raw of rawEntries) {
     const normalized = normalizeWorkspaceEntry(raw);
@@ -275,8 +282,10 @@ export function auditDriveWorkspace(snapshot, opts = {}) {
       ignoredUnsafeEntries += 1;
       continue;
     }
-    if (seenPaths.has(normalized.path)) continue;
-    seenPaths.add(normalized.path);
+    const entryFormat = normalized.isDir ? "d" : workspaceDocFormat(normalized);
+    const dedupeKey = `${normalized.path}\u0000${entryFormat}\u0000${snapshotString(raw.ID) || snapshotString(raw.id)}`;
+    if (seenEntries.has(dedupeKey)) continue;
+    seenEntries.add(dedupeKey);
     entries.push(normalized);
   }
   entries.sort((a, b) => compareCodePoint(a.path, b.path));
@@ -351,9 +360,7 @@ export function auditDriveWorkspace(snapshot, opts = {}) {
 
   // 3. Ban native Google Docs and .doc/.docx in root, docs/, research/, and results/.
   for (const entry of files) {
-    const topSegment = entry.folder ? entry.folder.split("/")[0].toLowerCase() : "";
-    const inScope = entry.folder === "" || topSegment === "docs" || topSegment === "research" || topSegment === "results";
-    if (!inScope) continue;
+    if (!isProjectTextDocScope(entry)) continue;
     if (entry.format !== "google-doc" && entry.format !== "doc") continue;
     const label = entry.format === "google-doc" ? "Native Google Doc" : "Word .doc/.docx file";
     pushFinding({
@@ -367,6 +374,7 @@ export function auditDriveWorkspace(snapshot, opts = {}) {
   // 4. Zero split formats: same-stem raw .md and Google Doc / .doc/.docx siblings.
   const formatGroups = new Map();
   for (const entry of files) {
+    if (!isProjectTextDocScope(entry)) continue;
     if (entry.format !== "md" && entry.format !== "doc" && entry.format !== "google-doc") continue;
     const key = `${entry.folder.toLowerCase()}\u0000${entry.stem}`;
     if (!formatGroups.has(key)) formatGroups.set(key, []);
@@ -442,6 +450,7 @@ export function auditDriveWorkspace(snapshot, opts = {}) {
   // 5. Doc monoliths (> maxDocBytes) and research/ catch-all directories (> maxDirFiles).
   for (const entry of files) {
     if (entry.format !== "md") continue;
+    if (!isProjectTextDocScope(entry)) continue;
     if (entry.size === null || entry.size <= maxDocBytes) continue;
     pushFinding({
       code: "DRIVE_DOC_MONOLITH_OR_CATCHALL",
@@ -483,11 +492,12 @@ export function auditDriveWorkspace(snapshot, opts = {}) {
     const folderPath = entry.isDir ? entry.path : entry.folder;
     if (!folderPath) continue;
     const parts = folderPath.split("/");
-    if (parts.length !== 2) continue;
+    if (parts.length < 2) continue;
     const top = parts[0].toLowerCase();
     if (top !== "results" && top !== "snapshots") continue;
-    const key = folderPath.toLowerCase();
-    if (!bundleDirs.has(key)) bundleDirs.set(key, folderPath);
+    const bundleRoot = `${parts[0]}/${parts[1]}`;
+    const key = bundleRoot.toLowerCase();
+    if (!bundleDirs.has(key)) bundleDirs.set(key, bundleRoot);
   }
   for (const [key, display] of [...bundleDirs.entries()].sort((a, b) => compareCodePoint(a[0], b[0]))) {
     const parts = display.split("/");
@@ -549,6 +559,13 @@ function spawnRcloneSync(bin, args, options = {}) {
 }
 
 const LOCAL_CONFIG_OVERRIDE_FILENAME = ".agent-harness.local.json";
+
+function isLocalConfigOverridePath(relPath) {
+  const normalized = String(relPath || "").replace(/\\/g, "/").toLowerCase();
+  return normalized === LOCAL_CONFIG_OVERRIDE_FILENAME
+    || normalized.endsWith(`/${LOCAL_CONFIG_OVERRIDE_FILENAME}`)
+    || normalized.includes(`**/${LOCAL_CONFIG_OVERRIDE_FILENAME}`);
+}
 
 const SECRET_PATTERNS = [
   { reason: "local-config-override", re: /(^|\/)\.agent-harness\.local\.json$/i },
@@ -758,7 +775,7 @@ export function collectWhitelist(repoRoot, { excludeRegexes = [], forceInclude =
       continue;
     }
     const lowerRel = rel.toLowerCase();
-    if (lowerRel === LOCAL_CONFIG_OVERRIDE_FILENAME || lowerRel.endsWith(`/${LOCAL_CONFIG_OVERRIDE_FILENAME}`)) {
+    if (isLocalConfigOverridePath(lowerRel)) {
       skipped.push({ path: rel, reason: "local-config-override" });
       continue;
     }
@@ -1293,6 +1310,9 @@ export function writeFileList(files, { dir = os.tmpdir(), name } = {}) {
     const relPath = file && typeof file === "object" ? file.path : file;
     const verdict = safeValidateSafeRelativePath(relPath);
     if (!verdict.ok) throw new Error(`Unsafe relative path "${relPath}" (${verdict.reason}).`);
+    if (isLocalConfigOverridePath(relPath)) {
+      throw new Error(`Refusing to add local config override "${relPath}" to --files-from-raw list.`);
+    }
   }
   fs.mkdirSync(dir, { recursive: true });
   const fileName = name || `agent-overwatch-files-${process.pid}-${Date.now()}.txt`;
@@ -1646,7 +1666,8 @@ export function buildRcloneArgs({
 } = {}) {
   const verb = mode === "sync" ? "sync" : "copy";
   const args = [verb, source, remote, "--files-from-raw", listPath];
-  args.push("--exclude", `/${LOCAL_CONFIG_OVERRIDE_FILENAME}`, "--exclude", `**/${LOCAL_CONFIG_OVERRIDE_FILENAME}`);
+  // rclone rejects mixing --files-from-raw with --exclude/--filter filters; local-config
+  // overrides are already excluded in SECRET_PATTERNS, collectWhitelist(), and writeFileList().
   if (verb === "sync") args.push("--delete-excluded");
   args.push(`--transfers=${transfers}`, `--checkers=${checkers}`, "--fast-list");
   args.push(`--drive-pacer-min-sleep=${pacerMinSleep}`, "--tpslimit=8");
