@@ -639,6 +639,13 @@ export const DEFAULT_HARNESS_CONFIG = {
     livingDocs: ["TODO.md", "GOAL.md", "docs/progress/TODO.md", "docs/progress/GOAL.md"],
     maxSkillLines: 150,
     maxSkillBytes: 6144,
+    promptHygiene: {
+      enabled: true,
+      foreignProjectTerms: [],
+      maxNegativeConstraintRatio: 0.35,
+      maxNegativeLines: 12,
+      maxInlinePromptChars: 12288,
+    },
   },
   forbiddenHarnessTerms: [],
   hardcodeAudit: {
@@ -710,6 +717,14 @@ export const DEFAULT_HARNESS_CONFIG = {
   swarmRequireVerifier: true,
   sessionRotationMaxItems: 800,
   sessionRotationMaxRuns: 30,
+  sessionHealth: {
+    maxCronRuns: 100,
+    maxCronItems: 1500,
+    protectedCronWorktreeBranches: [
+      "^(?:feat/)?t3-cron-supervisor$",
+      "(?:^|[/-])cron(?:-supervisor)?$",
+    ],
+  },
   workerStallWarnMin: 25,
   researchStaleWarnMin: 90,
   minParallelWorkers: 2,
@@ -922,6 +937,38 @@ function validateAuditLivingDocs(auditCfg) {
     const maxBytes = auditCfg.maxLivingDocBytes;
     if (maxBytes !== null && (!Number.isInteger(maxBytes) || maxBytes < 1)) {
       configError("INVALID_HARNESS_CONFIG", "audit.maxLivingDocBytes must be null or a positive integer.");
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(auditCfg, "promptHygiene")) {
+    const rawPromptHygiene = auditCfg.promptHygiene;
+    if (!rawPromptHygiene || typeof rawPromptHygiene !== "object" || Array.isArray(rawPromptHygiene)) {
+      configError("INVALID_HARNESS_CONFIG", "audit.promptHygiene must be a JSON object.");
+    }
+    const promptHygiene = { ...DEFAULT_HARNESS_CONFIG.audit.promptHygiene, ...rawPromptHygiene };
+    if (typeof promptHygiene.enabled !== "boolean") {
+      configError("INVALID_HARNESS_CONFIG", "audit.promptHygiene.enabled must be a boolean.");
+    }
+    if (!Array.isArray(promptHygiene.foreignProjectTerms)) {
+      configError("INVALID_HARNESS_CONFIG", "audit.promptHygiene.foreignProjectTerms must be an array of strings.");
+    }
+    for (const [index, term] of promptHygiene.foreignProjectTerms.entries()) {
+      if (typeof term !== "string") {
+        configError("INVALID_HARNESS_CONFIG", `audit.promptHygiene.foreignProjectTerms[${index}] must be a string.`);
+      }
+    }
+    if (
+      typeof promptHygiene.maxNegativeConstraintRatio !== "number"
+      || !Number.isFinite(promptHygiene.maxNegativeConstraintRatio)
+      || promptHygiene.maxNegativeConstraintRatio <= 0
+      || promptHygiene.maxNegativeConstraintRatio > 1
+    ) {
+      configError("INVALID_HARNESS_CONFIG", "audit.promptHygiene.maxNegativeConstraintRatio must be a finite number in (0, 1].");
+    }
+    for (const key of ["maxNegativeLines", "maxInlinePromptChars"]) {
+      const value = promptHygiene[key];
+      if (!Number.isInteger(value) || value < 1) {
+        configError("INVALID_HARNESS_CONFIG", `audit.promptHygiene.${key} must be a positive integer.`);
+      }
     }
   }
   if (!Object.prototype.hasOwnProperty.call(auditCfg, "livingDocs")) return;
@@ -1237,6 +1284,29 @@ export function validateHarnessConfig(config) {
   }
   requireBoolean(cfg, "swarmRequireVerifier");
 
+  if (!cfg.sessionHealth || typeof cfg.sessionHealth !== "object" || Array.isArray(cfg.sessionHealth)) {
+    configError("INVALID_HARNESS_CONFIG", "sessionHealth must be a JSON object.");
+  }
+  const sessionHealthCfg = { ...DEFAULT_HARNESS_CONFIG.sessionHealth, ...cfg.sessionHealth };
+  for (const key of ["maxCronRuns", "maxCronItems"]) {
+    if (!Number.isInteger(sessionHealthCfg[key]) || sessionHealthCfg[key] < 1) {
+      configError("INVALID_HARNESS_CONFIG", `sessionHealth.${key} must be a positive integer.`);
+    }
+  }
+  if (!Array.isArray(sessionHealthCfg.protectedCronWorktreeBranches)) {
+    configError("INVALID_HARNESS_CONFIG", "sessionHealth.protectedCronWorktreeBranches must be an array of strings.");
+  }
+  for (const [index, pattern] of sessionHealthCfg.protectedCronWorktreeBranches.entries()) {
+    if (typeof pattern !== "string" || pattern.trim().length === 0) {
+      configError("INVALID_HARNESS_CONFIG", `sessionHealth.protectedCronWorktreeBranches[${index}] must be a non-empty string.`);
+    }
+    try {
+      new RegExp(pattern, "i");
+    } catch (err) {
+      configError("INVALID_HARNESS_CONFIG", `sessionHealth.protectedCronWorktreeBranches[${index}] is an invalid regex: ${err.message}`);
+    }
+  }
+
   // v1.3.3 locked rotation / stall / research / parallelism keys.
   requireNumber(cfg, "sessionRotationMaxItems", { integer: true, min: 1 });
   requireNumber(cfg, "sessionRotationMaxRuns", { integer: true, min: 1 });
@@ -1343,6 +1413,17 @@ export function loadHarnessConfig(repoRoot) {
     }
     return value;
   };
+  const mergedAuditBase = mergeNestedDefaults("audit");
+  const mergedAudit = mergedAuditBase && typeof mergedAuditBase === "object" && !Array.isArray(mergedAuditBase)
+    && mergedAuditBase.promptHygiene && typeof mergedAuditBase.promptHygiene === "object" && !Array.isArray(mergedAuditBase.promptHygiene)
+    ? {
+      ...mergedAuditBase,
+      promptHygiene: {
+        ...structuredClone(defaults.audit.promptHygiene),
+        ...structuredClone(mergedAuditBase.promptHygiene),
+      },
+    }
+    : mergedAuditBase;
   const merged = {
     ...defaults,
     ...structuredClone(userCfg),
@@ -1350,9 +1431,10 @@ export function loadHarnessConfig(repoRoot) {
     hardcodeAudit: mergedHardcode,
     requirementBlockAudit: mergedRequirementBlock,
     privacy: mergeNestedDefaults("privacy"),
-    audit: mergeNestedDefaults("audit"),
+    audit: mergedAudit,
     requirements: mergeNestedDefaults("requirements"),
     drive: mergeNestedDefaults("drive"),
+    sessionHealth: mergeNestedDefaults("sessionHealth"),
   };
   const validated = validateHarnessConfig(merged);
   if (validated.autoIncludeRequirementDocsAsStanding) {

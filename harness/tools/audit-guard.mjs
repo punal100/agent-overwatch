@@ -1226,6 +1226,7 @@ function normalizeGuardOptions(repoRoot, input) {
       || Object.prototype.hasOwnProperty.call(input, "maxSkillBytes")
       || Object.prototype.hasOwnProperty.call(input, "livingDocs")
       || Object.prototype.hasOwnProperty.call(input, "customChecks")
+      || Object.prototype.hasOwnProperty.call(input, "promptHygiene")
     ) {
       const { strict: strictInput, ...auditInput } = input;
       cfg = { cockpit: "t3", audit: auditInput };
@@ -1236,7 +1237,18 @@ function normalizeGuardOptions(repoRoot, input) {
   }
   if (!cfg) cfg = loadHarnessConfig(path.resolve(repoRoot || REPO_ROOT));
   const auditCfg = cfg && cfg.audit && typeof cfg.audit === "object" && !Array.isArray(cfg.audit) ? cfg.audit : {};
-  const mergedAudit = { ...DEFAULT_HARNESS_CONFIG.audit, ...auditCfg };
+  const mergedAudit = {
+    ...DEFAULT_HARNESS_CONFIG.audit,
+    ...auditCfg,
+    promptHygiene: (() => {
+      const raw = auditCfg.promptHygiene;
+      if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+        return { ...structuredClone(DEFAULT_HARNESS_CONFIG.audit.promptHygiene), ...raw };
+      }
+      if (raw !== undefined) return raw;
+      return structuredClone(DEFAULT_HARNESS_CONFIG.audit.promptHygiene);
+    })(),
+  };
   return { cfg, strict, mergedAudit };
 }
 
@@ -1785,6 +1797,298 @@ export function auditSkillSpecs(repoRoot = REPO_ROOT, configOrOptions = {}) {
     strict,
     skillsScanned,
     filesScanned,
+    findings,
+    durationMs: Date.now() - started,
+  };
+}
+
+const PROMPT_HYGIENE_PROHIBITION_RE = /\b(?:NEVER|DO\s+NOT|DON['\u2019]T|ZERO|FORBIDDEN|MUST\s+NOT)\b/gi;
+const PROMPT_HYGIENE_ALT_CONNECTOR_RE = /\b(?:instead|rather\s+than|prefer(?:s|red|ably)?|always|but|however|then)\b/i;
+const PROMPT_HYGIENE_POSITIVE_SOURCE = "\\b(?:instead|rather\\s+than|prefer(?:s|red|ably)?|always|use|uses|using|used|keep|keeps|keeping|route|routes|routing|run|runs|running|write|writes|writing|read|reads|reading|load|loads|loading|verify|verifies|verified|verifying|commit|commits|committing|call|calls|calling|emit|emits|emitting|stop|stops|stopping|start|starts|starting|follow|follows|following|record|records|recording|delegate|delegates|delegating|launch|launches|launching|steer|steers|steering|send|sends|sending|inspect|inspects|inspecting|check|checks|checking|confirm|confirms|confirming|convert|converts|replace|replaces|replacing|move|moves|moving|create|creates|creating|author|authors|store|stores|storing|report|reports|reporting|classify|classifies|drain|drains|promote|promotes|clear|clears|clearing|rotate|rotates|rotating|return|returns|open|opens|opening|mark|marks|treat|treats|apply|applies|applying|execute|executes|executing|sync|syncs|syncing|refresh|refreshes|cut|cuts|generate|generates|generating|print|prints|fetch|fetches|parse|parses|scan|scans|scanning|review|reviews|reviewing|test|tests|testing|build|builds|building|install|installs|installing|add|adds|adding|remove|removes|removing|delete|deletes|deleting|archive|archives|archiving|summarize|summarizes|wait|waits|waiting|include|includes|including|limit|limits|cap|caps|show|shows|display|displays|log|logs|track|tracks|measure|measures|collect|collects|resolve|resolves|choose|select|selects|bind|binds|discover|discovers|surface|surfaces|escalate|escalates|pause|pauses|list|lists|find|finds|search|searching|identify|ensure|ensures|require|requires|spend|spends|perform|performs|provide|provides|declare|declares|exit|exits|point|points|pointer|leave|leaves|remain|remains|stay|stays)\\b";
+const PROMPT_HYGIENE_POSITIVE_RE = new RegExp(PROMPT_HYGIENE_POSITIVE_SOURCE, "gi");
+const PROMPT_HYGIENE_POSITIVE_TEST_RE = new RegExp(PROMPT_HYGIENE_POSITIVE_SOURCE, "i");
+const PROMPT_HYGIENE_ALT_TOKEN_RE = /^(?:instead|rather\s+than|prefer|prefers|preferred|preferably|always)$/i;
+
+function isPromptHygieneStructuralLine(line) {
+  const trimmed = line.trim();
+  if (!trimmed) return true;
+  if (/^#{1,6}\s/.test(trimmed)) return true;
+  if (/^(`{3,}|~{3,})/.test(trimmed)) return true;
+  if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) return true;
+  if (/^\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?$/.test(trimmed)) return true;
+  return false;
+}
+
+function promptLineIsBareNegative(line) {
+  const negs = [...line.matchAll(PROMPT_HYGIENE_PROHIBITION_RE)];
+  if (negs.length === 0) return false;
+  const clauses = line.split(/[;|]|\.(?=\s|$)|[\u2014\u2013]|\s\|\s|\s-\s|\s+but\s+|\s+however\s+/i);
+  for (const clause of clauses) {
+    const clauseNegs = [...clause.matchAll(PROMPT_HYGIENE_PROHIBITION_RE)];
+    if (clauseNegs.length === 0) {
+      PROMPT_HYGIENE_POSITIVE_TEST_RE.lastIndex = 0;
+      if (PROMPT_HYGIENE_POSITIVE_TEST_RE.test(clause)) return false;
+      continue;
+    }
+    for (const pos of clause.matchAll(PROMPT_HYGIENE_POSITIVE_RE)) {
+      let governingNeg = null;
+      for (const neg of clauseNegs) {
+        if (neg.index < pos.index) governingNeg = neg;
+        else break;
+      }
+      if (!governingNeg) return false;
+      const matched = pos[0].toLowerCase();
+      const between = clause.slice(governingNeg.index + governingNeg[0].length, pos.index);
+      if (PROMPT_HYGIENE_ALT_TOKEN_RE.test(matched) && between.trim().length > 0) return false;
+      if (PROMPT_HYGIENE_ALT_CONNECTOR_RE.test(between)) return false;
+    }
+  }
+  return true;
+}
+
+function buildPromptHygieneTermRegex(term) {
+  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const start = /^[A-Za-z0-9_]/.test(term) ? "(?<![A-Za-z0-9_])" : "";
+  const end = /[A-Za-z0-9_]$/.test(term) ? "(?![A-Za-z0-9_])" : "";
+  return new RegExp(`${start}${escaped}${end}`, "i");
+}
+
+function collectPromptHygieneFiles(root) {
+  let rootReal;
+  try {
+    rootReal = fs.realpathSync(root);
+  } catch {
+    return [];
+  }
+  const files = [];
+  const seen = new Set();
+  const addFile = (abs, rel) => {
+    const relPosix = rel.replace(/\\/g, "/");
+    if (seen.has(relPosix)) return;
+    if (/^(?:docs\/reference\/requirements\/operator-words|docs\/releases\/)/i.test(relPosix)) return;
+    if (/(?:^|\/)(?:archives?|fixtures?|__fixtures__)(?:\/|$)/i.test(relPosix)) return;
+    let st;
+    try {
+      st = fs.lstatSync(abs);
+    } catch {
+      return;
+    }
+    if (st.isSymbolicLink() || !st.isFile()) return;
+    try {
+      if (!isPathInsideDir(rootReal, fs.realpathSync(abs))) return;
+    } catch {
+      return;
+    }
+    seen.add(relPosix);
+    files.push({ abs, rel: relPosix });
+  };
+  const addDirectMarkdown = (relDir) => {
+    const dir = path.resolve(root, ...relDir.split("/"));
+    let st;
+    try {
+      st = fs.lstatSync(dir);
+    } catch {
+      return;
+    }
+    if (st.isSymbolicLink() || !st.isDirectory()) return;
+    try {
+      if (!isPathInsideDir(rootReal, fs.realpathSync(dir))) return;
+    } catch {
+      return;
+    }
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (!entry.name.toLowerCase().endsWith(".md")) continue;
+      addFile(path.join(dir, entry.name), `${relDir}/${entry.name}`);
+    }
+  };
+  const addSkillFiles = (relDir) => {
+    const dir = path.resolve(root, ...relDir.split("/"));
+    let st;
+    try {
+      st = fs.lstatSync(dir);
+    } catch {
+      return;
+    }
+    if (st.isSymbolicLink() || !st.isDirectory()) return;
+    try {
+      if (!isPathInsideDir(rootReal, fs.realpathSync(dir))) return;
+    } catch {
+      return;
+    }
+    for (const abs of collectSkillFilesUnderRoot(dir)) {
+      addFile(abs, path.relative(root, abs).replace(/\\/g, "/"));
+    }
+  };
+  addFile(path.join(root, "AGENTS.md"), "AGENTS.md");
+  addDirectMarkdown("orchestrator/workflows");
+  addSkillFiles("orchestrator/skills");
+  addSkillFiles("harness/skills");
+  addDirectMarkdown("harness/templates");
+  files.sort((a, b) => a.rel.localeCompare(b.rel));
+  return files;
+}
+
+function extractFencedPromptCards(lines) {
+  const cards = [];
+  let fence = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!fence) {
+      const open = line.match(/^\s{0,3}(`{3,}|~{3,})(.*)$/);
+      if (open) {
+        const marker = open[1];
+        fence = {
+          startLine: i + 1,
+          closeRe: new RegExp(`^\\s{0,3}${marker[0] === "`" ? "`" : "~"}{${marker.length},}\\s*$`),
+          content: [],
+        };
+      }
+      continue;
+    }
+    if (fence.closeRe.test(line)) {
+      cards.push({ line: fence.startLine, chars: fence.content.join("\n").trim().length });
+      fence = null;
+    } else {
+      fence.content.push(line);
+    }
+  }
+  if (fence) cards.push({ line: fence.startLine, chars: fence.content.join("\n").trim().length });
+  return cards;
+}
+
+export function auditPromptHygiene(repoRoot = REPO_ROOT, configOrOptions = {}) {
+  const started = Date.now();
+  const root = path.resolve(repoRoot);
+  const { strict, mergedAudit } = normalizeGuardOptions(root, configOrOptions);
+  const raw = mergedAudit.promptHygiene;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new HarnessConfigError("INVALID_HARNESS_CONFIG", "audit.promptHygiene must be a JSON object.");
+  }
+  const settings = { ...DEFAULT_HARNESS_CONFIG.audit.promptHygiene, ...raw };
+  if (typeof settings.enabled !== "boolean") {
+    throw new HarnessConfigError("INVALID_HARNESS_CONFIG", "audit.promptHygiene.enabled must be a boolean.");
+  }
+  if (!Array.isArray(settings.foreignProjectTerms) || settings.foreignProjectTerms.some((term) => typeof term !== "string")) {
+    throw new HarnessConfigError("INVALID_HARNESS_CONFIG", "audit.promptHygiene.foreignProjectTerms must be an array of strings.");
+  }
+  const maxRatio = settings.maxNegativeConstraintRatio;
+  if (typeof maxRatio !== "number" || !Number.isFinite(maxRatio) || maxRatio <= 0 || maxRatio > 1) {
+    throw new HarnessConfigError("INVALID_HARNESS_CONFIG", "audit.promptHygiene.maxNegativeConstraintRatio must be a finite number in (0, 1].");
+  }
+  for (const key of ["maxNegativeLines", "maxInlinePromptChars"]) {
+    if (!Number.isInteger(settings[key]) || settings[key] < 1) {
+      throw new HarnessConfigError("INVALID_HARNESS_CONFIG", `audit.promptHygiene.${key} must be a positive integer.`);
+    }
+  }
+  if (!settings.enabled) {
+    return {
+      enabled: false,
+      ok: true,
+      strict,
+      filesScanned: 0,
+      cardsScanned: 0,
+      findings: [],
+      durationMs: Date.now() - started,
+    };
+  }
+
+  const termEntries = [];
+  const seenTerms = new Set();
+  for (const rawTerm of settings.foreignProjectTerms) {
+    const term = rawTerm.trim();
+    if (!term) continue;
+    const key = term.toLowerCase();
+    if (seenTerms.has(key)) continue;
+    seenTerms.add(key);
+    termEntries.push({ term, re: buildPromptHygieneTermRegex(term) });
+  }
+
+  const files = collectPromptHygieneFiles(root);
+  const findings = [];
+  let cardsScanned = 0;
+  for (const file of files) {
+    let text;
+    try {
+      text = fs.readFileSync(file.abs, "utf8").replace(/^\uFEFF/, "");
+    } catch {
+      continue;
+    }
+    const lines = text.replace(/\r\n/g, "\n").replace(/\r/g, "").split("\n");
+    if (termEntries.length > 0) {
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        for (const entry of termEntries) {
+          if (!entry.re.test(line)) continue;
+          findings.push({
+            code: "PROMPT_FOREIGN_TERM_LEAK",
+            file: file.rel,
+            line: i + 1,
+            term: entry.term,
+            message: `PROMPT_FOREIGN_TERM_LEAK: ${file.rel}:${i + 1} contains foreign project term "${entry.term}"; remove project-specific leakage from active prompt surfaces or replace with stack-agnostic wording`,
+          });
+        }
+      }
+    }
+
+    let instructionLines = 0;
+    let bareNegativeLines = 0;
+    for (const line of lines) {
+      if (isPromptHygieneStructuralLine(line)) continue;
+      instructionLines += 1;
+      if (promptLineIsBareNegative(line)) bareNegativeLines += 1;
+    }
+    const ratio = instructionLines > 0 ? bareNegativeLines / instructionLines : 0;
+    if (
+      bareNegativeLines > settings.maxNegativeLines
+      || (bareNegativeLines >= 4 && ratio > maxRatio)
+    ) {
+      findings.push({
+        code: "PROMPT_NEGATIVE_CONSTRAINT_DENSITY",
+        file: file.rel,
+        bareNegativeLines,
+        instructionLines,
+        ratio,
+        message: `PROMPT_NEGATIVE_CONSTRAINT_DENSITY: ${file.rel} has ${bareNegativeLines} bare negative-constraint line(s) across ${instructionLines} instruction line(s) (ratio ${ratio.toFixed(2)}, max ${maxRatio}, maxLines ${settings.maxNegativeLines}); pair each prohibition with a positive alternative on the same line`,
+      });
+    }
+
+    if (/^orchestrator\/workflows\/[^/]+\.md$/i.test(file.rel)) {
+      for (const card of extractFencedPromptCards(lines)) {
+        cardsScanned += 1;
+        if (card.chars <= settings.maxInlinePromptChars) continue;
+        findings.push({
+          code: "PROMPT_OVERSIZED_INLINE_CARD",
+          file: file.rel,
+          line: card.line,
+          chars: card.chars,
+          limit: settings.maxInlinePromptChars,
+          message: `PROMPT_OVERSIZED_INLINE_CARD: ${file.rel}:${card.line} fenced prompt card is ${card.chars} chars (> ${settings.maxInlinePromptChars}); replace it with a pointer-first semantic skill trigger instead of an inline prompt card`,
+        });
+      }
+    }
+  }
+
+  findings.sort((left, right) => {
+    if (left.file !== right.file) return left.file.localeCompare(right.file);
+    const leftLine = Number.isInteger(left.line) ? left.line : 0;
+    const rightLine = Number.isInteger(right.line) ? right.line : 520;
+    if (leftLine !== rightLine) return leftLine - rightLine;
+    return String(left.code).localeCompare(String(right.code));
+  });
+
+  return {
+    enabled: true,
+    ok: findings.length === 0 || !strict,
+    strict,
+    filesScanned: files.length,
+    cardsScanned,
     findings,
     durationMs: Date.now() - started,
   };

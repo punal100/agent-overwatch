@@ -119,6 +119,13 @@ test("v1.3.8 config defaults, fail-closed validation, deep merge, example parity
     livingDocs: ["TODO.md", "GOAL.md", "docs/progress/TODO.md", "docs/progress/GOAL.md"],
     maxSkillLines: 150,
     maxSkillBytes: 6144,
+    promptHygiene: {
+      enabled: true,
+      foreignProjectTerms: [],
+      maxNegativeConstraintRatio: 0.35,
+      maxNegativeLines: 12,
+      maxInlinePromptChars: 12288,
+    },
   });
   assert.deepEqual(DEFAULT_HARNESS_CONFIG.requirements, {
     operatorWordsPath: "docs/reference/requirements/operator-words.md",
