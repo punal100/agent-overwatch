@@ -685,7 +685,7 @@ test("v1.3.10 Slice 2: auditPromptHygiene passes this repository cleanly and con
     foreignProjectTerms: [],
     maxNegativeConstraintRatio: 0.35,
     maxNegativeLines: 12,
-    maxInlinePromptChars: 12288,
+    maxInlinePromptChars: 1800,
   });
   assert.deepEqual(DEFAULT_HARNESS_CONFIG.sessionHealth, {
     maxCronRuns: 100,
@@ -715,7 +715,7 @@ test("v1.3.10 Slice 2: auditPromptHygiene passes this repository cleanly and con
       foreignProjectTerms: ["Acme"],
       maxNegativeConstraintRatio: 0.35,
       maxNegativeLines: 7,
-      maxInlinePromptChars: 12288,
+      maxInlinePromptChars: 1800,
     });
     assert.deepEqual(merged.sessionHealth, {
       maxCronRuns: 12,

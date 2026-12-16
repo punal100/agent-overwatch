@@ -124,7 +124,7 @@ test("v1.3.8 config defaults, fail-closed validation, deep merge, example parity
       foreignProjectTerms: [],
       maxNegativeConstraintRatio: 0.35,
       maxNegativeLines: 12,
-      maxInlinePromptChars: 12288,
+      maxInlinePromptChars: 1800,
     },
   });
   assert.deepEqual(DEFAULT_HARNESS_CONFIG.requirements, {
@@ -1546,7 +1546,7 @@ test("v1.3.8 generated supervisor prompts and pointers enforce steer-mode steeri
   }
 });
 
-test("v1.3.8 Prompt 8 workflow and how-to mirror steer mode and safe queue hygiene while 8-prompt invariants stay unchanged", () => {
+test("v1.3.10 Slice 3B: supervisor prompt workflow uses 21-prompt catalog + semantic fallback cards while how-to mirrors steer and queue hygiene", () => {
   const workflowRel = "orchestrator/workflows/web-supervisor-prompts.md";
   const howtoRel = "docs/how-to/web-supervisor-prompts.md";
   const workflow = v138ReadRepoFile(workflowRel);
@@ -1554,37 +1554,52 @@ test("v1.3.8 Prompt 8 workflow and how-to mirror steer mode and safe queue hygie
   v138AssertLfHygiene(workflowRel, workflow, { requireAscii: true });
   v138AssertLfHygiene(howtoRel, howto, { requireAscii: true });
 
-  const sections = v138WebPromptSections(workflow);
-  assert.deepEqual([...sections.keys()], [1, 2, 3, 4, 5, 6, 7, 8], "workflow must keep exactly 8 numbered prompts");
-  assert.deepEqual([...sections.values()].map((section) => section.title), V138_WEB_PROMPT_PACK_TITLES);
-  assert.equal(/^## 9\./m.test(workflow), false, "workflow must not add a ninth prompt");
-  for (const [number, section] of sections) {
-    const blocks = v138FencedTextBlocks(section.body);
-    assert.equal(blocks.length, 1, `Prompt ${number} must carry exactly one fenced text block`);
-    assert.equal(blocks[0].includes("<T3_CONNECTOR>"), true, `Prompt ${number} must keep the T3 connector placeholder`);
-    assert.equal(blocks[0].includes("<REMOTE_MCP_BRIDGE>"), true, `Prompt ${number} must keep the Remote MCP bridge placeholder`);
-    const flat = v138Squash(blocks[0]);
-    for (const token of V138_STEER_QUEUE_TOKENS) {
-      assert.equal(flat.includes(token), true, `Prompt ${number} must include "${token}"`);
-    }
-    assert.equal(flat.includes("never blind-cancel"), true, `Prompt ${number} must forbid blind queue cancellation`);
+  assert.equal(workflow.startsWith("# Lean Web AI Supervisor Prompts (21 @skill Catalog + Fallback Cards)\n"), true);
+  assert.equal(/\bPrompts?\s+[1-8]\b/.test(workflow), false, "workflow must not use positional Prompt 1..8 references");
+  assert.equal(workflow.includes("Prompts 5-6"), false, "workflow must not use positional Prompts 5-6 references");
+  assert.equal(/^\| ([1-8]) \| \[/m.test(workflow), false, "workflow must not keep a numbered Quick Picker table");
+  const textBlocks = [...workflow.matchAll(/```text\n([\s\S]*?)```/g)].map((match) => match[1]);
+  assert.equal(textBlocks.length, 30, "workflow must expose the formula, 21 lean prompts, and 8 fallback cards as text blocks");
+  for (const block of textBlocks) {
+    assert.equal(block.trim().length < 1800, true, `workflow fenced card must stay under 1800 chars (got ${block.trim().length})`);
   }
 
-  const workflowRows = [...workflow.matchAll(/^\| ([1-8]) \| \[/gm)].map((match) => match[1]);
-  assert.deepEqual(workflowRows, ["1", "2", "3", "4", "5", "6", "7", "8"], "workflow Quick Picker must keep 8 rows");
-  assert.equal(/^\| 9 \|/m.test(workflow), false, "workflow Quick Picker must not add a ninth row");
-  const howtoRows = [...howto.matchAll(/^\| ([1-8]) \| \[/gm)].map((match) => match[1]);
-  assert.deepEqual(howtoRows, ["1", "2", "3", "4", "5", "6", "7", "8"], "how-to Quick Picker must keep 8 rows");
-  assert.equal(/^\| 9 \|/m.test(howto), false, "how-to Quick Picker must not add a ninth row");
-
-  const section8Body = sections.get(8).body;
-  assert.equal(section8Body.includes("Prompt 8"), true, "Prompt 8 section must identify itself in the upgrade guidance");
-  const flat8 = v138Squash(v138FencedTextBlocks(section8Body).join("\n"));
-  for (const token of [...V138_PROMPT8_PINNED_TOKENS, ...V138_STEER_QUEUE_TOKENS]) {
-    assert.equal(flat8.includes(token), true, `Prompt 8 must include "${token}"`);
+  const fallback = workflow.slice(workflow.indexOf("## Fallback Cards"));
+  const cards = [...fallback.matchAll(/^### ([a-z-]+)\n\n```text\n([\s\S]*?)```/gm)].map((match) => ({ slug: match[1], body: match[2] }));
+  assert.deepEqual(cards.map((card) => card.slug), [
+    "supervision-check",
+    "research-and-plan",
+    "pre-live-audit",
+    "hourly-wakeup",
+    "unattended-wakeup",
+    "deep-compliance-audit",
+    "harness-upgrade",
+    "web-session-handoff",
+  ]);
+  for (const card of cards) {
+    assert.equal(card.body.includes("@supervisor-workflows"), true, `${card.slug} must include @supervisor-workflows`);
+    assert.equal(card.body.includes("<T3_CONNECTOR>"), true, `${card.slug} must keep the T3 connector placeholder`);
+    assert.equal(card.body.includes("<REMOTE_MCP_BRIDGE>"), true, `${card.slug} must keep the Remote MCP bridge placeholder`);
+    assert.equal(card.body.includes("t3-code-agent"), true, `${card.slug} must point to single-owner t3-code-agent`);
   }
-  for (const token of ["never blind-cancel all queued entries", "promote still-needed follow-ups to the live successor", "session-record --queued-stale 0", "_handoff/HANDOFF.md"]) {
-    assert.equal(flat8.includes(token), true, `Prompt 8 queue hygiene missing "${token}"`);
+  const workflowFlat = v138Squash(workflow);
+  for (const token of [
+    'mode: "steer"',
+    "t3_queue",
+    "single-project scope lock",
+    "overwatch-*",
+    "skills sync",
+    "overwatch.mjs models",
+    "--audit-workspace",
+    "INDEX.md",
+    "duplicate-skill-dirs",
+    "overwatch.mjs archive",
+    "DRIVE_CODE_MIDWAVE_LAG",
+    "delegate_task",
+    "cron",
+    "delta-only",
+  ]) {
+    assert.equal(workflowFlat.includes(token), true, `${workflowRel} missing capability token "${token}"`);
   }
 
   const howtoFlat = v138Squash(howto);
@@ -1593,13 +1608,14 @@ test("v1.3.8 Prompt 8 workflow and how-to mirror steer mode and safe queue hygie
     "never blind-cancel all queued entries",
     "promote still-needed follow-ups to the live successor",
     "session-record --queued-stale 0",
-    "GPU/RAM workloads are never disrupted",
-    "t3_thread_list(includeSubagents=true)",
-    "overwatch.mjs verify --repo . --skip-hooks",
-    "overwatch.mjs audit --repo . --stage all --strict",
-    "overwatch.mjs doctor --repo . --redact-paths --strict",
-    "prune the temporary worktree",
-    "drive-code-sync.mjs --check-dedupe --apply",
+    "_handoff/HANDOFF.md",
+    "STALE_QUEUE_CALLBACKS",
+    "queuedStaleCount",
+    "t3_thread_launch",
+    "worker launches",
+    "operator-prompting-guide.md",
+    "21-prompt lean `@skill` catalog",
+    "1,800 characters",
   ]) {
     assert.equal(howtoFlat.includes(token), true, `${howtoRel} missing "${token}"`);
   }
@@ -2816,9 +2832,9 @@ test("v1.3.8 P20: supervisor-workflows uses only semantic reference slugs and ex
     assert.equal(v138ReadRepoFile(rel).includes("supervisor-workflows"), true, `${rel} must lead with the supervisor-workflows primary path`);
   }
   const fallback = v138ReadRepoFile("orchestrator/workflows/web-supervisor-prompts.md");
-  assert.equal((fallback.match(/^```text$/gm) || []).length, 8, "the legacy fallback must keep exactly 8 copy-paste prompt blocks");
-  assert.equal(fallback.startsWith("# Lean Web AI Supervisor Prompts (8 Copy-Paste Prompts)\n"), true);
-  assert.equal(fallback.includes("Copy-Paste Prompts"), true);
+  assert.equal((fallback.match(/^```text$/gm) || []).length, 30, "the workflow must expose the formula, 21 lean prompts, and 8 fallback cards");
+  assert.equal(fallback.startsWith("# Lean Web AI Supervisor Prompts (21 @skill Catalog + Fallback Cards)\n"), true);
+  assert.equal(fallback.includes("21 Lean & Mean `@skill` Prompt Examples"), true);
 });
 
 test("v1.3.8 P16: living-doc guard honors boundaries, custom paths, null disable, missing files, and fail-closed config", async () => {

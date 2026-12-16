@@ -41,6 +41,7 @@
     "docs/releases/v1.0.0.md",
     "docs/tutorials/quickstart.md",
     "docs/how-to/supervise-from-web-ai.md",
+    "docs/how-to/operator-prompting-guide.md",
     "docs/how-to/web-supervision-schedule.md",
     "docs/how-to/web-supervisor-prompts.md",
     "docs/how-to/t3-self-rotation-and-cron.md",

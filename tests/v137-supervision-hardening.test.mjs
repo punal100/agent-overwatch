@@ -1507,139 +1507,164 @@ test("v1.3.7 release metadata, managed templates, docs index, CHANGELOG, and P14
   assert.equal(operatorWords.includes("T = task(formally spark), C = Chat."), true, "P14 directive body must stay verbatim");
 });
 
-test("v1.3.7 P15 web supervisor workflow states 8 prompts with exactly 8 fenced text blocks and 8 picker rows", () => {
+test("v1.3.10 Slice 3B: web supervisor workflow embeds 21 lean @skill prompts, 4-part formula, and slim fallback cards under 1800 chars", () => {
   const text = readRepoFile(WEB_PROMPT_WORKFLOW_REL);
   const lines = text.split("\n");
-  assert.equal(lines[0], "# Lean Web AI Supervisor Prompts (8 Copy-Paste Prompts)");
+  assert.equal(lines[0], "# Lean Web AI Supervisor Prompts (21 @skill Catalog + Fallback Cards)");
   assert.equal(text.includes("\r"), false, `${WEB_PROMPT_WORKFLOW_REL} must use LF line endings only`);
   assert.equal(/[ \t]+\n/.test(text), false, `${WEB_PROMPT_WORKFLOW_REL} must not carry trailing whitespace`);
   assert.equal(text.endsWith("\n"), true, `${WEB_PROMPT_WORKFLOW_REL} must end with a newline`);
   assert.equal(/[^\x00-\x7F]/.test(text), false, `${WEB_PROMPT_WORKFLOW_REL} must stay pure 7-bit ASCII`);
+  assert.equal(/\bPrompts?\s+[1-8]\b/.test(text), false, "workflow must not use positional Prompt 1..8 references");
+  assert.equal(text.includes("Prompts 5-6"), false, "workflow must not use positional Prompts 5-6 references");
+  assert.equal(/^\|\s*#\s*\|/m.test(text), false, "workflow must not use a # numbered picker column");
 
-  assert.equal((text.match(/^```text$/gm) || []).length, 8, "workflow must expose exactly 8 ```text prompt blocks");
-  assert.equal((text.match(/^```$/gm) || []).length, 8, "each prompt block must close with exactly 8 closing fences");
-  assert.equal((text.match(/^## \d+\. /gm) || []).length, 8, "workflow must carry exactly 8 numbered prompt sections");
-  assert.equal(/^## 9\./m.test(text), false, "workflow must not define a ninth prompt");
-
-  const sections = webPromptSections(text);
-  assert.deepEqual([...sections.keys()], [1, 2, 3, 4, 5, 6, 7, 8]);
-  assert.deepEqual([...sections.values()].map((section) => section.title), WEB_PROMPT_PACK_TITLES);
-  for (const [number, section] of sections) {
-    const blocks = fencedTextBlocks(section.body);
-    assert.equal(blocks.length, 1, `Prompt ${number} must carry exactly one fenced text block`);
-    assert.match(blocks[0], /^@/, `Prompt ${number} block must open with its skill mentions`);
-    assert.equal(blocks[0].includes("<T3_CONNECTOR>"), true, `Prompt ${number} block must keep the T3 connector placeholder`);
-    assert.equal(blocks[0].includes("<REMOTE_MCP_BRIDGE>"), true, `Prompt ${number} block must keep the Remote MCP bridge placeholder`);
+  const blocks = [...text.matchAll(/```text\n([\s\S]*?)```/g)].map((match) => match[1]);
+  assert.equal(blocks.length === 30, true, `workflow must expose 30 text blocks (formula + 21 prompts + 8 fallback cards), got ${blocks.length}`);
+  for (const block of blocks) {
+    assert.equal(block.trim().length < 1800, true, `every fenced card must stay under 1800 chars, got ${block.trim().length}`);
   }
+  assert.equal(blocks[0].trim(), "@<skill> + <PROJECT> ONLY + <exact action / file pointer> + <output cap & gate>");
 
-  const rows = quickPickerRows(text);
-  assertPickerNumbers(`${WEB_PROMPT_WORKFLOW_REL} Quick Picker`, rows);
-  for (const row of rows) {
-    assert.equal(row.link.startsWith(`#${row.number}-`), true, `workflow picker row ${row.number} must anchor to its prompt heading`);
-    assert.notEqual(row.mode, "", `workflow picker row ${row.number} must declare its mode`);
+  for (const token of [
+    "@<skill>",
+    "<PROJECT> ONLY",
+    "<output cap & gate>",
+    "4-Part Formula",
+    "## 21 Lean & Mean `@skill` Prompt Examples",
+    "### Start, Status & Pulse Checks",
+    "### Research, Features & Pre-Live Hardening",
+    "### Debugging, Failures & Recovery",
+    "### Parallelism, Bookkeeping & Drive Hygiene",
+    "### Schedules, Audits, Upgrades & Handoff",
+    "## Fallback Cards (Runtimes Without Skill Loading)",
+    "INDEX.md",
+    "--audit-workspace",
+    "overwatch.mjs models",
+    "overwatch-orchestrator",
+    "overwatch-cron-sweep",
+    "skills sync --apply",
+    "duplicate-skill-dirs",
+    "overwatch.mjs archive",
+    "DRIVE_CODE_MIDWAVE_LAG",
+    "DRIVE_CODE_STALE_HEAD",
+    "delegate_task",
+    "single-project scope lock",
+    "delta-only",
+    "1x/hour",
+  ]) {
+    assert.equal(text.includes(token), true, `${WEB_PROMPT_WORKFLOW_REL} missing capability token "${token}"`);
   }
-  assert.equal(rows[4].mode.includes("fast/scheduled tier"), true, "Prompt 5 picker row must advertise the fast/scheduled tier");
-  assert.equal(rows[5].mode.includes("fast/scheduled tier"), true, "Prompt 6 picker row must advertise the fast/scheduled tier");
-  assert.equal(rows[6].mode.includes("high-reasoning tier"), true, "Prompt 7 picker row must advertise the high-reasoning tier");
-  assert.equal(/^\| 9 \|/m.test(text), false, "workflow Quick Picker must not carry a ninth row");
 });
 
-test("v1.3.7 P15 prompts 1-4 keep v1.3.7 supervision checks and the lean 12-15 wakeup rollover", () => {
+test("v1.3.10 Slice 3B: lean @skill catalog covers all five categories with minimal-word prompts and placeholders", () => {
   const text = readRepoFile(WEB_PROMPT_WORKFLOW_REL);
-  const sections = webPromptSections(text);
-  const coreTokens = [
-    "t3_queue",
-    "_DRIVE_SYNC_RECEIPT.json",
+  const catalog = text.slice(text.indexOf("## 21 Lean & Mean"), text.indexOf("## Capability Notes"));
+  assert.equal((catalog.match(/^### /gm) || []).length, 5, "catalog must contain five category headings");
+  const prompts = [...catalog.matchAll(/```text\n([\s\S]*?)```/g)].map((match) => match[1].trim());
+  assert.equal(prompts.length, 21, "catalog must embed exactly 21 lean @skill prompt examples");
+  for (const prompt of prompts) {
+    assert.equal(prompt.startsWith("@"), true, `every lean prompt must open with its @skill mention: ${prompt.slice(0, 60)}`);
+    assert.equal(prompt.includes("<PROJECT> ONLY"), true, `every lean prompt must pin <PROJECT> ONLY: ${prompt.slice(0, 60)}`);
+    assert.equal(prompt.split("\n").length <= 3, true, `every lean prompt must stay 1-3 lines: ${prompt.slice(0, 60)}`);
+  }
+  for (const token of [
+    "Cold-start takeover (brand-new chat only)",
+    "@supervisor-workflows supervision-check for <PROJECT> ONLY",
+    "Pulse check <PROJECT> ONLY",
+    "verify live prereq scripts",
+    "research-and-plan for <PROJECT> ONLY on <TOPIC>",
+    "pre-live-audit for <PROJECT> ONLY on <MILESTONE>",
+    "record this verbatim in operator-words.md first",
+    "build <PHASE_1> headless/API first, then <PHASE_2> UI/preview",
+    "read `.cache/<error>.log` (do not guess)",
+    "host network blip cleared",
+    "quota/account restored",
+    "VIOLATION check - active worker used wrong model",
+    "delegate_task parallelism",
+    "inspect `t3_queue` + unsettled completed threads",
+    "run read-only `--audit-workspace` (INDEX.md, docs/",
+    "shared `<SHARED_DATASET>` first",
+    "Run `hourly-wakeup` for <PROJECT> ONLY",
+    "Run `unattended-wakeup` for <PROJECT> ONLY",
+    "deep-compliance-audit for <PROJECT> ONLY",
+    "harness-upgrade for <PROJECT> ONLY",
+    "Close <PROJECT> ONLY: flush unsaved decisions/research",
+  ]) {
+    assert.equal(catalog.includes(token), true, `21-prompt catalog missing canonical token "${token}"`);
+  }
+});
+
+test("v1.3.10 Slice 3B: semantic fallback cards cover all playbooks with 5-field hourly/unattended safety and single-owner pointers", () => {
+  const text = readRepoFile(WEB_PROMPT_WORKFLOW_REL);
+  const fallback = text.slice(text.indexOf("## Fallback Cards"));
+  const cards = [...fallback.matchAll(/^### ([a-z-]+)\n\n```text\n([\s\S]*?)```/gm)].map((match) => ({ slug: match[1], body: match[2] }));
+  const expectedSlugs = [
+    "supervision-check",
+    "research-and-plan",
+    "pre-live-audit",
+    "hourly-wakeup",
+    "unattended-wakeup",
+    "deep-compliance-audit",
+    "harness-upgrade",
+    "web-session-handoff",
+  ];
+  assert.deepEqual(cards.map((card) => card.slug), expectedSlugs, "fallback cards must use semantic slugs only");
+  for (const card of cards) {
+    assert.equal(card.body.trim().length < 1800, true, `${card.slug} fallback card must stay under 1800 chars (got ${card.body.trim().length})`);
+    assert.equal(card.body.includes("@supervisor-workflows"), true, `${card.slug} fallback card must include @supervisor-workflows`);
+    assert.equal(card.body.includes("t3-code-agent"), true, `${card.slug} fallback card must point to single-owner t3-code-agent`);
+  }
+  const bySlug = Object.fromEntries(cards.map((card) => [card.slug, squash(card.body)]));
+  for (const field of CHECKLIST_TOKENS) {
+    assert.equal(bySlug["hourly-wakeup"].includes(field), true, `hourly-wakeup card missing checklist field ${field}`);
+    assert.equal(bySlug["unattended-wakeup"].includes(field), true, `unattended-wakeup card missing checklist field ${field}`);
+  }
+  for (const token of [
+    "1x hourly max",
+    "12-15",
+    "web-handoff",
+    "NO_NEW_WAVE_DELTA",
     "SESSION_COMPACTED",
     "STALE_QUEUE_CALLBACKS",
+    "queuedStaleCount",
+    "Provider-Blip Hysteresis",
+    "orchestrator_capabilities",
+    "high-reasoning tier",
+    "bulk tier",
     "DRIVE_CODE_STALE_HEAD",
+    "DRIVE_CODE_MIDWAVE_LAG",
     "DRIVE_CODE_RECEIPT_STALE",
-    "Omission Audit",
-    "Wiring & Default-Path Check",
-    "Fresh-Artifact Check",
-  ];
-  for (const number of [1, 2, 3]) {
-    const flat = squash(fencedTextBlocks(sections.get(number).body).join("\n"));
-    assertContainsAll(`Prompt ${number}`, flat, coreTokens);
-    assert.equal(flat.includes("don't spawn a colliding duplicate") || flat.includes("no duplicate spawns"), true, `Prompt ${number} must forbid duplicate T3 spawns`);
+    "_handoff/HANDOFF.md",
+    "1x/hour Web cadence when a 20m T3 cron is active",
+  ]) {
+    assert.equal(bySlug["hourly-wakeup"].includes(token), true, `hourly-wakeup card missing "${token}"`);
   }
-  for (const number of [1, 2]) {
-    const flat = squash(fencedTextBlocks(sections.get(number).body).join("\n"));
-    assertContainsAll(`Prompt ${number}`, flat, ["Provider-Blip Hysteresis", "orchestrator_capabilities", "high-reasoning tier", "_handoff/HANDOFF.md"]);
-  }
-  for (const number of [2, 3]) {
-    assert.equal(squash(fencedTextBlocks(sections.get(number).body).join("\n")).includes("Verified against:"), true, `Prompt ${number} must require Verified against:`);
-  }
-
-  const handoff = squash(fencedTextBlocks(sections.get(4).body).join("\n"));
-  assertContainsAll(`Prompt 4 (${WEB_PROMPT_WORKFLOW_REL})`, handoff, [
-    "@web-session-handoff",
-    "`<= 20`-line pointer-only handoff",
-    "`<= 5` constraints/dead ends with `WHY`",
-    "never put AI prose in `operator-words.md`",
-    "Use this handoff every 12-15 scheduled wakeups to rotate the Web supervision thread and clear template inertia, then re-arm the schedule with Prompt 5 or Prompt 6.",
-    "t3_thread_list(includeSubagents=true)",
-    "STOP for my next prompt",
-  ]);
-  assert.equal(sections.get(4).body.includes("web-handoff"), true, "Prompt 4 section must reference the web-handoff prompt kind");
-  assert.equal(sections.get(4).body.includes("12-15 scheduled wakeups"), true, "Prompt 4 section notes the 12-15 wakeup rollover cadence");
-});
-
-test("v1.3.7 P15 prompts 5 and 6 force the 5-field fast-tier checklist, cadence, and rollover; Prompt 6 preserves autonomous safety boundaries", () => {
-  const text = readRepoFile(WEB_PROMPT_WORKFLOW_REL);
-  const sections = webPromptSections(text);
-  const fieldRe = /^\d+\.\s+(QUEUE_CLEANUP|DRIVE_RECEIPT|ORCHESTRATOR_GATE|STALL_&_PARALLEL|EXTERNAL_SEARCH):/gm;
-  const sharedTokens = [
-    "Forced 5-field structured output checklist",
-    "emit ALL five fields non-empty on every tick",
-    "1x hourly max",
-    "12-15 wakeups via Prompt 4",
-    "web-handoff",
-    "hardened for fast/scheduled tier models",
-    "scheduled/fast tier",
-    "NO_NEW_WAVE_DELTA",
-    "NEVER run cron on the Main Orchestrator",
-    "all 5 fields non-empty",
-    "Verified against:",
-  ];
-  for (const number of [5, 6]) {
-    const block = fencedTextBlocks(sections.get(number).body).join("\n");
-    const flat = squash(block);
-    assert.deepEqual([...block.matchAll(fieldRe)].map((match) => match[1]), CHECKLIST_TOKENS, `Prompt ${number} must enumerate exactly the 5 checklist fields in order`);
-    assertContainsAll(`Prompt ${number}`, flat, sharedTokens);
-    assert.equal(flat.includes("one bounded steer") || flat.includes("one bounded steering action"), true, `Prompt ${number} must cap each tick to one bounded steer`);
-  }
-
-  const prompt5 = squash(fencedTextBlocks(sections.get(5).body).join("\n"));
-  assertContainsAll("Prompt 5", prompt5, ["Operator-gated escalation", "pause and ask the operator", "never report `DONE` while any gap remains"]);
-  assert.equal(prompt5.includes("edit: deny"), false, "Prompt 5 is operator-gated and must not delegate autonomous reversible decisions");
-  assert.equal(prompt5.includes("Autonomous decision rule"), false, "Prompt 5 must not carry Prompt 6's autonomous decision rule");
-
-  const prompt6 = squash(fencedTextBlocks(sections.get(6).body).join("\n"));
-  assertContainsAll("Prompt 6", prompt6, [
+  for (const token of [
     "operator is away",
     "Autonomous decision rule",
     "safest reversible",
     "operator-words.md",
-    "independent read-only T3 peer-review session (`edit: deny`)",
     "edit: deny",
-    "never mark synthetic/mocked proxies `DONE`",
-    "never run destructive/irreversible actions or touch secrets/billing/remote pushes",
-    "Halt only on hard safety boundaries",
     "rollback",
+    "Halt only on hard safety boundaries",
     "Provider-Blip Hysteresis",
-    "never put AI prose in `operator-words.md`",
-    "`<= 1` writer each",
-  ]);
+  ]) {
+    assert.equal(bySlug["unattended-wakeup"].includes(token), true, `unattended-wakeup card missing autonomous boundary token "${token}"`);
+  }
+  assert.equal(bySlug["hourly-wakeup"].includes("Autonomous decision rule"), false, "operator-gated hourly-wakeup card must not carry the autonomous decision rule");
 });
 
-test("v1.3.7 P15 prompt 7 carries high-reasoning omission, research, wiring, artifact, and Drive integrity guardrails", () => {
+test("v1.3.10 Slice 3B: deep-compliance-audit fallback card keeps omission, research, wiring, artifact, and Drive guardrails", () => {
   const text = readRepoFile(WEB_PROMPT_WORKFLOW_REL);
-  const sectionBody = webPromptSections(text).get(7).body;
-  const flat = squash(fencedTextBlocks(sectionBody).join("\n"));
-  assertContainsAll("Prompt 7", flat, [
-    "High-reasoning tier deep compliance and omission audit",
-    "Prompts 5-6",
+  const fallback = text.slice(text.indexOf("## Fallback Cards"));
+  const match = fallback.match(/^### deep-compliance-audit\n\n```text\n([\s\S]*?)```/m);
+  assert.ok(match, "deep-compliance-audit fallback card must exist");
+  const flat = squash(match[1]);
+  assertContainsAll("deep-compliance-audit", flat, [
+    "High-reasoning tier deep compliance and omission audit companion",
+    "hourly-wakeup",
+    "unattended-wakeup",
     "docs/reference/requirements/operator-words.md",
     "Omission Audit",
     "not just diff lines",
@@ -1660,15 +1685,15 @@ test("v1.3.7 P15 prompt 7 carries high-reasoning omission, research, wiring, art
     "zero duplicate spawns",
     "Omission Audit, Wiring & Default-Path Check, Fresh-Artifact Check",
   ]);
-  assert.equal(sectionBody.includes("high-reasoning tier"), true, "Prompt 7 section must declare the high-reasoning tier");
-  assert.equal(sectionBody.includes("Prompt 7"), true, "Prompt 7 section must identify itself in the guide cross-references");
 });
 
-test("v1.3.7 P15 prompt 8 carries zero-interference harness upgrade guardrails", () => {
+test("v1.3.10 Slice 3B: harness-upgrade fallback card keeps zero-interference upgrade guardrails", () => {
   const text = readRepoFile(WEB_PROMPT_WORKFLOW_REL);
-  const sectionBody = webPromptSections(text).get(8).body;
-  const flat = squash(fencedTextBlocks(sectionBody).join("\n"));
-  assertContainsAll("Prompt 8", flat, [
+  const fallback = text.slice(text.indexOf("## Fallback Cards"));
+  const match = fallback.match(/^### harness-upgrade\n\n```text\n([\s\S]*?)```/m);
+  assert.ok(match, "harness-upgrade fallback card must exist");
+  const flat = squash(match[1]);
+  assertContainsAll("harness-upgrade", flat, [
     "t3_thread_list(includeSubagents=true)",
     "GPU/RAM workloads are never disrupted",
     "Do not spawn a colliding duplicate",
@@ -1684,95 +1709,88 @@ test("v1.3.7 P15 prompt 8 carries zero-interference harness upgrade guardrails",
     "never stack a second sync on the same folder",
     "Verified against:",
   ]);
-  assert.equal(sectionBody.includes("Prompt 8"), true, "Prompt 8 section must identify itself in the upgrade guidance");
 });
 
-test("v1.3.7 P15 how-to picker mirrors all 8 prompts and the two-tier scheduled vs. high-reasoning audit split", () => {
+test("v1.3.10 Slice 3B: web-supervisor-prompts how-to mirrors the 21-prompt catalog and cross-links operator guide", () => {
   const text = readRepoFile(WEB_PROMPT_HOWTO_REL);
-  assert.equal(text.split("\n")[0], "# Use Lean Web AI Supervisor Prompts (8 Copy-Paste Prompts)");
+  assert.equal(text.split("\n")[0], "# Use Lean Web AI Supervisor Prompts");
   assert.equal(text.includes("\r"), false, `${WEB_PROMPT_HOWTO_REL} must use LF line endings only`);
   assert.equal(/[ \t]+\n/.test(text), false, `${WEB_PROMPT_HOWTO_REL} must not carry trailing whitespace`);
   assert.equal(text.endsWith("\n"), true, `${WEB_PROMPT_HOWTO_REL} must end with a newline`);
   assert.equal(/[^\x00-\x7F]/.test(text), false, `${WEB_PROMPT_HOWTO_REL} must stay pure 7-bit ASCII`);
-  assert.equal(text.includes("## Quick Picker"), true, "how-to must expose its Quick Picker section");
-
-  const rows = quickPickerRows(text);
-  assertPickerNumbers(`${WEB_PROMPT_HOWTO_REL} Quick Picker`, rows);
-  for (const row of rows) {
-    assert.equal(
-      row.link.startsWith(`../../orchestrator/workflows/web-supervisor-prompts.md#${row.number}-`),
-      true,
-      `how-to picker row ${row.number} must link to the canonical prompt ${row.number} anchor`,
-    );
-  }
-  for (const row of rows.slice(0, 4)) assert.equal(row.mode.includes("Interactive"), true, `how-to row ${row.number} must be interactive`);
-  assert.equal(rows[4].mode.includes("fast/scheduled tier"), true);
-  assert.equal(rows[5].mode.includes("fast/scheduled tier"), true);
-  assert.equal(rows[6].mode.includes("high-reasoning tier"), true);
-  assert.equal(rows[7].mode.includes("Maintenance"), true);
-
+  assert.equal(/\bPrompts?\s+[1-8]\b/.test(text), false, "how-to must not use positional prompt numbers");
+  assert.equal(text.includes("Prompts 5-6"), false, "how-to must not use positional Prompts 5-6 references");
+  assert.equal(/\bCopy-Paste Prompts\)/.test(text), false, "how-to must not advertise the old 8-prompt pack");
   assertContainsAll(WEB_PROMPT_HOWTO_REL, text, [
-    "8-Prompt Pack",
-    "the eight lean, vendor-neutral copy-paste prompts",
-    "two-tier split",
-    "Prompts 5 and 6",
-    "Prompt 7",
-    "Prompt 8",
-    "`fast/scheduled tier`",
-    "`high-reasoning tier`",
-    "forced 5-field output checklist",
-    "forced 5-field structured checklist",
-    "1x hourly max",
-    "12-15 wakeups",
-    "`<= 20`-line pointer-only handoff",
-    "verifies live state and stops for your next instruction",
+    "## Prerequisites",
+    "## Procedure",
+    "## Verify Prompt Hygiene",
+    "## Related Guides",
+    "orchestrator/workflows/web-supervisor-prompts.md",
+    "operator-prompting-guide.md",
+    "21-prompt lean `@skill` catalog",
+    "4-part formula",
+    "supervisor-workflows",
+    "web-session-handoff",
+    "INDEX.md",
+    "--audit-workspace",
+    "native Google Docs",
+    "brand-new chat",
+    "overwatch.mjs models",
+    "DRIVE_CODE_MIDWAVE_LAG",
+    "DRIVE_CODE_STALE_HEAD",
+    "delegate_task",
+    "1x/hour",
+    "overwatch-orchestrator",
+    "skills sync",
+    "duplicate-skill-dirs",
+    "archive",
+    "semantic slugs",
+    "1,800 characters",
   ]);
-  assertContainsAll(`${WEB_PROMPT_HOWTO_REL} Prompt 8 procedure`, text, [
-    "t3_thread_list(includeSubagents=true)",
-    "overwatch.mjs verify --repo . --skip-hooks",
-    "overwatch.mjs audit --repo . --stage all --strict",
-    "overwatch.mjs doctor --repo . --redact-paths --strict",
-    "prune the temporary worktree",
-    "drive-code-sync.mjs --check-dedupe --apply",
-  ]);
+  assert.equal(text.includes("supervisor-workflows"), true, "how-to must lead with the supervisor-workflows primary path");
   assertNoStalePromptCounts(WEB_PROMPT_HOWTO_REL, text);
 });
 
-test("v1.3.7 P15 prompt counts stay at 8 across README, orchestrator, upgrade, release, skills docs, and CHANGELOG [1.3.7]", () => {
-  const expectedCountTokens = {
+test("v1.3.7 P15 historical 8-prompt references stay in release notes while current docs advertise the 21-prompt catalog", () => {
+  const expectedCurrentTokens = {
     "orchestrator/workflows/web-supervisor-prompts.md": [
-      "# Lean Web AI Supervisor Prompts (8 Copy-Paste Prompts)",
-      "Eight lean, vendor-neutral copy-paste prompts",
-      "these 8 prompts",
+      "# Lean Web AI Supervisor Prompts (21 @skill Catalog + Fallback Cards)",
+      "21 Lean & Mean `@skill` Prompt Examples",
     ],
     "docs/how-to/web-supervisor-prompts.md": [
-      "# Use Lean Web AI Supervisor Prompts (8 Copy-Paste Prompts)",
-      "eight lean, vendor-neutral copy-paste prompts",
-      "Canonical 8-Prompt Pack",
+      "# Use Lean Web AI Supervisor Prompts",
+      "21-prompt lean `@skill` catalog",
     ],
-    "docs/README.md": ["- [Use Lean Web AI Supervisor Prompts (8 Copy-Paste Prompts)](how-to/web-supervisor-prompts.md)"],
-    "README.md": ["the P15 Option A 8-prompt Web AI supervisor pack"],
-    "orchestrator/README.md": ["Eight lean, vendor-neutral copy-paste Web AI supervisor prompts"],
-    "docs/how-to/upgrade-prompts.md": [
-      "(P15 Option A)",
-      "the 8 lean copy-paste prompts",
-      "upgrading the v1.3.6 Web AI prompt pack to 8 prompts",
+    "docs/README.md": [
+      "- [Use Lean Web AI Supervisor Prompts (21-Prompt @skill Catalog + Fallback Cards)](how-to/web-supervisor-prompts.md)",
+      "- [Operator Prompting Guide (Formula, Scorecard, and Library)](how-to/operator-prompting-guide.md)",
     ],
-    "docs/releases/v1.3.7.md": [
-      "**P15 Option A 8-prompt Web AI supervisor pack",
-      "from six to eight copy-paste prompts",
-      "The quick picker expands to 8 rows",
+    "README.md": [
+      "21 lean `@skill` prompts plus fallback cards",
+      "docs/how-to/operator-prompting-guide.md",
     ],
-    "examples/theo-t3-recommended/SKILLS.md": ["8 lean Web AI supervisor prompts (interactive checks"],
+    "orchestrator/README.md": [
+      "21-prompt lean `@skill` catalog",
+    ],
+    "examples/theo-t3-recommended/SKILLS.md": [
+      "21-prompt lean `@skill` catalog",
+    ],
   };
-  for (const [rel, tokens] of Object.entries(expectedCountTokens)) {
+  for (const [rel, tokens] of Object.entries(expectedCurrentTokens)) {
     const text = readRepoFile(rel);
     assertContainsAll(rel, text, tokens);
-    assertNoStalePromptCounts(rel, text, { keepV136History: rel === "README.md" || rel === "docs/how-to/upgrade-prompts.md" });
+    assertNoStalePromptCounts(rel, text, { keepV136History: rel === "README.md" });
     assert.equal(text.includes("\r"), false, `${rel} must use LF line endings only`);
     assert.equal(/[ \t]+\n/.test(text), false, `${rel} must not carry trailing whitespace`);
     assert.equal(text.endsWith("\n"), true, `${rel} must end with a newline`);
   }
+  const historicalUpgrade = readRepoFile("docs/how-to/upgrade-prompts.md");
+  assertContainsAll("docs/how-to/upgrade-prompts.md", historicalUpgrade, [
+    "(P15 Option A)",
+    "the 8 lean copy-paste prompts",
+    "upgrading the v1.3.6 Web AI prompt pack to 8 prompts",
+  ]);
 
   const changelog = readRepoFile("CHANGELOG.md");
   const v137 = changelogVersionSection(changelog, "1.3.7");
@@ -1784,7 +1802,6 @@ test("v1.3.7 P15 prompt counts stay at 8 across README, orchestrator, upgrade, r
     "Prompt 8",
     "sweeps all current-version 6/six prompt counts to 8/eight",
   ]);
-  assertNoStalePromptCounts("CHANGELOG.md [1.3.7]", v137);
 });
 
 test("v1.3.7 P15 operator directive is captured verbatim in operator-words.md", () => {
