@@ -205,3 +205,19 @@ ad most importantly prompt engineering best practices are being followed or brok
 
 this will be v1.3.10
 ```
+
+### P25 (2026-12-16 14:15 UTC) — v1.3.10 P25 close workflow/skill omissions, deduplicate boilerplate, and add lean @skill operator prompts
+
+```text
+`<repo>/orchestrator/workflows/web-supervisor-prompts.md` seesm outdated?
+i dont see it mentioning the new skill?
+
+just to be sure check my previous operator prompts, it seems like you missed many things
+
+yes,
+and also instrucit on how to make propts for user,
+most importantly prompt engineering best practices are being followed or broken
+
+the user should just be calling the skill with minimal words,
+since you audited the sessions i given you earlier in gdrive based on that make Many Prompt example with the `at` skills and they have to be mean
+```
