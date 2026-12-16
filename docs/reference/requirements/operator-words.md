@@ -193,3 +193,15 @@ and i assume a Dedicated docs folder is there per project
 and all the formats are in agent friendly .md format instead of .doc or .docx
 yes good for v1.3.9 release
 ```
+
+### P24 (2026-12-16 12:43 UTC) — v1.3.10 P24 prompt engineering hygiene, T3 session efficiency, and quota conservation directive
+
+```text
+shipt 1.3.9
+audit this `https://drive.google.com/drive/folders/<REDACTED_DRIVE_FOLDER_ID>` and  all the t3code sessions if any improvements can be made
+any advices to the user who does the prompting as well
+
+ad most importantly prompt engineering best practices are being followed or broken
+
+this will be v1.3.10
+```
