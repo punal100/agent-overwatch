@@ -50,7 +50,7 @@ The recommendation is to centralize MCP servers and skills in T3 Code and the sh
    agent-overwatch skills sync
    agent-overwatch skills sync --apply
    ```
-   `agent-overwatch skills sync --apply` uses the installed package's bundled `harness/skills/`; inside an `agent-overwatch` checkout, repo-local `node scripts/agent/overwatch.mjs skills sync --apply` resolves that checkout's bundled `harness/skills/`. Outside an `agent-overwatch` checkout, repo-local `node scripts/agent/overwatch.mjs skills sync --source <path-to-agent-overwatch>/harness/skills --apply` requires `--source` outside an `agent-overwatch` checkout because the copied runner has no bundled `harness/skills/`. Use `--dir <path>` for a custom target; unrelated user skills in `~/.agents/skills/` are never removed, and `.overwatch-skills-manifest.json` records managed file hashes.
+   `agent-overwatch skills sync --apply` uses the installed package's bundled `harness/skills/`; inside an `agent-overwatch` checkout, repo-local `node scripts/agent/overwatch.mjs skills sync --apply` resolves that checkout's bundled `harness/skills/`. Repo-local `node scripts/agent/overwatch.mjs skills sync --source <path-to-agent-overwatch>/harness/skills --apply` requires `--source` outside an `agent-overwatch` checkout because the copied runner has no bundled `harness/skills/`. Use `--dir <path>` for a custom target; unrelated user skills in `~/.agents/skills/` are never removed, and `.overwatch-skills-manifest.json` records managed file hashes.
 2. Point Antigravity at the same canonical directory with one absolute-path pointer entry in `~/.gemini/config/skills.json` - no file copies and no symlinks:
    ```json
    {

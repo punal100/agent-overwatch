@@ -4865,9 +4865,16 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
       return 0;
     } catch (nextErr) {
       const code = nextErr && nextErr.code ? nextErr.code : "ARCHIVE_ERROR";
-      const message = nextErr && nextErr.message ? nextErr.message : String(nextErr);
-      if (opts.json) errOut(JSON.stringify({ status: "error", ok: false, code, message }, null, 2));
-      else errOut(`Error [${code}]: ${message}`);
+      const rawMessage = nextErr && nextErr.message ? nextErr.message : String(nextErr);
+      const message = opts.redactPaths ? redactValue(rawMessage, redactor) : rawMessage;
+      if (opts.json) {
+        const payload = { status: "error", ok: false, code, message };
+        const visible = opts.redactPaths ? redactValue(payload, redactor) : payload;
+        errOut(JSON.stringify(visible, null, 2));
+      } else {
+        const text = `Error [${code}]: ${message}`;
+        errOut(opts.redactPaths ? redactValue(text, redactor) : text);
+      }
       return 1;
     }
   }

@@ -278,7 +278,10 @@ function parseArchivableBlocks(lines) {
         break;
       }
     }
-    if (hasOpenSubtask) continue;
+    if (hasOpenSubtask) {
+      i = Math.max(i, blockEnd - 1);
+      continue;
+    }
     blocks.push({ start: i, end: blockEnd, kind: "item", text: lines.slice(i, blockEnd).join("\n").trimEnd() });
     for (let j = i; j < blockEnd; j++) covered.add(j);
     i = Math.max(i, blockEnd - 1);

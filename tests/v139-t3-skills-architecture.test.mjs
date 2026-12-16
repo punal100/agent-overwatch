@@ -2325,6 +2325,8 @@ test("v1.3.9 R2 P0-1: buildRcloneArgs never mixes --exclude/--filter with --file
     const listText = fs.readFileSync(listPath, "utf8");
     assert.equal(listText.includes(LOCAL_CONFIG_FILENAME), false, "generated --files-from-raw list must never contain local overrides");
     assert.equal(listText.includes("README.md"), true);
+    const stringListPath = writeFileList(["README.md", { path: "docs/guide.md" }], { dir: listDir, name: "strings.txt" });
+    assert.equal(fs.readFileSync(stringListPath, "utf8"), "README.md\ndocs/guide.md\n", "string and object entries must format identically");
 
     const rcloneProbe = spawnSync("rclone", ["version"], { encoding: "utf8", windowsHide: true });
     if (rcloneProbe.error || rcloneProbe.status !== 0) {
@@ -2418,11 +2420,38 @@ test("v1.3.9 R2 P1-3: living-doc archive never archives a checked parent block w
     const active = fs.readFileSync(path.join(repo, "TODO.md"), "utf8");
     assert.match(active, /- \[x\] Parent item with open subtask/);
     assert.match(active, /- \[ \] CRITICAL OPEN SUBTASK keep me active/);
+    assert.equal(active.includes("Done child detail"), true, "skipped parent block must keep its checked child in the active doc");
     assert.equal(result.remainingOpenItems >= 1, true, `remainingOpenItems should include open subtask, got ${result.remainingOpenItems}`);
     const shard = fs.readFileSync(path.join(repo, result.archivePath), "utf8");
     assert.equal(shard.includes("CRITICAL OPEN SUBTASK"), false);
     assert.equal(shard.includes("Parent item with open subtask"), false, "skipped parent block must not enter archive shard");
+    assert.equal(shard.includes("Done child detail"), false, "checked child of a skipped parent block must not enter archive shard");
     assert.equal(active.includes("- [x] Completed historical item 0"), false, "safe completed items still archive");
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
+});
+
+test("v1.3.9 R2 P2-4: archive command redacts repo paths in error output under --redact-paths", () => {
+  const repo = tempDir("v139-r2-p2-4-");
+  try {
+    writeFile(repo, "TODO.md", "# TODO\n\n- [ ] open item\n");
+    const text = runNode([OVERWATCH_BIN, "archive", "--repo", repo, "--file", "TODO.md", "--date", repo, "--redact-paths"]);
+    assert.equal(text.status, 1, text.stdout);
+    const textOut = `${text.stdout}\n${text.stderr}`;
+    assert.equal(textOut.includes("ARCHIVE_INVALID_DATE"), true, textOut);
+    assert.equal(textOut.includes(repo), false, "text error output must redact the raw repo path");
+    assert.equal(textOut.includes("<repo>"), true, "text error output must contain the redaction placeholder");
+
+    const json = runNode([OVERWATCH_BIN, "archive", "--repo", repo, "--file", "TODO.md", "--date", repo, "--redact-paths", "--json"]);
+    assert.equal(json.status, 1, json.stdout);
+    const payload = JSON.parse(json.stderr);
+    assert.equal(payload.code, "ARCHIVE_INVALID_DATE");
+    assert.equal(payload.message.includes(repo), false, "JSON error message must redact the raw repo path");
+    assert.equal(payload.message.includes("<repo>"), true, "JSON error message must contain the redaction placeholder");
+    const jsonOut = `${json.stdout}\n${json.stderr}`;
+    assert.equal(jsonOut.includes(repo), false, "raw JSON output must not contain the repo path");
+    assert.equal(jsonOut.includes(JSON.stringify(repo).slice(1, -1)), false, "raw JSON output must not contain the escaped repo path");
   } finally {
     fs.rmSync(repo, RM_OPTS);
   }
