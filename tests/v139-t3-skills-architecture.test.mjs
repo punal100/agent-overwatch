@@ -171,12 +171,14 @@ test("v1.3.9 architecture: model-tier resolver enforces local -> global -> T3 pr
           options: { thought_level: "max" },
         },
         "verifier-bulk": "provider-a/model-verifier-bulk#variant=medium",
+        cron: "provider-c/model-cron#variant=low",
       },
     };
     const globalConfig = {
       tiers: {
         orchestrator: "global-provider/global-orchestrator#variant=low",
         bulk: "global-provider/global-bulk",
+        cron: "global-provider/global-cron#variant=low",
         "verifier-high": "global-provider/global-verifier-high#variant=high",
         "verifier-bulk": "global-provider/global-verifier-bulk",
       },
@@ -220,7 +222,7 @@ test("v1.3.9 architecture: model-tier resolver enforces local -> global -> T3 pr
 
     const resolveOpts = { repoRoot: repo, projectId: "project-a", localConfigPath: localPath, globalConfigPath: globalPath, t3SettingsPath: t3Path, env: {}, homedir: home };
 
-    // Layer 1: repo-local overrides both global and T3 settings for all four tiers.
+    // Layer 1: repo-local overrides both global and T3 settings for all five tiers.
     for (const tier of VALID_MODEL_TIERS) {
       const result = resolveModelTier({ ...resolveOpts, tier });
       assert.equal(result.ok, true, `${tier}: ${result.error}`);
@@ -237,7 +239,7 @@ test("v1.3.9 architecture: model-tier resolver enforces local -> global -> T3 pr
     assert.equal(globalOrchestrator.ok, true, globalOrchestrator.error);
     assert.equal(globalOrchestrator.source, "global-local");
     assert.deepEqual(globalOrchestrator.modelSelection, { instanceId: "project-provider", model: "project-orchestrator", options: { variant: "max" } });
-    for (const tier of ["bulk", "verifier-high", "verifier-bulk"]) {
+    for (const tier of ["bulk", "cron", "verifier-high", "verifier-bulk"]) {
       const result = resolveModelTier({ ...resolveOpts, tier });
       assert.equal(result.ok, true, result.error);
       assert.equal(result.source, "global-local");
@@ -294,7 +296,7 @@ test("v1.3.9 architecture: model-tier resolver enforces local -> global -> T3 pr
     assert.deepEqual(t3Orchestrator.modelSelection, { instanceId: "t3-provider", model: "t3-default", options: { variant: "high" } });
     const t3VerifierHigh = resolveModelTier({ ...t3Opts, tier: "verifier-high" });
     assert.deepEqual(t3VerifierHigh.modelSelection, t3Orchestrator.modelSelection);
-    for (const tier of ["bulk", "verifier-bulk"]) {
+    for (const tier of ["bulk", "cron", "verifier-bulk"]) {
       const result = resolveModelTier({ ...t3Opts, tier });
       assert.equal(result.ok, true, result.error);
       assert.equal(result.source, "t3-settings");
@@ -305,7 +307,7 @@ test("v1.3.9 architecture: model-tier resolver enforces local -> global -> T3 pr
       assert.equal(result.source, "t3-settings");
       assert.deepEqual(result.modelSelection, { instanceId: "t3-project-provider", model: "t3-project-default", options: { thought_level: "high" } });
     }
-    for (const tier of ["bulk", "verifier-bulk"]) {
+    for (const tier of ["bulk", "cron", "verifier-bulk"]) {
       const result = resolveModelTier({ ...t3Opts, projectId: "project-a", tier });
       assert.deepEqual(result.modelSelection, { instanceId: "t3-project-provider", model: "t3-project-fallback", options: { variant: "medium" } });
     }
@@ -358,6 +360,7 @@ test("v1.3.9 architecture: overwatch.mjs models CLI flags, redaction, verify dri
         bulk: "provider-b/model-b#variant=low",
         "verifier-high": "provider-a/model-vh#variant=high",
         "verifier-bulk": "provider-b/model-vb#variant=low",
+        cron: "provider-c/model-cron#variant=low",
       },
     });
     const missingGlobal = path.join(root, "missing-global.json");
@@ -380,7 +383,7 @@ test("v1.3.9 architecture: overwatch.mjs models CLI flags, redaction, verify dri
     assert.equal(unresolvedPayload.code, "MODEL_TIER_UNRESOLVED");
     assert.equal(/disabl\w*\s+(?:opencode\s+)?providers?/i.test(unresolvedPayload.remediation), false);
 
-    // --all inspects all four tiers; --redact strips paths and provider/model slugs while preserving codes.
+    // --all inspects all five tiers; --redact strips paths and provider/model slugs while preserving codes.
     const allCli = runNode([OVERWATCH_BIN, "models", "--all", "--redact", "--redact-paths", ...baseArgs]);
     assert.equal(allCli.status, 0, allCli.stderr || allCli.stdout);
     assert.equal(allCli.stdout.includes("provider-a"), false, "--redact must not leak provider slug");
@@ -589,10 +592,13 @@ test("v1.3.9 architecture seeded property: randomized multi-provider tier config
       const shuffledValues = shuffle(optionValues);
       const shuffledTiers = shuffle([...VALID_MODEL_TIERS]);
       const layerByTier = {};
-      layerByTier[shuffledTiers[0]] = "local";
-      layerByTier[shuffledTiers[1]] = "global";
-      layerByTier[shuffledTiers[2]] = "t3";
-      layerByTier[shuffledTiers[3]] = ["local", "global", "t3"][Math.floor(rnd() * 3)];
+      const layerOrder = ["local", "global", "t3"];
+      for (let tierIndex = 0; tierIndex < shuffledTiers.length; tierIndex++) {
+        const tier = shuffledTiers[tierIndex];
+        layerByTier[tier] = tierIndex < layerOrder.length
+          ? layerOrder[tierIndex]
+          : layerOrder[Math.floor(rnd() * layerOrder.length)];
+      }
 
       const makeSpec = (provider, model, key, value, asArray) => ({
         instanceId: provider,
@@ -632,6 +638,11 @@ test("v1.3.9 architecture seeded property: randomized multi-provider tier config
         expectedSpecs[tier] = parseModelSpec(rawSpec);
         const entry = Object.entries(expectedSpecs[tier].options)[0];
         specMeta[tier] = { key: entry[0], value: entry[1] };
+      }
+      if (layerByTier.cron === "t3" && layerByTier.bulk !== "t3") {
+        expectedSpecs.cron = expectedSpecs.bulk;
+        const entry = Object.entries(expectedSpecs.cron.options)[0];
+        specMeta.cron = { key: entry[0], value: entry[1] };
       }
 
       const localTiers = {};
@@ -683,7 +694,10 @@ test("v1.3.9 architecture seeded property: randomized multi-provider tier config
       assert.equal(allResult.ok, true, `trial ${trial}: ${JSON.stringify(allResult.errors)}`);
       assert.equal(allResult.code, "MODEL_TIER_RESOLVED");
       for (const tier of VALID_MODEL_TIERS) {
-        const expectedSource = layerByTier[tier] === "local" ? "repo-local" : layerByTier[tier] === "global" ? "global-local" : "t3-settings";
+        const effectiveLayer = tier === "cron" && layerByTier.cron === "t3" && layerByTier.bulk !== "t3"
+          ? layerByTier.bulk
+          : layerByTier[tier];
+        const expectedSource = effectiveLayer === "local" ? "repo-local" : effectiveLayer === "global" ? "global-local" : "t3-settings";
         const result = allResult.tiers[tier];
         assert.equal(result.ok, true, `trial ${trial} ${tier}: ${result.error}`);
         assert.equal(result.source, expectedSource, `trial ${trial} ${tier}: precedence source mismatch`);
@@ -2681,6 +2695,75 @@ test("v1.3.9 R2 P2-1: skill specs allow i.e./e.g. descriptions, AGENTS.md hygien
     const staleHygiene = auditAgentsMdHygiene(repo, { cockpit: "t3", strict: true });
     assert.equal(staleHygiene.findings.filter((finding) => finding.kind === "rotation-cutoff").length, 2);
     assert.equal(staleHygiene.findings.filter((finding) => finding.kind === "recovery-matrix").length, 1);
+  } finally {
+    fs.rmSync(root, RM_OPTS);
+  }
+});
+
+test("v1.3.10 Slice 1: cron tier env override, explicit local mapping, bulk fallback, and fail-closed validation", () => {
+  const root = tempDir("v1310-cron-tier-");
+  try {
+    const repo = path.join(root, "repo");
+    fs.mkdirSync(repo, { recursive: true });
+    const localPath = path.join(repo, LOCAL_CONFIG_FILENAME);
+    const globalPath = path.join(root, "global.json");
+    const t3Path = path.join(root, "settings.json");
+    writeJson(root, "settings.json", {
+      defaultModelSelection: { instanceId: "prov-default", model: "heavy", options: { thought_level: "xhigh" } },
+      fallbackModelSelection: { instanceId: "prov-fast", model: "bulk-fast", options: { variant: "low" } },
+    });
+    const baseOpts = {
+      repoRoot: repo,
+      projectId: "p1",
+      localConfigPath: localPath,
+      globalConfigPath: globalPath,
+      t3SettingsPath: t3Path,
+      env: {},
+      homedir: root,
+    };
+    writeJson(repo, LOCAL_CONFIG_FILENAME, {
+      tiers: {
+        cron: "prov-cron/cron-model#variant=medium",
+        bulk: "prov-bulk/bulk-model#variant=low",
+      },
+    });
+    const localCron = resolveModelTier({ ...baseOpts, tier: "cron" });
+    assert.equal(localCron.ok, true, localCron.error);
+    assert.equal(localCron.source, "repo-local");
+    assert.deepEqual(localCron.modelSelection, { instanceId: "prov-cron", model: "cron-model", options: { variant: "medium" } });
+
+    const envRun = runNode(
+      [OVERWATCH_BIN, "models", "--repo", repo, "--tier", "cron", "--local-config", localPath, "--global-config", globalPath, "--t3-settings", t3Path, "--json"],
+      { env: { ...process.env, OVERWATCH_MODEL_CRON: "prov-env/env-cron#variant=low" } },
+    );
+    assert.equal(envRun.status, 0, envRun.stderr || envRun.stdout);
+    const envJson = JSON.parse(envRun.stdout);
+    assert.equal(envJson.code, "MODEL_TIER_RESOLVED");
+    assert.equal(envJson.source, "env");
+    assert.deepEqual(envJson.modelSelection, { instanceId: "prov-env", model: "env-cron", options: { variant: "low" } });
+
+    const badEnv = resolveModelTier({ ...baseOpts, tier: "cron", env: { OVERWATCH_MODEL_CRON: "not-a-valid-spec" } });
+    assert.equal(badEnv.ok, false);
+    assert.equal(badEnv.code, "MODEL_TIER_UNRESOLVED");
+    assert.match(badEnv.error, /OVERWATCH_MODEL_CRON/);
+
+    writeJson(repo, LOCAL_CONFIG_FILENAME, { tiers: { bulk: "prov-bulk/bulk-model#variant=low" } });
+    const localFallback = resolveModelTier({ ...baseOpts, tier: "cron" });
+    assert.equal(localFallback.ok, true, localFallback.error);
+    assert.equal(localFallback.source, "repo-local");
+    assert.deepEqual(localFallback.modelSelection, { instanceId: "prov-bulk", model: "bulk-model", options: { variant: "low" } });
+
+    fs.rmSync(localPath, { force: true });
+    fs.rmSync(globalPath, { force: true });
+    const t3Fallback = resolveModelTier({ ...baseOpts, tier: "cron" });
+    assert.equal(t3Fallback.ok, true, t3Fallback.error);
+    assert.equal(t3Fallback.source, "t3-settings");
+    assert.deepEqual(t3Fallback.modelSelection, { instanceId: "prov-fast", model: "bulk-fast", options: { variant: "low" } });
+    assert.notEqual(t3Fallback.modelSelection.options.thought_level, "xhigh");
+
+    const bulkWithCronEnv = resolveModelTier({ ...baseOpts, tier: "bulk", env: { OVERWATCH_MODEL_CRON: "prov-env/env-cron" } });
+    assert.equal(bulkWithCronEnv.ok, true, bulkWithCronEnv.error);
+    assert.deepEqual(bulkWithCronEnv.modelSelection, { instanceId: "prov-fast", model: "bulk-fast", options: { variant: "low" } }, "OVERWATCH_MODEL_CRON must not override other tiers");
   } finally {
     fs.rmSync(root, RM_OPTS);
   }

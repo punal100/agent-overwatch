@@ -13,8 +13,10 @@ import {
   HarnessConfigError,
   TOOL_FILES,
   T3_CORE_TOOL_FILES,
+  loadHarnessConfig,
   validateHarnessConfig,
 } from "../harness/tools/harness-config.mjs";
+import { detectUnknownConfigKeys } from "../harness/tools/control-plane.mjs";
 import {
   auditAgentsMdHygiene,
   auditDuplicateSkillDirs,
@@ -467,5 +469,112 @@ test("v1.3.9 Slice 4: 80 KB synthetic TODO.md archives below 11 KB in under 50 m
     assert.equal(help, 0);
   } finally {
     fs.rmSync(cliRepo, RM_OPTS);
+  }
+});
+
+test("v1.3.10 Slice 1: drive.midwaveLagWarnHours defaults to 6, deep-merges, validates positive finite values, and rejects unknown nested keys", () => {
+  assert.equal(DEFAULT_HARNESS_CONFIG.drive.midwaveLagWarnHours, 6);
+  validateHarnessConfig(structuredClone(DEFAULT_HARNESS_CONFIG));
+  const example = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "harness", "templates", ".agent-harness.example.json"), "utf8"));
+  assert.deepEqual(example.drive, DEFAULT_HARNESS_CONFIG.drive);
+  for (const bad of [0, -2, Infinity, NaN, "6", null]) {
+    assert.throws(
+      () => validateHarnessConfig({ ...structuredClone(DEFAULT_HARNESS_CONFIG), drive: { midwaveLagWarnHours: bad } }),
+      (err) => err instanceof HarnessConfigError && /drive\.midwaveLagWarnHours/.test(err.message),
+      `drive.midwaveLagWarnHours=${String(bad)} must fail closed`,
+    );
+  }
+  assert.throws(
+    () => validateHarnessConfig({ ...structuredClone(DEFAULT_HARNESS_CONFIG), drive: null }),
+    (err) => err instanceof HarnessConfigError && /drive/.test(err.message),
+  );
+  const repo = tempDir("v1310-drive-config-");
+  try {
+    writeFile(repo, ".agent-harness.json", JSON.stringify({ cockpit: "t3", t3: { mode: "disabled" }, drive: { midwaveLagWarnHours: 2.5 } }));
+    assert.equal(loadHarnessConfig(repo).drive.midwaveLagWarnHours, 2.5);
+    writeFile(repo, ".agent-harness.json", JSON.stringify({ cockpit: "t3", t3: { mode: "disabled" }, drive: {} }));
+    assert.equal(loadHarnessConfig(repo).drive.midwaveLagWarnHours, 6, "partial drive config must deep-merge defaults");
+    const unknown = detectUnknownConfigKeys({ drive: { midwaveLagWarnHours: 6, bogus: 1 } });
+    assert.equal(unknown.ok, false);
+    assert.equal(unknown.unknownKeys.some((entry) => entry.path === "drive.bogus"), true);
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
+});
+
+test("v1.3.10 Slice 1: living-doc archive keeps completed descendants nested under open parents at arbitrary indentation and redacts standalone CLI errors", () => {
+  const repo = tempDir("v1310-archive-open-parent-");
+  try {
+    const lines = [
+      "# TODO",
+      "",
+      "## Active",
+      "",
+      "- [ ] Open parent keep me",
+      "  - [x] child done two spaces KEEP_CHILD_2",
+      "    - [x] grandchild done four spaces KEEP_GRAND_4",
+      "      - [ ] open grandchild KEEP_OPEN_GRAND",
+      "\t- [x] tab child done KEEP_TAB_CHILD",
+      "  plain continuation KEEP_CONTINUATION",
+      "  - plain sub-bullet KEEP_PLAIN_SUB",
+      "- [ ] Another open parent",
+      "  - [x] nested checked KEEP_NESTED_CHECKED",
+      "",
+      "## Done",
+      "",
+      "- [x] Completed top-level parent ARCHIVE_PARENT",
+      "  - [x] Completed child of completed parent ARCHIVE_CHILD",
+      ...Array.from({ length: 24 }, (_, i) => `- [x] Completed historical item ${i} ${"q".repeat(48)}`),
+      "",
+    ];
+    writeFile(repo, "TODO.md", lines.join("\n"));
+    const result = archiveLivingDoc({
+      repoRoot: repo,
+      filePath: "TODO.md",
+      maxBytes: 900,
+      watermarkBytes: 600,
+      date: "2026-12-16",
+      apply: true,
+    });
+    assert.equal(result.action, "archive");
+    assert.equal(result.applied, true);
+    const active = fs.readFileSync(path.join(repo, "TODO.md"), "utf8");
+    const shard = fs.readFileSync(path.join(repo, result.archivePath), "utf8");
+    for (const token of [
+      "- [ ] Open parent keep me",
+      "child done two spaces KEEP_CHILD_2",
+      "grandchild done four spaces KEEP_GRAND_4",
+      "open grandchild KEEP_OPEN_GRAND",
+      "tab child done KEEP_TAB_CHILD",
+      "plain continuation KEEP_CONTINUATION",
+      "plain sub-bullet KEEP_PLAIN_SUB",
+      "- [ ] Another open parent",
+      "nested checked KEEP_NESTED_CHECKED",
+    ]) {
+      assert.equal(active.includes(token), true, `open parent block must stay intact in active doc: ${token}`);
+      assert.equal(shard.includes(token.replace(/^- \[[ x]\] /, "")), false, `checked descendant must not be detached into shard: ${token}`);
+    }
+    assert.equal(active.includes("ARCHIVE_PARENT"), false, "completed top-level block must still archive");
+    assert.equal(shard.includes("Completed top-level parent ARCHIVE_PARENT"), true);
+    assert.equal(shard.includes("Completed child of completed parent ARCHIVE_CHILD"), true);
+
+    const text = spawnSync(process.execPath, [path.join(REPO_ROOT, "harness", "tools", "living-doc-archive.mjs"), "--repo", repo, "--file", "TODO.md", "--date", repo, "--redact-paths"], { encoding: "utf8", timeout: 180000, windowsHide: true });
+    assert.equal(text.status, 1, text.stdout);
+    const textOut = `${text.stdout}\n${text.stderr}`;
+    assert.equal(textOut.includes("ARCHIVE_INVALID_DATE"), true, textOut);
+    assert.equal(textOut.includes(repo), false, "standalone text error output must redact the raw repo path");
+    assert.equal(textOut.includes("<repo>"), true);
+
+    const json = spawnSync(process.execPath, [path.join(REPO_ROOT, "harness", "tools", "living-doc-archive.mjs"), "--repo", repo, "--file", "TODO.md", "--date", repo, "--redact-paths", "--json"], { encoding: "utf8", timeout: 180000, windowsHide: true });
+    assert.equal(json.status, 1, json.stdout);
+    const payload = JSON.parse(json.stderr);
+    assert.equal(payload.code, "ARCHIVE_INVALID_DATE");
+    assert.equal(payload.message.includes(repo), false, "standalone JSON error message must redact the raw repo path");
+    assert.equal(payload.message.includes("<repo>"), true);
+    assert.equal(`${json.stdout}\n${json.stderr}`.includes(repo), false);
+
+    assert.equal(ARCHIVE_HELP.includes("--redact-paths"), true, "archive help must document --redact-paths");
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
   }
 });

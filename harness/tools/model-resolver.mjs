@@ -10,7 +10,7 @@ import { spawnSync } from "node:child_process";
 import { modelsMatch } from "./t3-ctl.mjs";
 import { cleanGitEnv } from "./fs-git-safety.mjs";
 
-export const VALID_MODEL_TIERS = Object.freeze(["orchestrator", "bulk", "verifier-high", "verifier-bulk"]);
+export const VALID_MODEL_TIERS = Object.freeze(["orchestrator", "bulk", "verifier-high", "verifier-bulk", "cron"]);
 export const LOCAL_CONFIG_FILENAME = ".agent-harness.local.json";
 export const MODEL_CODES = Object.freeze({
   MATCH: "MODEL_TIER_MATCH",
@@ -300,11 +300,46 @@ function buildRemediation({ repoRoot, tier, localPath, homedir }) {
   const home = typeof homedir === "string" && homedir ? homedir : os.homedir();
   const globalHint = path.join(home, ".config", "agent-overwatch", "local.json");
   const t3Hint = path.join(home, ".t3", "userdata", "settings.json");
-  return [
+  const parts = [
     `Add {"tiers":{"${tier}":"<instanceId>/<model>[#variant=<value>]"}} to ${localPath} (.agent-harness.local.json; untracked and gitignored; never commit model slugs),`,
     `or map it under ~/.config/agent-overwatch/local.json (${globalHint}) with {"projects":{"<projectId>":{"tiers":{...}}}},`,
     `or set defaultModelSelection / fallbackModelSelection in ~/.t3/userdata/settings.json (${t3Hint}).`,
-  ].join(" ");
+  ];
+  if (tier === "cron") {
+    parts.push("Or set OVERWATCH_MODEL_CRON=<instanceId>/<model>[#variant=<value>] as an untracked environment override; cron falls back to the bulk tier model when unset.");
+  }
+  return parts.join(" ");
+}
+
+function resolveTierFromLocalConfigs({ tier, localConfig, localPath, globalConfig, globalPathUsed, projectId }) {
+  const localEntry = readTierEntry(localConfig, tier);
+  if (localEntry.present) {
+    if (!localEntry.spec) {
+      return {
+        error: `Tier "${tier}" in ${localPath} is not a valid model spec. Expected <instanceId>/<model>[#<option>] or an object with instanceId and model.`,
+        remediationPath: localPath,
+      };
+    }
+    return { resolved: { spec: localEntry.spec, source: "repo-local", sourcePath: localPath } };
+  }
+  if (globalConfig) {
+    let entry = { present: false, spec: null };
+    if (projectId && globalConfig.projects && typeof globalConfig.projects === "object" && !Array.isArray(globalConfig.projects)) {
+      const project = globalConfig.projects[projectId];
+      if (project && typeof project === "object" && !Array.isArray(project)) entry = readTierEntry(project, tier);
+    }
+    if (!entry.present) entry = readTierEntry(globalConfig, tier);
+    if (entry.present) {
+      if (!entry.spec) {
+        return {
+          error: `Tier "${tier}" in ${globalPathUsed} is not a valid model spec. Expected <instanceId>/<model>[#<option>] or an object with instanceId and model.`,
+          remediationPath: globalPathUsed,
+        };
+      }
+      return { resolved: { spec: entry.spec, source: "global-local", sourcePath: globalPathUsed } };
+    }
+  }
+  return { resolved: null };
 }
 
 export function resolveModelTier(options = {}) {
@@ -357,35 +392,37 @@ export function resolveModelTier(options = {}) {
   const deny = [...localPatterns.deny, ...globalPatterns.deny];
 
   let resolved = null;
-  const localEntry = readTierEntry(localConfig, tier);
-  if (localEntry.present) {
-    if (!localEntry.spec) {
+  const envCronOverride = tier === "cron" && typeof env.OVERWATCH_MODEL_CRON === "string"
+    ? env.OVERWATCH_MODEL_CRON.trim()
+    : "";
+  if (envCronOverride) {
+    const spec = parseModelSpec(envCronOverride);
+    if (!spec) {
       return unresolvedResult(
         tier,
-        `Tier "${tier}" in ${localPath} is not a valid model spec. Expected <instanceId>/<model>[#<option>] or an object with instanceId and model.`,
+        "OVERWATCH_MODEL_CRON is not a valid model spec. Expected <instanceId>/<model>[#<option>] or an object with instanceId and model.",
         buildRemediation(remediationCtx),
       );
     }
-    resolved = { spec: localEntry.spec, source: "repo-local", sourcePath: localPath };
+    resolved = { spec, source: "env", sourcePath: null };
   }
 
-  if (!resolved && globalConfig) {
-    let entry = { present: false, spec: null };
-    if (projectId && globalConfig.projects && typeof globalConfig.projects === "object" && !Array.isArray(globalConfig.projects)) {
-      const project = globalConfig.projects[projectId];
-      if (project && typeof project === "object" && !Array.isArray(project)) entry = readTierEntry(project, tier);
+  if (!resolved) {
+    const lookup = resolveTierFromLocalConfigs({ tier, localConfig, localPath, globalConfig, globalPathUsed, projectId });
+    if (lookup.error) {
+      return unresolvedResult(tier, lookup.error, buildRemediation({ ...remediationCtx, localPath: lookup.remediationPath }));
     }
-    if (!entry.present) entry = readTierEntry(globalConfig, tier);
-    if (entry.present) {
-      if (!entry.spec) {
-        return unresolvedResult(
-          tier,
-          `Tier "${tier}" in ${globalPathUsed} is not a valid model spec. Expected <instanceId>/<model>[#<option>] or an object with instanceId and model.`,
-          buildRemediation({ ...remediationCtx, localPath: globalPathUsed }),
-        );
-      }
-      resolved = { spec: entry.spec, source: "global-local", sourcePath: globalPathUsed };
+    resolved = lookup.resolved;
+  }
+
+  if (!resolved && tier === "cron") {
+    // Mechanical wakeup sweeps default to the bulk-tier model (fast/medium effort) rather than
+    // upgrading to an xhigh orchestrator default; explicit tiers.cron/env overrides always win.
+    const fallback = resolveTierFromLocalConfigs({ tier: "bulk", localConfig, localPath, globalConfig, globalPathUsed, projectId });
+    if (fallback.error) {
+      return unresolvedResult(tier, fallback.error, buildRemediation({ ...remediationCtx, localPath: fallback.remediationPath }));
     }
+    if (fallback.resolved) resolved = fallback.resolved;
   }
 
   if (!resolved) {
