@@ -1,4 +1,4 @@
-# 8-Scenario Preemptive & Reactive Recovery Matrix
+# 11-Scenario Preemptive & Reactive Recovery Matrix
 
 Owned by `pc-dev-workspace`. Apply with the standing `Skills` loaded and prove each action with `agent-harness` gates before resuming.
 

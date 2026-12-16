@@ -49,6 +49,6 @@ Receipt checks:
 - `DRIVE_MISSING_INDEX_MD`: upload a raw UTF-8 `INDEX.md` root pointer map; convert any `INDEX` native Google Doc or `.doc`/`.docx` instead of keeping it.
 - `DRIVE_MISSING_DOCS_FOLDER`: create the mandatory top-level `docs/` folder with `docs/releases/*.md` and `docs/decisions/*.md`.
 - `DRIVE_NON_MARKDOWN_DOC`: native Google Docs, `.doc`, and `.docx` are forbidden in root, `docs/`, `research/`, and `results/`; re-author as raw `.md`.
-- `DRIVE_DUPLICATE_STEM_FORMATS`: delete or archive one form; never keep same-stem `.md` and Google Doc / `.docx` siblings in one folder or a root/archive split.
+- `DRIVE_DUPLICATE_STEM_FORMATS`: convert to raw `.md` and delete the Google Doc / `.docx` duplicate; never keep same-stem `.md` and Google Doc / `.docx` siblings in one folder or a root/archive split.
 - `DRIVE_DOC_MONOLITH_OR_CATCHALL`: split `.md` docs above `maxDocBytes` (`51200` B) and `research/` directories above `maxDirFiles` (`25`) files into focused topic docs.
 - `DRIVE_MISSING_COMPLETE_MARKER`: write `_COMPLETE.json` strictly last with `--write-complete <dir>` on every non-archive bundle under `results/` or `snapshots/`. Archive bundles (`archive/` or `ARCHIVED-*`) are exempt.

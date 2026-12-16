@@ -49,6 +49,7 @@ import {
 } from "../harness/tools/overwatch.mjs";
 import {
   collectWhitelist,
+  writeFileList,
   buildRcloneArgs,
   auditDriveWorkspace,
   buildAuditWorkspaceRcloneArgs,
@@ -531,14 +532,13 @@ test("v1.3.9 architecture: local-config privacy guard fails tracked/unignored co
     assert.equal(doctorUnignored.status, 1, "doctor --strict must fail for unignored local config");
     assert.match(doctorUnignored.stdout, /LOCAL_CONFIG_TRACKED/);
 
-    // Drive sync: whitelist excludes .agent-harness.local.json at any depth even when forced, and rclone args carry excludes.
+    // Drive sync: whitelist excludes .agent-harness.local.json at any depth even when forced, and rclone args keep --files-from-raw filter-free.
     const driveArgs = buildRcloneArgs({ source: "/tmp/source", remote: "gdrive:project/code", listPath: "/tmp/files.txt" });
-    for (let i = 0; i < driveArgs.length - 1; i++) {
-      if (driveArgs[i] !== "--exclude") continue;
-      assert.equal(["/.agent-harness.local.json", "**/.agent-harness.local.json"].includes(driveArgs[i + 1]), true, `unexpected exclude ${driveArgs[i + 1]}`);
-    }
-    assert.equal(driveArgs.includes("/.agent-harness.local.json"), true);
-    assert.equal(driveArgs.includes("**/.agent-harness.local.json"), true);
+    assert.equal(driveArgs.includes("--files-from-raw"), true);
+    assert.equal(driveArgs.includes("--exclude"), false, "buildRcloneArgs must never mix --files-from-raw with --exclude");
+    assert.equal(driveArgs.includes("--filter"), false, "buildRcloneArgs must never mix --files-from-raw with --filter");
+    assert.equal(driveArgs.includes("/.agent-harness.local.json"), false);
+    assert.equal(driveArgs.includes("**/.agent-harness.local.json"), false);
 
     const driveRepo = path.join(root, "drive");
     fs.mkdirSync(driveRepo, { recursive: true });
@@ -2270,5 +2270,389 @@ test("v1.3.9 P23: strict 7-part raw .md Drive standard and read-only audit parit
     "yes good for v1.3.9 release",
   ]) {
     assert.equal(operatorWords.includes(phrase), true, `operator-words.md must preserve P23 phrase: ${phrase}`);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// v1.3.9 R2 remediation regressions: P0-1, P1-1..P1-7, P2-1.
+// ---------------------------------------------------------------------------
+
+test("v1.3.9 R2 P0-1: buildRcloneArgs never mixes --exclude/--filter with --files-from-raw; writeFileList rejects overrides; live rclone sync deletes destination override", (t) => {
+  const combinations = [
+    { source: "/tmp/source", remote: "gdrive:project/code", listPath: "/tmp/files.txt" },
+    { mode: "sync", source: "/tmp/source", remote: "gdrive:project/code", listPath: "/tmp/files.txt" },
+    { mode: "sync", source: "/tmp/source", remote: "gdrive:project/code", listPath: "/tmp/files.txt", stopOnUploadLimit: false, configPath: "/tmp/rclone.conf" },
+  ];
+  for (const combo of combinations) {
+    const args = buildRcloneArgs(combo);
+    assert.equal(args.includes("--files-from-raw"), true, "rclone args must keep --files-from-raw");
+    assert.equal(args.includes("--exclude"), false, "rclone rejects mixing --files-from-raw with --exclude");
+    assert.equal(args.includes("--filter"), false, "rclone rejects mixing --files-from-raw with --filter");
+    assert.equal(args.includes("/.agent-harness.local.json"), false);
+    assert.equal(args.includes("**/.agent-harness.local.json"), false);
+  }
+
+  const root = tempDir("v139-r2-p0-1-");
+  try {
+    const listDir = path.join(root, "lists");
+    fs.mkdirSync(listDir, { recursive: true });
+    for (const bad of [LOCAL_CONFIG_FILENAME, `sub/${LOCAL_CONFIG_FILENAME}`, `**/${LOCAL_CONFIG_FILENAME}`]) {
+      assert.throws(
+        () => writeFileList([{ path: "README.md" }, { path: bad }], { dir: listDir, name: "bad.txt" }),
+        /local config override/,
+        `writeFileList must reject ${bad}`,
+      );
+      assert.equal(fs.existsSync(path.join(listDir, "bad.txt")), false, "rejected list must never be written");
+    }
+    assert.throws(() => writeFileList([LOCAL_CONFIG_FILENAME], { dir: listDir, name: "bad-string.txt" }), /local config override/);
+
+    const repo = path.join(root, "repo");
+    fs.mkdirSync(repo, { recursive: true });
+    writeFile(repo, "README.md", "# drive fixture\n");
+    writeFile(repo, ".gitignore", `${LOCAL_CONFIG_FILENAME}\n`);
+    writeJson(repo, LOCAL_CONFIG_FILENAME, { tiers: { orchestrator: "local-provider/local-model#variant=high" } });
+    writeJson(repo, `sub/${LOCAL_CONFIG_FILENAME}`, { tiers: { bulk: "local-provider/local-model#variant=low" } });
+    const gitInit = runGit(repo, ["init", "-q"]);
+    assert.equal(gitInit.status, 0, gitInit.stderr);
+    assert.equal(runGit(repo, ["add", "README.md", ".gitignore"]).status, 0);
+    assert.equal(runGit(repo, ["add", "-f", LOCAL_CONFIG_FILENAME, `sub/${LOCAL_CONFIG_FILENAME}`]).status, 0);
+
+    const whitelist = collectWhitelist(repo);
+    assert.equal(whitelist.files.some((file) => /\.agent-harness\.local\.json$/i.test(file.path)), false, "whitelist must never include local overrides");
+    assert.equal(whitelist.skipped.some((entry) => entry.path === LOCAL_CONFIG_FILENAME && entry.reason === "local-config-override"), true);
+    assert.equal(whitelist.skipped.some((entry) => entry.path === `sub/${LOCAL_CONFIG_FILENAME}` && entry.reason === "local-config-override"), true);
+    const listPath = writeFileList(whitelist.files, { dir: listDir, name: "good.txt" });
+    const listText = fs.readFileSync(listPath, "utf8");
+    assert.equal(listText.includes(LOCAL_CONFIG_FILENAME), false, "generated --files-from-raw list must never contain local overrides");
+    assert.equal(listText.includes("README.md"), true);
+
+    const rcloneProbe = spawnSync("rclone", ["version"], { encoding: "utf8", windowsHide: true });
+    if (rcloneProbe.error || rcloneProbe.status !== 0) {
+      t.skip("rclone not available on PATH");
+      return;
+    }
+    const dest = path.join(root, "dest");
+    fs.mkdirSync(dest, { recursive: true });
+    writeFile(dest, "README.md", "# stale readme\n");
+    writeJson(dest, LOCAL_CONFIG_FILENAME, { tiers: { orchestrator: "stale-provider/stale-model#variant=high" } });
+    writeJson(dest, `sub/${LOCAL_CONFIG_FILENAME}`, { tiers: { bulk: "stale-provider/stale-model#variant=low" } });
+    const syncArgs = buildRcloneArgs({ mode: "sync", source: repo, remote: dest, listPath });
+    assert.equal(syncArgs.includes("--delete-excluded"), true);
+    const rclone = spawnSync("rclone", syncArgs, { encoding: "utf8", windowsHide: true, timeout: 60000 });
+    assert.equal(rclone.status, 0, `live rclone sync must exit 0: ${rclone.stderr || rclone.stdout}`);
+    assert.equal(fs.readFileSync(path.join(dest, "README.md"), "utf8"), "# drive fixture\n");
+    assert.equal(fs.existsSync(path.join(dest, LOCAL_CONFIG_FILENAME)), false, "destination root .agent-harness.local.json must be deleted");
+    assert.equal(fs.existsSync(path.join(dest, "sub", LOCAL_CONFIG_FILENAME)), false, "destination nested .agent-harness.local.json must be deleted");
+  } finally {
+    fs.rmSync(root, RM_OPTS);
+  }
+});
+
+test("v1.3.9 R2 P1-1: auditDriveWorkspace ignores code/, data/, and immutable snapshots for text-doc monolith and duplicate findings", () => {
+  const entries = p23CleanSnapshot();
+  entries.push(
+    { Path: "code/CHANGELOG.md", Size: 97500, IsDir: false },
+    { Path: "snapshots/2026-12-16-v139/code/CHANGELOG.md", Size: 97500, IsDir: false },
+    { Path: "snapshots/2026-12-16-v139/_COMPLETE.json", Size: 100, IsDir: false },
+    { Path: "data/report.md", Size: 200, IsDir: false },
+    { Path: "data/report.docx", Size: 200, IsDir: false },
+  );
+  const result = auditDriveWorkspace(entries);
+  assert.equal(result.findings.filter((finding) => finding.code === "DRIVE_DOC_MONOLITH_OR_CATCHALL").length, 0, "code/data/snapshots must not trigger monolith or catchall");
+  assert.equal(result.findings.filter((finding) => finding.code === "DRIVE_DUPLICATE_STEM_FORMATS").length, 0, "data/report.md + report.docx outside project text scope must not trigger duplicate stem findings");
+  assert.equal(result.ok, true, JSON.stringify(result.findings));
+  assert.deepEqual(result.findings, []);
+});
+
+test("v1.3.9 R2 P1-2: nested-only bundles emit missing complete markers and duplicate same-path Drive entries keep distinct formats", () => {
+  const nestedOnly = auditDriveWorkspace([
+    { Path: "results/2026-12-16-run/charts/out.png", IsDir: false },
+    { Path: "snapshots/2026-12-16-rel/nested/_COMPLETE.json", IsDir: false },
+  ]);
+  const markerPaths = nestedOnly.findings
+    .filter((finding) => finding.code === "DRIVE_MISSING_COMPLETE_MARKER")
+    .map((finding) => finding.path)
+    .sort();
+  assert.deepEqual(markerPaths, ["results/2026-12-16-run", "snapshots/2026-12-16-rel"]);
+
+  const samePath = auditDriveWorkspace({
+    entries: [
+      { Path: "INDEX.md", Size: 500, MimeType: "text/markdown", IsDir: false },
+      { Path: "INDEX.md", Size: -1, MimeType: "application/vnd.google-apps.document", IsDir: false },
+    ],
+  });
+  assert.equal(samePath.counts.DRIVE_NON_MARKDOWN_DOC, 1, "native Google Doc sharing raw .md path must be flagged");
+  assert.equal(samePath.counts.DRIVE_DUPLICATE_STEM_FORMATS, 1, "same-path md + Google Doc entries must be flagged as duplicate formats");
+  assert.equal(samePath.findings.some((finding) => finding.code === "DRIVE_NON_MARKDOWN_DOC" && finding.path === "INDEX.md"), true);
+  assert.equal(samePath.findings.some((finding) => finding.code === "DRIVE_DUPLICATE_STEM_FORMATS" && Array.isArray(finding.paths) && finding.paths.length === 2), true);
+  assert.equal(samePath.entries, 2, "distinct MIME formats at the same Drive path must not be deduplicated away");
+});
+
+test("v1.3.9 R2 P1-3: living-doc archive never archives a checked parent block with an indented open subtask", () => {
+  const repo = tempDir("v139-r2-p1-3-");
+  try {
+    const lines = [
+      "# TODO",
+      "",
+      "- [x] Parent item with open subtask",
+      "  - [ ] CRITICAL OPEN SUBTASK keep me active",
+      "  - [x] Done child detail",
+      "",
+      "## Done",
+      "",
+      ...Array.from({ length: 20 }, (_, i) => `- [x] Completed historical item ${i} ${"q".repeat(40)}`),
+      "",
+    ];
+    const original = lines.join("\n");
+    writeFile(repo, "TODO.md", original);
+    const result = archiveLivingDoc({
+      repoRoot: repo,
+      filePath: "TODO.md",
+      maxBytes: 400,
+      watermarkBytes: 250,
+      date: "2026-12-16",
+      apply: true,
+    });
+    assert.equal(result.action, "archive");
+    assert.equal(result.applied, true);
+    const active = fs.readFileSync(path.join(repo, "TODO.md"), "utf8");
+    assert.match(active, /- \[x\] Parent item with open subtask/);
+    assert.match(active, /- \[ \] CRITICAL OPEN SUBTASK keep me active/);
+    assert.equal(result.remainingOpenItems >= 1, true, `remainingOpenItems should include open subtask, got ${result.remainingOpenItems}`);
+    const shard = fs.readFileSync(path.join(repo, result.archivePath), "utf8");
+    assert.equal(shard.includes("CRITICAL OPEN SUBTASK"), false);
+    assert.equal(shard.includes("Parent item with open subtask"), false, "skipped parent block must not enter archive shard");
+    assert.equal(active.includes("- [x] Completed historical item 0"), false, "safe completed items still archive");
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
+});
+
+test("v1.3.9 R2 P1-4: living-doc archive refuses --archive-dir symlink or junction escaping the repository", () => {
+  const root = tempDir("v139-r2-p1-4-");
+  const repo = path.join(root, "repo");
+  const outside = path.join(root, "outside");
+  const archiveDir = path.join(repo, "docs", "progress", "archive");
+  try {
+    fs.mkdirSync(path.dirname(archiveDir), { recursive: true });
+    fs.mkdirSync(outside, { recursive: true });
+    fs.symlinkSync(outside, archiveDir, process.platform === "win32" ? "junction" : "dir");
+    assert.equal(fs.lstatSync(archiveDir).isSymbolicLink(), true, "fixture archive dir must be a symlink/junction");
+    const content = "# TODO\n\n## Done\n\n" + Array.from({ length: 12 }, (_, i) => `- [x] done item ${i} ${"r".repeat(50)}`).join("\n") + "\n";
+    writeFile(repo, "TODO.md", content);
+    const options = { repoRoot: repo, filePath: "TODO.md", maxBytes: 300, watermarkBytes: 150, date: "2026-12-16" };
+    assert.throws(
+      () => planLivingDocArchive(options),
+      (err) => err && err.code === "ARCHIVE_UNSAFE_PATH",
+      "dry-run plan must fail closed on symlink/junction archive dirs",
+    );
+    assert.throws(
+      () => archiveLivingDoc({ ...options, apply: true }),
+      (err) => err && err.code === "ARCHIVE_UNSAFE_PATH",
+      "apply must fail closed on symlink/junction archive dirs",
+    );
+    assert.deepEqual(fs.readdirSync(outside), [], "zero files may be written outside the repository");
+    assert.equal(fs.readFileSync(path.join(repo, "TODO.md"), "utf8"), content, "active living doc must stay untouched");
+  } finally {
+    try {
+      fs.rmSync(archiveDir, { recursive: false, force: true });
+    } catch {}
+    fs.rmSync(root, RM_OPTS);
+  }
+});
+
+test("v1.3.9 R2 P1-5: model resolver ignores poisoned GIT_DIR, normalizes camelCase thoughtLevel, and accepts .gitignore globs", () => {
+  const root = tempDir("v139-r2-p1-5-");
+  const previousGitDir = process.env.GIT_DIR;
+  try {
+    const poisoned = path.join(root, "poisoned");
+    fs.mkdirSync(poisoned, { recursive: true });
+    writeFile(poisoned, ".gitignore", `${LOCAL_CONFIG_FILENAME}\n`);
+    writeJson(poisoned, LOCAL_CONFIG_FILENAME, { tiers: { orchestrator: "poison/poison#variant=high" } });
+    assert.equal(runGit(poisoned, ["init", "-q"]).status, 0);
+    assert.equal(runGit(poisoned, ["add", "-f", LOCAL_CONFIG_FILENAME]).status, 0);
+
+    const clean = path.join(root, "clean");
+    fs.mkdirSync(clean, { recursive: true });
+    writeFile(clean, ".gitignore", `${LOCAL_CONFIG_FILENAME}\n`);
+    writeFile(clean, "README.md", "# clean\n");
+    assert.equal(runGit(clean, ["init", "-q"]).status, 0);
+    assert.equal(runGit(clean, ["add", ".gitignore", "README.md"]).status, 0);
+    process.env.GIT_DIR = path.join(poisoned, ".git");
+    const privacy = checkLocalConfigPrivacy({ repoRoot: clean });
+    assert.equal(privacy.status, "pass", privacy.message);
+    assert.equal(privacy.code, "LOCAL_CONFIG_PRIVATE");
+    assert.equal(privacy.tracked, false);
+    if (previousGitDir === undefined) delete process.env.GIT_DIR;
+    else process.env.GIT_DIR = previousGitDir;
+
+    const modelRepo = path.join(root, "model-repo");
+    fs.mkdirSync(modelRepo, { recursive: true });
+    writeJson(modelRepo, LOCAL_CONFIG_FILENAME, {
+      tiers: {
+        orchestrator: { instanceId: "ag", model: "neon", options: { thoughtLevel: "xhigh" } },
+      },
+    });
+    const modelOpts = {
+      repoRoot: modelRepo,
+      tier: "orchestrator",
+      localConfigPath: path.join(modelRepo, LOCAL_CONFIG_FILENAME),
+      globalConfigPath: path.join(root, "missing-global.json"),
+      t3SettingsPath: path.join(root, "missing-t3.json"),
+      env: {},
+      homedir: root,
+    };
+    const resolved = resolveModelTier(modelOpts);
+    assert.equal(resolved.ok, true, resolved.message || JSON.stringify(resolved));
+    const verified = verifyModelDispatch({ ...modelOpts, actual: "ag/neon#xhigh" });
+    assert.equal(verified.ok, true, JSON.stringify(verified.reasons || verified));
+    assert.equal(verified.code, MODEL_CODES.MATCH);
+
+    const globRepo = path.join(root, "glob-repo");
+    fs.mkdirSync(globRepo, { recursive: true });
+    writeFile(globRepo, ".gitignore", "*.local.json\n");
+    writeFile(globRepo, "README.md", "# glob\n");
+    writeJson(globRepo, LOCAL_CONFIG_FILENAME, { tiers: {} });
+    assert.equal(runGit(globRepo, ["init", "-q"]).status, 0);
+    assert.equal(runGit(globRepo, ["add", ".gitignore", "README.md"]).status, 0);
+    const globPrivacy = checkLocalConfigPrivacy({ repoRoot: globRepo });
+    assert.equal(globPrivacy.status, "pass", globPrivacy.message);
+    assert.equal(globPrivacy.code, "LOCAL_CONFIG_PRIVATE");
+    assert.equal(globPrivacy.exists, true);
+    assert.equal(globPrivacy.ignored, true);
+    assert.equal(globPrivacy.gitignoreHasEntry, false);
+    assert.equal(globPrivacy.status === "warn", false, "valid .gitignore glob must not emit warnings");
+  } finally {
+    if (previousGitDir === undefined) delete process.env.GIT_DIR;
+    else process.env.GIT_DIR = previousGitDir;
+    fs.rmSync(root, RM_OPTS);
+  }
+});
+
+test("v1.3.9 R2 P1-6/P1-7: unified guide documents working repo-local doctor --strict command and skills sync --source outside checkouts", () => {
+  const doc = readRepoFile("docs/how-to/unified-t3-mcp-and-skills.md");
+  assert.equal(doc.includes("`node scripts/agent/overwatch.mjs doctor --repo <repo> --strict`"), true);
+  assert.equal(doc.includes("`agent-overwatch doctor --repo <repo> --strict`"), false, "guide must not document unsupported --strict on agent-overwatch doctor");
+  assert.equal(doc.includes("behaves the same inside an onboarded repository"), false, "guide must not claim repo-local skills sync works without --source outside checkouts");
+  assert.equal(doc.includes("installed package's bundled `harness/skills/`"), true);
+  assert.equal(doc.includes("node scripts/agent/overwatch.mjs skills sync --source <path-to-agent-overwatch>/harness/skills --apply"), true);
+  assert.equal(doc.includes("requires `--source` outside an `agent-overwatch` checkout"), true);
+
+  const root = tempDir("v139-r2-p1-6-");
+  try {
+    const repo = path.join(root, "adopted-repo");
+    fs.mkdirSync(repo, { recursive: true });
+    initRepo({ targetDir: repo, cockpit: "t3", withDocs: false, withTests: false });
+    const gitInit = runGit(repo, ["init", "-q"]);
+    assert.equal(gitInit.status, 0, gitInit.stderr);
+    const runner = path.join(repo, "scripts", "agent", "overwatch.mjs");
+    assert.equal(fs.existsSync(runner), true, "initRepo must scaffold scripts/agent/overwatch.mjs");
+    const doctor = runNode([runner, "doctor", "--repo", repo, "--redact-paths", "--strict", "--json"], { cwd: repo });
+    assert.equal(doctor.status, 0, `repo-local doctor --strict must work cleanly:\n${doctor.stdout}\n${doctor.stderr}`);
+    const doctorPayload = JSON.parse(doctor.stdout);
+    const dupCheck = doctorPayload.checks.find((check) => check.name === "duplicate-skill-dirs");
+    assert.ok(dupCheck, "doctor must expose duplicate-skill-dirs check");
+    assert.equal(dupCheck.status, "PASS");
+
+    const skillsTarget = path.join(root, "synced-skills");
+    const noSource = runNode([runner, "skills", "sync", "--dir", skillsTarget, "--json"], { cwd: repo });
+    assert.notEqual(noSource.status, 0, "repo-local skills sync without --source must fail outside an agent-overwatch checkout");
+    assert.match(`${noSource.stdout}\n${noSource.stderr}`, /SKILLS_SOURCE_MISSING/);
+    assert.equal(fs.existsSync(skillsTarget), false);
+    const withSource = runNode([
+      runner,
+      "skills",
+      "sync",
+      "--dir",
+      skillsTarget,
+      "--source",
+      path.join(REPO_ROOT, "harness", "skills"),
+      "--json",
+    ], { cwd: repo });
+    assert.equal(withSource.status, 0, `${withSource.stdout}\n${withSource.stderr}`);
+    assert.equal(fs.existsSync(skillsTarget), false, "default dry-run must write zero files");
+  } finally {
+    fs.rmSync(root, RM_OPTS);
+  }
+});
+
+test("v1.3.9 R2 P2-1: skill specs allow i.e./e.g. descriptions, AGENTS.md hygiene skips fenced blocks and respects negation, and aligned magic/version regexes catch single tags", () => {
+  const root = tempDir("v139-r2-p2-1-");
+  try {
+    const repo = path.join(root, "repo");
+    writeFile(
+      repo,
+      ".agents/skills/ie-skill/SKILL.md",
+      "---\nname: ie-skill\ndescription: Use when validating edge paths, i.e. fallback states, e.g. missing files.\n---\n# IE skill\n",
+    );
+    const ieSpecs = auditSkillSpecs(repo, { strict: true });
+    assert.equal(ieSpecs.ok, true, JSON.stringify(ieSpecs.findings));
+    assert.equal(ieSpecs.findings.length, 0);
+
+    writeFile(
+      repo,
+      ".agents/skills/run-single/SKILL.md",
+      "---\nname: run-single\ndescription: Use when checking single run positional magic.\n---\n# Run single\nRun 3 only here.\n",
+    );
+    writeFile(
+      repo,
+      ".agents/skills/workflow-tag/SKILL.md",
+      "---\nname: workflow-tag\ndescription: Use when checking workflow zero-padded labels.\n---\n# Workflow tag\nFollow Workflow 04 exactly.\n",
+    );
+    writeFile(
+      repo,
+      ".agents/skills/version-tag/SKILL.md",
+      "---\nname: version-tag\ndescription: Use when checking version gate tags.\n---\n# Version tag\nUse v1.3.7 checks for release gating.\n",
+    );
+    const magicSpecs = auditSkillSpecs(repo, { strict: true });
+    assert.equal(magicSpecs.findings.some((finding) => finding.file === ".agents/skills/run-single/SKILL.md" && finding.rule === "positional-magic"), true);
+    assert.equal(magicSpecs.findings.some((finding) => finding.file === ".agents/skills/workflow-tag/SKILL.md" && finding.rule === "positional-magic"), true);
+    assert.equal(magicSpecs.findings.some((finding) => finding.file === ".agents/skills/version-tag/SKILL.md" && finding.rule === "version-gate"), true);
+
+    const agentsClean = [
+      "# Rules",
+      "```md",
+      "Rotate at 1.5-3h or 90-180 min instead of 150 min (2.5h).",
+      "Use the 7-scenario matrix; run inbox-watchdog --wait.",
+      "## Thin-Coordinator",
+      "```",
+      "Rotate at 150 min (2.5h) and use the 11-scenario recovery matrix.",
+      "<!-- overwatch:managed:end -->",
+      "## Project-Specific Rules",
+      "- Keep notes short.",
+      "",
+    ].join("\n");
+    writeFile(repo, "AGENTS.md", agentsClean);
+    const fencedHygiene = auditAgentsMdHygiene(repo, { cockpit: "t3", strict: true });
+    assert.equal(fencedHygiene.ok, true, JSON.stringify(fencedHygiene.findings));
+    assert.equal(fencedHygiene.findings.length, 0, "fenced code blocks must be skipped by AGENTS.md hygiene");
+
+    const agentsNegated = [
+      "# Rules",
+      "Never rotate at 1.5-3h; 150 min (2.5h) replaces 90-180 min.",
+      "Deprecated 7-scenario matrix is replaced by 11-scenario; do not use 7-scenario guidance.",
+      "<!-- overwatch:managed:end -->",
+      "## Project-Specific Rules",
+      "- Keep notes short.",
+      "",
+    ].join("\n");
+    writeFile(repo, "AGENTS.md", agentsNegated);
+    const negatedHygiene = auditAgentsMdHygiene(repo, { cockpit: "t3", strict: true });
+    assert.equal(negatedHygiene.findings.some((finding) => finding.kind === "rotation-cutoff" || finding.kind === "recovery-matrix"), false, JSON.stringify(negatedHygiene.findings));
+
+    const agentsStale = [
+      "# Rules",
+      "Rotate at 1.5-3h or 90-180 min; use 7-scenario matrix.",
+      "<!-- overwatch:managed:end -->",
+      "## Project-Specific Rules",
+      "- Keep notes short.",
+      "",
+    ].join("\n");
+    writeFile(repo, "AGENTS.md", agentsStale);
+    const staleHygiene = auditAgentsMdHygiene(repo, { cockpit: "t3", strict: true });
+    assert.equal(staleHygiene.findings.filter((finding) => finding.kind === "rotation-cutoff").length, 2);
+    assert.equal(staleHygiene.findings.filter((finding) => finding.kind === "recovery-matrix").length, 1);
+  } finally {
+    fs.rmSync(root, RM_OPTS);
   }
 });

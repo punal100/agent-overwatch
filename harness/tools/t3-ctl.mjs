@@ -684,7 +684,7 @@ export async function assertT3Project({ repoRoot, bin, timeoutMs = DEFAULT_T3_TI
 const MODEL_OPTION_ALIAS_KEYS = new Set(["variant", "thought_level", "option"]);
 
 function normalizeModelOptionKey(key) {
-  return String(key ?? "").trim().toLowerCase().replace(/-/g, "_");
+  return String(key ?? "").trim().replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().replace(/-/g, "_");
 }
 
 function normalizeModelOptionValue(value) {

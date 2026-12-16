@@ -39,7 +39,7 @@ The recommendation is to centralize MCP servers and skills in T3 Code and the sh
    test ! -e <repo>/.opencode/skills && test ! -e <repo>/.claude/skills \
      && test ! -e <repo>/.gemini/skills && test ! -e <repo>/.codex/skills
    ```
-   On Windows PowerShell, use `Get-ChildItem -Recurse <repo>\.agents\skills -Filter SKILL.md` and `Test-Path` for the same checks. `agent-overwatch doctor --repo <repo> --strict` and `overwatch.mjs audit --repo <repo> --strict` report `duplicate-skill-dirs` when legacy provider skill directories coexist with the canonical root.
+   On Windows PowerShell, use `Get-ChildItem -Recurse <repo>\.agents\skills -Filter SKILL.md` and `Test-Path` for the same checks. `node scripts/agent/overwatch.mjs doctor --repo <repo> --strict` and `overwatch.mjs audit --repo <repo> --strict` report `duplicate-skill-dirs` when legacy provider skill directories coexist with the canonical root.
 4. Keep the owning role workflow in the global skill (next step) and keep only repository-specific frozen files, cache environment rules, forbidden UI copy, and guard commands in `repo-guardrails` / `repo-ui-audit`.
 
 ## 3. Keep One Canonical Global Skill Directory
@@ -50,7 +50,7 @@ The recommendation is to centralize MCP servers and skills in T3 Code and the sh
    agent-overwatch skills sync
    agent-overwatch skills sync --apply
    ```
-   `overwatch.mjs skills sync --apply` behaves the same inside an onboarded repository. Use `--dir <path>` for a custom target; unrelated user skills in `~/.agents/skills/` are never removed, and `.overwatch-skills-manifest.json` records managed file hashes.
+   `agent-overwatch skills sync --apply` uses the installed package's bundled `harness/skills/`; inside an `agent-overwatch` checkout, repo-local `node scripts/agent/overwatch.mjs skills sync --apply` resolves that checkout's bundled `harness/skills/`. Outside an `agent-overwatch` checkout, repo-local `node scripts/agent/overwatch.mjs skills sync --source <path-to-agent-overwatch>/harness/skills --apply` requires `--source` outside an `agent-overwatch` checkout because the copied runner has no bundled `harness/skills/`. Use `--dir <path>` for a custom target; unrelated user skills in `~/.agents/skills/` are never removed, and `.overwatch-skills-manifest.json` records managed file hashes.
 2. Point Antigravity at the same canonical directory with one absolute-path pointer entry in `~/.gemini/config/skills.json` - no file copies and no symlinks:
    ```json
    {

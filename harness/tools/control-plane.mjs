@@ -78,7 +78,7 @@ const NESTED_OBJECT_KEYS = Object.freeze({
   hardcodeAudit: Object.freeze(["enabled", "include", "exclude", "allowPatterns"]),
   requirementBlockAudit: Object.freeze(["enabled", "failOnFindings", "scanPaths", "markers"]),
   privacy: Object.freeze(["allowRules", "ignorePathRegexes"]),
-  audit: Object.freeze(["customChecks", "maxLivingDocBytes", "livingDocs"]),
+  audit: Object.freeze(["customChecks", "maxLivingDocBytes", "livingDocs", "maxAgentsMdBytes", "maxSkillLines", "maxSkillBytes"]),
   requirements: Object.freeze(["operatorWordsPath", "archiveDir", "requirementDir", "goalPromptsPath", "ignorePathRegexes"]),
 });
 const VERIFY_HOOK_KEYS = Object.freeze([

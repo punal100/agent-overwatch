@@ -1,6 +1,6 @@
-# The 8-Scenario Failure & Drift Recovery Taxonomy
+# The 11-Scenario Failure & Drift Recovery Taxonomy
 
-Autonomous runs encounter eight recurring failure modes, each pairing a **preemptive repository guard** with a **deterministic wakeup action**:
+Autonomous runs encounter eleven recurring failure modes, each pairing a **preemptive repository guard** with a **deterministic wakeup action**:
 
 1. **Thrashing or oscillating on repeated build/test/state loops:** Preempted by executable MAST thrash and oscillation gates in `control-plane.mjs` plus `overwatch.mjs session-record` / `wakeup`: two consecutive failures or repeated error signatures raise `THRASH_TWO_STRIKE`, repeated exit-0 state signatures without `HEAD` progress raise `STATE_OSCILLATION_LOOP`, and unverified checkpoint SHAs raise `CHECKPOINT_SHA_UNRESOLVED`. Resolved by halting blind retries, performing external root-cause diagnosis, rolling back to a verified commit checkpoint or applying one exact fix recipe, and rotating to a clean session when stack traces have poisoned context.
 2. **Glossing over a log clue while brute-forcing locally:** Preempted by research-first triggers; resolved by external upstream documentation lookup and reverting trial-and-error hacks (`setTimeout`, `!important`, lint suppressions).

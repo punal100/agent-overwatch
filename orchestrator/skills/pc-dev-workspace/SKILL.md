@@ -47,7 +47,7 @@ Spend at most **one control-plane call per wakeup**: one batched `run_command` (
 | [`references/mcp-profile-and-hygiene.md`](references/mcp-profile-and-hygiene.md) | MCP profile, budget, quoting, compute fence |
 | [`references/supervision-and-rotation.md`](references/supervision-and-rotation.md) | Scheduling, steering, queue drain, rotation |
 | [`references/research-and-verification.md`](references/research-and-verification.md) | Research, audits, performance, Diataxis gates |
-| [`references/recovery-matrix.md`](references/recovery-matrix.md) | 8-scenario recovery matrix |
+| [`references/recovery-matrix.md`](references/recovery-matrix.md) | 11-scenario recovery matrix |
 | [`references/never-rules.md`](references/never-rules.md) | Full Never list |
 
 ## Never (summary)
