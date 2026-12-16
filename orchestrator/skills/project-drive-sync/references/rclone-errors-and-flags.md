@@ -11,6 +11,12 @@ Owned by `project-drive-sync`. Apply with the standing `Skills` and `agent-harne
 - **Read-only duplicate preflight:** `--check-dedupe` lists duplicates with `rclone dedupe --dedupe-mode list` and aborts with `DRIVE_DUPLICATES_DETECTED` before any upload or mutation. Never run bare `rclone dedupe`; a mutating mode requires `--dry-run` review and explicit operator confirmation.
 - **Flag allowlist:** only pass documented flags; `drive-code-sync.mjs` rejects unknown flags and traversal outside the repo.
 
+## Read-Only Workspace Audit Transport
+
+- `--audit-workspace` calls only `rclone lsjson --recursive <remote>` (with `--config` when resolved) and never writes, moves, or deletes anything on Drive; do not add `--apply`, `sync`, `dedupe`, or prune flags to it.
+- Offline tests use `--fixture <json>` (an rclone `lsjson` snapshot array) through the exported pure `auditDriveWorkspace(snapshot, opts)` helper; findings are advisory by default and exit non-zero only under `--strict`.
+- Author raw `.md` project docs with local single-flight `rclone copyto` / `drive-code-sync.mjs` or raw `.md` upload; never create native Google Docs, `.doc`, or `.docx` for `INDEX.md`, `docs/`, `research/`, or `results/`.
+
 ## Whitelist & Config Guards
 
 - **Guard the whitelist:** the tool aborts on an empty list (`EMPTY_LIST_ABORT`, never forceable), fewer than `--min-files 10`, a `>50%` shrink versus the previous run, or payloads above `--max-mib 250`. `--prune-remote` is opt-in and only proceeds after a dry-run `Deleted:` preflight within `--max-delete-pct 5`.

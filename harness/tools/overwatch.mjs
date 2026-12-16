@@ -4652,7 +4652,7 @@ export const HELP = [
   "  archive  Living-doc auto-archiver for TODO.md/GOAL.md (dry-run default; --file, --apply, --max-bytes, --watermark-bytes, --json)",
   "           Example: node scripts/agent/overwatch.mjs archive --repo . --file TODO.md --apply",
   "  t3       Delegate to t3-ctl.mjs (pass flags after `t3`)",
-  "  sync     Delegate to drive-code-sync.mjs (pass flags after `sync`)",
+  "  sync     Delegate to drive-code-sync.mjs (pass flags after `sync`; includes read-only --audit-workspace)",
   "  oc       Delegate to opencode-ctl.mjs when installed (pass flags after `oc`)",
   "  ag       Antigravity composite liveness only",
   "",

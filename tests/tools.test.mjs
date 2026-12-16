@@ -594,7 +594,7 @@ test("templates, explorer adapters, and orchestrator skills enforce Context7/res
   }
 });
 
-test("v1.1.5 hardening: minimal Remote MCP, six-part Drive layout with Freshness Gate, verbatim operator words gate, dual-harness pairing, and Main Coordinator Session hierarchy", () => {
+test("v1.1.5 hardening: minimal Remote MCP, seven-part strict raw .md Drive layout with Freshness Gate, verbatim operator words gate, dual-harness pairing, and Main Coordinator Session hierarchy", () => {
   const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
   const agentsTpl = read("harness/templates/AGENTS.md");
   const handoffTpl = read("harness/templates/HANDOFF.template.md");
@@ -637,9 +637,10 @@ test("v1.1.5 hardening: minimal Remote MCP, six-part Drive layout with Freshness
   assert.doesNotMatch(driveSkill, /inspect full-resolution pixels directly/i, "Web AI must not inspect full-resolution pixels directly");
   assert.doesNotMatch(superviseDoc, /full-res pixels/i, "Web AI must spot-check images, not run full-resolution pixel audits");
 
-  // Requirement 2: six-part Drive layout, live code/, immutable snapshots/, Freshness Gate.
-  assert.match(driveSkill, /Six-Part|6-Part/i, "project-drive-sync must define the six-part layout");
-  for (const literal of ["`code/`", "`snapshots/`", "`INDEX`", "`results/`", "`research/`", "`data/`"]) {
+  // Requirement 2 (P23-superseded): seven-part strict raw .md Drive layout, live code/, immutable snapshots/, Freshness Gate.
+  // The P10-era six-part/Google-Doc wording was superseded by P23's strict 7-part raw .md standard.
+  assert.match(driveSkill, /Seven-Part|7-Part/i, "project-drive-sync must define the seven-part layout");
+  for (const literal of ["`code/`", "`snapshots/`", "`INDEX.md`", "`docs/`", "`results/`", "`research/`", "`data/`"]) {
     assert.equal(driveSkill.includes(literal), true, `project-drive-sync must define ${literal}`);
   }
   for (const re of [/rclone sync/, /one-way/i, /single source of truth/i, /Freshness Gate/, /immutable/i]) {
