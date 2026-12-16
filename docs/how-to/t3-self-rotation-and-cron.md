@@ -22,6 +22,8 @@ The two procedures belong together: a schedule bound to the orchestrator dies or
 2. Create the schedule on the cron thread with `schedule_task` and `{ type: "interval", everyMs: 1200000 }` (20-minute default for a Dedicated T3 Cron Supervisor, distinct from Gemini Web's 1-hour recurring floor; the protocol minimum interval is `60000` ms).
 3. Confirm the prompt instructs the run to call `t3_thread_list`, read `Active Sessions & Harness Topology` from `_handoff/HANDOFF.md`, resolve the live orchestrator, perform one bounded action, and stop.
 4. Record the scheduled task id next to the cron thread id in the handoff.
+5. Route routine 20-minute cron sweeps through the `cron` model tier: resolve it with `node scripts/agent/overwatch.mjs models --repo . --tier cron --json` (including local `.agent-harness.local.json` overrides), launch or relaunch with that explicit `modelSelection`, and run read-only cron sweeps from the repository root so worktree-relative paths and git locks stay truthful.
+6. Track cron-thread workload counters with `node scripts/agent/overwatch.mjs session-record --repo . --cron-runs <n> --cron-items <n>` and rotate the cron thread at `>= 100` cron runs or `>= 1,500` cron items (`CRON_ROTATION_DUE` from `wakeup --json`, which fails `--strict` until rotated): commit clean, create the successor cron thread, move the schedule, and delete the old task.
 
 ## 3. Never Bind the Schedule to the Orchestrator
 
@@ -50,10 +52,11 @@ The two procedures belong together: a schedule bound to the orchestrator dies or
 ## 6. Verify the Loop
 
 1. Trigger `run_scheduled_task_now` once and confirm it discovered the correct orchestrator.
-2. Confirm the wakeup spent exactly one control-plane call and reported `sessionHealth` plus `requirementBlockAudit`.
-3. Confirm the `25 min` stall watchdog is active on every concurrent lane and that a silent lane gets inspected, steered once via `t3_thread_send` explicit `mode: "steer"` (default `mode: "steer"` for active timer-loop thread(s); `queue`/`restart` only when intentionally queueing or restarting), then relaunched from its last clean commit.
-4. Confirm the `2-4` parallel worktree floor held with `<= 1` writer per worktree, and that every merge passed a read-only adversarial verifier (`edit: deny`) that did not write the change.
-5. Confirm every `delegate_task`, `t3_thread_launch`, and `schedule_task` in the run carried an explicit `modelSelection`.
+2. Confirm the wakeup spent exactly one control-plane call, reported `Verified against:` plus `sessionHealth` and `requirementBlockAudit`, and emitted all 5 fields non-empty with delta-only output (`<= 12` lines when healthy) on the resolved `cron` tier.
+3. Prefer event-driven `delegate_task` workers over disconnected top-level `t3_thread_launch` plus sleep timers; use `t3_thread_wait`/`notifyOnCompletion` callbacks instead of fixed-sleep polling.
+4. Confirm the `25 min` stall watchdog is active on every concurrent lane and that a silent lane gets inspected, steered once via `t3_thread_send` explicit `mode: "steer"` (default `mode: "steer"` for active timer-loop thread(s); `queue`/`restart` only when intentionally queueing or restarting), then relaunched from its last clean commit.
+5. Confirm the `2-4` parallel worktree floor held with `<= 1` writer per worktree, and that every merge passed a read-only adversarial verifier (`edit: deny`) that did not write the change.
+6. Confirm every `delegate_task`, `t3_thread_launch`, and `schedule_task` in the run carried an explicit `modelSelection` resolved through `overwatch.mjs models --tier <tier>` (including `cron`), and that read-only cron sweeps ran from the repository root.
 
 ## 7. Enforce Payload & Compaction Caps
 
@@ -67,7 +70,7 @@ The two procedures belong together: a schedule bound to the orchestrator dies or
 1. Run `node scripts/agent/overwatch.mjs wakeup --repo . --json` and read `sessionHealth.compacted`, `sessionHealth.queuedStaleCount`, `sessionHealth.warnings` (`SESSION_COMPACTED`, `STALE_QUEUE_CALLBACKS`), and `report.drive.receipt` (`DRIVE_CODE_STALE_HEAD`, `DRIVE_CODE_RECEIPT_STALE`, `DRIVE_CODE_DIRTY_SYNC`).
 2. **Early compaction rotation:** `SESSION_COMPACTED` (from `session-record --repo . --compacted true`) is a critical finding that fails `wakeup --strict` and must trigger immediate rotation via `_handoff/HANDOFF.md` even when `ageMin < 150`, `itemCount < 800`, and `runCount < 30`; never continue a compacted thread.
 3. **Safe handled-callback `t3_queue` cleanup before `settle`:** before settling or archiving any thread, call `t3_queue` to list/read queued entries (message + `targetRunId`) and classify each callback as handled-callback/stale/duplicate (target run already settled/completed or callback already processed) vs live/unhandled work. Safely cancel ONLY verified handled-callback/stale/duplicate callbacks aimed at a finishing or rotated thread; never blind-cancel all queued entries and never cancel a callback whose target run is live/unhandled or mid-flight; promote/forward still-needed follow-ups to the live successor. Keep `STALE_QUEUE_CALLBACKS` / `queuedStaleCount` telemetry; only after a genuine queue drain, record `session-record --queued-stale 0` (`session-record --repo . --queued-stale 0`) with evidence in `_handoff/HANDOFF.md`; never call `settle` while `STALE_QUEUE_CALLBACKS` / `queuedStaleCount > 0` remains.
-4. **`drive.receipt` check:** verify the live `code/_DRIVE_SYNC_RECEIPT.json` SHA (`head`) against local `git rev-parse HEAD`, not just the `INDEX` age. A present receipt with a mismatched head emits `DRIVE_CODE_STALE_HEAD`; an aged or otherwise stale receipt emits `DRIVE_CODE_RECEIPT_STALE`; a dirty receipt emits `DRIVE_CODE_DIRTY_SYNC`. Dispatch a one-way `drive-code-sync.mjs` refresh before dispatch or rotation when any warning fires.
+4. **`drive.receipt` check:** verify the live `code/_DRIVE_SYNC_RECEIPT.json` SHA (`head`) against local `git rev-parse HEAD`, not just the `INDEX.md` age; `DRIVE_CODE_MIDWAVE_LAG` stays advisory for clean receipts behind `HEAD` while `DRIVE_CODE_STALE_HEAD` and `DRIVE_CODE_RECEIPT_STALE` signal stale receipts, and a dirty receipt emits `DRIVE_CODE_DIRTY_SYNC`. Dispatch a one-way `drive-code-sync.mjs` refresh before dispatch or rotation when any warning fires, and run the read-only `drive-code-sync.mjs --audit-workspace --strict` before closeout.
 
 ## 9. Apply Provider-Blip Hysteresis
 
@@ -78,6 +81,7 @@ The two procedures belong together: a schedule bound to the orchestrator dies or
 
 ## Related Guides
 
+- [Operator Prompting Guide (Formula, Scorecard, and Library)](operator-prompting-guide.md)
 - [Schedule Generic Web Supervision Wakeups](web-supervision-schedule.md)
 - [Rotate Sessions Safely Without Losing Context or Violating ToS](rotate-sessions-safely.md)
 - [Drop-In Auto-Upgrade Prompts](upgrade-prompts.md)

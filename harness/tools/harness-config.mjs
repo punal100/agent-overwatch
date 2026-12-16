@@ -644,7 +644,7 @@ export const DEFAULT_HARNESS_CONFIG = {
       foreignProjectTerms: [],
       maxNegativeConstraintRatio: 0.35,
       maxNegativeLines: 12,
-      maxInlinePromptChars: 12288,
+      maxInlinePromptChars: 1800,
     },
   },
   forbiddenHarnessTerms: [],

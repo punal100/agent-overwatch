@@ -28,7 +28,7 @@ const SKILL_REL = "orchestrator/skills/web-session-handoff/SKILL.md";
 const WORKFLOW_REL = "orchestrator/workflows/web-session-handoff.md";
 const RELEASE_REL = "docs/releases/v1.3.4.md";
 
-const MODE_RE = /\b(chat|tasks?)\b/i;
+const MODE_RE = /\btasks?\b|\bchat\s+mode\b/i;
 const SCHEDULE_RE = /\b(wakeup|wake-up|wake up|schedule[ds]?|cron)\b/i;
 const PRIVACY_TOKENS = [
   "t3.codes",
@@ -249,7 +249,9 @@ test("v1.3.4 web-session-handoff.md holds exactly one text block matching genera
     "<project-id>",
     "docs/",
     "research/",
-    "INDEX",
+    "INDEX.md",
+    "brand-new chat",
+    "overwatch.mjs models",
     "operator-words.md",
     "<= 20",
     "<= 5",
@@ -267,7 +269,11 @@ test("v1.3.4 web-session-handoff.md holds exactly one text block matching genera
   assertContainsAll("generatePrompt(\"web-handoff\")", generated, [
     "<project-id>",
     "docs/reference/requirements/operator-words.md",
-    "Drive INDEX",
+    "raw\n.md Drive INDEX.md",
+    "docs/",
+    "brand-new chat",
+    "fresh chat",
+    "overwatch.mjs models",
     "<= 20",
     "<= 5",
     "WHY",
@@ -279,6 +285,7 @@ test("v1.3.4 web-session-handoff.md holds exactly one text block matching genera
     "Verified against:",
     "STOP",
     "auto-dispatch",
+    "never act unasked",
     "node scripts/agent/overwatch.mjs prompt --kind web-handoff",
   ]);
 });

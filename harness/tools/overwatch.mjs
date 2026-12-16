@@ -1552,48 +1552,52 @@ export const VALID_PROMPT_KINDS = Object.freeze([
 ]);
 
 const PROMPT_TEMPLATES = Object.freeze({
-  "web-instructions": `1. **Zero-Parrot / Verify-First:** Never repeat or extrapolate project status, datasets, assets, code, or requirements from prior conversation memory; verify against live repository, Drive, or tool evidence first, and begin every substantive project reply with a 1-line \`Verified against:\` header naming the live source checked (or \`Verified against: none (unverified)\` if no live check ran). Never say features are "complete" without checking \`TODO.md\` + active roadmaps for unwired, deferred, or blocked items, and always inspect live T3 threads including child subagents (\`t3_thread_list(includeSubagents=true)\`) before claiming idle or recommending a rotation.
-2. **Always Load Project Skills:** Load the standing orchestrator Skills (\`pc-dev-workspace\`, \`t3-code-agent\`, \`project-drive-sync\`) even on casual, leading, or observational project, dataset, asset, requirement, or status prompts without explicit mentions -- including \`"should we / shouldn't we"\`, \`"could we / can we / can't we"\`, \`"is it / is X"\`, \`"i assume..."\`, \`"wait so..."\`, \`"did you..."\`, \`"why is..."\`, \`"which is better"\`, \`"seems like / looks idle / i noticed"\`, \`"question..."\`, and \`"..., yes?"\` -- not only on formal supervision ticks.
-3. **Superseded Terms & Hard Violations:** When older docs, templates, or summaries conflict with newer operator directives, the newest entry in \`docs/reference/requirements/operator-words.md\` always wins; flag hard governance violations (such as \`freshSession: true\` on the Main Orchestrator, skipping read-only adversarial verification, or hiding \`Blocked\`/\`PARTIAL\`/\`STUB\` work) directly as \`VIOLATION\`.
+  "web-instructions": `1. **Zero-Parrot / Verify-First:** Never repeat or extrapolate project status, datasets, assets, code, or requirements from conversation memory; verify against live repository, Drive, or tool evidence first, and begin every substantive project reply with a 1-line \`Verified against:\` header naming the checked source (or \`Verified against: none (unverified)\` if no live check ran). Never say features are "complete" without checking \`TODO.md\` + active roadmaps for unwired, deferred, or blocked items, and always inspect live T3 threads including subagents (\`t3_thread_list(includeSubagents=true)\`) before claiming idle or rotation. Hard single-project scope lock: always pass \`projectId\` on T3 calls and use \`allProjects=true\` only when explicitly asked for a cross-project fleet view.
+2. **Always Load Project Skills:** Load the five core standing Skills (\`pc-dev-workspace\`, \`t3-code-agent\`, \`project-drive-sync\`, \`supervisor-workflows\`, \`web-session-handoff\`) even on casual, leading, or observational project, dataset, asset, requirement, or status prompts without explicit mentions -- including \`"should we / shouldn't we"\`, \`"could we / can we / can't we"\`, \`"is it / is X"\`, \`"i assume..."\`, \`"wait so..."\`, \`"did you..."\`, \`"why is..."\`, \`"which is better"\`, \`"seems like / looks idle / i noticed"\`, \`"question..."\`, and \`"..., yes?"\` -- not only on formal supervision ticks.
+3. **Superseded Terms & Hard Violations:** When older docs, templates, or summaries conflict with newer directives, the newest entry in \`docs/reference/requirements/operator-words.md\` always wins; flag hard governance violations (such as \`freshSession: true\` on the Main Orchestrator, skipping read-only adversarial verification, or hiding \`Blocked\`/\`PARTIAL\`/\`STUB\` work) directly as \`VIOLATION\`.
 `,
   "web-handoff": `# Web Session Handoff (generic project)
 
 You are closing a Web orchestrator session for <project-id>. Produce a handoff a
-stranger can execute, not a narrative of what happened.
+stranger can execute, not a narrative. Open the continuation in a brand-new chat:
+use a fresh chat instead of pasting into an existing long chat.
 
 ## Step 1 - Flush durable state first
-Before drafting anything, write every unsaved decision, rejected dead end, and
-verified research finding into durable artifacts: docs/, research/, and the Drive
-INDEX. Never seed AI prose into
+Before drafting, write every unsaved decision, rejected dead end, and
+verified research finding into durable artifacts: docs/, research/, and the raw
+.md Drive INDEX.md (mandatory docs/ folder). Never seed AI prose into
 docs/reference/requirements/operator-words.md; that file is human-only Rank-1
-authority holding verbatim operator words.
+verbatim authority.
 
 ## Step 2 - Emit a pointer-only handoff prompt (<= 20 lines)
-- Pointers only: <project-id>, repository paths, the Drive INDEX path, and active
-  doc locations. No pasted logs, no code dumps, no cached status prose.
+- Pointers only: <project-id>, repository paths, the raw .md INDEX.md path, docs/
+  locations, and active docs. No pasted logs, no code dumps, no cached status.
 - <= 5 standing constraints or rejected dead ends, each with an explicit WHY.
 - One KNOWN GAP: line per unverified, blocked, or open item.
 - Stranger Test: a fresh session with zero prior memory must orient from these
-  pointers plus live tools alone, without trusting any stale claim.
+  pointers and live tools alone, without trusting stale claims.
 
 ## Step 3 - Incoming session protocol
-Verify live state directly: t3_thread_list(includeSubagents=true), the Drive INDEX,
-docs/reference/requirements/operator-words.md, and TODO.md plus active roadmaps.
-Open the first reply with a 1-line \`Verified against: ...\` header, then STOP so the
-operator decides the next prompt. Never auto-dispatch, never auto-launch a worker,
-and never act unasked.
+Open a brand-new chat; verify live state directly:
+t3_thread_list(includeSubagents=true), the raw .md Drive INDEX.md, docs/,
+docs/reference/requirements/operator-words.md, TODO.md, and active roadmaps.
+Resolve any model tier via \`node scripts/agent/overwatch.mjs models\` before
+launching work. Open the first reply with a 1-line \`Verified against: ...\` header,
+then STOP so the operator decides the next prompt: never auto-dispatch, never
+auto-launch a worker, never act unasked, and act only on the operator's next
+prompt.
 
 Generate this prompt with: node scripts/agent/overwatch.mjs prompt --kind web-handoff
 `,
   "web-schedule": `# Web Supervision Schedule (generic project)
 
-Web Supervisor <project-id> (scheduled/fast tier). Invoke \`supervisor-workflows\` (\`hourly-wakeup\`/\`supervision-check\`) + \`pc-dev-workspace\`, \`t3-code-agent\`, \`project-drive-sync\`.
+Web Supervisor <project-id> (scheduled/fast tier). Invoke \`supervisor-workflows\` (\`hourly-wakeup\`/\`supervision-check\`) + \`pc-dev-workspace\`, \`t3-code-agent\`, \`project-drive-sync\`; sync \`overwatch-*\` role skills via \`agent-overwatch skills sync --apply\`.
 
 1. \`node scripts/agent/overwatch.mjs wakeup --repo . --json\`: single-plane T3 telemetry is truth; open \`Verified against:\`.
 2. QUEUE_CLEANUP: inspect \`t3_queue\` (message + \`targetRunId\`) before \`settle\`; cancel only verified handled-callback/stale/duplicate, never blind-cancel live work, promote follow-ups, drain \`STALE_QUEUE_CALLBACKS\` (\`session-record --queued-stale 0\` after evidence in \`_handoff/HANDOFF.md\`).
-3. DRIVE_RECEIPT: \`code/_DRIVE_SYNC_RECEIPT.json\` SHA vs \`HEAD\` not \`INDEX\` (\`DRIVE_CODE_STALE_HEAD\` / \`DRIVE_CODE_RECEIPT_STALE\`).
-4. ORCHESTRATOR_GATE: rotate at \`>= 150m\`, \`>= 800\` items, \`>= 30\` runs, or \`SESSION_COMPACTED\`; Dedicated Cron Supervisor healthy; NEVER run cron on Main Orchestrator.
-5. STALL_&_PARALLEL: \`2-4\` lanes, explicit \`modelSelection\`, \`25m\` watchdog, delegate slices, reject PARTIAL/STUB via Anti-Substitution.
+3. DRIVE_RECEIPT: \`code/_DRIVE_SYNC_RECEIPT.json\` SHA vs \`HEAD\` (raw \`INDEX.md\` + \`docs/\` + \`--audit-workspace\`; \`DRIVE_CODE_STALE_HEAD\` / \`DRIVE_CODE_RECEIPT_STALE\`).
+4. ORCHESTRATOR_GATE: rotate at \`>= 150m\`, \`>= 800\` items, \`>= 30\` runs, or \`SESSION_COMPACTED\`; Dedicated Cron Supervisor healthy; NEVER run cron on Main Orchestrator; 1x/hour Web cadence when a 20m T3 cron is active.
+5. STALL_&_PARALLEL: \`2-4\` lanes, explicit \`modelSelection\` via \`overwatch.mjs models --tier <tier>\` (incl \`cron\`), \`25m\` watchdog, event-driven \`delegate_task\`, reject PARTIAL/STUB via Anti-Substitution, delta-only <=12 lines when healthy.
 6. EXTERNAL_SEARCH: one cited query hourly (\`>= 90m\` stale) or \`NO_NEW_WAVE_DELTA\` if unchanged.
 
 Steer active timer-loop thread(s) via \`t3_thread_send\` explicit \`mode: "steer"\` (default; never on initial launches); queue/restart only when intentionally queueing or restarting. \`1x hourly max\`; rotate \`12-15 wakeups via web-handoff\`; 11-scenario recovery.
@@ -1668,11 +1672,11 @@ docs/reference/requirements/operator-words.md entry as authoritative.
 
 Brief: {{BRIEF}}
 
-Flush decisions/dead ends/research to docs/, research/, Drive INDEX first
-(never operator-words.md). Emit <= 20-line pointer handoff: <project-id>,
-<= 5 constraints/dead ends + WHY, KNOWN GAP:, Stranger Test. Incoming checks
-t3_thread_list(includeSubagents=true), INDEX, operator-words.md, TODO.md,
-opens with Verified against:, then STOP.
+Flush decisions/dead ends/research to docs/, research/, raw .md INDEX.md
+(keep operator-words.md human-only). Open brand-new chat; emit <= 20-line
+pointer handoff: <project-id>, <= 5 constraints+WHY, KNOWN GAP:, Stranger Test.
+Incoming uses overwatch.mjs models, checks t3_thread_list(includeSubagents=true),
+INDEX.md, docs/, operator-words.md, TODO.md, opens with Verified against:, STOP.
 `,
   "web-schedule": `# Web Supervision Schedule pointer
 
