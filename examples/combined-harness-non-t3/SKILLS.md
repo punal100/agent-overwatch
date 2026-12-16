@@ -7,7 +7,7 @@
 | [`pc-dev-workspace`](../../orchestrator/skills/pc-dev-workspace/SKILL.md) | **Required** | Host-level discipline, one-plane budget, inbox wakeups, rotation, recovery |
 | [`opencode-agent`](../../orchestrator/skills/opencode-agent/SKILL.md) | **Required** | Automated lanes, repo-scoped daemon control, transport fallback, model pinning |
 | [`antigravity-agent`](../../orchestrator/skills/antigravity-agent/SKILL.md) | **Required** | Interactive-only boundary, read-only telemetry, in-session self-rotation |
-| [`project-drive-sync`](../../orchestrator/skills/project-drive-sync/SKILL.md) | Optional | Only when the project uses the six-part Drive layout |
+| [`project-drive-sync`](../../orchestrator/skills/project-drive-sync/SKILL.md) | Optional | Only when the project uses the strict seven-part raw `.md` Drive layout |
 
 Do **not** import `t3-code-agent` unless T3 is actually connected; this set does not use native T3 messaging or scheduling.
 

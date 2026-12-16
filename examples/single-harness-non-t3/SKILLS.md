@@ -7,7 +7,7 @@
 | OpenCode Desktop | [`pc-dev-workspace`](../../orchestrator/skills/pc-dev-workspace/SKILL.md) + [`opencode-agent`](../../orchestrator/skills/opencode-agent/SKILL.md) | Use `opencode-ctl.mjs --transport auto|http|cli`; direct daemon control |
 | Antigravity Desktop | [`pc-dev-workspace`](../../orchestrator/skills/pc-dev-workspace/SKILL.md) + [`antigravity-agent`](../../orchestrator/skills/antigravity-agent/SKILL.md) | Interactive/single-user only; in-session self-rotation |
 | Generic CLI harness | [`pc-dev-workspace`](../../orchestrator/skills/pc-dev-workspace/SKILL.md) + the matching adapter under [`harness/adapters/generic/`](../../harness/adapters/generic/) | Same inbox, writer, verifier, and privacy rules |
-| Any set with Drive | add [`project-drive-sync`](../../orchestrator/skills/project-drive-sync/SKILL.md) | Only if the project uses the six-part Drive layout |
+| Any set with Drive | add [`project-drive-sync`](../../orchestrator/skills/project-drive-sync/SKILL.md) | Only if the project uses the strict seven-part raw `.md` Drive layout |
 
 Do **not** import `t3-code-agent` for this set unless you actually connect T3. It would add a control plane that the standalone inbox does not need.
 

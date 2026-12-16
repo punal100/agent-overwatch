@@ -6,9 +6,16 @@ description: Use when closing out a milestone or release through Drive sync, com
 
 Use only during Drive closeout or sync. Keep the repository clean, receipts fresh, transfers single-flight, and error handling classified.
 
+## Strict 7-Part Raw `.md` Workspace
+
+- Every project workspace follows the strict seven-part Drive layout: `INDEX.md` (raw UTF-8 `.md` pointer map), `code/`, mandatory dedicated `docs/` (`docs/releases/*.md`, `docs/decisions/*.md`), focused `research/<topic>/*.md`, dated `results/YYYY-MM-DD-<label>/`, `data/`, and immutable `snapshots/YYYY-MM-DD-<milestone>/`.
+- Raw `.md` only for agent-consumed text docs (`INDEX.md`, `docs/`, `research/`, `results/`): never create native Google Docs (`application/vnd.google-apps.document`), `.doc`, or `.docx`, and never leave same-stem Google Doc + `.md` sibling duplicates in one folder or a root/archive split. Author with local single-flight `rclone copyto` / `drive-code-sync.mjs` or raw `.md` upload.
+- Keep `INDEX.md` a `<=1-page pointer map`; split docs above `50 KB` (`51200` B) and keep each `research/` directory at or under `25` files instead of a catch-all dump. `code/` and `snapshots/` are never edited in place.
+
 ## Preconditions & Closeout
 
 - Load this skill only when the milestone or slice is ready for Drive closeout; routine coding and verification must not invoke Drive sync.
+- Before closeout, run the strictly read-only workspace audit: `node scripts/agent/drive-code-sync.mjs --audit-workspace --remote <remote>:<project> --strict --json` (or `overwatch.mjs sync --audit-workspace ...`; `--fixture <json>` for offline snapshots). It calls only `rclone lsjson` and never mutates Drive; findings are `DRIVE_MISSING_INDEX_MD`, `DRIVE_MISSING_DOCS_FOLDER`, `DRIVE_NON_MARKDOWN_DOC`, `DRIVE_DUPLICATE_STEM_FORMATS`, `DRIVE_DOC_MONOLITH_OR_CATCHALL`, and `DRIVE_MISSING_COMPLETE_MARKER`. Fix raw `.md`/`docs/`/monolith/split-format findings before shipping.
 - Confirm the working tree is clean for tracked files before `--apply`, commit all intended changes, and confirm `.agent-harness.local.json` is gitignored and untracked. Never add it or any local override to the sync set; the tool's git-whitelist and exclusion guards must keep it out of Drive mirrors.
 - Preview first with `node scripts/agent/drive-code-sync.mjs --repo . --remote <remote>:<project>/code` (dry-run default). Apply only after reviewing the plan: `node scripts/agent/drive-code-sync.mjs --repo . --remote <remote>:<project>/code --apply --check-dedupe`.
 - Let `--apply` write `.cache/drive-sync-receipt.json` and upload `_DRIVE_SYNC_RECEIPT.json`; confirm the receipt `schemaVersion`, `head`, `syncedAt`, and clean status before declaring closeout complete.
@@ -23,4 +30,4 @@ Use only during Drive closeout or sync. Keep the repository clean, receipts fres
 
 ## References
 
-- [`references/drive-error-classification.md`](references/drive-error-classification.md) - Contains the 3-way error decision matrix, sync receipt schema, and multi-machine lock safety rules; load when a sync fails, a receipt or dedupe check needs interpretation, or lock contention must be resolved.
+- [`references/drive-error-classification.md`](references/drive-error-classification.md) - Contains the 3-way error decision matrix, sync receipt schema, multi-machine lock safety rules, and workspace hygiene audit finding notes; load when a sync fails, an audit finding or receipt/dedupe check needs interpretation, or lock contention must be resolved.

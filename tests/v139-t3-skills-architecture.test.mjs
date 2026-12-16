@@ -47,13 +47,23 @@ import {
   collectWakeup,
   recordSessionState,
 } from "../harness/tools/overwatch.mjs";
-import { collectWhitelist, buildRcloneArgs } from "../harness/tools/drive-code-sync.mjs";
+import {
+  collectWhitelist,
+  buildRcloneArgs,
+  auditDriveWorkspace,
+  buildAuditWorkspaceRcloneArgs,
+  parseSyncArgs,
+  DEFAULT_AUDIT_MAX_DOC_BYTES,
+  DEFAULT_AUDIT_MAX_DIR_FILES,
+  DRIVE_WORKSPACE_FINDING_CODES,
+} from "../harness/tools/drive-code-sync.mjs";
 import { cleanGitEnv } from "../harness/tools/harness-config.mjs";
 import { verifyReleaseIntegrity } from "../scripts/verify-release.mjs";
 import { PACKAGE_VERSION } from "../installer/version.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OVERWATCH_BIN = path.join(REPO_ROOT, "harness", "tools", "overwatch.mjs");
+const DRIVE_SYNC_BIN = path.join(REPO_ROOT, "harness", "tools", "drive-code-sync.mjs");
 const AGENT_OVERWATCH_BIN = path.join(REPO_ROOT, "bin", "agent-overwatch.mjs");
 const VERIFY_RELEASE_BIN = path.join(REPO_ROOT, "scripts", "verify-release.mjs");
 const RM_OPTS = { recursive: true, force: true, maxRetries: 5, retryDelay: 50 };
@@ -1638,5 +1648,627 @@ test("v1.3.9 architecture: release metadata, docs, changelog, operator words, te
     assert.match(joined, /found v1\.x tag/);
   } finally {
     fs.rmSync(badReleaseDir, RM_OPTS);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// P23: Strict 7-part raw .md Google Drive standard & read-only workspace audit.
+// ---------------------------------------------------------------------------
+
+function p23CleanSnapshot() {
+  return [
+    { Path: "INDEX.md", Size: 512, IsDir: false },
+    { Path: "docs", Size: -1, IsDir: true },
+    { Path: "docs/releases/2026-12-15-v1.md", Size: 1024, IsDir: false },
+    { Path: "docs/decisions/adr-001-drive-layout.md", Size: 900, IsDir: false },
+    { Path: "research", Size: -1, IsDir: true },
+    { Path: "research/topic-a", Size: -1, IsDir: true },
+    { Path: "research/topic-a/brief.md", Size: 2048, IsDir: false },
+    { Path: "research/topic-b/brief.md", Size: 2048, IsDir: false },
+    { Path: "results/2026-12-15-release", Size: -1, IsDir: true },
+    { Path: "results/2026-12-15-release/summary.md", Size: 1500, IsDir: false },
+    { Path: "results/2026-12-15-release/_COMPLETE.json", Size: 300, IsDir: false },
+    { Path: "results/archive/2025-01-01-old", Size: -1, IsDir: true },
+    { Path: "results/archive/2025-01-01-old/summary.md", Size: 100, IsDir: false },
+    { Path: "snapshots/2026-12-15-milestone", Size: -1, IsDir: true },
+    { Path: "snapshots/2026-12-15-milestone/README.md", Size: 100, IsDir: false },
+    { Path: "snapshots/2026-12-15-milestone/_COMPLETE.json", Size: 100, IsDir: false },
+    { Path: "code/src/app.js", Size: 1000, IsDir: false },
+    { Path: "data/dataset.bin", Size: 1048576, IsDir: false },
+  ];
+}
+
+function p23DirtySnapshot() {
+  const entries = [
+    { Path: "INDEX", Size: -1, MimeType: "application/vnd.google-apps.document", IsDir: false },
+    { Path: "research", Size: -1, IsDir: true },
+    { Path: "research/catchall", Size: -1, IsDir: true },
+    { Path: "PLAN.md", Size: 10, IsDir: false },
+    { Path: "archive/PLAN.docx", Size: 10, IsDir: false },
+    { Path: "results/2026-12-16-run/summary.docx", Size: 10, IsDir: false },
+    { Path: "results/2026-12-16-run/huge.md", Size: 60000, IsDir: false },
+  ];
+  for (let i = 0; i < 26; i++) {
+    entries.push({ Path: `research/catchall/f${String(i).padStart(2, "0")}.md`, Size: 10, IsDir: false });
+  }
+  return entries;
+}
+
+function p23ReadBundle(relSkillDir) {
+  const parts = [readRepoFile(`${relSkillDir}/SKILL.md`)];
+  const refsDir = path.join(REPO_ROOT, ...relSkillDir.split("/"), "references");
+  for (const full of walkFiles(refsDir, { extensions: [".md"] })) parts.push(fs.readFileSync(full, "utf8"));
+  return parts.join("\n");
+}
+
+test("v1.3.9 P23: auditDriveWorkspace passes a clean 7-part raw .md snapshot and detects all six finding codes", () => {
+  assert.deepEqual([...DRIVE_WORKSPACE_FINDING_CODES], [
+    "DRIVE_MISSING_INDEX_MD",
+    "DRIVE_MISSING_DOCS_FOLDER",
+    "DRIVE_NON_MARKDOWN_DOC",
+    "DRIVE_DUPLICATE_STEM_FORMATS",
+    "DRIVE_DOC_MONOLITH_OR_CATCHALL",
+    "DRIVE_MISSING_COMPLETE_MARKER",
+  ]);
+  assert.equal(DEFAULT_AUDIT_MAX_DOC_BYTES, 51200);
+  assert.equal(DEFAULT_AUDIT_MAX_DIR_FILES, 25);
+
+  const clean = auditDriveWorkspace(p23CleanSnapshot());
+  assert.equal(clean.ok, true);
+  assert.deepEqual(clean.findings, []);
+  assert.equal(clean.maxDocBytes, 51200);
+  assert.equal(clean.maxDirFiles, 25);
+  assert.equal(clean.ignoredUnsafeEntries, 0);
+  assert.equal(clean.findings.length, 0);
+  for (const code of DRIVE_WORKSPACE_FINDING_CODES) assert.equal(clean.counts[code], 0, `clean snapshot must have zero ${code}`);
+
+  // 1. DRIVE_MISSING_INDEX_MD - plain missing, native Google Doc, and .docx INDEX variants.
+  const missingIndex = auditDriveWorkspace(p23CleanSnapshot().filter((entry) => entry.Path !== "INDEX.md"));
+  const missingIndexFinding = missingIndex.findings.find((finding) => finding.code === "DRIVE_MISSING_INDEX_MD");
+  assert.equal(Boolean(missingIndexFinding), true);
+  assert.equal(missingIndexFinding.path, "INDEX.md");
+  assert.match(missingIndexFinding.detail, /Root INDEX\.md is missing/);
+  assert.equal(missingIndex.counts.DRIVE_MISSING_INDEX_MD, 1);
+
+  const googleIndex = p23CleanSnapshot().filter((entry) => entry.Path !== "INDEX.md");
+  googleIndex.push({ Path: "INDEX", Size: -1, MimeType: "application/vnd.google-apps.document", IsDir: false });
+  const googleIndexResult = auditDriveWorkspace(googleIndex);
+  const googleIndexFinding = googleIndexResult.findings.find((finding) => finding.code === "DRIVE_MISSING_INDEX_MD");
+  assert.equal(googleIndexFinding.found, "INDEX");
+  assert.equal(googleIndexFinding.foundFormat, "google-doc");
+  assert.match(googleIndexFinding.detail, /native Google Doc/);
+  assert.equal(googleIndexResult.counts.DRIVE_NON_MARKDOWN_DOC, 1, "native Google Doc INDEX is also a non-markdown doc");
+
+  const docxIndex = p23CleanSnapshot().filter((entry) => entry.Path !== "INDEX.md");
+  docxIndex.push({ Path: "INDEX.docx", Size: 1234, IsDir: false });
+  const docxIndexResult = auditDriveWorkspace(docxIndex);
+  const docxIndexFinding = docxIndexResult.findings.find((finding) => finding.code === "DRIVE_MISSING_INDEX_MD");
+  assert.equal(docxIndexFinding.found, "INDEX.docx");
+  assert.equal(docxIndexFinding.foundFormat, "doc");
+  assert.match(docxIndexFinding.detail, /\.doc\/\.docx/);
+
+  // 2. DRIVE_MISSING_DOCS_FOLDER - missing directory/files vs present directory shell.
+  const missingDocs = auditDriveWorkspace(p23CleanSnapshot().filter((entry) => !entry.Path.toLowerCase().startsWith("docs")));
+  assert.equal(missingDocs.findings.filter((finding) => finding.code === "DRIVE_MISSING_DOCS_FOLDER").length, 1);
+  assert.equal(missingDocs.findings.find((finding) => finding.code === "DRIVE_MISSING_DOCS_FOLDER").path, "docs/");
+  const emptyDocsShell = auditDriveWorkspace([
+    { Path: "INDEX.md", Size: 20, IsDir: false },
+    { Path: "docs", Size: -1, IsDir: true },
+  ]);
+  const emptyDocsFinding = emptyDocsShell.findings.find((finding) => finding.code === "DRIVE_MISSING_DOCS_FOLDER");
+  assert.equal(emptyDocsFinding.path, "docs/");
+  assert.equal(emptyDocsFinding.empty, true);
+  assert.match(emptyDocsFinding.detail, /empty shell/);
+  const impliedDocs = auditDriveWorkspace([
+    { Path: "INDEX.md", Size: 20, IsDir: false },
+    { Path: "docs/releases/v1.md", Size: 20, IsDir: false },
+  ]);
+  assert.equal(impliedDocs.ok, true, "files under docs/ imply the dedicated folder exists");
+
+  // 3. DRIVE_NON_MARKDOWN_DOC - native docx and .doc/.docx in root, docs/, research/, results/ only.
+  const nonMarkdown = p23CleanSnapshot();
+  nonMarkdown.push(
+    { Path: "ROOT-NOTE.docx", Size: 12, IsDir: false },
+    { Path: "docs/releases/old.docx", Size: 12, IsDir: false },
+    { Path: "research/topic-a/legacy.doc", Size: 12, IsDir: false },
+    { Path: "research/topic-a/native", Size: -1, IsDir: false },
+    { Path: "results/2026-12-15-release/export.docx", Size: 12, IsDir: false },
+    { Path: "code/ignored.docx", Size: 12, IsDir: false },
+    { Path: "data/ignored.doc", Size: 12, IsDir: false },
+    { Path: "snapshots/2026-12-15-milestone/ignored.docx", Size: 12, IsDir: false },
+  );
+  const nonMarkdownResult = auditDriveWorkspace(nonMarkdown);
+  const nonMarkdownPaths = nonMarkdownResult.findings.filter((finding) => finding.code === "DRIVE_NON_MARKDOWN_DOC").map((finding) => finding.path).sort();
+  assert.deepEqual(nonMarkdownPaths, [
+    "ROOT-NOTE.docx",
+    "docs/releases/old.docx",
+    "research/topic-a/legacy.doc",
+    "research/topic-a/native",
+    "results/2026-12-15-release/export.docx",
+  ]);
+  assert.equal(nonMarkdownResult.findings.find((finding) => finding.path === "research/topic-a/native").foundFormat, "google-doc");
+
+  // 4. DRIVE_DUPLICATE_STEM_FORMATS - same folder, .md.docx virtual stems, and root/archive splits.
+  const duplicates = p23CleanSnapshot();
+  duplicates.push(
+    { Path: "docs/report.md", Size: 10, IsDir: false },
+    { Path: "docs/report.docx", Size: 10, IsDir: false },
+    { Path: "research/topic-c/notes.md", Size: 10, IsDir: false },
+    { Path: "research/topic-c/notes", Size: -1, MimeType: "application/vnd.google-apps.document", IsDir: false },
+    { Path: "docs/plan.md", Size: 10, IsDir: false },
+    { Path: "docs/plan.md.docx", Size: -1, MimeType: "application/vnd.google-apps.document", IsDir: false },
+    { Path: "PLAN-ROOT.md", Size: 10, IsDir: false },
+    { Path: "archive/PLAN-ROOT", Size: -1, MimeType: "application/vnd.google-apps.document", IsDir: false },
+    { Path: "OLD-ROOT.docx", Size: 10, IsDir: false },
+    { Path: "archive/OLD-ROOT.md", Size: 10, IsDir: false },
+    { Path: "docs/two-a.md", Size: 10, IsDir: false },
+    { Path: "docs/two-b.md", Size: 10, IsDir: false },
+  );
+  const duplicateResult = auditDriveWorkspace(duplicates);
+  const duplicateFindings = duplicateResult.findings.filter((finding) => finding.code === "DRIVE_DUPLICATE_STEM_FORMATS");
+  const duplicatePairs = duplicateFindings.map((finding) => [...finding.paths].sort().join(" | ")).sort();
+  assert.deepEqual(duplicatePairs, [
+    "OLD-ROOT.docx | archive/OLD-ROOT.md",
+    "PLAN-ROOT.md | archive/PLAN-ROOT",
+    "docs/plan.md | docs/plan.md.docx",
+    "docs/report.docx | docs/report.md",
+    "research/topic-c/notes | research/topic-c/notes.md",
+  ].sort());
+  assert.equal(duplicateFindings.some((finding) => finding.paths.includes("docs/two-a.md") || finding.paths.includes("docs/two-b.md")), false, "distinct .md stems must not be flagged as duplicates");
+  assert.equal(duplicateResult.counts.DRIVE_DUPLICATE_STEM_FORMATS, 5);
+
+  // 5. DRIVE_DOC_MONOLITH_OR_CATCHALL - exact thresholds, custom thresholds, and non-md exclusions.
+  const monolith = p23CleanSnapshot();
+  monolith.push(
+    { Path: "docs/exact.md", Size: 51200, IsDir: false },
+    { Path: "docs/over.md", Size: 51201, IsDir: false },
+    { Path: "data/big.txt", Size: 90000, IsDir: false },
+  );
+  const monolithResult = auditDriveWorkspace(monolith);
+  const monolithFindings = monolithResult.findings.filter((finding) => finding.code === "DRIVE_DOC_MONOLITH_OR_CATCHALL");
+  assert.equal(monolithFindings.length, 1);
+  assert.equal(monolithFindings[0].kind, "monolith");
+  assert.equal(monolithFindings[0].path, "docs/over.md");
+  assert.equal(monolithFindings[0].bytes, 51201);
+  assert.equal(monolithFindings[0].maxDocBytes, 51200);
+  const customDocResult = auditDriveWorkspace([
+    { Path: "INDEX.md", Size: 10, IsDir: false },
+    { Path: "docs", Size: -1, IsDir: true },
+    { Path: "docs/exact.md", Size: 100, IsDir: false },
+    { Path: "docs/over.md", Size: 101, IsDir: false },
+  ], { maxDocBytes: 100 });
+  assert.deepEqual(customDocResult.findings.filter((finding) => finding.code === "DRIVE_DOC_MONOLITH_OR_CATCHALL").map((finding) => finding.path), ["docs/over.md"]);
+  assert.equal(customDocResult.maxDocBytes, 100);
+
+  const catchall = p23CleanSnapshot();
+  for (let i = 0; i < 24; i++) {
+    catchall.push({ Path: `research/topic-a/extra-${String(i).padStart(2, "0")}.md`, Size: 10, IsDir: false });
+  }
+  const exactCatchall = auditDriveWorkspace(catchall);
+  assert.equal(exactCatchall.findings.some((finding) => finding.code === "DRIVE_DOC_MONOLITH_OR_CATCHALL"), false, "25 files in a research/ directory is the exact allowed boundary");
+  catchall.push({ Path: "research/topic-a/extra-over.md", Size: 10, IsDir: false });
+  const overCatchall = auditDriveWorkspace(catchall);
+  const catchallFinding = overCatchall.findings.find((finding) => finding.code === "DRIVE_DOC_MONOLITH_OR_CATCHALL");
+  assert.equal(catchallFinding.kind, "catchall");
+  assert.equal(catchallFinding.path, "research/topic-a");
+  assert.equal(catchallFinding.fileCount, 26);
+  assert.equal(catchallFinding.maxDirFiles, 25);
+  const flatResearch = [
+    { Path: "INDEX.md", Size: 10, IsDir: false },
+    { Path: "docs", Size: -1, IsDir: true },
+  ];
+  for (let i = 0; i < 3; i++) flatResearch.push({ Path: `research/flat-${i}.md`, Size: 10, IsDir: false });
+  const flatResult = auditDriveWorkspace(flatResearch, { maxDirFiles: 2 });
+  const flatFinding = flatResult.findings.find((finding) => finding.code === "DRIVE_DOC_MONOLITH_OR_CATCHALL");
+  assert.equal(flatFinding.kind, "catchall");
+  assert.equal(flatFinding.path, "research");
+  assert.equal(flatFinding.fileCount, 3);
+  assert.equal(flatFinding.maxDirFiles, 2);
+
+  // 6. DRIVE_MISSING_COMPLETE_MARKER - results/snapshots bundles, archive exemptions, and nested markers.
+  const missingMarkers = p23CleanSnapshot();
+  missingMarkers.push(
+    { Path: "results/2026-12-16-run/summary.md", Size: 10, IsDir: false },
+    { Path: "results/2026-12-16-nested/summary.md", Size: 10, IsDir: false },
+    { Path: "results/2026-12-16-nested/sub/_COMPLETE.json", Size: 10, IsDir: false },
+    { Path: "snapshots/2026-12-16-milestone/README.md", Size: 10, IsDir: false },
+    { Path: "results/ARCHIVED-2025-01-01-old/summary.md", Size: 10, IsDir: false },
+    { Path: "snapshots/_archive/2025-01-01-old/README.md", Size: 10, IsDir: false },
+    { Path: "results/2026-12-16-complete/summary.md", Size: 10, IsDir: false },
+    { Path: "results/2026-12-16-complete/_COMPLETE.json", Size: 10, IsDir: false },
+  );
+  const missingMarkersResult = auditDriveWorkspace(missingMarkers);
+  const markerFindings = missingMarkersResult.findings.filter((finding) => finding.code === "DRIVE_MISSING_COMPLETE_MARKER");
+  assert.deepEqual(markerFindings.map((finding) => finding.path).sort(), [
+    "results/2026-12-16-nested",
+    "results/2026-12-16-run",
+    "snapshots/2026-12-16-milestone",
+  ]);
+  for (const finding of markerFindings) {
+    assert.equal(finding.marker, "_COMPLETE.json");
+    assert.match(finding.detail, /missing _COMPLETE\.json/);
+  }
+});
+
+test("v1.3.9 P23: auditDriveWorkspace handles edge cases, unsafe paths, alternate shapes, and deterministic ordering", () => {
+  const empty = auditDriveWorkspace(null);
+  assert.equal(empty.ok, false);
+  assert.deepEqual(empty.findings.map((finding) => finding.code), ["DRIVE_MISSING_INDEX_MD", "DRIVE_MISSING_DOCS_FOLDER"]);
+  const emptyObject = auditDriveWorkspace({ entries: [] });
+  assert.deepEqual(emptyObject.findings.map((finding) => finding.code), ["DRIVE_MISSING_INDEX_MD", "DRIVE_MISSING_DOCS_FOLDER"]);
+
+  const driveLetter = String.fromCharCode(67);
+  const unsafe = [
+    { Path: "../escape.md", Size: 10, IsDir: false },
+    { Path: "/absolute.md", Size: 10, IsDir: false },
+    { Path: `${driveLetter}:/abs/evil.md`, Size: 10, IsDir: false },
+    { Path: `${driveLetter}:\\abs\\evil2.md`, Size: 10, IsDir: false },
+    { Path: "docs/../escape.md", Size: 10, IsDir: false },
+    { Path: "docs//double.md", Size: 10, IsDir: false },
+    { Path: "bad\u0000name.md", Size: 10, IsDir: false },
+    { Path: "./", Size: 10, IsDir: false },
+    null,
+    { Path: 42, Size: 10, IsDir: false },
+  ];
+  const safeEntries = [
+    { Path: "Index.MD", Name: "Index.MD", Size: 20, IsDir: false },
+    { Path: "docs\\releases\\ok.md", Size: 20, IsDir: false },
+    { Path: "docs/", Size: -1, IsDir: true },
+    { Path: "UPPER.MD", Size: 20, IsDir: false },
+  ];
+  const normalized = auditDriveWorkspace([...unsafe, ...safeEntries, ...safeEntries]);
+  assert.equal(normalized.ignoredUnsafeEntries, unsafe.length, "null/malformed/unsafe paths must be ignored and counted");
+  assert.equal(normalized.entries, safeEntries.length, "duplicate snapshot entries must collapse deterministically");
+  assert.equal(normalized.ok, true, "case/backslash-normalized safe entries satisfy the clean standard");
+
+  const objectShape = auditDriveWorkspace({
+    entries: [
+      { Path: "INDEX.md", Size: 10, IsDir: false },
+      { Path: "docs", Size: -1, IsDir: true },
+      { Path: "docs/releases/a.md", Size: 10, IsDir: false },
+    ],
+  });
+  assert.equal(objectShape.ok, true, "{ entries: [...] } snapshot wrapper is accepted");
+  const filesShape = auditDriveWorkspace({
+    files: [
+      { Path: "INDEX.md", Size: 10, IsDir: false },
+      { Path: "docs/releases/a.md", Size: 10, IsDir: false },
+    ],
+  });
+  assert.equal(filesShape.ok, true, "{ files: [...] } snapshot wrapper is accepted");
+
+  const directorySizeMinusOne = auditDriveWorkspace([
+    { Path: "INDEX.md", Size: 10, IsDir: false },
+    { Path: "docs", Size: -1, IsDir: true },
+    { Path: "docs/releases/a.md", Size: 10, IsDir: false },
+    { Path: "results/2026-12-15-run", Size: -1, IsDir: true },
+    { Path: "results/2026-12-15-run/summary.md", Size: 10, IsDir: false },
+    { Path: "results/2026-12-15-run/_COMPLETE.json", Size: 10, IsDir: false },
+  ]);
+  assert.equal(directorySizeMinusOne.ok, true, "directory Size -1 must not be mistaken for a native Google Doc");
+  const nativeNoMime = auditDriveWorkspace([
+    { Path: "INDEX.md", Size: 10, IsDir: false },
+    { Path: "docs", Size: -1, IsDir: true },
+    { Path: "docs/releases/a.md", Size: 10, IsDir: false },
+    { Path: "docs/legacy.docx", Size: -1, IsDir: false },
+  ]);
+  assert.equal(nativeNoMime.findings.find((finding) => finding.code === "DRIVE_NON_MARKDOWN_DOC").foundFormat, "google-doc");
+  const badOpts = auditDriveWorkspace(p23CleanSnapshot(), { maxDocBytes: 0, maxDirFiles: -5 });
+  assert.equal(badOpts.maxDocBytes, 51200);
+  assert.equal(badOpts.maxDirFiles, 25);
+
+  const orderingSnapshot = p23DirtySnapshot();
+  const first = auditDriveWorkspace(orderingSnapshot);
+  const reversed = auditDriveWorkspace([...orderingSnapshot].reverse());
+  assert.deepEqual(first.findings, reversed.findings, "findings order must be deterministic regardless of snapshot order");
+  assert.deepEqual(first.counts, reversed.counts);
+  assert.equal(new Set(first.findings.map((finding) => finding.code)).size, 6, "dirty snapshot must exercise all six finding codes");
+  for (const code of DRIVE_WORKSPACE_FINDING_CODES) assert.ok(first.counts[code] > 0, `dirty snapshot must emit ${code}`);
+});
+
+test("v1.3.9 P23: --audit-workspace CLI fixture/advisory/strict modes, custom thresholds, and overwatch sync delegation work offline", () => {
+  const parsed = parseSyncArgs([
+    "--audit-workspace",
+    "--remote", "gdrive:Projects/ExampleProject",
+    "--max-doc-bytes", "1234",
+    "--max-dir-files", "7",
+    "--strict",
+    "--json",
+    "--fixture", "snapshot.json",
+  ]);
+  assert.equal(parsed.auditWorkspace, true);
+  assert.equal(parsed.remote, "gdrive:Projects/ExampleProject");
+  assert.equal(parsed.maxDocBytes, 1234);
+  assert.equal(parsed.maxDirFiles, 7);
+  assert.equal(parsed.strict, true);
+  assert.equal(parsed.json, true);
+  assert.equal(parsed.fixture, path.resolve("snapshot.json"));
+  assert.throws(() => parseSyncArgs(["--max-doc-bytes", "0"]), /positive integer/);
+  assert.throws(() => parseSyncArgs(["--max-dir-files", "abc"]), /positive integer/);
+
+  const rcloneArgs = buildAuditWorkspaceRcloneArgs({ remote: "gdrive:Projects/ExampleProject", configPath: "/tmp/rclone.conf" });
+  assert.deepEqual(rcloneArgs, ["lsjson", "--recursive", "gdrive:Projects/ExampleProject", "--config", "/tmp/rclone.conf"]);
+  for (const forbidden of ["sync", "copy", "copyto", "move", "delete", "purge", "dedupe", "--apply", "--prune-remote", "--dry-run"]) {
+    assert.equal(rcloneArgs.includes(forbidden), false, `read-only audit args must never contain ${forbidden}`);
+  }
+  assert.throws(() => buildAuditWorkspaceRcloneArgs({ remote: "gdrive:" }), /non-empty subdirectory|must look like/i);
+
+  const helpRes = runNode([DRIVE_SYNC_BIN, "--help"]);
+  assert.equal(helpRes.status, 0, helpRes.stderr);
+  for (const token of ["--audit-workspace", "--max-doc-bytes", "--max-dir-files", "--strict", "--fixture", "rclone lsjson"]) {
+    assert.equal(helpRes.stdout.includes(token), true, `drive-code-sync --help must document ${token}`);
+  }
+  const overwatchHelp = runNode([OVERWATCH_BIN, "sync", "--help"]);
+  assert.equal(overwatchHelp.status, 0, overwatchHelp.stderr);
+  assert.equal(overwatchHelp.stdout.includes("--audit-workspace"), true, "overwatch.mjs sync --help must expose --audit-workspace");
+
+  const dir = tempDir("v139-drive-audit-");
+  try {
+    const cleanPath = writeJson(dir, "clean.json", p23CleanSnapshot());
+    const dirtyPath = writeJson(dir, "dirty.json", p23DirtySnapshot());
+    const thresholdPath = writeJson(dir, "thresholds.json", [
+      { Path: "INDEX.md", Size: 10, IsDir: false },
+      { Path: "docs", Size: -1, IsDir: true },
+      { Path: "docs/big.md", Size: 50, IsDir: false },
+      { Path: "research/topic", Size: -1, IsDir: true },
+      { Path: "research/topic/a.md", Size: 10, IsDir: false },
+      { Path: "research/topic/b.md", Size: 10, IsDir: false },
+    ]);
+    const filesBefore = fs.readdirSync(dir).sort();
+
+    const cleanCli = runNode([DRIVE_SYNC_BIN, "--audit-workspace", "--fixture", cleanPath, "--json", "--rclone", path.join(dir, "missing-rclone.exe")]);
+    assert.equal(cleanCli.status, 0, cleanCli.stderr || cleanCli.stdout);
+    const cleanPayload = JSON.parse(cleanCli.stdout);
+    assert.equal(cleanPayload.status, "clean");
+    assert.equal(cleanPayload.ok, true);
+    assert.equal(cleanPayload.readOnly, true);
+    assert.equal(cleanPayload.source, "fixture");
+    assert.equal(cleanPayload.strict, false);
+    assert.equal(cleanPayload.exitCode, 0);
+    assert.equal(cleanPayload.maxDocBytes, 51200);
+    assert.equal(cleanPayload.maxDirFiles, 25);
+    assert.deepEqual(cleanPayload.findings, []);
+    for (const code of DRIVE_WORKSPACE_FINDING_CODES) assert.equal(cleanPayload.counts[code], 0);
+
+    const cleanOverwatch = runNode([OVERWATCH_BIN, "sync", "--audit-workspace", "--fixture", cleanPath, "--json"]);
+    assert.equal(cleanOverwatch.status, 0, cleanOverwatch.stderr || cleanOverwatch.stdout);
+    assert.equal(JSON.parse(cleanOverwatch.stdout).status, "clean");
+
+    const dirtyAdvisory = runNode([DRIVE_SYNC_BIN, "--audit-workspace", "--fixture", dirtyPath, "--json"]);
+    assert.equal(dirtyAdvisory.status, 0, "advisory mode must exit 0 even with findings");
+    const dirtyPayload = JSON.parse(dirtyAdvisory.stdout);
+    assert.equal(dirtyPayload.status, "findings");
+    assert.equal(dirtyPayload.ok, false);
+    assert.equal(dirtyPayload.readOnly, true);
+    assert.equal(dirtyPayload.exitCode, 0);
+    assert.equal(dirtyPayload.strict, false);
+    assert.deepEqual([...new Set(dirtyPayload.findings.map((finding) => finding.code))].sort(), [...DRIVE_WORKSPACE_FINDING_CODES].sort());
+
+    const dirtyStrict = runNode([DRIVE_SYNC_BIN, "--audit-workspace", "--fixture", dirtyPath, "--strict", "--json"]);
+    assert.equal(dirtyStrict.status, 2, "strict mode must exit 2 on findings");
+    const dirtyStrictPayload = JSON.parse(dirtyStrict.stdout);
+    assert.equal(dirtyStrictPayload.exitCode, 2);
+    assert.equal(dirtyStrictPayload.strict, true);
+    assert.equal(dirtyStrictPayload.readOnly, true);
+    assert.equal(dirtyStrictPayload.findings.length, dirtyPayload.findings.length);
+
+    const dirtyOverwatchStrict = runNode([OVERWATCH_BIN, "sync", "--audit-workspace", "--fixture", dirtyPath, "--strict", "--json"]);
+    assert.equal(dirtyOverwatchStrict.status, 2, dirtyOverwatchStrict.stderr || dirtyOverwatchStrict.stdout);
+    const dirtyOverwatchPayload = JSON.parse(dirtyOverwatchStrict.stdout);
+    assert.equal(dirtyOverwatchPayload.readOnly, true);
+    assert.equal(dirtyOverwatchPayload.exitCode, 2);
+    assert.deepEqual([...new Set(dirtyOverwatchPayload.findings.map((finding) => finding.code))].sort(), [...DRIVE_WORKSPACE_FINDING_CODES].sort());
+
+    const thresholdDefault = runNode([DRIVE_SYNC_BIN, "--audit-workspace", "--fixture", thresholdPath, "--json"]);
+    assert.equal(thresholdDefault.status, 0);
+    assert.equal(JSON.parse(thresholdDefault.stdout).ok, true);
+    const thresholdCustom = runNode([DRIVE_SYNC_BIN, "--audit-workspace", "--fixture", thresholdPath, "--max-doc-bytes", "40", "--max-dir-files", "1", "--strict", "--json"]);
+    assert.equal(thresholdCustom.status, 2);
+    const thresholdPayload = JSON.parse(thresholdCustom.stdout);
+    assert.equal(thresholdPayload.maxDocBytes, 40);
+    assert.equal(thresholdPayload.maxDirFiles, 1);
+    assert.deepEqual(thresholdPayload.findings.map((finding) => finding.kind).sort(), ["catchall", "monolith"]);
+    assert.equal(dirtyPayload.readOnly, true);
+
+    const humanClean = runNode([DRIVE_SYNC_BIN, "--audit-workspace", "--fixture", cleanPath]);
+    assert.equal(humanClean.status, 0);
+    assert.match(humanClean.stdout, /clean/);
+    assert.equal(humanClean.stdout.includes("[DRIVE_"), false);
+    const humanAdvisory = runNode([DRIVE_SYNC_BIN, "--audit-workspace", "--fixture", dirtyPath]);
+    assert.equal(humanAdvisory.status, 0);
+    assert.match(humanAdvisory.stdout, /\[DRIVE_MISSING_INDEX_MD\]/);
+    assert.match(humanAdvisory.stdout, /Advisory mode/);
+    const humanStrict = runNode([DRIVE_SYNC_BIN, "--audit-workspace", "--fixture", dirtyPath, "--strict"]);
+    assert.equal(humanStrict.status, 2);
+    assert.match(humanStrict.stdout, /\[DRIVE_MISSING_COMPLETE_MARKER\]/);
+
+    const missingFixture = runNode([DRIVE_SYNC_BIN, "--audit-workspace", "--fixture", path.join(dir, "nope.json"), "--json"]);
+    assert.equal(missingFixture.status, 4);
+    const missingFixturePayload = JSON.parse(missingFixture.stdout);
+    assert.equal(missingFixturePayload.code, "DRIVE_AUDIT_FIXTURE_ERROR");
+    assert.equal(missingFixturePayload.readOnly, true);
+    const badJsonPath = writeFile(dir, "bad.json", "{not-json");
+    const badJson = runNode([DRIVE_SYNC_BIN, "--audit-workspace", "--fixture", badJsonPath, "--json"]);
+    assert.equal(badJson.status, 4);
+    assert.equal(JSON.parse(badJson.stdout).code, "DRIVE_AUDIT_FIXTURE_ERROR");
+    const invalidFlag = runNode([DRIVE_SYNC_BIN, "--audit-workspace", "--fixture", cleanPath, "--max-doc-bytes", "0"]);
+    assert.equal(invalidFlag.status, 1);
+    assert.match(invalidFlag.stderr, /positive integer/);
+
+    assert.deepEqual(fs.readdirSync(dir).sort(), [...filesBefore, "bad.json"].sort(), "--audit-workspace must not create extra files");
+  } finally {
+    fs.rmSync(dir, RM_OPTS);
+  }
+});
+
+test("v1.3.9 P23: strict 7-part raw .md Drive standard and read-only audit parity hold across skills, templates, CLI docs, how-tos, release notes, and changelog", () => {
+  const driveBundle = p23ReadBundle("orchestrator/skills/project-drive-sync");
+  const shipBundle = p23ReadBundle("harness/skills/overwatch-drive-ship");
+  const sharedBundleTokens = [
+    "INDEX.md",
+    "`docs/`",
+    "`code/`",
+    "`data/`",
+    "research/<topic>/",
+    "results/YYYY-MM-DD-<label>/",
+    "snapshots/YYYY-MM-DD-<milestone>/",
+    "docs/releases/",
+    "docs/decisions/",
+    "application/vnd.google-apps.document",
+    ".docx",
+    "native Google Docs",
+    "raw `.md`",
+    "rclone copyto",
+    "drive-code-sync.mjs",
+    "same-stem Google Doc + `.md`",
+    "51200",
+    "_COMPLETE.json",
+    "--audit-workspace",
+    "rclone lsjson",
+    "--strict",
+    "--fixture",
+    "auditDriveWorkspace",
+    ...DRIVE_WORKSPACE_FINDING_CODES,
+  ];
+  for (const [label, bundle] of [["project-drive-sync", driveBundle], ["overwatch-drive-ship", shipBundle]]) {
+    assert.match(bundle, /(?:seven|7)-part/i, `${label} bundle must define the 7-part layout`);
+    for (const token of sharedBundleTokens) {
+      assert.equal(bundle.includes(token), true, `${label} bundle missing P23 token "${token}"`);
+    }
+    assert.equal(driveBundle.includes("Read-Only Workspace Hygiene Audit"), true, "project-drive-sync reference must document the read-only workspace audit");
+    assert.equal(bundle.includes("Web Skills"), false, `${label} bundle must stay free of Web Skills phrasing`);
+    assert.equal(/v1\.\d+\.\d+/.test(bundle), false, `${label} bundle must stay free of hardcoded v1.x gates`);
+  }
+
+  const templateFiles = ["harness/templates/AGENTS.md", "harness/templates/AGENTS.t3.md"];
+  for (const rel of templateFiles) {
+    const text = readRepoFile(rel);
+    for (const token of ["INDEX.md", "raw `.md`", "native Google Docs", "`docs/`", "`<=1-page pointer map`", "narrative logs", "audit.maxLivingDocBytes", "livingDocs"]) {
+      assert.equal(text.includes(token), true, `${rel} missing P23 token "${token}"`);
+    }
+    assert.equal(Buffer.byteLength(text, "utf8") <= 4608, true, `${rel} must stay <= 4608 bytes`);
+    assert.equal(/(?:six|6)-part|Google Doc vs\. Raw Markdown Convention/i.test(text), false, `${rel} must not retain pre-P23 Drive guidance`);
+  }
+
+  const cliDocs = [
+    readRepoFile("docs/reference/cli/drive-sync-and-privacy.md"),
+    readRepoFile("docs/reference/cli/overwatch-and-models.md"),
+  ].join("\n");
+  for (const token of [
+    "--audit-workspace",
+    "--max-doc-bytes",
+    "--max-dir-files",
+    "--fixture",
+    "auditDriveWorkspace",
+    "rclone lsjson",
+    "INDEX.md",
+    "application/vnd.google-apps.document",
+    ".docx",
+    "docs/",
+    "snapshots/YYYY-MM-DD-<milestone>/",
+    "_COMPLETE.json",
+    "DRIVE_MISSING_INDEX_MD",
+    "DRIVE_MISSING_DOCS_FOLDER",
+    "DRIVE_NON_MARKDOWN_DOC",
+    "DRIVE_DUPLICATE_STEM_FORMATS",
+    "DRIVE_DOC_MONOLITH_OR_CATCHALL",
+    "DRIVE_MISSING_COMPLETE_MARKER",
+    "overwatch.mjs sync --audit-workspace",
+  ]) {
+    assert.equal(cliDocs.includes(token), true, `docs/reference/cli must document P23 token "${token}"`);
+  }
+
+  const howTos = [
+    "docs/how-to/supervise-from-web-ai.md",
+    "docs/how-to/rotate-sessions-safely.md",
+    "docs/how-to/t3-self-rotation-and-cron.md",
+    "docs/how-to/web-supervision-schedule.md",
+    "docs/how-to/web-supervisor-prompts.md",
+    "docs/how-to/run-an-opt-in-swarm.md",
+    "docs/how-to/upgrade-prompts.md",
+  ];
+  for (const rel of howTos) {
+    const text = readRepoFile(rel);
+    for (const token of ["INDEX.md", "--audit-workspace", "docs/", "native Google Docs"]) {
+      assert.equal(text.includes(token), true, `${rel} missing P23 token "${token}"`);
+    }
+  }
+  const upgrade = readRepoFile("docs/how-to/upgrade-prompts.md");
+  const v139Start = upgrade.indexOf("## v1.3.9 Upgrade Notes");
+  const v138Start = upgrade.indexOf("## v1.3.8 Upgrade Notes");
+  assert.equal(v139Start >= 0, true, "upgrade-prompts.md must include v1.3.9 upgrade notes");
+  assert.equal(v139Start < v138Start, true, "v1.3.9 upgrade notes must sit above v1.3.8");
+  const v139Notes = upgrade.slice(v139Start, v138Start);
+  for (const token of ["P23", "7-part", "INDEX.md", "docs/", "native Google Docs", "--audit-workspace", "--max-doc-bytes", "--max-dir-files", "--fixture", "--strict", ...DRIVE_WORKSPACE_FINDING_CODES]) {
+    assert.equal(v139Notes.includes(token), true, `v1.3.9 upgrade notes missing "${token}"`);
+  }
+
+  const activeOperational = [
+    "orchestrator/skills/project-drive-sync/SKILL.md",
+    "orchestrator/skills/project-drive-sync/references/drive-layout-and-receipts.md",
+    "orchestrator/skills/project-drive-sync/references/rclone-errors-and-flags.md",
+    "harness/skills/overwatch-drive-ship/SKILL.md",
+    "harness/skills/overwatch-drive-ship/references/drive-error-classification.md",
+    "orchestrator/README.md",
+    "examples/theo-t3-recommended/SKILLS.md",
+    "examples/single-harness-non-t3/SKILLS.md",
+    "examples/combined-harness-non-t3/SKILLS.md",
+    "docs/reference/cli/drive-sync-and-privacy.md",
+    "docs/reference/cli/overwatch-and-models.md",
+    ...howTos,
+  ];
+  for (const rel of activeOperational) {
+    const text = readRepoFile(rel);
+    for (const pattern of [/(?:six|6)-part/i, /Google Doc vs\. Raw Markdown Convention/i, /`INDEX` \(Google Doc\)/i, /native Google Docs? \(human-authorized/i, /research briefs, and run summaries are native Google Docs/i]) {
+      assert.equal(pattern.test(text), false, `${rel} must not retain pre-P23 Google Doc or six-part guidance (${pattern})`);
+    }
+  }
+
+  const release = readRepoFile("docs/releases/v1.3.9.md");
+  for (const token of [
+    "P23",
+    "7-part",
+    "INDEX.md",
+    "docs/",
+    "native Google Docs",
+    "application/vnd.google-apps.document",
+    ".docx",
+    "--audit-workspace",
+    "--max-doc-bytes",
+    "--max-dir-files",
+    "--fixture",
+    "auditDriveWorkspace",
+    "buildAuditWorkspaceRcloneArgs",
+    "rclone lsjson",
+    "read-only",
+    "tests/v139-t3-skills-architecture.test.mjs",
+    ...DRIVE_WORKSPACE_FINDING_CODES,
+  ]) {
+    assert.equal(release.includes(token), true, `docs/releases/v1.3.9.md missing P23 token "${token}"`);
+  }
+  const changelog = readRepoFile("CHANGELOG.md");
+  const cStart = changelog.indexOf("## [1.3.9] - 2026-12-15");
+  const cEnd = changelog.indexOf("## [1.3.8] - 2026-12-15");
+  const changelogSection = changelog.slice(cStart, cEnd);
+  for (const token of ["P23", "INDEX.md", "docs/", "native Google Docs", "--audit-workspace", "--max-doc-bytes", "--max-dir-files", "--fixture", "auditDriveWorkspace", "buildAuditWorkspaceRcloneArgs", ...DRIVE_WORKSPACE_FINDING_CODES]) {
+    assert.equal(changelogSection.includes(token), true, `CHANGELOG [1.3.9] missing P23 token "${token}"`);
+  }
+
+  const verifySource = readRepoFile("scripts/verify-release.mjs");
+  for (const token of ["--audit-workspace", "--max-doc-bytes", "--max-dir-files", "--fixture", "auditDriveWorkspace", "rclone lsjson", "INDEX.md", ...DRIVE_WORKSPACE_FINDING_CODES]) {
+    assert.equal(verifySource.includes(token), true, `verify-release.mjs missing P23 coverage token "${token}"`);
+  }
+
+  const operatorWords = readRepoFile("docs/reference/requirements/operator-words.md");
+  const p23Headings = [...operatorWords.matchAll(/^### P23 \(/gm)];
+  assert.equal(p23Headings.length, 1, "P23 must be recorded exactly once in operator-words.md (never re-recorded)");
+  for (const phrase of [
+    "check the gdrive of the 2 Projects are they up to standards?",
+    "is the good pratcice of multiple sub directly and focused documents used?",
+    "and i assume a Dedicated docs folder is there per project",
+    "and all the formats are in agent friendly .md format instead of .doc or .docx",
+    "yes good for v1.3.9 release",
+  ]) {
+    assert.equal(operatorWords.includes(phrase), true, `operator-words.md must preserve P23 phrase: ${phrase}`);
   }
 });

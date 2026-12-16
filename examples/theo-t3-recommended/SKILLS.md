@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | [`t3-code-agent`](../../orchestrator/skills/t3-code-agent/SKILL.md) | **Required** | OAuth MCP setup, thread/worktree launch, wait/read discipline, cross-session messaging, scheduling, access scopes, privacy rules |
 | [`pc-dev-workspace`](../../orchestrator/skills/pc-dev-workspace/SKILL.md) | **Required (host-level only)** | Cockpit precedence, one-plane budget, host diagnostics, Drive/process operations outside T3 |
-| [`project-drive-sync`](../../orchestrator/skills/project-drive-sync/SKILL.md) | Optional | Only when the repository uses the six-part Drive layout |
+| [`project-drive-sync`](../../orchestrator/skills/project-drive-sync/SKILL.md) | Optional | Only when the repository uses the strict seven-part raw `.md` Drive layout (`INDEX.md`, `code/`, `docs/`, `research/`, `results/`, `data/`, `snapshots/`) |
 | [`supervisor-workflows`](../../orchestrator/skills/supervisor-workflows/SKILL.md) | **Recommended primary path** | Semantic supervisor routing into lean `references/` playbooks instead of pasting prompt blocks; routes session handoffs directly to `web-session-handoff` |
 | [`web-session-handoff`](../../orchestrator/skills/web-session-handoff/SKILL.md) | Optional | Pointer-only manual session handoff: flush durable state first, then `<= 20` continuation lines |
 

@@ -8,10 +8,37 @@ Owned by `project-drive-sync`. Apply with the standing `Skills` and `agent-harne
 - Shared cross-project assets belong under `Projects/_<Shared_Dataset>/` (one `_`-prefixed dataset at a time) instead of duplicate per-project copies. Keep `schema_version` and a `legacy_folder_map` in the dataset manifest so renames stay traceable.
 - Keep `research/` permanent and mirrored: back up supervision research into Drive `research/` and `docs/research/` so it is never stranded only in gitignored `.cache/`.
 
-## Google Doc vs. Raw Markdown Convention
+## Strict 7-Part Raw `.md` Drive Standard
 
-- **Google Doc vs. Raw Markdown Convention:** `INDEX`, `README`, research briefs, and run summaries are native Google Docs (human-authorized edits, no merge conflicts). Code, configs, gate scripts, and canonical specs are raw `.md` files copied from git-tracked source. Never create duplicate same-name Google Doc + `.md` siblings in one folder; pick one canonical form per artifact.
-- Use `INDEX` as an editorial pointer map that can be edited in place by the human; raw `.md` copies are refreshed by `rclone copyto` from the repository.
+Every project workspace uses seven parts under `Projects/<Project>/`:
+
+1. `INDEX.md` - raw UTF-8 Markdown pointer map (`<=1-page`): identity, active branch/`HEAD`, session topology, links. NEVER a native Google Doc.
+2. `code/` - one-way clean git mirror refreshed by `drive-code-sync.mjs` plus `_DRIVE_SYNC_RECEIPT.json`.
+3. `docs/` - mandatory dedicated top-level folder with `docs/releases/*.md` and `docs/decisions/*.md`.
+4. `research/<topic>/*.md` - focused topic subdirectories (never a flat catch-all dump or a `> 50 KB` monolith).
+5. `results/YYYY-MM-DD-<label>/` - run bundle with `summary.md` and `_COMPLETE.json` uploaded strictly last.
+6. `data/` - heavy binaries, datasets, models, media, and builds.
+7. `snapshots/YYYY-MM-DD-<milestone>/` - immutable dated copies with `_COMPLETE.json` uploaded strictly last.
+
+- **Raw `.md` only:** ban native Google Docs (`application/vnd.google-apps.document`), `.doc`, and `.docx` for agent-consumed project text docs (`INDEX.md`, `docs/`, `research/`, `results/`). Author with local single-flight `rclone copyto` / `drive-code-sync.mjs` or raw `.md` file upload; never create native Google Docs.
+- **Zero split formats:** forbid same-stem Google Doc + `.md` sibling duplicates in the same folder and across a root/archive split.
+- **Keep docs focused:** split any `.md` doc above `50 KB` (`51200` B) into small single-purpose docs; keep any `research/` directory at or under `25` files in topic subdirectories instead of a catch-all folder.
+- `INDEX.md` is the editorial pointer map; refresh raw `.md` copies from the repository with `rclone copyto` or `drive-code-sync.mjs`.
+
+## Read-Only Workspace Hygiene Audit
+
+Run `node scripts/agent/drive-code-sync.mjs --audit-workspace --remote <remote>:<project> [--max-doc-bytes 51200] [--max-dir-files 25] [--strict] [--json] [--fixture <json>]` (or `overwatch.mjs sync --audit-workspace ...`). The audit is strictly read-only: it calls only `rclone lsjson --recursive` and never writes, moves, or deletes anything on Drive. `--fixture <json>` feeds an offline rclone `lsjson` snapshot to the same pure `auditDriveWorkspace(snapshot, opts)` helper for deterministic tests.
+
+Findings are advisory by default (exit `0`, list reported); `--strict` exits non-zero on any finding:
+
+| Code | Meaning |
+| --- | --- |
+| `DRIVE_MISSING_INDEX_MD` | Root `INDEX.md` missing; distinguishes `INDEX` stored as a native Google Doc or `.doc`/`.docx`. |
+| `DRIVE_MISSING_DOCS_FOLDER` | Dedicated top-level `docs/` folder missing or an empty shell. |
+| `DRIVE_NON_MARKDOWN_DOC` | Native Google Doc (`Size === -1` or `application/vnd.google-apps.document`) or `.doc`/`.docx` in root, `docs/`, `research/`, or `results/`. |
+| `DRIVE_DUPLICATE_STEM_FORMATS` | Same-stem `.md` and Google Doc / `.docx` sibling in one folder or across a root/archive split. |
+| `DRIVE_DOC_MONOLITH_OR_CATCHALL` | `.md` doc above `maxDocBytes` (`51200` B) or a `research/` directory holding more than `maxDirFiles` (`25`) files. |
+| `DRIVE_MISSING_COMPLETE_MARKER` | Non-archive bundle directory under `results/` or `snapshots/` missing `_COMPLETE.json`. |
 
 ## Receipt Schema v1 and Legacy Migration
 
@@ -30,18 +57,18 @@ Legacy receipts without `schemaVersion` normalize to a v1 shape on read (missing
 
 - Upload `_COMPLETE.json` strictly LAST on every `results/YYYY-MM-DD-<label>/` bundle and `snapshots/YYYY-MM-DD-<milestone>/` archive via `--write-complete <dir>`. The marker carries the file count and checksum set so a partial upload is detectable.
 - Run the post-edit checksum finalizer LAST: after writing outputs, recompute hashes and verify `rclone md5sum` reports `0` mismatches before landing `_COMPLETE.json`.
-- Treat any bundle missing `_COMPLETE.json` as incomplete or aborted until verified; never advertise it in `INDEX` as final.
+- Treat any bundle missing `_COMPLETE.json` as incomplete or aborted until verified; never advertise it in `INDEX.md` as final.
 - Snapshots are immutable after completion; never patch a snapshot in place. A correction becomes a new dated snapshot with an `ARCHIVED-YYYY-MM-DD-` predecessor if needed.
 
 ## Archive and Naming
 
 - Date-prefix run artifacts (`results/YYYY-MM-DD-<label>/`, `snapshots/YYYY-MM-DD-<milestone>/`) and keep labels short, lowercase, and hyphenated.
 - Move superseded docs into `archive/` or add an `ARCHIVED-YYYY-MM-DD-` prefix instead of overwriting them.
-- Keep `INDEX` a `<=1-page pointer map`; route release summaries, decisions, and audits into `docs/releases/`, `docs/decisions/`, `research/<topic>/`, and `results/YYYY-MM-DD-<label>/` small single-purpose docs rather than one monolithic narrative.
+- Keep `INDEX.md` a `<=1-page pointer map`; route release summaries, decisions, and audits into `docs/releases/`, `docs/decisions/`, `research/<topic>/`, and `results/YYYY-MM-DD-<label>/` small single-purpose docs rather than one monolithic narrative.
 
 ## Drive Integrity Gates
 
-- Every wakeup checks `INDEX` freshness (`24h` mtime or declared timestamp, live `HEAD <sha>`, and active session topology), receipt `head` parity, and bundle completeness.
-- Flag stale `INDEX` or stale `code/`, empty `snapshots/` after a major milestone, dirty or unreceipted sync, and unreceipted uploads directly as `VIOLATION`.
+- Every wakeup checks `INDEX.md` freshness (`24h` mtime or declared timestamp, live `HEAD <sha>`, and active session topology), receipt `head` parity, and bundle completeness.
+- Flag stale `INDEX.md` or stale `code/`, empty `snapshots/` after a major milestone, dirty or unreceipted sync, and unreceipted uploads directly as `VIOLATION`.
 - Fail closed on a mismatch: pause dispatch/rotation, refresh through the local harness, and re-run `agent-harness` gates before resuming.
 - Confirm `_COMPLETE.json` exists on the newest `results/` and `snapshots/` bundles; upload the marker last and never leave an empty milestone snapshot directory.

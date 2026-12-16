@@ -41,3 +41,14 @@ Receipt checks:
 - Exit codes separate guard refusals (`2`), lock contention or active rclone (`3`), and rclone execution failure (`4`); report the code with the classified error.
 - Release locks only through the tool's ownership-checked release path, and clean temp file lists in `finally` on success or failure.
 - Milestone `snapshots/` come from clean committed state; never include `.agent-harness.local.json`, caches, credentials, or dirty worktree files.
+
+## Workspace Hygiene Audit Interpretation
+
+`drive-code-sync.mjs --audit-workspace --remote <remote>:<project> [--max-doc-bytes 51200] [--max-dir-files 25] [--strict] [--json] [--fixture <json>]` is strictly read-only (`rclone lsjson --recursive` only) and runs the pure `auditDriveWorkspace(snapshot, opts)` helper. Findings are advisory by default and exit non-zero only under `--strict`:
+
+- `DRIVE_MISSING_INDEX_MD`: upload a raw UTF-8 `INDEX.md` root pointer map; convert any `INDEX` native Google Doc or `.doc`/`.docx` instead of keeping it.
+- `DRIVE_MISSING_DOCS_FOLDER`: create the mandatory top-level `docs/` folder with `docs/releases/*.md` and `docs/decisions/*.md`.
+- `DRIVE_NON_MARKDOWN_DOC`: native Google Docs, `.doc`, and `.docx` are forbidden in root, `docs/`, `research/`, and `results/`; re-author as raw `.md`.
+- `DRIVE_DUPLICATE_STEM_FORMATS`: delete or archive one form; never keep same-stem `.md` and Google Doc / `.docx` siblings in one folder or a root/archive split.
+- `DRIVE_DOC_MONOLITH_OR_CATCHALL`: split `.md` docs above `maxDocBytes` (`51200` B) and `research/` directories above `maxDirFiles` (`25`) files into focused topic docs.
+- `DRIVE_MISSING_COMPLETE_MARKER`: write `_COMPLETE.json` strictly last with `--write-complete <dir>` on every non-archive bundle under `results/` or `snapshots/`. Archive bundles (`archive/` or `ARCHIVED-*`) are exempt.

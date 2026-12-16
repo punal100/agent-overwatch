@@ -134,6 +134,18 @@ export const SYNC_RECEIPT_SCHEMA_VERSION = 1;
 export const SYNC_RECEIPT_LEGACY_SCHEMA_CODE = "DRIVE_CODE_RECEIPT_LEGACY_SCHEMA";
 export const SYNC_RECEIPT_SCHEMA_UNSUPPORTED_CODE = "DRIVE_CODE_RECEIPT_SCHEMA_UNSUPPORTED";
 export const COMPLETE_MARKER_FILE = "_COMPLETE.json";
+export const DEFAULT_AUDIT_MAX_DOC_BYTES = 51200;
+export const DEFAULT_AUDIT_MAX_DIR_FILES = 25;
+export const DRIVE_WORKSPACE_FINDING_CODES = Object.freeze([
+  "DRIVE_MISSING_INDEX_MD",
+  "DRIVE_MISSING_DOCS_FOLDER",
+  "DRIVE_NON_MARKDOWN_DOC",
+  "DRIVE_DUPLICATE_STEM_FORMATS",
+  "DRIVE_DOC_MONOLITH_OR_CATCHALL",
+  "DRIVE_MISSING_COMPLETE_MARKER",
+]);
+const GOOGLE_DOC_MIME = "application/vnd.google-apps.document";
+const ARCHIVE_SEGMENT_RE = /^_?archived?(?:[-_. ]|$)/i;
 const LOCK_POLL_INTERVAL_MS = 1000;
 
 function asciiJsonStringify(value, space = 2) {
@@ -167,6 +179,350 @@ function createRandomNonce() {
   } catch {
     return `${Date.now().toString(16)}${Math.random().toString(16).slice(2, 14)}`;
   }
+}
+
+function snapshotString(value) {
+  return typeof value === "string" ? value : "";
+}
+
+function normalizeWorkspaceEntry(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const rawPath = snapshotString(raw.Path)
+    || snapshotString(raw.path)
+    || snapshotString(raw.Name)
+    || snapshotString(raw.name);
+  if (!rawPath) return null;
+  const candidateRaw = rawPath.replace(/\\/g, "/");
+  const rawIsDir = raw.IsDir === true || raw.isDir === true || raw.IsDir === "true" || raw.isDir === "true" || raw.type === "dir" || candidateRaw.endsWith("/");
+  let candidate = candidateRaw;
+  while (candidate.startsWith("./")) candidate = candidate.slice(2);
+  candidate = candidate.replace(/\/+$/, "");
+  if (!candidate) return null;
+  const verdict = safeValidateSafeRelativePath(candidate);
+  if (!verdict.ok) return null;
+  const normalized = verdict.value;
+  const mimeType = (snapshotString(raw.MimeType) || snapshotString(raw.mimeType)).trim();
+  const sizeRaw = raw.Size !== undefined ? raw.Size : raw.size;
+  const sizeNumber = sizeRaw === undefined || sizeRaw === null || sizeRaw === "" ? null : Number(sizeRaw);
+  const size = Number.isFinite(sizeNumber) ? sizeNumber : null;
+  const isNativeGoogleDoc = !rawIsDir && (mimeType === GOOGLE_DOC_MIME || size === -1);
+  const slash = normalized.lastIndexOf("/");
+  const folder = slash < 0 ? "" : normalized.slice(0, slash);
+  const name = slash < 0 ? normalized : normalized.slice(slash + 1);
+  return {
+    path: normalized,
+    folder,
+    name,
+    segments: normalized.split("/"),
+    isDir: rawIsDir,
+    size,
+    mimeType,
+    isNativeGoogleDoc,
+  };
+}
+
+function workspaceDocFormat(entry) {
+  if (entry.isNativeGoogleDoc) return "google-doc";
+  const lower = entry.name.toLowerCase();
+  if (lower.endsWith(".md")) return "md";
+  if (lower.endsWith(".doc") || lower.endsWith(".docx")) return "doc";
+  return "other";
+}
+
+function canonicalDocStem(name) {
+  let stem = String(name).toLowerCase();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const ext of [".docx", ".doc", ".md"]) {
+      if (stem.endsWith(ext) && stem.length > ext.length) {
+        stem = stem.slice(0, -ext.length);
+        changed = true;
+      }
+    }
+  }
+  return stem;
+}
+
+function isArchivePathSegment(segment) {
+  return ARCHIVE_SEGMENT_RE.test(String(segment || ""));
+}
+
+function isArchiveFolder(folder) {
+  if (!folder) return false;
+  return folder.split("/").some((segment) => isArchivePathSegment(segment));
+}
+
+export function auditDriveWorkspace(snapshot, opts = {}) {
+  const options = opts && typeof opts === "object" ? opts : {};
+  const maxDocBytes = Number.isFinite(Number(options.maxDocBytes)) && Number(options.maxDocBytes) > 0
+    ? Math.floor(Number(options.maxDocBytes))
+    : DEFAULT_AUDIT_MAX_DOC_BYTES;
+  const maxDirFiles = Number.isFinite(Number(options.maxDirFiles)) && Number(options.maxDirFiles) > 0
+    ? Math.floor(Number(options.maxDirFiles))
+    : DEFAULT_AUDIT_MAX_DIR_FILES;
+  let rawEntries = [];
+  if (Array.isArray(snapshot)) rawEntries = snapshot;
+  else if (snapshot && typeof snapshot === "object" && Array.isArray(snapshot.entries)) rawEntries = snapshot.entries;
+  else if (snapshot && typeof snapshot === "object" && Array.isArray(snapshot.files)) rawEntries = snapshot.files;
+
+  const entries = [];
+  const seenPaths = new Set();
+  let ignoredUnsafeEntries = 0;
+  for (const raw of rawEntries) {
+    const normalized = normalizeWorkspaceEntry(raw);
+    if (!normalized) {
+      ignoredUnsafeEntries += 1;
+      continue;
+    }
+    if (seenPaths.has(normalized.path)) continue;
+    seenPaths.add(normalized.path);
+    entries.push(normalized);
+  }
+  entries.sort((a, b) => compareCodePoint(a.path, b.path));
+  const files = entries.filter((entry) => !entry.isDir);
+  for (const entry of files) {
+    entry.format = workspaceDocFormat(entry);
+    entry.stem = canonicalDocStem(entry.name);
+  }
+
+  const foldersLower = new Set([""]);
+  const addFolderAncestors = (folder) => {
+    if (!folder) return;
+    const parts = folder.split("/");
+    for (let i = 1; i <= parts.length; i++) foldersLower.add(parts.slice(0, i).join("/").toLowerCase());
+  };
+  for (const entry of entries) {
+    if (entry.isDir) addFolderAncestors(entry.path);
+    else if (entry.folder) addFolderAncestors(entry.folder);
+  }
+
+  const findings = [];
+  const pushFinding = (finding) => findings.push(finding);
+
+  // 1. Root INDEX.md must be a raw UTF-8 Markdown file (never a native Google Doc / .docx).
+  const rootFiles = files.filter((entry) => entry.folder === "");
+  const hasIndexMd = rootFiles.some((entry) => entry.format === "md" && entry.name.toLowerCase() === "index.md");
+  if (!hasIndexMd) {
+    const indexDoc = rootFiles.find((entry) => (entry.format === "doc" || entry.format === "google-doc") && entry.stem === "index");
+    if (!indexDoc) {
+      pushFinding({
+        code: "DRIVE_MISSING_INDEX_MD",
+        path: "INDEX.md",
+        detail: "Root INDEX.md is missing; create a raw UTF-8 INDEX.md pointer map at the project root.",
+      });
+    } else if (indexDoc.format === "google-doc") {
+      pushFinding({
+        code: "DRIVE_MISSING_INDEX_MD",
+        path: "INDEX.md",
+        found: indexDoc.path,
+        foundFormat: "google-doc",
+        detail: `Root INDEX.md is missing; found INDEX stored as a native Google Doc ("${indexDoc.path}"). Upload raw UTF-8 INDEX.md instead.`,
+      });
+    } else {
+      pushFinding({
+        code: "DRIVE_MISSING_INDEX_MD",
+        path: "INDEX.md",
+        found: indexDoc.path,
+        foundFormat: "doc",
+        detail: `Root INDEX.md is missing; found INDEX stored as .doc/.docx ("${indexDoc.path}"). Upload raw UTF-8 INDEX.md instead.`,
+      });
+    }
+  }
+
+  // 2. Dedicated top-level docs/ folder is mandatory and must not be an empty shell.
+  if (!foldersLower.has("docs")) {
+    pushFinding({
+      code: "DRIVE_MISSING_DOCS_FOLDER",
+      path: "docs/",
+      detail: "Missing mandatory top-level docs/ folder (expected docs/releases/*.md and docs/decisions/*.md raw .md files).",
+    });
+  } else {
+    const hasDocsFile = files.some((entry) => entry.folder.toLowerCase() === "docs" || entry.folder.toLowerCase().startsWith("docs/"));
+    if (!hasDocsFile) {
+      pushFinding({
+        code: "DRIVE_MISSING_DOCS_FOLDER",
+        path: "docs/",
+        empty: true,
+        detail: "Top-level docs/ folder is an empty shell; add focused raw .md docs under docs/releases/ and docs/decisions/.",
+      });
+    }
+  }
+
+  // 3. Ban native Google Docs and .doc/.docx in root, docs/, research/, and results/.
+  for (const entry of files) {
+    const topSegment = entry.folder ? entry.folder.split("/")[0].toLowerCase() : "";
+    const inScope = entry.folder === "" || topSegment === "docs" || topSegment === "research" || topSegment === "results";
+    if (!inScope) continue;
+    if (entry.format !== "google-doc" && entry.format !== "doc") continue;
+    const label = entry.format === "google-doc" ? "Native Google Doc" : "Word .doc/.docx file";
+    pushFinding({
+      code: "DRIVE_NON_MARKDOWN_DOC",
+      path: entry.path,
+      foundFormat: entry.format,
+      detail: `${label} is forbidden for agent-consumed project text docs; upload raw UTF-8 .md instead.`,
+    });
+  }
+
+  // 4. Zero split formats: same-stem raw .md and Google Doc / .doc/.docx siblings.
+  const formatGroups = new Map();
+  for (const entry of files) {
+    if (entry.format !== "md" && entry.format !== "doc" && entry.format !== "google-doc") continue;
+    const key = `${entry.folder.toLowerCase()}\u0000${entry.stem}`;
+    if (!formatGroups.has(key)) formatGroups.set(key, []);
+    formatGroups.get(key).push(entry);
+  }
+  for (const [key, group] of [...formatGroups.entries()].sort((a, b) => compareCodePoint(a[0], b[0]))) {
+    const mdEntries = group.filter((entry) => entry.format === "md").sort((a, b) => compareCodePoint(a.path, b.path));
+    const nonMdEntries = group.filter((entry) => entry.format === "doc" || entry.format === "google-doc").sort((a, b) => compareCodePoint(a.path, b.path));
+    if (mdEntries.length === 0 || nonMdEntries.length === 0) continue;
+    const paths = [...mdEntries, ...nonMdEntries].map((entry) => entry.path).sort(compareCodePoint);
+    const folderLabel = mdEntries[0].folder || "<project root>";
+    pushFinding({
+      code: "DRIVE_DUPLICATE_STEM_FORMATS",
+      path: mdEntries[0].path,
+      paths,
+      detail: `Same-stem raw .md and Google Doc/.docx siblings in ${folderLabel}: ${paths.join(", ")}.`,
+    });
+  }
+
+  // Cross root/archive split: same-stem raw .md at root vs Google Doc/.docx in archive/, or vice versa.
+  const seenCrossArchivePairs = new Set();
+  const rootMdByStem = new Map();
+  const rootDocByStem = new Map();
+  const archiveMdByStem = new Map();
+  const archiveDocByStem = new Map();
+  const addStemEntry = (map, stem, entry) => {
+    if (!map.has(stem)) map.set(stem, []);
+    map.get(stem).push(entry);
+  };
+  for (const entry of files) {
+    if (entry.format !== "md" && entry.format !== "doc" && entry.format !== "google-doc") continue;
+    const isDoc = entry.format !== "md";
+    if (entry.folder === "") {
+      if (isDoc) addStemEntry(rootDocByStem, entry.stem, entry);
+      else addStemEntry(rootMdByStem, entry.stem, entry);
+    } else if (isArchiveFolder(entry.folder)) {
+      if (isDoc) addStemEntry(archiveDocByStem, entry.stem, entry);
+      else addStemEntry(archiveMdByStem, entry.stem, entry);
+    }
+  }
+  const pushCrossArchiveDuplicate = (mdEntry, docEntry, label) => {
+    const pairKey = [mdEntry.path, docEntry.path].sort(compareCodePoint).join("\u0000");
+    if (seenCrossArchivePairs.has(pairKey)) return;
+    seenCrossArchivePairs.add(pairKey);
+    const paths = [mdEntry.path, docEntry.path].sort(compareCodePoint);
+    pushFinding({
+      code: "DRIVE_DUPLICATE_STEM_FORMATS",
+      path: mdEntry.path,
+      paths,
+      split: "root-archive",
+      detail: `${label}: ${paths.join(", ")}.`,
+    });
+  };
+  for (const [stem, mdEntries] of [...rootMdByStem.entries()].sort((a, b) => compareCodePoint(a[0], b[0]))) {
+    const archivedDocs = archiveDocByStem.get(stem);
+    if (!archivedDocs) continue;
+    for (const mdEntry of mdEntries) {
+      for (const docEntry of archivedDocs) {
+        pushCrossArchiveDuplicate(mdEntry, docEntry, "Same-stem raw .md at root and Google Doc/.docx in archive split");
+      }
+    }
+  }
+  for (const [stem, docEntries] of [...rootDocByStem.entries()].sort((a, b) => compareCodePoint(a[0], b[0]))) {
+    const archivedMds = archiveMdByStem.get(stem);
+    if (!archivedMds) continue;
+    for (const docEntry of docEntries) {
+      for (const mdEntry of archivedMds) {
+        pushCrossArchiveDuplicate(mdEntry, docEntry, "Same-stem raw .md in archive and Google Doc/.docx at root split");
+      }
+    }
+  }
+
+  // 5. Doc monoliths (> maxDocBytes) and research/ catch-all directories (> maxDirFiles).
+  for (const entry of files) {
+    if (entry.format !== "md") continue;
+    if (entry.size === null || entry.size <= maxDocBytes) continue;
+    pushFinding({
+      code: "DRIVE_DOC_MONOLITH_OR_CATCHALL",
+      kind: "monolith",
+      path: entry.path,
+      bytes: entry.size,
+      maxDocBytes,
+      detail: `Markdown doc is ${entry.size} B (> ${maxDocBytes} B cap); split into focused single-purpose topic docs.`,
+    });
+  }
+  const researchFolderCounts = new Map();
+  for (const entry of files) {
+    if (!entry.folder) continue;
+    const parts = entry.folder.split("/");
+    if (parts[0].toLowerCase() !== "research") continue;
+    const key = entry.folder.toLowerCase();
+    if (!researchFolderCounts.has(key)) researchFolderCounts.set(key, { folder: entry.folder, count: 0 });
+    researchFolderCounts.get(key).count += 1;
+  }
+  for (const [key, info] of [...researchFolderCounts.entries()].sort((a, b) => compareCodePoint(a[0], b[0]))) {
+    if (info.count <= maxDirFiles) continue;
+    pushFinding({
+      code: "DRIVE_DOC_MONOLITH_OR_CATCHALL",
+      kind: "catchall",
+      path: info.folder,
+      fileCount: info.count,
+      maxDirFiles,
+      detail: `Research directory "${info.folder}" holds ${info.count} files (> ${maxDirFiles} file cap); split into focused topic subdirectories.`,
+    });
+  }
+
+  // 6. Non-archive results/ and snapshots/ bundle directories require _COMPLETE.json at their root.
+  const completeMarkerFolders = new Set();
+  for (const entry of files) {
+    if (entry.name.toLowerCase() === COMPLETE_MARKER_FILE.toLowerCase()) completeMarkerFolders.add(entry.folder.toLowerCase());
+  }
+  const bundleDirs = new Map();
+  for (const entry of entries) {
+    const folderPath = entry.isDir ? entry.path : entry.folder;
+    if (!folderPath) continue;
+    const parts = folderPath.split("/");
+    if (parts.length !== 2) continue;
+    const top = parts[0].toLowerCase();
+    if (top !== "results" && top !== "snapshots") continue;
+    const key = folderPath.toLowerCase();
+    if (!bundleDirs.has(key)) bundleDirs.set(key, folderPath);
+  }
+  for (const [key, display] of [...bundleDirs.entries()].sort((a, b) => compareCodePoint(a[0], b[0]))) {
+    const parts = display.split("/");
+    if (isArchivePathSegment(parts[1])) continue;
+    if (completeMarkerFolders.has(key)) continue;
+    pushFinding({
+      code: "DRIVE_MISSING_COMPLETE_MARKER",
+      path: display,
+      marker: COMPLETE_MARKER_FILE,
+      detail: `Bundle directory "${display}" is missing ${COMPLETE_MARKER_FILE}; write it last via --write-complete <dir>.`,
+    });
+  }
+
+  const codeOrder = new Map(DRIVE_WORKSPACE_FINDING_CODES.map((code, index) => [code, index]));
+  findings.sort((a, b) => {
+    const codeDelta = (codeOrder.get(a.code) ?? 999) - (codeOrder.get(b.code) ?? 999);
+    if (codeDelta !== 0) return codeDelta;
+    const pathDelta = compareCodePoint(a.path || "", b.path || "");
+    if (pathDelta !== 0) return pathDelta;
+    return compareCodePoint(a.detail || "", b.detail || "");
+  });
+  const counts = {};
+  for (const code of DRIVE_WORKSPACE_FINDING_CODES) {
+    counts[code] = findings.filter((finding) => finding.code === code).length;
+  }
+  return {
+    ok: findings.length === 0,
+    maxDocBytes,
+    maxDirFiles,
+    entries: entries.length,
+    files: files.length,
+    ignoredUnsafeEntries,
+    counts,
+    findings,
+  };
 }
 
 export function isUnsupportedWindowsShim(bin, platform = process.platform) {
@@ -1404,6 +1760,16 @@ export function parseSyncArgs(argv) {
     skipRcloneCheck: false,
     stopOnUploadLimit: true,
     checkDedupe: false,
+    auditWorkspace: false,
+    maxDocBytes: DEFAULT_AUDIT_MAX_DOC_BYTES,
+    maxDirFiles: DEFAULT_AUDIT_MAX_DIR_FILES,
+    strict: false,
+    fixture: null,
+  };
+  const positiveInt = (value, flag) => {
+    const parsed = Number(value);
+    if (!Number.isInteger(parsed) || parsed <= 0) throw new Error(`--${flag} must be a positive integer (got "${value}").`);
+    return parsed;
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -1441,6 +1807,11 @@ export function parseSyncArgs(argv) {
     else if (a === "--no-stop-on-upload-limit") opts.stopOnUploadLimit = false;
     else if (a === "--drive-stop-on-upload-limit") opts.stopOnUploadLimit = true;
     else if (a === "--check-dedupe") opts.checkDedupe = true;
+    else if (a === "--audit-workspace") opts.auditWorkspace = true;
+    else if (a === "--max-doc-bytes") opts.maxDocBytes = positiveInt(val(), "max-doc-bytes");
+    else if (a === "--max-dir-files") opts.maxDirFiles = positiveInt(val(), "max-dir-files");
+    else if (a === "--strict") opts.strict = true;
+    else if (a === "--fixture") opts.fixture = path.resolve(val());
     else if (a === "-h" || a === "--help") opts.help = true;
     else throw new Error(`Unknown option "${a}". Run with --help for usage.`);
   }
@@ -1450,6 +1821,7 @@ export function parseSyncArgs(argv) {
 export const SYNC_HELP = [
   "Usage: node scripts/agent/drive-code-sync.mjs --repo <path> --remote <name:subdir> [flags]",
   "       node scripts/agent/drive-code-sync.mjs --write-complete <dir> [--remote <name:subdir> --apply]",
+  "       node scripts/agent/drive-code-sync.mjs --audit-workspace --remote <name:subdir> [--max-doc-bytes 51200] [--max-dir-files 25] [--strict] [--json] [--fixture <json>]",
   "",
   "  --apply                 Actually run rclone (default: print the plan only)",
   "  --allow-dirty           Allow --apply with dirty tracked files (default aborts DIRTY_TREE_ABORT)",
@@ -1473,6 +1845,11 @@ export const SYNC_HELP = [
   "  --drive-stop-on-upload-limit    Include --drive-stop-on-upload-limit (default)",
   "  --no-stop-on-upload-limit       Omit --drive-stop-on-upload-limit from rclone args",
   "  --check-dedupe          Run read-only `rclone dedupe --dedupe-mode list --dry-run` before --apply (fail-closed)",
+  "  --audit-workspace       Read-only workspace hygiene audit via `rclone lsjson` only (never mutates Drive)",
+  "  --max-doc-bytes <N>     Audit: max raw .md doc bytes (default 51200)",
+  "  --max-dir-files <N>     Audit: max files per research/ directory (default 25)",
+  "  --strict                Audit: exit non-zero on findings (advisory exit 0 by default)",
+  "  --fixture <json>        Audit: read an offline rclone lsjson snapshot fixture instead of calling rclone",
   "  --json                  Machine-readable summary",
 ].join("\n");
 
@@ -1706,7 +2083,95 @@ function runWriteComplete(opts) {
   }
 }
 
+export function buildAuditWorkspaceRcloneArgs({ remote, configPath = null } = {}) {
+  const target = validateRemote(remote);
+  const args = ["lsjson", "--recursive", target];
+  if (configPath) args.push("--config", configPath);
+  return args;
+}
+
+export function runAuditWorkspace(opts = {}) {
+  const maxDocBytes = Number.isInteger(opts.maxDocBytes) && opts.maxDocBytes > 0 ? opts.maxDocBytes : DEFAULT_AUDIT_MAX_DOC_BYTES;
+  const maxDirFiles = Number.isInteger(opts.maxDirFiles) && opts.maxDirFiles > 0 ? opts.maxDirFiles : DEFAULT_AUDIT_MAX_DIR_FILES;
+  const strict = Boolean(opts.strict);
+  const auditOpts = { maxDocBytes, maxDirFiles };
+  const base = { readOnly: true, strict, maxDocBytes, maxDirFiles };
+  let snapshot = null;
+  let source = "fixture";
+  let remote = null;
+  if (opts.fixture) {
+    try {
+      const raw = fs.readFileSync(path.resolve(opts.fixture), "utf8").replace(/^\uFEFF/, "");
+      snapshot = JSON.parse(raw);
+    } catch (err) {
+      const message = `Failed to read --fixture JSON: ${err && err.message ? err.message : String(err)}`;
+      if (opts.json) console.log(JSON.stringify({ status: "error", ok: false, code: "DRIVE_AUDIT_FIXTURE_ERROR", message, ...base }, null, 2));
+      else console.error(`Error (DRIVE_AUDIT_FIXTURE_ERROR): ${message}`);
+      return 4;
+    }
+  } else {
+    source = "remote";
+    remote = validateRemote(opts.remote);
+    const resolvedConfig = resolveConfigOrNull(opts);
+    if (resolvedConfig.error) {
+      if (opts.json) console.log(JSON.stringify({ status: "error", ok: false, code: "DRIVE_AUDIT_CONFIG_ERROR", message: resolvedConfig.error, remote, ...base }, null, 2));
+      else console.error(`Error (DRIVE_AUDIT_CONFIG_ERROR): ${resolvedConfig.error}`);
+      return 4;
+    }
+    const childEnv = buildChildEnv();
+    const args = buildAuditWorkspaceRcloneArgs({ remote, configPath: resolvedConfig.configPath });
+    const result = spawnRcloneSync(opts.rclone || "rclone", args, { encoding: "utf8", env: childEnv, maxBuffer: 64 * 1024 * 1024 });
+    if (result.error || result.status !== 0) {
+      const exitCode = result.error ? 1 : (result.status === null ? 1 : result.status);
+      const classified = classifyRcloneError(result.stderr || "", result.stdout || "", exitCode);
+      const message = `rclone lsjson workspace audit failed (exit ${exitCode}, ${classified.errorKind}).`;
+      if (opts.json) {
+        console.log(JSON.stringify({ status: "error", ok: false, code: "DRIVE_AUDIT_RCLONE_FAILED", message, exitCode: result.status, remote, ...classified, ...base }, null, 2));
+      } else {
+        console.error(`Error (DRIVE_AUDIT_RCLONE_FAILED): ${message}${classified.advice ? ` ${classified.advice}` : ""}`);
+      }
+      return 4;
+    }
+    try {
+      snapshot = JSON.parse(String(result.stdout || "").replace(/^\uFEFF/, ""));
+    } catch (err) {
+      const message = `Failed to parse rclone lsjson output: ${err && err.message ? err.message : String(err)}`;
+      if (opts.json) console.log(JSON.stringify({ status: "error", ok: false, code: "DRIVE_AUDIT_PARSE_FAILED", message, remote, ...base }, null, 2));
+      else console.error(`Error (DRIVE_AUDIT_PARSE_FAILED): ${message}`);
+      return 4;
+    }
+  }
+  const report = auditDriveWorkspace(snapshot, auditOpts);
+  const exitCode = report.ok || !strict ? 0 : 2;
+  const payload = {
+    status: report.ok ? "clean" : "findings",
+    ok: report.ok,
+    source,
+    ...(remote ? { remote } : {}),
+    ...base,
+    exitCode,
+    entries: report.entries,
+    files: report.files,
+    ignoredUnsafeEntries: report.ignoredUnsafeEntries,
+    counts: report.counts,
+    findings: report.findings,
+  };
+  if (opts.json) {
+    console.log(JSON.stringify(payload, null, 2));
+  } else {
+    console.log(`Drive workspace audit (read-only via rclone lsjson only): ${report.ok ? "clean" : `${report.findings.length} finding(s)`} (${report.files} files scanned, maxDocBytes=${maxDocBytes}, maxDirFiles=${maxDirFiles}).`);
+    for (const finding of report.findings) {
+      console.log(`  [${finding.code}] ${finding.path}: ${finding.detail}`);
+    }
+    if (!report.ok && !strict) {
+      console.log("Advisory mode: findings keep exit 0; re-run with --strict to fail on findings.");
+    }
+  }
+  return exitCode;
+}
+
 export function runSync(opts) {
+  if (opts && opts.auditWorkspace) return runAuditWorkspace(opts);
   if (opts && opts.writeComplete) return runWriteComplete(opts);
   const cfg = loadHarnessConfig(opts.repo);
   const maxMiB = Number.isFinite(opts.maxMiB) && opts.maxMiB > 0
