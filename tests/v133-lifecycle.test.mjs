@@ -16,10 +16,12 @@ import {
   SESSION_RECORD_HELP,
   SESSION_STATE_REL,
   VALID_PROMPT_KINDS,
+  auditStaleWorktrees,
   collectWakeup,
   diskReport,
   diskVolumeKey,
   evaluateSessionHealth,
+  formatWakeup,
   generatePrompt,
   readSessionState,
   recordSessionState,
@@ -49,6 +51,7 @@ import {
   runSwarmCli,
 } from "../harness/tools/swarm-plan.mjs";
 import { collectHealth } from "../harness/tools/inbox-watchdog.mjs";
+import { SUBCOMMAND_HELP, getSubcommandHelp } from "../harness/tools/cli-ux.mjs";
 
 const NOW_MS = Date.parse("2026-06-15T12:00:00.000Z");
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -109,6 +112,8 @@ test("v1.3.3 session health reports the documented absent-state shape with safe 
     ageMin: null,
     runCount: 0,
     itemCount: 0,
+    cronRuns: 0,
+    cronItems: 0,
     activeWorkers: 0,
     activeVerifiers: 0,
     backlogOpen: false,
@@ -125,6 +130,8 @@ test("v1.3.3 session health reports the documented absent-state shape with safe 
     parallelismDeficit: false,
     researchStale: false,
     cronHijackRisk: false,
+    cronRotationDue: false,
+    cronRotation: null,
     warnings: [],
   });
   assert.deepEqual(sessionHealthThresholds(DEFAULT_HARNESS_CONFIG), { ...DEFAULT_SESSION_THRESHOLDS });
@@ -162,6 +169,7 @@ test("v1.3.3 rotation thresholds are inclusive at 150m, 800 items, and 30 runs",
     agentAgeWarnMin: 10,
     sessionRotationMaxItems: 12,
     sessionRotationMaxRuns: 13,
+    sessionHealth: { maxCronRuns: 17, maxCronItems: 18 },
     workerStallWarnMin: 14,
     researchStaleWarnMin: 15,
     minParallelWorkers: 16,
@@ -170,6 +178,8 @@ test("v1.3.3 rotation thresholds are inclusive at 150m, 800 items, and 30 runs",
     agentAgeWarnMin: 10,
     sessionRotationMaxItems: 12,
     sessionRotationMaxRuns: 13,
+    maxCronRuns: 17,
+    maxCronItems: 18,
     workerStallWarnMin: 14,
     researchStaleWarnMin: 15,
     minParallelWorkers: 16,
@@ -1266,6 +1276,222 @@ test("v1.3.3 doctor raises one disk-headroom check across system and repo roots"
     const lowCheck = low.checks.find((row) => row.name === "disk-headroom");
     assert.equal(lowCheck.status, "FAIL");
     assert.match(lowCheck.detail, /LOW/);
+  } finally {
+    cleanup(repo);
+  }
+});
+
+test("v1.3.10 Slice 2: sessionHealth cron thresholds and session-record --cron-runs/--cron-items emit CRON_ROTATION_DUE", async () => {
+  const repo = tempRepo("overwatch-v1310-cron-");
+  try {
+    const cfg = {
+      ...structuredClone(DEFAULT_HARNESS_CONFIG),
+      sessionHealth: { ...DEFAULT_HARNESS_CONFIG.sessionHealth, maxCronRuns: 3, maxCronItems: 5 },
+    };
+    assert.equal(sessionHealthThresholds(cfg).maxCronRuns, 3);
+    assert.equal(sessionHealthThresholds(cfg).maxCronItems, 5);
+
+    const below = evaluateSessionHealth(stateFixture({ cronRuns: 2, cronItems: 4 }), { cfg, nowMs: NOW_MS });
+    assert.equal(below.cronRuns, 2);
+    assert.equal(below.cronItems, 4);
+    assert.equal(below.cronRotationDue, false);
+    assert.equal(below.warnings.includes("CRON_ROTATION_DUE"), false);
+    assert.equal(below.cronRotation, null);
+
+    const runsDue = evaluateSessionHealth(stateFixture({ cronRuns: 3, cronItems: 0 }), { cfg, nowMs: NOW_MS });
+    assert.equal(runsDue.cronRotationDue, true);
+    assert.equal(runsDue.warnings.includes("CRON_ROTATION_DUE"), true);
+    assert.equal(runsDue.cronRotation.code, "CRON_ROTATION_DUE");
+    assert.deepEqual(runsDue.cronRotation.reasons, ["cronRuns"]);
+    assert.match(runsDue.cronRotation.message, /cronRuns=3 \(max 3\)/);
+    assert.match(runsDue.cronRotation.message, /rotate the cron thread and run read-only sweeps from repo root/);
+
+    const itemsDue = evaluateSessionHealth(stateFixture({ cronRuns: 0, cronItems: 5 }), { cfg, nowMs: NOW_MS });
+    assert.equal(itemsDue.cronRotationDue, true);
+    assert.deepEqual(itemsDue.cronRotation.reasons, ["cronItems"]);
+    const bothDue = evaluateSessionHealth(stateFixture({ cronRuns: 4, cronItems: 6 }), { cfg, nowMs: NOW_MS });
+    assert.deepEqual(bothDue.cronRotation.reasons, ["cronRuns", "cronItems"]);
+
+    const legacy = stateFixture({});
+    const legacyHealth = evaluateSessionHealth(legacy, { cfg, nowMs: NOW_MS });
+    assert.equal(legacyHealth.cronRuns, 0);
+    assert.equal(legacyHealth.cronItems, 0);
+    assert.equal(legacyHealth.cronRotationDue, false);
+    assert.equal(legacyHealth.warnings.includes("CRON_ROTATION_DUE"), false);
+
+    const rec = recordSessionState({ repo, session: { cronRuns: "4", cronItems: "6" } });
+    assert.equal(rec.state.cronRuns, 4);
+    assert.equal(rec.state.cronItems, 6);
+    assert.equal(readSessionState(repo).state.cronRuns, 4);
+    const merged = recordSessionState({ repo, session: { runCount: "2" } });
+    assert.equal(merged.state.cronRuns, 4);
+    assert.equal(merged.state.cronItems, 6);
+    const reset = recordSessionState({ repo, reset: true, session: { cronRuns: "1" } });
+    assert.equal(reset.state.cronRuns, 1);
+    assert.equal(reset.state.cronItems, 0);
+    for (const bad of [{ cronRuns: "-1" }, { cronItems: "1.5" }, { cronRuns: true }]) {
+      assert.throws(
+        () => recordSessionState({ repo, session: bad }),
+        (err) => err && err.code === "SESSION_INVALID_ARGS",
+        JSON.stringify(bad),
+      );
+    }
+
+    const cli = captureCli();
+    assert.equal(await runCli(["session-record", "--repo", repo, "--cron-runs", "7", "--cron-items", "8", "--json"], cli.io), 0, cli.err.join("\n"));
+    const cliPayload = JSON.parse(cli.out.join("\n"));
+    assert.equal(cliPayload.state.cronRuns, 7);
+    assert.equal(cliPayload.state.cronItems, 8);
+    assert.equal(readJsonFile(sessionStatePath(repo)).cronRuns, 7);
+    const badCli = captureCli();
+    assert.equal(await runCli(["session-record", "--repo", repo, "--cron-runs", "-1", "--json"], badCli.io), 1);
+    assert.match(badCli.err.join("\n"), /SESSION_INVALID_ARGS/);
+
+    assert.equal(SESSION_RECORD_HELP.includes("--cron-runs <n>"), true);
+    assert.equal(SESSION_RECORD_HELP.includes("--cron-items <n>"), true);
+    const helpEntry = SUBCOMMAND_HELP["session-record"];
+    assert.ok(helpEntry);
+    assert.equal(helpEntry.usage.includes("--cron-runs <n>"), true);
+    assert.equal(helpEntry.usage.includes("--cron-items <n>"), true);
+    assert.equal(helpEntry.options.some((opt) => opt.flag === "--cron-runs <n>"), true);
+    assert.equal(helpEntry.options.some((opt) => opt.flag === "--cron-items <n>"), true);
+    const renderedHelp = getSubcommandHelp("session-record", { binName: "node scripts/agent/overwatch.mjs" });
+    assert.match(renderedHelp, /--cron-runs <n>/);
+    assert.match(renderedHelp, /--cron-items <n>/);
+
+    recordSessionState({ repo, reset: true, session: { cronRuns: "99", cronItems: "1499" } });
+    const belowWake = await collectWakeup({ repo, minSystemFreeGiB: 0.001 });
+    assert.equal(belowWake.sessionHealth.cronRotationDue, false);
+    assert.equal(belowWake.warnings.includes("CRON_ROTATION_DUE"), false);
+
+    recordSessionState({ repo, session: { cronRuns: "100", cronItems: "0" } });
+    const dueWake = await collectWakeup({ repo, minSystemFreeGiB: 0.001 });
+    assert.equal(dueWake.sessionHealth.cronRotationDue, true);
+    assert.equal(dueWake.sessionHealth.warnings.includes("CRON_ROTATION_DUE"), true);
+    assert.equal(dueWake.sessionHealth.cronRotation.message.includes("cronRuns=100 (max 100)"), true);
+    assert.equal(dueWake.warnings.includes("CRON_ROTATION_DUE"), true);
+    assert.equal(dueWake.critical.includes("CRON_ROTATION_DUE"), false);
+    const formatted = formatWakeup(dueWake);
+    assert.match(formatted, /CRON_ROTATION_DUE\(runs=100\/100,items=0\/1500; rotate the cron thread and run read-only sweeps from repo root\)/);
+    const strictWake = await collectWakeup({ repo, minSystemFreeGiB: 0.001, strict: true });
+    assert.equal(strictWake.critical.includes("CRON_ROTATION_DUE"), true);
+    assert.equal(strictWake.ok, false);
+
+    recordSessionState({ repo, reset: true, session: { cronRuns: "0", cronItems: "1500" } });
+    const itemsWake = await collectWakeup({ repo, minSystemFreeGiB: 0.001, strict: true });
+    assert.equal(itemsWake.sessionHealth.cronRotationDue, true);
+    assert.deepEqual(itemsWake.sessionHealth.cronRotation.reasons, ["cronItems"]);
+    assert.equal(itemsWake.critical.includes("CRON_ROTATION_DUE"), true);
+  } finally {
+    cleanup(repo);
+  }
+});
+
+test("v1.3.10 Slice 2: stale-worktrees buckets clean merged cron worktrees as protectedCron while still failing dirty, prunable, and non-cron worktrees", async () => {
+  const repo = tempRepo("overwatch-v1310-cron-wt-");
+  try {
+    const cfg = structuredClone(DEFAULT_HARNESS_CONFIG);
+    const cleanWorktree = (overrides = {}) => ({
+      path: "wt-fixture",
+      branch: "feat/t3-cron-supervisor",
+      main: false,
+      locked: false,
+      prunable: false,
+      missingPath: false,
+      superseded: true,
+      dirtyTracked: 0,
+      untracked: 0,
+      removable: true,
+      ...overrides,
+    });
+    const cronWt = cleanWorktree({ path: "wt-cron", branch: "feat/t3-cron-supervisor" });
+    const nonCronWt = cleanWorktree({ path: "wt-other", branch: "feat/cleanup" });
+    const dirtyCronWt = cleanWorktree({ path: "wt-dirty-cron", dirtyTracked: 1, removable: false });
+    const prunableCronWt = cleanWorktree({ path: "wt-prunable-cron", prunable: true });
+
+    const protectedRes = auditStaleWorktrees(repo, { worktreeData: { worktrees: [cronWt] }, cfg, redactPaths: true });
+    assert.equal(protectedRes.status, "PASS");
+    assert.equal(protectedRes.removable.length, 0);
+    assert.equal(protectedRes.prunable.length, 0);
+    assert.equal(protectedRes.dirtySuperseded.length, 0);
+    assert.equal(protectedRes.protectedCron.length, 1);
+    assert.equal(protectedRes.protectedCron[0].path, "<path>");
+    assert.equal(
+      protectedRes.detail,
+      "0 removable, 0 prunable, 0 dirty-superseded; 1 protected cron worktree (recommend running read-only cron sweeps from repo root)",
+    );
+
+    const nonCronRes = auditStaleWorktrees(repo, { worktreeData: { worktrees: [nonCronWt] }, cfg });
+    assert.equal(nonCronRes.status, "WARN");
+    assert.equal(nonCronRes.removable.length, 1);
+    assert.equal(nonCronRes.protectedCron.length, 0);
+    assert.match(nonCronRes.detail, /1 removable/);
+
+    const dirtyRes = auditStaleWorktrees(repo, { worktreeData: { worktrees: [dirtyCronWt] }, cfg });
+    assert.equal(dirtyRes.status, "WARN");
+    assert.equal(dirtyRes.dirtySuperseded.length, 1);
+    assert.equal(dirtyRes.removable.length, 0);
+    assert.equal(dirtyRes.protectedCron.length, 0);
+    assert.match(dirtyRes.detail, /1 dirty-superseded/);
+
+    const prunableRes = auditStaleWorktrees(repo, { worktreeData: { worktrees: [prunableCronWt] }, cfg });
+    assert.equal(prunableRes.status, "WARN");
+    assert.equal(prunableRes.prunable.length, 1);
+    assert.equal(prunableRes.removable.length, 0);
+    assert.equal(prunableRes.protectedCron.length, 0);
+    assert.match(prunableRes.detail, /1 prunable/);
+
+    const mixedRes = auditStaleWorktrees(repo, { worktreeData: { worktrees: [cronWt, nonCronWt] }, cfg });
+    assert.equal(mixedRes.status, "WARN");
+    assert.equal(mixedRes.removable.length, 1);
+    assert.equal(mixedRes.protectedCron.length, 1);
+    assert.match(mixedRes.detail, /1 removable.*1 protected cron worktree/);
+
+    const customCfg = {
+      ...structuredClone(DEFAULT_HARNESS_CONFIG),
+      sessionHealth: {
+        ...DEFAULT_HARNESS_CONFIG.sessionHealth,
+        protectedCronWorktreeBranches: ["^ops/custom-cron$"],
+      },
+    };
+    const customRes = auditStaleWorktrees(repo, {
+      worktreeData: { worktrees: [cronWt, cleanWorktree({ path: "wt-custom", branch: "ops/custom-cron" })] },
+      cfg: customCfg,
+    });
+    assert.equal(customRes.removable.length, 1);
+    assert.equal(customRes.protectedCron.length, 1);
+    assert.equal(customRes.protectedCron[0].branch, "ops/custom-cron");
+
+    const absent = {
+      status: T3_STATUS.ABSENT,
+      bin: null,
+      version: null,
+      reachable: false,
+      projectId: null,
+      threads: { running: 0, needsInput: 0, stale: 0, duplicateWriters: [] },
+      worktrees: [],
+      reason: "t3-not-found",
+    };
+    const doctorProtected = await runDoctor({
+      repo,
+      minSystemFreeGiB: 0.001,
+      strict: true,
+      t3: absent,
+      cfg,
+      worktreeData: { worktrees: [cronWt] },
+    });
+    const staleCheck = doctorProtected.checks.find((row) => row.name === "stale-worktrees");
+    assert.equal(staleCheck.status, "PASS");
+    assert.match(staleCheck.detail, /protected cron worktree/);
+    const doctorNonCron = await runDoctor({
+      repo,
+      minSystemFreeGiB: 0.001,
+      strict: true,
+      t3: absent,
+      cfg,
+      worktreeData: { worktrees: [nonCronWt] },
+    });
+    assert.equal(doctorNonCron.checks.find((row) => row.name === "stale-worktrees").status, "FAIL");
   } finally {
     cleanup(repo);
   }

@@ -20,7 +20,14 @@
       "docs/progress/GOAL.md"
     ],
     "maxSkillLines": 150,
-    "maxSkillBytes": 6144
+    "maxSkillBytes": 6144,
+    "promptHygiene": {
+      "enabled": true,
+      "foreignProjectTerms": [],
+      "maxNegativeConstraintRatio": 0.35,
+      "maxNegativeLines": 12,
+      "maxInlinePromptChars": 12288
+    }
   },
   "forbiddenHarnessTerms": [],
   "hardcodeAudit": {
@@ -145,6 +152,14 @@
   "swarmRequireVerifier": true,
   "sessionRotationMaxItems": 800,
   "sessionRotationMaxRuns": 30,
+  "sessionHealth": {
+    "maxCronRuns": 100,
+    "maxCronItems": 1500,
+    "protectedCronWorktreeBranches": [
+      "^(?:feat/)?t3-cron-supervisor$",
+      "(?:^|[/-])cron(?:-supervisor)?$"
+    ]
+  },
   "workerStallWarnMin": 25,
   "researchStaleWarnMin": 90,
   "minParallelWorkers": 2,

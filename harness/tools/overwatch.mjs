@@ -26,7 +26,7 @@ import {
   tokenPressure,
   HarnessConfigError,
 } from "./harness-config.mjs";
-import { auditDocs, auditDocsAsync, auditDiff, auditHardcodedValues, auditDiataxis, auditLivingDocs, auditRequirementBlocks, auditDuplicateSkillDirs, auditAgentsMdHygiene, auditSkillSpecs, runCustomAuditChecks } from "./audit-guard.mjs";
+import { auditDocs, auditDocsAsync, auditDiff, auditHardcodedValues, auditDiataxis, auditLivingDocs, auditPromptHygiene, auditRequirementBlocks, auditDuplicateSkillDirs, auditAgentsMdHygiene, auditSkillSpecs, runCustomAuditChecks } from "./audit-guard.mjs";
 import {
   scanTrackedFilesForPrivacy,
   scanTrackedFilesForPrivacyAsync,
@@ -168,6 +168,8 @@ const OVERWATCH_KNOWN_FLAGS = Object.freeze([
   "--started-at",
   "--run-count",
   "--item-count",
+  "--cron-runs",
+  "--cron-items",
   "--active-workers",
   "--active-verifiers",
   "--worker-idle-min",
@@ -1060,6 +1062,8 @@ export const DEFAULT_SESSION_THRESHOLDS = Object.freeze({
   agentAgeWarnMin: 150,
   sessionRotationMaxItems: 800,
   sessionRotationMaxRuns: 30,
+  maxCronRuns: 100,
+  maxCronItems: 1500,
   workerStallWarnMin: 25,
   researchStaleWarnMin: 90,
   minParallelWorkers: 2,
@@ -1084,11 +1088,22 @@ function sessionThreshold(cfg, key) {
   return Number.isFinite(value) ? value : DEFAULT_SESSION_THRESHOLDS[key];
 }
 
+function sessionHealthConfigThreshold(cfg, key) {
+  const nested = cfg && typeof cfg === "object" && cfg.sessionHealth && typeof cfg.sessionHealth === "object"
+    ? cfg.sessionHealth[key]
+    : undefined;
+  const raw = nested !== undefined && nested !== null ? nested : (cfg && typeof cfg === "object" ? cfg[key] : undefined);
+  const value = raw === undefined || raw === null ? NaN : Number(raw);
+  return Number.isFinite(value) ? value : DEFAULT_SESSION_THRESHOLDS[key];
+}
+
 export function sessionHealthThresholds(cfg = {}) {
   return {
     agentAgeWarnMin: sessionThreshold(cfg, "agentAgeWarnMin"),
     sessionRotationMaxItems: sessionThreshold(cfg, "sessionRotationMaxItems"),
     sessionRotationMaxRuns: sessionThreshold(cfg, "sessionRotationMaxRuns"),
+    maxCronRuns: sessionHealthConfigThreshold(cfg, "maxCronRuns"),
+    maxCronItems: sessionHealthConfigThreshold(cfg, "maxCronItems"),
     workerStallWarnMin: sessionThreshold(cfg, "workerStallWarnMin"),
     researchStaleWarnMin: sessionThreshold(cfg, "researchStaleWarnMin"),
     minParallelWorkers: sessionThreshold(cfg, "minParallelWorkers"),
@@ -1154,6 +1169,8 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
       ageMin: null,
       runCount: 0,
       itemCount: 0,
+      cronRuns: 0,
+      cronItems: 0,
       activeWorkers: 0,
       activeVerifiers: 0,
       backlogOpen: false,
@@ -1170,6 +1187,8 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
       parallelismDeficit: false,
       researchStale: false,
       cronHijackRisk: false,
+      cronRotationDue: false,
+      cronRotation: null,
       warnings: [],
     };
     if (parseError) {
@@ -1186,6 +1205,8 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
   const ageMin = ageCandidates.length > 0 ? Math.max(...ageCandidates) : null;
   const runCount = sessionNumber(state.runCount);
   const itemCount = sessionNumber(state.itemCount);
+  const cronRuns = sessionNumber(state.cronRuns);
+  const cronItems = sessionNumber(state.cronItems);
   const activeWorkers = sessionNumber(state.activeWorkers);
   const activeVerifiers = sessionNumber(state.activeVerifiers);
   const backlogOpen = state.backlogOpen === true;
@@ -1209,6 +1230,22 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
   const researchStale = (lastResearchAgeMin !== null && lastResearchAgeMin >= thresholds.researchStaleWarnMin)
     || (lastResearchAgeMin === null && ageMin !== null && ageMin >= thresholds.researchStaleWarnMin);
   const cronHijackRisk = cronThreadRole === "main-orchestrator";
+  const cronRotationReasons = [];
+  if (cronRuns >= thresholds.maxCronRuns) cronRotationReasons.push("cronRuns");
+  if (cronItems >= thresholds.maxCronItems) cronRotationReasons.push("cronItems");
+  const cronRotationDue = cronRotationReasons.length > 0;
+  const cronRotation = cronRotationDue
+    ? {
+      code: "CRON_ROTATION_DUE",
+      due: true,
+      cronRuns,
+      cronItems,
+      maxCronRuns: thresholds.maxCronRuns,
+      maxCronItems: thresholds.maxCronItems,
+      reasons: cronRotationReasons,
+      message: `CRON_ROTATION_DUE: cronRuns=${cronRuns} (max ${thresholds.maxCronRuns}), cronItems=${cronItems} (max ${thresholds.maxCronItems}); rotate the cron thread and run read-only sweeps from repo root.`,
+    }
+    : null;
 
   const hasThrashFields = SESSION_THRASH_KEYS.some((key) => Object.prototype.hasOwnProperty.call(state, key));
   const thrash = hasThrashFields
@@ -1222,6 +1259,8 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
     ageMin,
     runCount,
     itemCount,
+    cronRuns,
+    cronItems,
     activeWorkers,
     activeVerifiers,
     backlogOpen,
@@ -1238,6 +1277,8 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
     parallelismDeficit,
     researchStale,
     cronHijackRisk,
+    cronRotationDue,
+    cronRotation,
     warnings: [],
   };
   if (hasThrashFields) health.thrash = thrash;
@@ -1249,6 +1290,7 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
   if (parallelismDeficit) health.warnings.push("PARALLELISM_DEFICIT");
   if (researchStale) health.warnings.push("RESEARCH_STALE");
   if (cronHijackRisk) health.warnings.push("CRON_HIJACK_RISK");
+  if (cronRotationDue) health.warnings.push("CRON_ROTATION_DUE");
   for (const code of thrash.warningCodes) {
     if (!health.warnings.includes(code)) health.warnings.push(code);
   }
@@ -1355,6 +1397,8 @@ function buildSessionFields(session = {}) {
   if (session.startedAt !== null && session.startedAt !== undefined) fields.startedAt = parseSessionIso(session.startedAt, "--started-at");
   if (session.runCount !== null && session.runCount !== undefined) fields.runCount = parseSessionCount(session.runCount, "--run-count");
   if (session.itemCount !== null && session.itemCount !== undefined) fields.itemCount = parseSessionCount(session.itemCount, "--item-count");
+  if (session.cronRuns !== null && session.cronRuns !== undefined) fields.cronRuns = parseSessionCount(session.cronRuns, "--cron-runs");
+  if (session.cronItems !== null && session.cronItems !== undefined) fields.cronItems = parseSessionCount(session.cronItems, "--cron-items");
   if (session.activeWorkers !== null && session.activeWorkers !== undefined) fields.activeWorkers = parseSessionCount(session.activeWorkers, "--active-workers");
   if (session.activeVerifiers !== null && session.activeVerifiers !== undefined) fields.activeVerifiers = parseSessionCount(session.activeVerifiers, "--active-verifiers");
   if (session.backlogOpen !== null && session.backlogOpen !== undefined) {
@@ -1460,6 +1504,8 @@ export function recordSessionState({ repo = process.cwd(), reset = false, sessio
     updatedAt: nowIso,
     runCount: sessionNumber(base.runCount),
     itemCount: sessionNumber(base.itemCount),
+    cronRuns: sessionNumber(base.cronRuns),
+    cronItems: sessionNumber(base.cronItems),
     activeWorkers: sessionNumber(base.activeWorkers),
     activeVerifiers: sessionNumber(base.activeVerifiers),
     workerIdleMin: normalizeWorkerIdleMap(base.workerIdleMin),
@@ -1890,6 +1936,8 @@ export const SESSION_RECORD_HELP = [
   "  --started-at <iso>              Session start timestamp",
   "  --run-count <n>                 Completed run count",
   "  --item-count <n>                Consumed item count",
+  "  --cron-runs <n>                 Completed dedicated cron supervisor run count",
+  "  --cron-items <n>                Consumed dedicated cron supervisor item count",
   "  --active-workers <n>            Active worker count",
   "  --active-verifiers <n>          Active verifier count",
   "  --worker-idle-min <name:min>    Repeatable or comma-separated worker idle minutes",
@@ -2405,6 +2453,7 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
     }
   }
   if (modelWarning && opts.strict === true && !critical.includes(modelWarning)) critical.push(modelWarning);
+  if (sessionHealth.cronRotationDue === true && opts.strict === true && !critical.includes("CRON_ROTATION_DUE")) critical.push("CRON_ROTATION_DUE");
   report.critical = critical;
   report.ok = critical.length === 0;
   return report;
@@ -2421,6 +2470,8 @@ function formatSessionHealthLine(health) {
     `age=${health.ageMin === null ? "?" : `${health.ageMin}m`}`,
     `runs=${health.runCount}`,
     `items=${health.itemCount}`,
+    `cronRuns=${health.cronRuns ?? 0}`,
+    `cronItems=${health.cronItems ?? 0}`,
     `workers=${health.activeWorkers}`,
     `verifiers=${health.activeVerifiers}`,
     `backlog=${health.backlogOpen ? "open" : "clear"}`,
@@ -2441,6 +2492,11 @@ function formatSessionHealthLine(health) {
   if (health.parallelismDeficit) bits.push("PARALLELISM_DEFICIT");
   if (health.researchStale) bits.push("RESEARCH_STALE");
   if (health.cronHijackRisk) bits.push("CRON_HIJACK_RISK");
+  if (health.cronRotationDue) {
+    const maxRuns = health.thresholds ? health.thresholds.maxCronRuns : DEFAULT_SESSION_THRESHOLDS.maxCronRuns;
+    const maxItems = health.thresholds ? health.thresholds.maxCronItems : DEFAULT_SESSION_THRESHOLDS.maxCronItems;
+    bits.push(`CRON_ROTATION_DUE(runs=${health.cronRuns}/${maxRuns},items=${health.cronItems}/${maxItems}; rotate the cron thread and run read-only sweeps from repo root)`);
+  }
   if (Array.isArray(health.warnings)) {
     for (const code of ["THRASH_TWO_STRIKE", "CHECKPOINT_SHA_UNRESOLVED", "STATE_OSCILLATION_LOOP"]) {
       if (health.warnings.includes(code)) bits.push(code);
@@ -2863,6 +2919,41 @@ export function auditBuildCacheEnv(env = process.env, options = {}) {
   };
 }
 
+function resolveProtectedCronWorktreeRegexes(repoRoot, options = {}) {
+  let patterns = options.protectedCronWorktreeBranches ?? options.protectedCronPatterns;
+  if (!Array.isArray(patterns)) {
+    const cfg = options.cfg;
+    if (cfg && cfg.sessionHealth && Array.isArray(cfg.sessionHealth.protectedCronWorktreeBranches)) {
+      patterns = cfg.sessionHealth.protectedCronWorktreeBranches;
+    } else if (cfg && typeof cfg === "object" && Array.isArray(cfg.protectedCronWorktreeBranches)) {
+      patterns = cfg.protectedCronWorktreeBranches;
+    } else {
+      try {
+        const loaded = loadHarnessConfig(repoRoot);
+        patterns = loaded.sessionHealth && Array.isArray(loaded.sessionHealth.protectedCronWorktreeBranches)
+          ? loaded.sessionHealth.protectedCronWorktreeBranches
+          : DEFAULT_HARNESS_CONFIG.sessionHealth.protectedCronWorktreeBranches;
+      } catch {
+        patterns = DEFAULT_HARNESS_CONFIG.sessionHealth.protectedCronWorktreeBranches;
+      }
+    }
+  }
+  const regexes = [];
+  for (const pattern of Array.isArray(patterns) ? patterns : []) {
+    if (typeof pattern !== "string" || !pattern.trim()) continue;
+    try {
+      regexes.push(new RegExp(pattern.trim(), "i"));
+    } catch {}
+  }
+  return regexes;
+}
+
+function isProtectedCronWorktree(wt, regexes) {
+  if (!wt || typeof wt.branch !== "string" || !wt.branch.trim()) return false;
+  const branch = wt.branch.trim();
+  return regexes.some((re) => re.test(branch));
+}
+
 // Pure classification used by both the doctor check and property tests. Every category is
 // restricted to non-main worktrees, and no worktree can land in more than one category.
 export function classifyStaleWorktrees(worktrees = []) {
@@ -2896,20 +2987,27 @@ export function auditStaleWorktrees(repoRoot = process.cwd(), options = {}) {
   const data = options.worktreeData || worktreeReport(repoRoot);
   const worktrees = Array.isArray(data) ? data : data && Array.isArray(data.worktrees) ? data.worktrees : [];
   const classified = classifyStaleWorktrees(worktrees);
-  const cleanable = classified.prunable.length + classified.removable.length;
+  const protectedRegexes = resolveProtectedCronWorktreeRegexes(repoRoot, options);
+  const protectedCron = classified.removable.filter((wt) => isProtectedCronWorktree(wt, protectedRegexes));
+  const removable = classified.removable.filter((wt) => !isProtectedCronWorktree(wt, protectedRegexes));
+  const cleanable = classified.prunable.length + removable.length;
   const total = cleanable + classified.dirtySuperseded.length;
   const actionHint = cleanable > 0
     ? " (run git worktree remove + git worktree prune)"
     : (classified.dirtySuperseded.length > 0 ? " (dirty-worktree: commit or stash before removal)" : "");
-  const detail = `${classified.removable.length} removable, ${classified.prunable.length} prunable, ${classified.dirtySuperseded.length} dirty-superseded${actionHint}`;
+  const protectedSuffix = protectedCron.length > 0
+    ? `; ${protectedCron.length} protected cron worktree${protectedCron.length === 1 ? "" : "s"} (recommend running read-only cron sweeps from repo root)`
+    : "";
+  const detail = `${removable.length} removable, ${classified.prunable.length} prunable, ${classified.dirtySuperseded.length} dirty-superseded${protectedSuffix}${actionHint}`;
   const sanitize = (wt) =>
     redactPaths ? { ...wt, path: "<path>", prunableReason: wt.prunableReason ? "<reason>" : null } : wt;
   return {
     status: total === 0 ? "PASS" : "WARN",
     worktreeCount: worktrees.length,
-    removable: classified.removable.map(sanitize),
+    removable: removable.map(sanitize),
     prunable: classified.prunable.map(sanitize),
     dirtySuperseded: classified.dirtySuperseded.map(sanitize),
+    protectedCron: protectedCron.map(sanitize),
     detail,
   };
 }
@@ -3101,6 +3199,17 @@ export async function runDoctor(opts = {}) {
     Date.now() - skillSpecStarted,
   );
 
+  const promptHygieneStarted = Date.now();
+  const promptHygiene = auditPromptHygiene(repoRoot, { cfg, strict: strictHardening });
+  add(
+    "prompt-hygiene",
+    promptHygiene.findings.length === 0 ? "PASS" : strictHardening ? "FAIL" : "WARN",
+    promptHygiene.findings.length === 0
+      ? `${promptHygiene.filesScanned} prompt file(s), ${promptHygiene.cardsScanned} card(s) clean`
+      : `${promptHygiene.findings.length} finding(s): ${promptHygiene.findings.map((f) => f.code).filter((v, i, a) => a.indexOf(v) === i).join(", ")}`,
+    Date.now() - promptHygieneStarted,
+  );
+
   const handoff = fs.existsSync(path.join(repoRoot, "_handoff", "inbox"));
   if (cockpit === "t3" && !handoff) {
     add("handoff-inbox", "PASS", "not required in t3 cockpit", 0);
@@ -3203,7 +3312,7 @@ export async function runDoctor(opts = {}) {
   );
 
   const staleStarted = Date.now();
-  const stale = auditStaleWorktrees(repoRoot, { worktreeData: opts.worktreeData, redactPaths: Boolean(opts.redactPaths) });
+  const stale = auditStaleWorktrees(repoRoot, { worktreeData: opts.worktreeData, redactPaths: Boolean(opts.redactPaths), cfg });
   add(
     "stale-worktrees",
     stale.status === "PASS" ? "PASS" : strictHardening ? "FAIL" : "WARN",
@@ -4075,6 +4184,16 @@ function runInvariantStage(repoRoot, cfg, { strict = false, redactPaths = false,
     for (const line of skillSpecFindings) failures.push(line);
   }
 
+  // 6a5. Prompt-engineering & context-hygiene linter (foreign terms, negative density, oversized cards).
+  const promptHygieneAudit = auditPromptHygiene(repoRoot, { cfg, strict });
+  const promptHygieneFindings = promptHygieneAudit.enabled && promptHygieneAudit.findings.length > 0
+    ? promptHygieneAudit.findings.map((f) => `prompt-hygiene: ${f.message}`)
+    : [];
+  checks.push({ name: "prompt-hygiene", ok: promptHygieneFindings.length === 0 });
+  if (promptHygieneFindings.length > 0 && !promptHygieneAudit.ok) {
+    for (const line of promptHygieneFindings) failures.push(line);
+  }
+
   // 6b. Declarative audit.customChecks[] hooks (argv-only, fail-closed).
   // Required failures are hard failures; optional failures are advisory WARN by default
   // and promoted to hard failures under --strict (handled inside runCustomAuditChecks).
@@ -4114,6 +4233,7 @@ function runInvariantStage(repoRoot, cfg, { strict = false, redactPaths = false,
     ...(dupSkillFindings.length > 0 && dupSkillAudit.ok ? dupSkillFindings : []),
     ...(agentsHygieneFindings.length > 0 && agentsHygieneAudit.ok ? agentsHygieneFindings : []),
     ...(skillSpecFindings.length > 0 && skillSpecAudit.ok ? skillSpecFindings : []),
+    ...(promptHygieneFindings.length > 0 && promptHygieneAudit.ok ? promptHygieneFindings : []),
     ...customAdvisoryFindings,
     ...(unknownConfigFindings.length > 0 && !strict ? unknownConfigFindings : []),
   ];
@@ -4132,7 +4252,7 @@ function runInvariantStage(repoRoot, cfg, { strict = false, redactPaths = false,
     name: "Formal Invariants & Safety Checks",
     status,
     durationMs: Date.now() - started,
-    detail: `${detailBase}; requirementBlocks=${reqAudit.findings.length}; livingDocs=${livingFindings.length}; duplicateSkillDirs=${dupSkillFindings.length}; agentsMdHygiene=${agentsHygieneFindings.length}; skillSpecHygiene=${skillSpecFindings.length}; customChecks=${customAudit.checks.length}; unknownConfigKeys=${unknownConfigFindings.length}`,
+    detail: `${detailBase}; requirementBlocks=${reqAudit.findings.length}; livingDocs=${livingFindings.length}; duplicateSkillDirs=${dupSkillFindings.length}; agentsMdHygiene=${agentsHygieneFindings.length}; skillSpecHygiene=${skillSpecFindings.length}; promptHygiene=${promptHygieneFindings.length}; customChecks=${customAudit.checks.length}; unknownConfigKeys=${unknownConfigFindings.length}`,
     metrics: {
       total: checks.length,
       passed: passedCount,
@@ -4145,6 +4265,9 @@ function runInvariantStage(repoRoot, cfg, { strict = false, redactPaths = false,
       agentsMdBytes: agentsHygieneAudit.bytes,
       skillSpecHygiene: skillSpecFindings.length,
       skillsScanned: skillSpecAudit.skillsScanned,
+      promptHygiene: promptHygieneFindings.length,
+      promptHygieneFiles: promptHygieneAudit.filesScanned,
+      promptHygieneCards: promptHygieneAudit.cardsScanned,
       customChecks: customAudit.checks.length,
       customCheckFailures,
       customCheckWarnings,
@@ -4155,6 +4278,7 @@ function runInvariantStage(repoRoot, cfg, { strict = false, redactPaths = false,
     duplicateSkillDirs: dupSkillAudit,
     agentsMdHygiene: agentsHygieneAudit,
     skillSpecHygiene: skillSpecAudit,
+    promptHygiene: promptHygieneAudit,
     customChecks: customAudit,
     findings,
   };
@@ -4455,6 +4579,8 @@ function parseArgs(argv) {
       startedAt: null,
       runCount: null,
       itemCount: null,
+      cronRuns: null,
+      cronItems: null,
       activeWorkers: null,
       activeVerifiers: null,
       workerIdleMin: [],
@@ -4580,6 +4706,8 @@ function parseArgs(argv) {
     else if (a === "--started-at") opts.session.startedAt = requireVal(argv, i++, "--started-at");
     else if (a === "--run-count") opts.session.runCount = requireVal(argv, i++, "--run-count");
     else if (a === "--item-count") opts.session.itemCount = requireVal(argv, i++, "--item-count");
+    else if (a === "--cron-runs") opts.session.cronRuns = requireVal(argv, i++, "--cron-runs", { allowNegativeNumber: true });
+    else if (a === "--cron-items") opts.session.cronItems = requireVal(argv, i++, "--cron-items", { allowNegativeNumber: true });
     else if (a === "--active-workers") opts.session.activeWorkers = requireVal(argv, i++, "--active-workers");
     else if (a === "--active-verifiers") opts.session.activeVerifiers = requireVal(argv, i++, "--active-verifiers");
     else if (a === "--worker-idle-min") opts.session.workerIdleMin.push(requireVal(argv, i++, "--worker-idle-min"));
@@ -4793,7 +4921,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
         out(JSON.stringify(visible, null, 2));
       } else {
         const state = visible.state;
-        out(`Session record: ${visible.stateFile} updatedAt=${state.updatedAt} runs=${state.runCount} items=${state.itemCount} workers=${state.activeWorkers} verifiers=${state.activeVerifiers} compacted=${state.compacted} queuedStale=${state.queuedStaleCount}`);
+        out(`Session record: ${visible.stateFile} updatedAt=${state.updatedAt} runs=${state.runCount} items=${state.itemCount} cronRuns=${state.cronRuns} cronItems=${state.cronItems} workers=${state.activeWorkers} verifiers=${state.activeVerifiers} compacted=${state.compacted} queuedStale=${state.queuedStaleCount}`);
       }
       return 0;
     } catch (nextErr) {

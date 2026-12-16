@@ -182,7 +182,7 @@ test("P12 integration: doctor and audit detect stale git locks, unknown config k
     assert.equal(invWarn.ok, true);
     assert.equal(invWarn.stages[0].status, "WARN");
     assert.equal(invWarn.stages[0].metrics.unknownConfigKeys, 1);
-    assert.match(invWarn.stages[0].detail, /9\/10 invariants verified/);
+    assert.match(invWarn.stages[0].detail, /10\/11 invariants verified/);
 
     const invStrict = await runAudit({ repo, stage: "invariants", strict: true });
     assert.equal(invStrict.ok, false);

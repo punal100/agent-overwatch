@@ -21,6 +21,7 @@ import {
   auditAgentsMdHygiene,
   auditDuplicateSkillDirs,
   auditLivingDocs,
+  auditPromptHygiene,
   auditSkillSpecs,
 } from "../harness/tools/audit-guard.mjs";
 import {
@@ -574,6 +575,212 @@ test("v1.3.10 Slice 1: living-doc archive keeps completed descendants nested und
     assert.equal(`${json.stdout}\n${json.stderr}`.includes(repo), false);
 
     assert.equal(ARCHIVE_HELP.includes("--redact-paths"), true, "archive help must document --redact-paths");
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
+});
+
+test("v1.3.10 Slice 2: auditPromptHygiene scans active prompt surfaces for foreign-term leaks, negative density, and oversized cards", () => {
+  const repo = tempDir("v1310-prompt-hygiene-");
+  try {
+    writeFile(repo, "AGENTS.md", "# Agents\n\nVerify live state first and always record evidence.\n");
+    writeFile(repo, "orchestrator/workflows/wakeup.md", "```text\nObjective: supervise and verify live state.\n```\n");
+    writeFile(repo, "orchestrator/skills/demo/SKILL.md", "---\nname: demo\ndescription: Use when demo.\n---\n# Demo\n\nPrefer pointers over inline prose.\n");
+    writeFile(repo, "harness/skills/demo/SKILL.md", "---\nname: demo\ndescription: Use when demo.\n---\n# Demo\n\nRun verification.\n");
+    writeFile(repo, "harness/templates/TEMPLATE.md", "Keep prompts pointer-first.\n");
+    writeFile(repo, "docs/reference/requirements/operator-words.md", "NEVER edit this mirror; ACME foreign-looking historical text.\n");
+    writeFile(repo, "docs/releases/v1.3.9.md", "NEVER mention ACME in archived release notes.\n");
+
+    const clean = auditPromptHygiene(repo, { strict: true });
+    assert.equal(clean.ok, true, JSON.stringify(clean.findings));
+    assert.equal(clean.filesScanned, 5, "only active prompt/skill/workflow/template surfaces are scanned");
+    assert.equal(clean.cardsScanned, 1);
+    assert.deepEqual(clean.findings, []);
+
+    const foreignCfg = { audit: { promptHygiene: { foreignProjectTerms: ["Acme", "go"] } } };
+    writeFile(repo, "harness/templates/TEMPLATE.md", "Keep Acme and ACMECORP workflows; Google stays clean.\n");
+    const leaked = auditPromptHygiene(repo, { ...foreignCfg, strict: true });
+    assert.equal(leaked.ok, false);
+    const leaks = leaked.findings.filter((f) => f.code === "PROMPT_FOREIGN_TERM_LEAK");
+    assert.deepEqual(leaks.map((f) => `${f.file}:${f.line}:${f.term}`), ["harness/templates/TEMPLATE.md:1:Acme"]);
+
+    const negHeavy = Array.from({ length: 13 }, (_, i) => `NEVER edit frozen file ${i}.`).join("\n");
+    writeFile(repo, "AGENTS.md", `# Agents\n\n${negHeavy}\n`, "utf8");
+    const dense = auditPromptHygiene(repo, { strict: true });
+    assert.equal(dense.ok, false);
+    const density = dense.findings.find((f) => f.code === "PROMPT_NEGATIVE_CONSTRAINT_DENSITY");
+    assert.ok(density, "prohibition-heavy prompt must trigger density finding");
+    assert.equal(density.file, "AGENTS.md");
+    assert.equal(density.bareNegativeLines, 13);
+    assert.equal(density.instructionLines, 13);
+    assert.equal(density.ratio, 1);
+
+    writeFile(repo, "AGENTS.md", "# Agents\n\nNever edit frozen files; always prefer pointers instead.\n");
+    const paired = auditPromptHygiene(repo, { strict: true });
+    assert.equal(paired.findings.some((f) => f.code === "PROMPT_NEGATIVE_CONSTRAINT_DENSITY"), false, "paired positive alternative must clear density");
+
+    const ratioLines = [
+      "NEVER alter config.",
+      "DO NOT touch frozen files.",
+      "FORBIDDEN: edit schema.",
+      "MUST NOT delete ledger.",
+      "Always verify.",
+      "Prefer pointers.",
+      "Verify evidence.",
+    ].join("\n");
+    writeFile(repo, "AGENTS.md", `# Agents\n\n${ratioLines}\n`, "utf8");
+    const ratioDense = auditPromptHygiene(repo, { strict: true });
+    const ratioFinding = ratioDense.findings.find((f) => f.code === "PROMPT_NEGATIVE_CONSTRAINT_DENSITY");
+    assert.ok(ratioFinding, "four bare lines among seven instruction lines must exceed ratio");
+    assert.equal(ratioFinding.bareNegativeLines, 4);
+    assert.equal(ratioFinding.instructionLines, 7);
+    assert.equal(ratioFinding.ratio > 0.35, true);
+
+    writeFile(repo, "orchestrator/workflows/wakeup.md", `\`\`\`text\n${"x".repeat(13000)}\n\`\`\`\n`, "utf8");
+    const oversized = auditPromptHygiene(repo, { strict: true });
+    const card = oversized.findings.find((f) => f.code === "PROMPT_OVERSIZED_INLINE_CARD");
+    assert.ok(card);
+    assert.equal(card.file, "orchestrator/workflows/wakeup.md");
+    assert.equal(card.line, 1);
+    assert.equal(card.chars, 13000);
+    assert.equal(card.limit, DEFAULT_HARNESS_CONFIG.audit.promptHygiene.maxInlinePromptChars);
+    assert.match(card.message, /pointer-first semantic skill/i);
+    const configured = auditPromptHygiene(repo, { audit: { promptHygiene: { maxInlinePromptChars: 100 } }, strict: true });
+    assert.equal(configured.findings.some((f) => f.code === "PROMPT_OVERSIZED_INLINE_CARD" && f.limit === 100), true);
+
+    const disabled = auditPromptHygiene(repo, { audit: { promptHygiene: { enabled: false } }, strict: true });
+    assert.equal(disabled.ok, true);
+    assert.equal(disabled.enabled, false);
+    assert.equal(disabled.findings.length, 0);
+
+    for (const bad of [
+      { enabled: "yes" },
+      { foreignProjectTerms: "Acme" },
+      { foreignProjectTerms: [123] },
+      { maxNegativeConstraintRatio: 0 },
+      { maxNegativeConstraintRatio: 1.5 },
+      { maxNegativeLines: 0 },
+      { maxInlinePromptChars: 1.5 },
+    ]) {
+      assert.throws(
+        () => auditPromptHygiene(repo, { audit: { promptHygiene: bad } }),
+        (err) => err instanceof HarnessConfigError,
+        JSON.stringify(bad),
+      );
+    }
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
+});
+
+test("v1.3.10 Slice 2: auditPromptHygiene passes this repository cleanly and config deep-merges with documented defaults", () => {
+  const result = auditPromptHygiene(REPO_ROOT, { strict: true });
+  assert.equal(result.ok, true, JSON.stringify(result.findings.slice(0, 5)));
+  assert.equal(result.findings.length, 0);
+  assert.ok(result.filesScanned >= 5);
+  assert.ok(result.cardsScanned >= 1);
+
+  assert.deepEqual(DEFAULT_HARNESS_CONFIG.audit.promptHygiene, {
+    enabled: true,
+    foreignProjectTerms: [],
+    maxNegativeConstraintRatio: 0.35,
+    maxNegativeLines: 12,
+    maxInlinePromptChars: 12288,
+  });
+  assert.deepEqual(DEFAULT_HARNESS_CONFIG.sessionHealth, {
+    maxCronRuns: 100,
+    maxCronItems: 1500,
+    protectedCronWorktreeBranches: [
+      "^(?:feat/)?t3-cron-supervisor$",
+      "(?:^|[/-])cron(?:-supervisor)?$",
+    ],
+  });
+  const example = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "harness", "templates", ".agent-harness.example.json"), "utf8"));
+  assert.deepEqual(example.audit, DEFAULT_HARNESS_CONFIG.audit);
+  assert.deepEqual(example.sessionHealth, DEFAULT_HARNESS_CONFIG.sessionHealth);
+  const cfgDoc = fs.readFileSync(path.join(REPO_ROOT, "docs", "reference", "configuration.md"), "utf8");
+  for (const key of ["audit.promptHygiene", "sessionHealth", "maxCronRuns", "maxCronItems", "protectedCronWorktreeBranches", "maxNegativeConstraintRatio", "maxNegativeLines", "maxInlinePromptChars"]) {
+    assert.equal(cfgDoc.includes(key), true, `configuration reference must document ${key}`);
+  }
+
+  const repo = tempDir("v1310-prompt-hygiene-cfg-");
+  try {
+    writeFile(repo, ".agent-harness.json", JSON.stringify({
+      audit: { promptHygiene: { foreignProjectTerms: ["Acme"], maxNegativeLines: 7 } },
+      sessionHealth: { maxCronRuns: 12 },
+    }));
+    const merged = loadHarnessConfig(repo);
+    assert.deepEqual(merged.audit.promptHygiene, {
+      enabled: true,
+      foreignProjectTerms: ["Acme"],
+      maxNegativeConstraintRatio: 0.35,
+      maxNegativeLines: 7,
+      maxInlinePromptChars: 12288,
+    });
+    assert.deepEqual(merged.sessionHealth, {
+      maxCronRuns: 12,
+      maxCronItems: 1500,
+      protectedCronWorktreeBranches: DEFAULT_HARNESS_CONFIG.sessionHealth.protectedCronWorktreeBranches,
+    });
+    validateHarnessConfig(structuredClone(DEFAULT_HARNESS_CONFIG));
+    for (const patch of [
+      { sessionHealth: null },
+      { sessionHealth: { maxCronRuns: 0 } },
+      { sessionHealth: { maxCronItems: 1.5 } },
+      { sessionHealth: { protectedCronWorktreeBranches: "cron" } },
+      { sessionHealth: { protectedCronWorktreeBranches: ["("] } },
+      { audit: { promptHygiene: null } },
+      { audit: { promptHygiene: { maxNegativeConstraintRatio: 0 } } },
+    ]) {
+      assert.throws(
+        () => validateHarnessConfig({ ...structuredClone(DEFAULT_HARNESS_CONFIG), ...patch }),
+        (err) => err instanceof HarnessConfigError && err.code === "INVALID_HARNESS_CONFIG",
+        JSON.stringify(patch),
+      );
+    }
+    const unknown = detectUnknownConfigKeys({
+      audit: { promptHygiene: { enabled: true, bogus: 1 } },
+      sessionHealth: { maxCronRuns: 3, bogus: 2 },
+    });
+    assert.equal(unknown.ok, false);
+    assert.equal(unknown.unknownKeys.some((entry) => entry.path === "audit.promptHygiene.bogus"), true);
+    assert.equal(unknown.unknownKeys.some((entry) => entry.path === "sessionHealth.bogus"), true);
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
+});
+
+test("v1.3.10 Slice 2: audit Stage 4 and doctor surface prompt-hygiene findings advisory by default and fail closed under --strict", () => {
+  const repo = tempDir("v1310-prompt-hygiene-cli-");
+  try {
+    writeFile(repo, "AGENTS.md", `# Agents\n\n${Array.from({ length: 13 }, (_, i) => `NEVER edit frozen file ${i}.`).join("\n")}\n`);
+    fs.mkdirSync(path.join(repo, ".cache"), { recursive: true });
+    const advisoryAudit = runCli(["harness/tools/overwatch.mjs", "audit", "--repo", repo, "--stage", "invariants", "--json"]);
+    assert.equal(advisoryAudit.status, 0, advisoryAudit.stderr);
+    const advisoryPayload = JSON.parse(advisoryAudit.stdout);
+    const advisoryStage = advisoryPayload.stages.find((s) => s.id === "invariants");
+    assert.equal(advisoryStage.status, "WARN");
+    assert.equal(advisoryStage.promptHygiene.findings.some((f) => f.code === "PROMPT_NEGATIVE_CONSTRAINT_DENSITY"), true);
+    assert.match(advisoryStage.detail, /promptHygiene=1/);
+    assert.equal(advisoryStage.metrics.promptHygiene, 1);
+
+    const strictAudit = runCli(["harness/tools/overwatch.mjs", "audit", "--repo", repo, "--stage", "invariants", "--strict", "--json"]);
+    assert.equal(strictAudit.status, 1, strictAudit.stderr);
+    const strictPayload = JSON.parse(strictAudit.stdout);
+    const strictStage = strictPayload.stages.find((s) => s.id === "invariants");
+    assert.equal(strictStage.status, "FAIL");
+    assert.equal(strictStage.findings.some((line) => line.includes("PROMPT_NEGATIVE_CONSTRAINT_DENSITY")), true);
+
+    const advisoryDoctor = runCli(["harness/tools/overwatch.mjs", "doctor", "--repo", repo, "--redact-paths", "--json"]);
+    const advisoryDoctorPayload = JSON.parse(advisoryDoctor.stdout);
+    const warnCheck = advisoryDoctorPayload.checks.find((c) => c.name === "prompt-hygiene");
+    assert.equal(warnCheck.status, "WARN");
+    assert.match(warnCheck.detail, /PROMPT_NEGATIVE_CONSTRAINT_DENSITY/);
+    assert.equal(advisoryDoctor.status, 1, "doctor without a git repo still fails node/git environment checks as before");
+
+    const strictDoctor = runCli(["harness/tools/overwatch.mjs", "doctor", "--repo", repo, "--redact-paths", "--strict", "--json"]);
+    const strictDoctorPayload = JSON.parse(strictDoctor.stdout);
+    assert.equal(strictDoctorPayload.checks.find((c) => c.name === "prompt-hygiene").status, "FAIL");
   } finally {
     fs.rmSync(repo, RM_OPTS);
   }

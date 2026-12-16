@@ -460,12 +460,14 @@ export const SUBCOMMAND_HELP = {
   },
   "session-record": {
     purpose: "Merge session health telemetry into .cache/overwatch-session.json for wakeup rotation cutoffs.",
-    usage: "[--repo|--target <dir>] [--started-at <iso>] [--run-count <n>] [--item-count <n>] [--compacted <true|false>] [--queued-stale <n>] [--cron-role <role>] [--reset] [--json]",
+    usage: "[--repo|--target <dir>] [--started-at <iso>] [--run-count <n>] [--item-count <n>] [--cron-runs <n>] [--cron-items <n>] [--compacted <true|false>] [--queued-stale <n>] [--cron-role <role>] [--reset] [--json]",
     options: [
       ...GLOBAL_OPTIONS,
       { flag: "--started-at <iso>", description: "Session start timestamp (ISO 8601)." },
       { flag: "--run-count <n>", description: "Completed run count." },
       { flag: "--item-count <n>", description: "Consumed item count." },
+      { flag: "--cron-runs <n>", description: "Completed dedicated cron supervisor run count (non-negative integer)." },
+      { flag: "--cron-items <n>", description: "Consumed dedicated cron supervisor item count (non-negative integer)." },
       { flag: "--active-workers <n>", description: "Active worker count." },
       { flag: "--active-verifiers <n>", description: "Active verifier count." },
       { flag: "--worker-idle-min <name:min>", description: "Repeatable or comma-separated worker idle minutes." },
@@ -492,7 +494,7 @@ export const SUBCOMMAND_HELP = {
     ],
     examples: [
       "agent-overwatch session-record --repo . --run-count 1 --item-count 50 --json",
-      "agent-overwatch session-record --repo . --cron-role dedicated-supervisor --json",
+      "agent-overwatch session-record --repo . --cron-role dedicated-supervisor --cron-runs 1 --cron-items 25 --json",
       "agent-overwatch session-record --repo . --tier bulk --actual-model <instanceId>/<model> --verify-model --json",
     ],
     exitCodes: [
