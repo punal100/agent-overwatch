@@ -60,6 +60,7 @@ import {
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OVERWATCH_BIN = path.join(REPO_ROOT, "harness", "tools", "overwatch.mjs");
+const AGENT_OVERWATCH_BIN = path.join(REPO_ROOT, "bin", "agent-overwatch.mjs");
 const RM_OPTS = { recursive: true, force: true, maxRetries: 5, retryDelay: 50 };
 
 function makeTempDir(prefix) {
@@ -758,6 +759,57 @@ test("v1.3.8 unknown-key catalog detects nested audit.customChecks and privacy/r
   assert.ok(byPath["requirements.operatorWordPath"], "nested requirements typo must be reported");
   assert.equal(result.unknownKeys.some((entry) => entry.path.startsWith("audit.customChecks[0].name")), false);
   assert.equal(result.unknownKeys.some((entry) => entry.path === "requirements.ignorePathRegexes"), false);
+});
+
+test("v1.3.8 R2 B2: nested privacy.allowRules[] typos fail unknown-key detection, doctor --strict, and audit invariants --strict", () => {
+  const detected = detectUnknownConfigKeys({ privacy: { allowRules: [{ file: "a.md", patern: "x" }] } });
+  assert.equal(detected.ok, false);
+  const typo = detected.unknownKeys.find((entry) => entry.path === "privacy.allowRules[0].patern");
+  assert.ok(typo, `expected privacy.allowRules[0].patern in ${JSON.stringify(detected.unknownKeys)}`);
+  assert.equal(typo.key, "patern");
+  assert.equal(typo.suggestion, "pattern");
+
+  const repo = initTempGitRepo("overwatch-v138-allowrules-typo-");
+  try {
+    initRepo({ targetDir: repo, cockpit: "t3" });
+    const cfgPath = path.join(repo, ".agent-harness.json");
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+    cfg.privacy = { allowRules: [{ file: "a.md", patern: "x" }], ignorePathRegexes: [] };
+    fs.writeFileSync(cfgPath, `${JSON.stringify(cfg, null, 2)}\n`, "utf8");
+    commitAll(repo, "test: seed nested privacy.allowRules typo");
+
+    const doctor = spawnSync(
+      process.execPath,
+      [OVERWATCH_BIN, "doctor", "--repo", repo, "--redact-paths", "--strict", "--min-free-gib", "0.01", "--json"],
+      { encoding: "utf8", windowsHide: true, timeout: 120000 },
+    );
+    assert.equal(doctor.status, 1, `${doctor.stdout}\n${doctor.stderr}`);
+    const doctorPayload = JSON.parse(doctor.stdout);
+    const configCheck = doctorPayload.checks.find((check) => check.name === "config-keys");
+    assert.ok(configCheck, "doctor must emit config-keys check");
+    assert.equal(configCheck.status, "FAIL");
+    assert.equal(configCheck.detail.includes("privacy.allowRules[0].patern"), true, configCheck.detail);
+    assert.equal(configCheck.detail.includes('did you mean "pattern"'), true, configCheck.detail);
+
+    const audit = spawnSync(
+      process.execPath,
+      [OVERWATCH_BIN, "audit", "--repo", repo, "--stage", "invariants", "--strict", "--json"],
+      { encoding: "utf8", windowsHide: true, timeout: 120000 },
+    );
+    assert.equal(audit.status, 1, `${audit.stdout}\n${audit.stderr}`);
+    const auditPayload = JSON.parse(audit.stdout);
+    const invariants = auditPayload.stages.find((stage) => stage.id === "invariants");
+    assert.ok(invariants, "audit must emit invariants stage");
+    assert.equal(invariants.status, "FAIL");
+    assert.equal(invariants.metrics.unknownConfigKeys, 1);
+    assert.equal(
+      invariants.findings.includes('config-keys: unknown key "privacy.allowRules[0].patern" (did you mean "pattern"?)'),
+      true,
+      JSON.stringify(invariants.findings),
+    );
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
 });
 
 test("v1.3.8 seeded property: ignorePathRegexes, privacy.allowRules, and custom hook validation (80 iterations)", () => {
@@ -2314,6 +2366,51 @@ test("v1.3.8 Slice 5: clean upgrade emits manifest-clean verify tier and upstrea
     assert.equal(skipRes.manifestClean, true);
     assert.equal(skipRes.upstreamShaParity.exact, true);
     assert.equal("verify" in skipRes, false);
+  } finally {
+    fs.rmSync(repo, RM_OPTS);
+  }
+});
+
+test("v1.3.8 R2 B1: primary agent-overwatch upgrade CLI emits manifest-clean verify tier and PASS check", () => {
+  const repo = initTempGitRepo("overwatch-v138-b1-cli-");
+  try {
+    initRepo({ targetDir: repo, cockpit: "t3" });
+    const queryRel = "scripts/agent/query-reqs.mjs";
+    const queryPath = path.join(repo, ...queryRel.split("/"));
+    fs.writeFileSync(queryPath, "// older unmodified v1.3.7 query-reqs\n", "utf8");
+    const manifest = v138ReadManifest(repo);
+    manifest.files[queryRel].sha256 = sha256File(queryPath);
+    v138WriteManifest(repo, manifest);
+    commitAll(repo, "test: seed older unmodified tool for cli upgrade");
+
+    const cli = spawnSync(
+      process.execPath,
+      [AGENT_OVERWATCH_BIN, "upgrade", "--repo", repo, "--apply", "--skip-hooks", "--json", "--min-free-gib", "0.01"],
+      { encoding: "utf8", windowsHide: true, timeout: 120000 },
+    );
+    assert.equal(cli.status, 0, `${cli.stdout}\n${cli.stderr}`);
+    const payload = JSON.parse(cli.stdout);
+    assert.equal(payload.applied, true);
+    assert.equal(payload.conflicts.length, 0);
+    assert.ok(payload.updated.includes(queryRel));
+    assert.equal(payload.manifestClean, true);
+    assert.equal(payload.verifyTier, "manifest-clean");
+    assert.ok(payload.verify, "clean --apply must run verify");
+    assert.equal(payload.verify.ok, true, JSON.stringify(payload.verify, null, 2));
+    assert.equal(payload.verify.tier, "manifest-clean");
+    assert.equal(payload.verify.verifyTier, "manifest-clean");
+    assert.equal(payload.verify.manifestClean, true);
+    const cleanCheck = payload.verify.checks.find((c) => c.name === "manifest-clean");
+    assert.ok(cleanCheck, "primary CLI upgrade verify checks must include manifest-clean");
+    assert.equal(cleanCheck.kind, "upgrade");
+    assert.equal(cleanCheck.status, "PASS");
+    assert.equal(cleanCheck.durationMs, 0);
+    assert.equal(cleanCheck.detail, "0 conflicts + 100% upstream SHA parity");
+    assert.equal(payload.verify.summary.total, payload.verify.checks.length);
+    assert.equal(
+      payload.verify.summary.passed,
+      payload.verify.checks.filter((c) => c.status === "PASS").length,
+    );
   } finally {
     fs.rmSync(repo, RM_OPTS);
   }

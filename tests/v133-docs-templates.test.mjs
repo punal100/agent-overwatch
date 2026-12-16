@@ -213,7 +213,7 @@ test("v1.3.3 payload, brief, and compaction caps are codified across templates, 
   const cliDoc = read("docs/reference/cli-tools.md");
   assert.match(cliDoc, /--brief-out <path>/, "the CLI reference must document --brief-out");
   assert.match(cliDoc, /--pointer/, "the CLI reference must document --pointer mode");
-  assert.match(cliDoc, /### Payload, Compaction & Brief Caps \(v1\.3\.3\)/, "the CLI reference must section the payload caps");
+  assert.match(cliDoc, /### Payload, Compaction & Brief Caps\n/, "the CLI reference must section the payload caps");
   assert.match(read("docs/how-to/t3-self-rotation-and-cron.md"), /## 7\. Enforce Payload & Compaction Caps/, "the cron how-to must teach the payload caps");
 });
 

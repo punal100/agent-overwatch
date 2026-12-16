@@ -486,7 +486,7 @@ test("v1.3.4 release metadata, docs index, and tests wiring stay in sync", () =>
     "`web-instructions`, `web-handoff`",
   ]);
   assert.equal(cliDoc.includes(`--tag v${shipVersion}`), true, "the CLI reference must document the shipped release gate");
-  assert.match(cliDoc, /### Payload, Compaction & Brief Caps \(v1\.3\.3\)/, "the payload caps heading is a frozen contract");
+  assert.match(cliDoc, /### Payload, Compaction & Brief Caps\n/, "the payload caps heading is a frozen contract");
   assert.match(
     cliDoc,
     /`< 500` chars for `web-instructions`, `web-handoff`, `orchestrator-goal`, `worker-slice`, and `adversarial-verifier`/,

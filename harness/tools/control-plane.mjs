@@ -108,6 +108,7 @@ const ARRAY_ITEM_KEYS = Object.freeze({
   swarmRoles: SWARM_ROLE_KEYS,
   cmakeGateScripts: CMAKE_GATE_KEYS,
   privacyAllow: PRIVACY_ALLOW_ITEM_KEYS,
+  allowRules: PRIVACY_ALLOW_ITEM_KEYS,
   customChecks: VERIFY_HOOK_KEYS,
 });
 

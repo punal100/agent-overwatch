@@ -97,7 +97,7 @@ Long coding-agent sessions fail in three predictable ways:
 | --- | --- |
 | [`bin/agent-overwatch.mjs`](bin/agent-overwatch.mjs) | CLI entrypoint (`init`, `adopt`, `upgrade`, `verify`, `audit`, `doctor`, `prompt`, `session-record`, `version`, `--version`) |
 | [`installer/`](installer/install.mjs) | Idempotent T3-first greenfield/brownfield adoption engine with managed `AGENTS.md` blocks, SHA-256 tool manifests, Git safety guards, symlink refusal, and `--force` backup protection |
-| [`orchestrator/skills/`](orchestrator/README.md) | Web AI skills (`web-session-handoff`, `t3-code-agent`, `pc-dev-workspace`, `opencode-agent`, `antigravity-agent`, `project-drive-sync`) |
+| [`orchestrator/skills/`](orchestrator/README.md) | Skills (`supervisor-workflows`, `web-session-handoff`, `t3-code-agent`, `pc-dev-workspace`, `opencode-agent`, `antigravity-agent`, `project-drive-sync`) |
 | [`orchestrator/workflows/`](orchestrator/README.md) | Generic skill-anchored Web Supervision Schedule prompt + Dedicated T3 Cron Supervisor arming steps (Gemini Web 1-hour recurring default), the vendor-neutral `web-custom-instructions.md` and `web-session-handoff.md` copy-paste blocks, `web-supervisor-prompts.md` (8 lean copy-paste Web AI prompts), & 11-scenario recovery playbooks |
 | [`harness/tools/`](harness/README.md) | Fifteen zero-dependency harness-agnostic `.mjs` CLI helpers (13 T3 core tools installed by default into `<repo>/scripts/agent/`) |
 | [`harness/agents/`](harness/README.md) | Canonical `explorer`, `implementer`, and read-only `verifier` (`edit: deny`) subagent specs |
@@ -140,7 +140,7 @@ node scripts/agent/overwatch.mjs audit --repo /path/to/repo --stage all
 node bin/agent-overwatch.mjs init --target /path/to/repo --harness opencode --with-docs
 ```
 
-For the Web AI side, import the skills under [`orchestrator/skills/`](orchestrator/README.md) into your Web AI assistant's Skills Manager and follow [`docs/how-to/supervise-from-web-ai.md`](docs/how-to/supervise-from-web-ai.md). For day-to-day interactive checks, handoffs, operator-gated schedules, unattended runs with T3 peer review, high-reasoning deep compliance and omission audits, and zero-interference `chore/overwatch-v<ver>` harness upgrades, grab the 8 lean copy-paste prompts in [`orchestrator/workflows/web-supervisor-prompts.md`](orchestrator/workflows/web-supervisor-prompts.md) (see [`docs/how-to/web-supervisor-prompts.md`](docs/how-to/web-supervisor-prompts.md)).
+For the Web AI side, import the skills under [`orchestrator/skills/`](orchestrator/README.md) into your Web AI assistant's Skills Manager and use [`supervisor-workflows`](orchestrator/skills/supervisor-workflows/SKILL.md) as the primary skill path, then follow [`docs/how-to/supervise-from-web-ai.md`](docs/how-to/supervise-from-web-ai.md). For runtimes without skill loading — or for day-to-day interactive checks, handoffs, operator-gated schedules, unattended runs with T3 peer review, high-reasoning deep compliance and omission audits, and zero-interference `chore/overwatch-v<ver>` harness upgrades — use the 8 lean copy-paste fallback prompt cards in [`orchestrator/workflows/web-supervisor-prompts.md`](orchestrator/workflows/web-supervisor-prompts.md) (see [`docs/how-to/web-supervisor-prompts.md`](docs/how-to/web-supervisor-prompts.md)).
 
 Already using an older release? Paste the ready-to-run prompts in **[`docs/how-to/upgrade-prompts.md`](docs/how-to/upgrade-prompts.md)** to auto-upgrade your adopted project repositories and Web AI orchestrator skills in one step.
 
