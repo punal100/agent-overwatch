@@ -65,6 +65,9 @@
   "driveSyncMaxMiB": 250,
   "driveSyncWaitSec": 0,
   "driveIndexMaxAgeHours": 24,
+  "drive": {
+    "midwaveLagWarnHours": 6
+  },
   "docScanDirs": [
     "docs"
   ],

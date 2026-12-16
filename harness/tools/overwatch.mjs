@@ -99,6 +99,7 @@ const DEFAULT_PERMISSION_DWELL_MS = 20000;
 const DEFAULT_T3_CLI_TIMEOUT_MS = 5000;
 const DEFAULT_MIN_SYSTEM_FREE_GIB = 25;
 const DEFAULT_DRIVE_INDEX_MAX_AGE_HOURS = 24;
+const DEFAULT_DRIVE_MIDWAVE_LAG_WARN_HOURS = 6;
 const MIN_QUIET_WINDOW_MIN = 30;
 const MS_PER_MINUTE = 60000;
 const MS_PER_HOUR = 3600000;
@@ -870,7 +871,12 @@ function sameHexSha(left, right) {
   return false;
 }
 
-function buildDriveReceiptReport(repoRoot, { git = null, maxAgeHours = DEFAULT_DRIVE_INDEX_MAX_AGE_HOURS, nowMs = Date.now() } = {}) {
+function buildDriveReceiptReport(repoRoot, {
+  git = null,
+  maxAgeHours = DEFAULT_DRIVE_INDEX_MAX_AGE_HOURS,
+  midwaveLagWarnHours = DEFAULT_DRIVE_MIDWAVE_LAG_WARN_HOURS,
+  nowMs = Date.now(),
+} = {}) {
   const empty = {
     present: false,
     stale: null,
@@ -907,11 +913,19 @@ function buildDriveReceiptReport(repoRoot, { git = null, maxAgeHours = DEFAULT_D
   if (inspected.legacy === true) {
     warnings.push(SYNC_RECEIPT_LEGACY_SCHEMA_CODE);
   }
+  const lagWarnHours = Number.isFinite(midwaveLagWarnHours) && midwaveLagWarnHours > 0
+    ? midwaveLagWarnHours
+    : DEFAULT_DRIVE_MIDWAVE_LAG_WARN_HOURS;
   if (git && git.head && raw.head && !sameHexSha(raw.head, git.head)) {
-    reasons.push("head-mismatch");
-    warnings.push("DRIVE_CODE_STALE_HEAD");
+    const inMidwaveWindow = ageHours !== null && ageHours < lagWarnHours && raw.dirty === false;
+    if (inMidwaveWindow) {
+      warnings.push("DRIVE_CODE_MIDWAVE_LAG");
+    } else {
+      reasons.push("head-mismatch");
+      warnings.push("DRIVE_CODE_STALE_HEAD");
+    }
   }
-  if (ageHours !== null && Number.isFinite(maxAgeHours) && ageHours > maxAgeHours) {
+  if (ageHours !== null && Number.isFinite(maxAgeHours) && ageHours >= maxAgeHours) {
     reasons.push("receipt-age");
     warnings.push("DRIVE_CODE_RECEIPT_STALE");
   }
@@ -1892,7 +1906,7 @@ export const SESSION_RECORD_HELP = [
   "  --checkpoint-sha <sha>          Verified git commit SHA for safe rollback checkpoint",
   "  --state-signature <text>        State transition signature for oscillation detection",
   "  --head-sha <sha>                Current git HEAD SHA paired with --state-signature",
-  "  --tier <tier>                   orchestrator | bulk | verifier-high | verifier-bulk (recorded as modelTier)",
+  "  --tier <tier>                   orchestrator | bulk | cron | verifier-high | verifier-bulk (recorded as modelTier)",
   "  --actual-model <spec>           Actual model spec <instanceId>/<model>[#<option>] (recorded as actualModel)",
   "  --verify-model                  Fail fast when --actual-model does not match the resolved --tier model",
   "  --project-id <id>               Project key for --verify-model config resolution",
@@ -1905,21 +1919,22 @@ export const SESSION_RECORD_HELP = [
 ].join("\n");
 
 export const MODELS_HELP = [
-  "Usage: node scripts/agent/overwatch.mjs models --repo . --tier <orchestrator|bulk|verifier-high|verifier-bulk> [--json] [--project-id <id>] [--local-config <path>] [--global-config <path>] [--t3-settings <path>] [--redact] [--redact-paths]",
+  "Usage: node scripts/agent/overwatch.mjs models --repo . --tier <orchestrator|bulk|cron|verifier-high|verifier-bulk> [--json] [--project-id <id>] [--local-config <path>] [--global-config <path>] [--t3-settings <path>] [--redact] [--redact-paths]",
   "       node scripts/agent/overwatch.mjs models --repo . --all [--json] [--project-id <id>] [--local-config <path>] [--global-config <path>] [--t3-settings <path>] [--redact] [--redact-paths]",
   "       node scripts/agent/overwatch.mjs models --repo . --verify --tier <tier> --actual <instanceId>/<model>[#<option>] [--json]",
   "",
   "Resolve model tiers deterministically from untracked local sources and verify dispatched model drift.",
   "",
   "Resolution precedence (fail-closed, never guesses from a model catalog):",
+  "  0. OVERWATCH_MODEL_CRON (explicit env override for the cron tier only; <instanceId>/<model>[#<option>])",
   "  1. <repo>/.agent-harness.local.json (gitignored per-repo tiers map, allowlist/denylist; optional projectId)",
   "  2. ~/.config/agent-overwatch/local.json (or $XDG_CONFIG_HOME / %APPDATA%; projects[projectId].tiers[tier] then tiers[tier])",
-  "  3. ~/.t3/userdata/settings.json (projectSettingsOverrides[projectId] then top-level defaultModelSelection for orchestrator/verifier-high, fallbackModelSelection for bulk/verifier-bulk)",
+  "  3. ~/.t3/userdata/settings.json (projectSettingsOverrides[projectId] then top-level defaultModelSelection for orchestrator/verifier-high, fallbackModelSelection for bulk/cron/verifier-bulk; cron falls back to the bulk tier model when unset)",
   "",
   "Flags:",
   "  --repo <path>            Repository root (default: current directory)",
-  "  --tier <tier>            orchestrator | bulk | verifier-high | verifier-bulk",
-  "  --all                    Report all four tiers with per-tier results",
+  "  --tier <tier>            orchestrator | bulk | cron | verifier-high | verifier-bulk",
+  "  --all                    Report all five tiers with per-tier results",
   "  --verify                 Compare --actual against the resolved --tier model",
   "  --actual <spec>          Actual model spec <instanceId>/<model>[#<option>]",
   "  --project-id <id>        Project key for global projects[projectId] and T3 projectSettingsOverrides",
@@ -2037,7 +2052,7 @@ export function runModelsCli(opts = {}, io = {}) {
     return emit(resolveAllModelTiers(resolverOpts));
   }
   if (!opts.tier) {
-    return emitInvalidArgs("Provide --tier <orchestrator|bulk|verifier-high|verifier-bulk> or --all.");
+    return emitInvalidArgs("Provide --tier <orchestrator|bulk|cron|verifier-high|verifier-bulk> or --all.");
   }
   return emit(resolveModelTier({ ...resolverOpts, tier: opts.tier }));
 }
@@ -2141,12 +2156,17 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   }
 
   const receiptMaxAgeHours = opts.receiptMaxAgeHours
+    ?? opts.staleHours
     ?? opts.indexMaxAgeHours
     ?? cfg.driveIndexMaxAgeHours
     ?? DEFAULT_DRIVE_INDEX_MAX_AGE_HOURS;
+  const midwaveLagWarnHours = opts.midwaveLagWarnHours
+    ?? cfg.drive?.midwaveLagWarnHours
+    ?? DEFAULT_DRIVE_MIDWAVE_LAG_WARN_HOURS;
   const driveReceipt = buildDriveReceiptReport(repoRoot, {
     git,
     maxAgeHours: receiptMaxAgeHours,
+    midwaveLagWarnHours,
     nowMs,
   });
   const redactPaths = Boolean(opts.redactPaths);

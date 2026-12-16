@@ -1628,9 +1628,121 @@ export function rcloneConfigCandidates({ env = process.env, home = os.homedir(),
   ].filter(Boolean);
 }
 
+function effectiveDriveRepoRoot(opts = {}) {
+  const candidate = opts && typeof opts === "object"
+    ? (opts.repo || opts.repoRoot || opts.cwd)
+    : null;
+  return path.resolve(typeof candidate === "string" && candidate.trim() ? candidate : process.cwd());
+}
+
+function isUsableConfigFile(candidate) {
+  try {
+    const raw = typeof candidate === "string" ? candidate : String(candidate || "");
+    if (!raw) return false;
+    return fs.existsSync(raw) && fs.statSync(raw).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function readLocalRcloneConfigPath(repoRoot, opts = {}) {
+  const localConfigPath = opts && typeof opts.localConfig === "string" && opts.localConfig.trim()
+    ? path.resolve(opts.localConfig)
+    : path.join(repoRoot, LOCAL_CONFIG_OVERRIDE_FILENAME);
+  let stat;
+  try {
+    stat = fs.lstatSync(localConfigPath);
+  } catch {
+    return { present: false, configPath: null, error: null };
+  }
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    return { present: true, configPath: null, error: `${LOCAL_CONFIG_OVERRIDE_FILENAME} must be a regular untracked file to read rcloneConfigPath.` };
+  }
+  let text;
+  try {
+    text = fs.readFileSync(localConfigPath, "utf8");
+  } catch {
+    return { present: true, configPath: null, error: `Unable to read rcloneConfigPath from ${LOCAL_CONFIG_OVERRIDE_FILENAME}.` };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text.replace(/^\uFEFF/, ""));
+  } catch {
+    return { present: true, configPath: null, error: `${LOCAL_CONFIG_OVERRIDE_FILENAME} is malformed JSON; fix it or pass --config <path>.` };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { present: true, configPath: null, error: `${LOCAL_CONFIG_OVERRIDE_FILENAME} must contain a JSON object.` };
+  }
+  if (!Object.prototype.hasOwnProperty.call(parsed, "rcloneConfigPath")) {
+    return { present: true, configPath: null, error: null };
+  }
+  const raw = parsed.rcloneConfigPath;
+  if (typeof raw !== "string" || !raw.trim()) {
+    return { present: true, configPath: null, error: "rcloneConfigPath in .agent-harness.local.json must be a non-empty string." };
+  }
+  const trimmed = raw.trim();
+  const resolved = path.isAbsolute(trimmed) ? path.resolve(trimmed) : path.resolve(repoRoot, trimmed);
+  if (!isUsableConfigFile(resolved)) {
+    return { present: true, configPath: null, error: `rcloneConfigPath in .agent-harness.local.json does not exist or is not a file: ${resolved}` };
+  }
+  return { present: true, configPath: resolved, error: null };
+}
+
+function resolveRcloneConfigDetailed(opts = {}) {
+  const options = opts && typeof opts === "object" ? opts : {};
+  const env = options.env && typeof options.env === "object" ? options.env : process.env;
+  const configuredHome = options["home"];
+  const home = typeof configuredHome === "string" && configuredHome ? configuredHome : os.homedir();
+  const platform = options.platform || process.platform;
+  const repoRoot = effectiveDriveRepoRoot(options);
+  if (typeof options.config === "string" && options.config) {
+    if (!isUsableConfigFile(options.config)) {
+      return { configPath: null, source: "cli", error: `--config does not exist: ${options.config}` };
+    }
+    return { configPath: options.config, source: "cli", error: null };
+  }
+  const envConfig = typeof env.RCLONE_CONFIG === "string" ? env.RCLONE_CONFIG.trim() : "";
+  if (envConfig) {
+    if (!isUsableConfigFile(envConfig)) {
+      return { configPath: null, source: "env", error: `RCLONE_CONFIG does not exist: ${envConfig}` };
+    }
+    return { configPath: envConfig, source: "env", error: null };
+  }
+  const local = readLocalRcloneConfigPath(repoRoot, options);
+  if (local.error) return { configPath: null, source: "local-config", error: local.error };
+  if (local.configPath) return { configPath: local.configPath, source: "local-config", error: null };
+  const found = listRcloneConfigs({ env, home, platform });
+  if (found.length === 0) {
+    return {
+      configPath: null,
+      source: "auto",
+      error: `No rclone.conf found. Candidates: ${rcloneConfigCandidates({ env, home, platform }).join(" | ")}. Pass --config <path>, set RCLONE_CONFIG, or set rcloneConfigPath in .agent-harness.local.json.`,
+    };
+  }
+  if (found.length > 1) {
+    return {
+      configPath: null,
+      source: "auto",
+      error: `Multiple rclone configs found (${found.join(" | ")}); pass --config <path>, set RCLONE_CONFIG, or set rcloneConfigPath in .agent-harness.local.json to choose deliberately.`,
+    };
+  }
+  return { configPath: found[0], source: "auto", error: null };
+}
+
 export function resolveRcloneConfig(opts = {}) {
-  const found = listRcloneConfigs(opts);
-  return found.length > 0 ? found[0] : null;
+  try {
+    const resolved = resolveRcloneConfigDetailed(opts);
+    if (resolved.configPath) return resolved.configPath;
+    // Preserve legacy doctor/helper behavior for auto-discovered ambiguity while sync
+    // resolution stays fail-closed through resolveConfigOrNull.
+    if (resolved.source === "auto" && typeof resolved.error === "string" && resolved.error.startsWith("Multiple rclone configs found")) {
+      const found = listRcloneConfigs(opts);
+      return found.length > 0 ? found[0] : null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export function buildChildEnv(env = process.env, platform = process.platform, home = os.homedir()) {
@@ -1851,7 +1963,8 @@ export const SYNC_HELP = [
   "  --min-files <N>         Abort below N files (default 10)",
   "  --force                 Override min-files/payload/count/shrink caps (never empty-list/dirty/case-collision guards)",
   "  --wait-sec <N>          Queue behind the machine-wide lock for up to N seconds",
-  "  --config <path>         Explicit rclone.conf path (never read or printed)",
+  "  --config <path>         Explicit rclone.conf path (never read or printed; overrides RCLONE_CONFIG and local rcloneConfigPath)",
+  "  rcloneConfigPath        Local-only .agent-harness.local.json key (relative to repo root or absolute; never read or printed; tracked .agent-harness.json is ignored)",
   "  --transfers <N>         rclone transfers (default 3)",
   "  --checkers <N>          rclone checkers (default 6)",
   "  --pacer-min-sleep <dur> Google Drive pacer (default 100ms)",
@@ -1926,22 +2039,9 @@ function checkActiveRcloneGuard(opts) {
 }
 
 function resolveConfigOrNull(opts) {
-  const configs = listRcloneConfigs();
-  let configPath = opts.config;
-  if (configPath) {
-    if (!fs.existsSync(configPath) || !fs.statSync(configPath).isFile()) {
-      return { error: `--config does not exist: ${configPath}` };
-    }
-    return { configPath };
-  }
-  if (configs.length === 0) {
-    return { error: `No rclone.conf found. Candidates: ${rcloneConfigCandidates().join(" | ")}. Pass --config <path>.` };
-  }
-  if (configs.length > 1) {
-    return { error: `Multiple rclone configs found (${configs.join(" | ")}); pass --config <path> to choose deliberately.` };
-  }
-  configPath = configs[0];
-  return { configPath };
+  const resolved = resolveRcloneConfigDetailed(opts);
+  if (resolved.error) return { error: resolved.error, source: resolved.source };
+  return { configPath: resolved.configPath, source: resolved.source };
 }
 
 function runWriteComplete(opts) {
@@ -2251,6 +2351,8 @@ export function runSync(opts) {
     return 2;
   }
   if (!opts.apply) {
+    const planResolved = resolveConfigOrNull(opts);
+    const planConfigPath = planResolved.error ? (opts.config || null) : planResolved.configPath;
     const dirtyWarning = gitState.isDirty
       ? `Working tree has ${gitState.dirtyTrackedCount} dirty tracked file(s); --apply aborts with DIRTY_TREE_ABORT unless --allow-dirty is passed.`
       : null;
@@ -2270,13 +2372,13 @@ export function runSync(opts) {
         source: root,
         remote,
         listPath: "<list>",
-        configPath: opts.config,
+        configPath: planConfigPath,
         transfers: opts.transfers ?? DEFAULT_TRANSFERS,
         checkers: opts.checkers ?? DEFAULT_CHECKERS,
         pacerMinSleep: opts.pacerMinSleep ?? DEFAULT_PACER_MIN_SLEEP,
         stopOnUploadLimit: opts.stopOnUploadLimit !== false,
       })],
-      ...(opts.checkDedupe ? { checkDedupe: true, dedupeCommand: ["rclone", ...buildDedupeCheckArgs({ remote, configPath: opts.config })] } : {}),
+      ...(opts.checkDedupe ? { checkDedupe: true, dedupeCommand: ["rclone", ...buildDedupeCheckArgs({ remote, configPath: planConfigPath })] } : {}),
     };
     if (opts.json) console.log(JSON.stringify(plan, null, 2));
     else {

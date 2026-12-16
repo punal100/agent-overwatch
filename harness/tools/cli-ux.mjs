@@ -482,7 +482,7 @@ export const SUBCOMMAND_HELP = {
       { flag: "--checkpoint-sha <sha>", description: "Verified git commit SHA for rollback checkpoint." },
       { flag: "--state-signature <text>", description: "State transition signature for oscillation detection." },
       { flag: "--head-sha <sha>", description: "Current git HEAD SHA paired with --state-signature." },
-      { flag: "--tier <tier>", description: "orchestrator | bulk | verifier-high | verifier-bulk (recorded as modelTier)." },
+      { flag: "--tier <tier>", description: "orchestrator | bulk | cron | verifier-high | verifier-bulk (recorded as modelTier)." },
       { flag: "--actual-model <spec>", description: "Actual dispatched model spec (<instanceId>/<model>[#<option>]) recorded as actualModel." },
       { flag: "--verify-model", description: "Fail fast when --actual-model does not match the resolved --tier model." },
       { flag: "--local-config <path>", description: "Explicit repo-local model config path for --verify-model." },
@@ -503,11 +503,11 @@ export const SUBCOMMAND_HELP = {
   models: {
     commandPrefix: "node scripts/agent/overwatch.mjs",
     purpose: "Resolve model tiers deterministically from untracked local config or T3 settings, and verify dispatched model drift.",
-    usage: "--repo . --tier <orchestrator|bulk|verifier-high|verifier-bulk> [--json] [--all] [--project-id <id>] [--local-config <path>] [--global-config <path>] [--t3-settings <path>] [--verify --actual <instanceId>/<model>[#<option>]] [--redact] [--redact-paths]",
+    usage: "--repo . --tier <orchestrator|bulk|cron|verifier-high|verifier-bulk> [--json] [--all] [--project-id <id>] [--local-config <path>] [--global-config <path>] [--t3-settings <path>] [--verify --actual <instanceId>/<model>[#<option>]] [--redact] [--redact-paths]",
     options: [
       ...GLOBAL_OPTIONS,
-      { flag: "--tier <tier>", description: "orchestrator | bulk | verifier-high | verifier-bulk." },
-      { flag: "--all", description: "Inspect all four tiers and report per-tier results." },
+      { flag: "--tier <tier>", description: "orchestrator | bulk | cron | verifier-high | verifier-bulk." },
+      { flag: "--all", description: "Inspect all five tiers and report per-tier results." },
       { flag: "--verify", description: "Compare --actual against the resolved --tier model (MODEL_TIER_MATCH / MODEL_TIER_MISMATCH)." },
       { flag: "--actual <spec>", description: "Actual dispatched model spec (<instanceId>/<model>[#<option>])." },
       { flag: "--project-id <id>", description: "Project key for global config projects[projectId] and T3 projectSettingsOverrides." },

@@ -664,6 +664,9 @@ export const DEFAULT_HARNESS_CONFIG = {
   driveSyncMaxMiB: 250,
   driveSyncWaitSec: 0,
   driveIndexMaxAgeHours: 24,
+  drive: {
+    midwaveLagWarnHours: 6,
+  },
   docScanDirs: ["docs"],
   extraSpecDocs: [],
   standingPureDocs: [
@@ -1115,6 +1118,16 @@ export function validateHarnessConfig(config) {
   requireNumber(cfg, "driveSyncMaxMiB", { min: 1 });
   requireNumber(cfg, "driveSyncWaitSec", { min: 0 });
   requireNumber(cfg, "driveIndexMaxAgeHours", { min: 0 });
+  if (!cfg.drive || typeof cfg.drive !== "object" || Array.isArray(cfg.drive)) {
+    configError("INVALID_HARNESS_CONFIG", "drive must be a JSON object.");
+  }
+  if (
+    typeof cfg.drive.midwaveLagWarnHours !== "number"
+    || !Number.isFinite(cfg.drive.midwaveLagWarnHours)
+    || cfg.drive.midwaveLagWarnHours <= 0
+  ) {
+    configError("INVALID_HARNESS_CONFIG", "drive.midwaveLagWarnHours must be a positive finite number.");
+  }
   requireStringArray(cfg, "docScanDirs");
   requireStringArray(cfg, "extraSpecDocs");
   requireStringArray(cfg, "standingPureDocs");
@@ -1339,6 +1352,7 @@ export function loadHarnessConfig(repoRoot) {
     privacy: mergeNestedDefaults("privacy"),
     audit: mergeNestedDefaults("audit"),
     requirements: mergeNestedDefaults("requirements"),
+    drive: mergeNestedDefaults("drive"),
   };
   const validated = validateHarnessConfig(merged);
   if (validated.autoIncludeRequirementDocsAsStanding) {

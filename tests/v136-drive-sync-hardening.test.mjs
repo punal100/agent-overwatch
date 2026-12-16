@@ -32,6 +32,7 @@ import {
   inspectSyncLock,
   parseSyncArgs,
   runSync,
+  resolveRcloneConfig,
 } from "../harness/tools/drive-code-sync.mjs";
 import { collectWakeup, formatWakeup, auditBuildCacheEnv, BUILD_CACHE_DIR_ENV_VARS } from "../harness/tools/overwatch.mjs";
 import { cleanGitEnv } from "../harness/tools/harness-config.mjs";
@@ -1498,4 +1499,189 @@ test("v1.3.6 release metadata, release notes, upgrade guide, docs index, README,
   }
   const scaffold = readRepoFile("harness/templates/docs-scaffold/operator-words.md");
   assert.match(scaffold, /No genuine operator directives recorded yet/, "the docs scaffold must keep the placeholder for fresh repositories");
+});
+
+test("v1.3.10 Slice 1: local-only rcloneConfigPath resolves for sync, write-complete, and audit-workspace with CLI/env precedence", () => {
+  withTempDirs("overwatch-v110-rclone-config-", (dir) => {
+    const repo = tempGitRepo(dir);
+    const homeDir = path.join(dir, "home-empty");
+    fs.mkdirSync(path.join(homeDir, ".config", "rclone"), { recursive: true });
+    const autoConfig = path.join(homeDir, ".config", "rclone", "rclone.conf");
+    fs.writeFileSync(autoConfig, "[auto]\ntype = drive\n", "utf8");
+
+    const cfgDir = path.join(repo, "cfg");
+    fs.mkdirSync(cfgDir, { recursive: true });
+    const localConfigFile = path.join(cfgDir, "local-rclone.conf");
+    fs.writeFileSync(localConfigFile, "[local]\ntype = drive\n", "utf8");
+    const trackedConfigFile = path.join(cfgDir, "tracked-rclone.conf");
+    fs.writeFileSync(trackedConfigFile, "[tracked]\ntype = drive\n", "utf8");
+    const cliConfig = path.join(dir, "cli.conf");
+    fs.writeFileSync(cliConfig, "[cli]\ntype = drive\n", "utf8");
+    const envConfig = path.join(dir, "env.conf");
+    fs.writeFileSync(envConfig, "[env]\ntype = drive\n", "utf8");
+    fs.writeFileSync(path.join(repo, ".agent-harness.json"), JSON.stringify({ rcloneConfigPath: "cfg/tracked-rclone.conf", cockpit: "t3" }), "utf8");
+    fs.writeFileSync(path.join(repo, ".agent-harness.local.json"), JSON.stringify({ rcloneConfigPath: "cfg/local-rclone.conf" }), "utf8");
+
+    const base = { repo, env: {}, home: homeDir, platform: "linux" };
+    assert.equal(resolveRcloneConfig(base), localConfigFile, "relative local rcloneConfigPath resolves against repo root");
+    assert.equal(resolveRcloneConfig({ ...base, env: {} }), localConfigFile, "tracked .agent-harness.json rcloneConfigPath must be ignored");
+    assert.equal(resolveRcloneConfig({ ...base, env: { RCLONE_CONFIG: envConfig } }), envConfig, "RCLONE_CONFIG overrides local rcloneConfigPath");
+    assert.equal(resolveRcloneConfig({ ...base, config: cliConfig, env: { RCLONE_CONFIG: envConfig } }), cliConfig, "--config overrides env and local rcloneConfigPath");
+
+    const lockPath = testLockPath(dir);
+    const mock = createMockRclone(dir);
+    const syncOpts = (extra = []) => ({
+      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--min-files", "1", ...extra, "--json"]),
+      lockPath,
+      rclone: mock.bin,
+      rcloneDetector: () => 0,
+      env: {},
+      home: homeDir,
+      platform: "linux",
+    });
+
+    const plan = runSyncCaptured(syncOpts());
+    assert.equal(plan.code, 0, JSON.stringify(plan));
+    const planConfigIndex = plan.json.command.indexOf("--config");
+    assert.equal(plan.json.command[planConfigIndex + 1], localConfigFile, "sync plan must resolve local-only rcloneConfigPath");
+
+    fs.writeFileSync(cliConfig, "[cli]\ntype = drive\nsecret = SYNTHETIC_CLI_TOKEN\n", "utf8");
+    const cliPlan = runSyncCaptured({ ...syncOpts(), config: cliConfig });
+    assert.equal(cliPlan.code, 0);
+    assert.equal(cliPlan.json.command[cliPlan.json.command.indexOf("--config") + 1], cliConfig);
+    assert.equal(cliPlan.out.join("\n").includes("SYNTHETIC_CLI_TOKEN"), false, "rclone config secrets must never be printed");
+
+    mock.clearCalls();
+    const applied = runSyncCaptured(syncOpts(["--apply"]));
+    assert.equal(applied.code, 0, JSON.stringify(applied));
+    const copyCall = mock.calls().find((call) => call[0] === "copy");
+    assert.equal(copyCall[copyCall.indexOf("--config") + 1], localConfigFile, "sync apply must pass resolved local config");
+
+    const bundleDir = path.join(dir, "complete-bundle");
+    fs.mkdirSync(bundleDir, { recursive: true });
+    fs.writeFileSync(path.join(bundleDir, "summary.txt"), "done\n", "utf8");
+    mock.clearCalls();
+    const complete = runSyncCaptured({
+      ...syncOpts(["--write-complete", bundleDir, "--remote", "remote:Projects/App/results/run-1", "--apply"]),
+    });
+    assert.equal(complete.code, 0, JSON.stringify(complete));
+    const completeCalls = mock.calls();
+    assert.equal(completeCalls.some((call) => call[0] === "copy" && call.includes(localConfigFile)), true, "--write-complete must use resolved local config");
+    assert.equal(completeCalls.some((call) => call[0] === "copyto" && call.includes(localConfigFile) && call.some((arg) => arg.includes(COMPLETE_MARKER_FILE))), true);
+
+    mock.clearCalls();
+    mock.setState({ handlers: [{ contains: ["lsjson"], exit: 0, stdout: "[]" }] });
+    const audit = runSyncCaptured({
+      ...syncOpts(["--audit-workspace", "--remote", REMOTE]),
+      rcloneDetector: () => 0,
+    });
+    assert.equal(audit.code, 0, JSON.stringify(audit));
+    const auditCall = mock.calls().find((call) => call[0] === "lsjson");
+    assert.equal(auditCall[auditCall.indexOf("--config") + 1], localConfigFile, "--audit-workspace must use resolved local config");
+
+    fs.writeFileSync(path.join(repo, ".gitignore"), ".rclone-rel/\n", "utf8");
+    const absRelDir = path.join(repo, ".rclone-rel");
+    fs.mkdirSync(absRelDir, { recursive: true });
+    const absLocalConfig = path.join(dir, "abs-rclone.conf");
+    fs.writeFileSync(absLocalConfig, "[abs]\ntype = drive\n", "utf8");
+    fs.writeFileSync(path.join(repo, ".agent-harness.local.json"), JSON.stringify({ rcloneConfigPath: absLocalConfig }), "utf8");
+    assert.equal(resolveRcloneConfig(base), path.resolve(absLocalConfig), "absolute local rcloneConfigPath resolves as-is");
+
+    const emptyHome = path.join(dir, "home-multi");
+    fs.mkdirSync(path.join(emptyHome, ".config", "rclone"), { recursive: true });
+    fs.writeFileSync(path.join(emptyHome, ".config", "rclone", "rclone.conf"), "[one]\ntype = drive\n", "utf8");
+    fs.writeFileSync(path.join(emptyHome, ".rclone.conf"), "[two]\ntype = drive\n", "utf8");
+    fs.writeFileSync(path.join(repo, ".agent-harness.local.json"), JSON.stringify({}), "utf8");
+    const ambiguous = runSyncCaptured({
+      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--min-files", "1", "--apply", "--json"]),
+      lockPath,
+      rclone: mock.bin,
+      rcloneDetector: () => 0,
+      env: {},
+      home: emptyHome,
+      platform: "linux",
+    });
+    assert.equal(ambiguous.code, 4);
+    assert.match(ambiguous.json.message, /Multiple rclone configs found/);
+    assert.match(ambiguous.json.message, /--config <path>/);
+    assert.match(ambiguous.json.message, /RCLONE_CONFIG/);
+    assert.match(ambiguous.json.message, /rcloneConfigPath/);
+    assert.match(ambiguous.json.message, /\.agent-harness\.local\.json/);
+
+    fs.writeFileSync(path.join(repo, ".agent-harness.local.json"), JSON.stringify({ rcloneConfigPath: "cfg/missing.conf" }), "utf8");
+    assert.equal(resolveRcloneConfig(base), null, "missing local rcloneConfigPath must not resolve");
+    fs.writeFileSync(path.join(repo, ".agent-harness.local.json"), JSON.stringify({ rcloneConfigPath: "" }), "utf8");
+    assert.equal(resolveRcloneConfig(base), null, "empty local rcloneConfigPath must not resolve");
+  });
+});
+
+test("v1.3.10 Slice 1: drive receipt freshness tiers advisory midwave lag, stale head escalation, and stale receipt at 24h", async () => {
+  return withTempDirs("overwatch-v110-receipt-", async (dir) => {
+    const repo = tempGitRepo(dir);
+    const git = inspectGitSyncState(repo);
+    const now = new Date("2026-12-16T12:00:00.000Z").getTime();
+    const writeReceipt = (syncedAt, dirty = false) => writeLocalSyncReceipt(repo, buildSyncReceipt({
+      head: "0000000",
+      branch: git.branch,
+      dirty,
+      mode: "copy",
+      remote: REMOTE,
+      files: ["file-00.txt"],
+      bytes: 10,
+      skipped: 0,
+      skippedByReason: {},
+      manifestSha256: "0".repeat(64),
+      syncedAt,
+    }));
+
+    writeReceipt("2026-12-16T10:00:00.000Z", false);
+    const lag = await collectWakeup({ repo, minSystemFreeGiB: 0.001, strict: true }, { nowMs: now });
+    assert.equal(lag.drive.receipt.present, true);
+    assert.equal(lag.drive.receipt.stale, false);
+    assert.equal(lag.ok, true, "advisory midwave lag must not fail wakeup --strict");
+    assert.equal(lag.warnings.includes("DRIVE_CODE_MIDWAVE_LAG"), true);
+    assert.equal(lag.warnings.includes("DRIVE_CODE_STALE_HEAD"), false);
+    assert.equal(lag.warnings.includes("DRIVE_CODE_RECEIPT_STALE"), false);
+    assert.equal(lag.critical.includes("DRIVE_CODE_MIDWAVE_LAG"), false);
+    const formattedLag = formatWakeup(lag);
+    assert.match(formattedLag, /DRIVE_CODE_MIDWAVE_LAG/);
+    assert.equal(/Drive Receipt:[^\n]*STALE/.test(formattedLag), false);
+
+    writeReceipt("2026-12-16T04:00:00.000Z", false);
+    const staleHead = await collectWakeup({ repo, minSystemFreeGiB: 0.001 }, { nowMs: now });
+    assert.equal(staleHead.drive.receipt.stale, true);
+    assert.match(staleHead.drive.receipt.reason, /head-mismatch/);
+    assert.equal(staleHead.warnings.includes("DRIVE_CODE_STALE_HEAD"), true);
+    assert.equal(staleHead.warnings.includes("DRIVE_CODE_MIDWAVE_LAG"), false);
+    assert.equal(staleHead.warnings.includes("DRIVE_CODE_RECEIPT_STALE"), false);
+
+    writeReceipt("2026-12-16T11:00:00.000Z", true);
+    const dirtyLag = await collectWakeup({ repo, minSystemFreeGiB: 0.001 }, { nowMs: now });
+    assert.equal(dirtyLag.drive.receipt.stale, true);
+    assert.equal(dirtyLag.warnings.includes("DRIVE_CODE_STALE_HEAD"), true);
+    assert.equal(dirtyLag.warnings.includes("DRIVE_CODE_DIRTY_SYNC"), true);
+    assert.equal(dirtyLag.warnings.includes("DRIVE_CODE_MIDWAVE_LAG"), false);
+
+    writeReceipt("2026-12-15T12:00:00.000Z", false);
+    const aged = await collectWakeup({ repo, minSystemFreeGiB: 0.001 }, { nowMs: now });
+    assert.equal(aged.drive.receipt.stale, true);
+    assert.match(aged.drive.receipt.reason, /receipt-age/);
+    assert.equal(aged.warnings.includes("DRIVE_CODE_RECEIPT_STALE"), true);
+    assert.equal(aged.warnings.includes("DRIVE_CODE_MIDWAVE_LAG"), false);
+
+    writeReceipt("2026-12-16T10:00:00.000Z", false);
+    const configured = await collectWakeup({ repo, minSystemFreeGiB: 0.001, midwaveLagWarnHours: 1 }, { nowMs: now });
+    assert.equal(configured.drive.receipt.stale, true);
+    assert.equal(configured.warnings.includes("DRIVE_CODE_STALE_HEAD"), true);
+    assert.equal(configured.warnings.includes("DRIVE_CODE_MIDWAVE_LAG"), false);
+
+    fs.writeFileSync(path.join(repo, ".agent-harness.json"), JSON.stringify({ cockpit: "t3", t3: { mode: "disabled" }, drive: { midwaveLagWarnHours: 1 } }), "utf8");
+    const cfgConfigured = await collectWakeup({ repo, minSystemFreeGiB: 0.001 }, { nowMs: now });
+    assert.equal(cfgConfigured.drive.receipt.stale, true);
+    assert.equal(cfgConfigured.warnings.includes("DRIVE_CODE_STALE_HEAD"), true);
+
+    const invalidThreshold = await collectWakeup({ repo, minSystemFreeGiB: 0.001, midwaveLagWarnHours: 0 }, { nowMs: now });
+    assert.equal(invalidThreshold.drive.receipt.stale, false, "non-positive option threshold falls back to default 6h");
+    assert.equal(invalidThreshold.warnings.includes("DRIVE_CODE_MIDWAVE_LAG"), true);
+  });
 });

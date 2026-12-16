@@ -508,6 +508,7 @@ function buildMergedConfigForValidation(parsed, defaults) {
     privacy: mergeConfigSectionForValidation(parsed, defaults, "privacy"),
     audit: mergeConfigSectionForValidation(parsed, defaults, "audit"),
     requirements: mergeConfigSectionForValidation(parsed, defaults, "requirements"),
+    drive: mergeConfigSectionForValidation(parsed, defaults, "drive"),
   };
 }
 

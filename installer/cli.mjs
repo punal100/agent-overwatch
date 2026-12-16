@@ -93,7 +93,7 @@ Session & Prompt Recording:
   agent-overwatch session-record [--repo|--target <dir>] [--started-at <iso>] [--run-count <n>] [--item-count <n>] [--cron-role <role>] [--compacted <true|false>] [--queued-stale <n>] [--reset] [--json]
       Merge session health telemetry into .cache/overwatch-session.json for wakeup rotation cutoffs.
       Example: agent-overwatch session-record --repo . --run-count 1 --item-count 50 --json
-  agent-overwatch models [--repo|--target <dir>] --tier <orchestrator|bulk|verifier-high|verifier-bulk> [--json] [--redact] [--redact-paths]
+  agent-overwatch models [--repo|--target <dir>] --tier <orchestrator|bulk|cron|verifier-high|verifier-bulk> [--json] [--redact] [--redact-paths]
       Resolve a model tier deterministically from untracked local config or T3 settings (--all inspects every tier; --verify --tier <tier> --actual <instanceId>/<model> catches drift).
       Example: agent-overwatch models --repo . --tier orchestrator --json
   agent-overwatch skills sync [--dry-run] [--apply] [--dir <path>] [--source <path>] [--force] [--redact-paths] [--json]

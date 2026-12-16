@@ -45,7 +45,7 @@ export const ARCHIVE_HELP = [
   "  --watermark-bytes <n>    Target byte size after draining (default: 10752).",
   "  --archive-dir <dir>      Archive shard directory (default: docs/progress/archive).",
   "  --date <YYYY-MM-DD>      Deterministic date/month for the archive shard name.",
-  "  --redact-paths           Replace local repo paths with <repo> in output.",
+  "  --redact-paths           Replace local repo paths with <repo> in output and error messages.",
   "  --json                   Emit machine-readable JSON output.",
   "  --repo <dir>             Repository root (default: current directory).",
   "  --help | -h              Show this help.",
@@ -243,11 +243,26 @@ function parseArchivableBlocks(lines) {
     i = Math.max(i, blockEnd - 1);
   }
 
+  // Precompute lines nested under an open checklist item (- [ ] / * [ ]) using an
+  // indentation stack so completed descendants are never detached from open parents.
+  const nestedUnderOpenItem = new Array(lines.length).fill(false);
+  const openIndentStack = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].trim() === "" || isFencedAt(i)) continue;
+    const width = indentWidth(lines[i]);
+    while (openIndentStack.length > 0 && openIndentStack[openIndentStack.length - 1] >= width) {
+      openIndentStack.pop();
+    }
+    if (openIndentStack.length > 0) nestedUnderOpenItem[i] = true;
+    if (OPEN_ITEM_RE.test(lines[i])) openIndentStack.push(width);
+  }
+
   // 2. Completed checklist items (- [x] / * [x]) plus indented sub-bullets.
   for (let i = 0; i < lines.length; i++) {
     if (covered.has(i) || isFencedAt(i)) continue;
     const itemMatch = lines[i].match(COMPLETED_ITEM_RE);
     if (!itemMatch) continue;
+    if (nestedUnderOpenItem[i]) continue;
     const baseIndent = indentWidth(itemMatch[1]);
     let end = i + 1;
     while (end < lines.length) {
@@ -667,6 +682,45 @@ function parseArchiveCliArgs(argv) {
   return opts;
 }
 
+function redactArchiveText(text, repoRoot) {
+  let out = String(text);
+  const root = String(repoRoot || "");
+  if (!root) return out;
+  const variants = new Set([root, root.replace(/\\/g, "/"), root.replace(/\//g, "\\")]);
+  for (const variant of [...variants].sort((a, b) => b.length - a.length)) {
+    if (!variant) continue;
+    const escaped = variant.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    out = out.replace(new RegExp(escaped, "gi"), "<repo>");
+  }
+  return out;
+}
+
+function extractArchiveRepoRoot(argv, fallback = REPO_ROOT) {
+  const args = Array.isArray(argv) ? argv : [];
+  for (let i = 0; i < args.length; i++) {
+    const token = String(args[i]);
+    if (token === "--repo" || token === "--target") {
+      const value = args[i + 1];
+      if (value !== undefined && !String(value).startsWith("-")) return path.resolve(String(value));
+    }
+  }
+  return fallback;
+}
+
+function redactArchiveResult(result, repoRoot) {
+  const walk = (value) => {
+    if (typeof value === "string") return redactArchiveText(value, repoRoot);
+    if (Array.isArray(value)) return value.map(walk);
+    if (value && typeof value === "object") {
+      const out = {};
+      for (const [key, item] of Object.entries(value)) out[key] = walk(item);
+      return out;
+    }
+    return value;
+  };
+  return walk(result);
+}
+
 function formatArchiveResult(result, { redactPaths = false, repoRoot = null } = {}) {
   const mode = result.dryRun ? "plan (dry-run; pass --apply to write)" : (result.applied ? "applied" : "noop");
   const lines = [
@@ -675,24 +729,24 @@ function formatArchiveResult(result, { redactPaths = false, repoRoot = null } = 
   ];
   if (result.archivePath) lines.push(`  archive=${result.archivePath}`);
   if (result.warning) lines.push(`  warning=${result.warning}`);
-  let text = lines.join("\n");
-  if (redactPaths && repoRoot) {
-    const escaped = repoRoot.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    text = text.replace(new RegExp(escaped, "gi"), "<repo>").replace(new RegExp(escaped.replace(/\\/g, "/"), "gi"), "<repo>");
-  }
-  return text;
+  const text = lines.join("\n");
+  return redactPaths ? redactArchiveText(text, repoRoot) : text;
 }
 
 export function runArchiveCli(argv = process.argv.slice(2), io = {}) {
   const out = io.out || console.log;
   const errOut = io.err || console.error;
+  const rawArgv = Array.isArray(argv) ? argv.map((item) => String(item)) : [];
+  const rawRedactPaths = rawArgv.includes("--redact-paths");
+  const rawJson = rawArgv.includes("--json");
   let opts;
   try {
-    opts = parseArchiveCliArgs(argv);
+    opts = parseArchiveCliArgs(rawArgv);
   } catch (err) {
     const code = err && err.code ? err.code : "ARCHIVE_INVALID_ARGS";
-    const message = err && err.message ? err.message : String(err);
-    if ((Array.isArray(argv) ? argv : []).includes("--json")) {
+    const rawMessage = err && err.message ? err.message : String(err);
+    const message = rawRedactPaths ? redactArchiveText(rawMessage, extractArchiveRepoRoot(rawArgv)) : rawMessage;
+    if (rawJson) {
       errOut(JSON.stringify({ status: "error", ok: false, code, message }, null, 2));
     } else {
       errOut(`Error: ${message}`);
@@ -725,26 +779,27 @@ export function runArchiveCli(argv = process.argv.slice(2), io = {}) {
     return 0;
   } catch (err) {
     const code = err && err.code ? err.code : "ARCHIVE_ERROR";
-    const message = err && err.message ? err.message : String(err);
+    const rawMessage = err && err.message ? err.message : String(err);
+    const message = opts.redactPaths ? redactArchiveText(rawMessage, opts.repoRoot) : rawMessage;
     if (opts.json) errOut(JSON.stringify({ status: "error", ok: false, code, message }, null, 2));
     else errOut(`Error [${code}]: ${message}`);
     return 1;
   }
 }
 
-function redactArchiveResult(result, repoRoot) {
-  const root = String(repoRoot || "");
-  if (!root) return result;
-  const escaped = root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const text = JSON.stringify(result).replace(new RegExp(escaped, "gi"), "<repo>").replace(new RegExp(escaped.replace(/\\/g, "/"), "gi"), "<repo>");
-  try {
-    return JSON.parse(text);
-  } catch {
-    return result;
-  }
-}
-
 if (isMainModule(import.meta.url)) {
-  const code = runArchiveCli();
-  if (typeof code === "number") process.exitCode = code;
+  const mainArgs = process.argv.slice(2);
+  const mainRedactPaths = mainArgs.includes("--redact-paths");
+  const mainJson = mainArgs.includes("--json");
+  try {
+    const code = runArchiveCli(mainArgs);
+    if (typeof code === "number") process.exitCode = code;
+  } catch (err) {
+    const code = err && err.code ? err.code : "ARCHIVE_ERROR";
+    const rawMessage = err && err.message ? err.message : String(err);
+    const message = mainRedactPaths ? redactArchiveText(rawMessage, extractArchiveRepoRoot(mainArgs)) : rawMessage;
+    if (mainJson) console.error(JSON.stringify({ status: "error", ok: false, code, message }, null, 2));
+    else console.error(`Error [${code}]: ${message}`);
+    process.exitCode = 1;
+  }
 }
