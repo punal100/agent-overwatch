@@ -13,7 +13,7 @@ Owned by `project-drive-sync`. Apply with the standing `Skills` and `agent-harne
 Every project workspace uses seven parts under `Projects/<Project>/`:
 
 1. `INDEX.md` - raw UTF-8 Markdown pointer map (`<=1-page`): identity, active branch/`HEAD`, session topology, links. NEVER a native Google Doc.
-2. `code/` - one-way clean git mirror refreshed by `drive-code-sync.mjs` plus `_DRIVE_SYNC_RECEIPT.json`.
+2. `code/` - one-way clean git mirror refreshed by `drive-code-sync.mjs` plus `_DRIVE_SYNC_RECEIPT.json` (`rclone copy --files-from-raw` instead of `rclone sync`); local git remains the single source of truth.
 3. `docs/` - mandatory dedicated top-level folder with `docs/releases/*.md` and `docs/decisions/*.md`.
 4. `research/<topic>/*.md` - focused topic subdirectories (never a flat catch-all dump or a `> 50 KB` monolith).
 5. `results/YYYY-MM-DD-<label>/` - run bundle with `summary.md` and `_COMPLETE.json` uploaded strictly last.
@@ -64,7 +64,8 @@ Legacy receipts without `schemaVersion` normalize to a v1 shape on read (missing
 
 - Date-prefix run artifacts (`results/YYYY-MM-DD-<label>/`, `snapshots/YYYY-MM-DD-<milestone>/`) and keep labels short, lowercase, and hyphenated.
 - Move superseded docs into `archive/` or add an `ARCHIVED-YYYY-MM-DD-` prefix instead of overwriting them.
-- Keep `INDEX.md` a `<=1-page pointer map`; route release summaries, decisions, and audits into `docs/releases/`, `docs/decisions/`, `research/<topic>/`, and `results/YYYY-MM-DD-<label>/` small single-purpose docs rather than one monolithic narrative.
+- Keep `INDEX.md` a `<=1-page pointer map`; route release summaries, decisions, and audits into `docs/releases/`, `docs/decisions/`, `research/<topic>/`, and `results/YYYY-MM-DD-<label>/` small single-purpose docs rather than one monolithic narrative or per-turn `narrative logs`. Keep living docs modular; `audit.maxLivingDocBytes` / `audit.livingDocs` plus `overwatch.mjs archive` prevent bloat.
+- **Tiered receipt freshness:** treat `DRIVE_CODE_MIDWAVE_LAG` as advisory when the receipt is clean and `< 6h` old, escalating to `DRIVE_CODE_STALE_HEAD` at `>= 6h` and `DRIVE_CODE_RECEIPT_STALE` at `>= 24h`; keep `rcloneConfigPath` only in untracked `.agent-harness.local.json`.
 
 ## Drive Integrity Gates
 

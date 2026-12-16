@@ -20,7 +20,7 @@ Owned by `project-drive-sync`. Apply with the standing `Skills` and `agent-harne
 ## Whitelist & Config Guards
 
 - **Guard the whitelist:** the tool aborts on an empty list (`EMPTY_LIST_ABORT`, never forceable), fewer than `--min-files 10`, a `>50%` shrink versus the previous run, or payloads above `--max-mib 250`. `--prune-remote` is opt-in and only proceeds after a dry-run `Deleted:` preflight within `--max-delete-pct 5`.
-- **Resolve the config explicitly:** `--config <path>` wins; otherwise the tool passes the first discovered `rclone.conf` (`%APPDATA%` on Windows, then `%XDG_CONFIG_HOME%`, then `~/.config`, then `~/.rclone.conf`) and aborts on ambiguity. Never print, cat, or commit that file or its OAuth tokens. Recommend a dedicated Google Drive client ID because rclone's shared client ID is rate-limited and being retired.
+- **Resolve the config explicitly:** `--config <path>` wins, then `RCLONE_CONFIG`, then local-only `rcloneConfigPath` in gitignored `.agent-harness.local.json` (never tracked `.agent-harness.json`), then the first discovered `rclone.conf` (`%APPDATA%` on Windows, then `%XDG_CONFIG_HOME%`, then `~/.config`, then `~/.rclone.conf`), aborting on ambiguity. Never print, cat, or commit that file or its OAuth tokens. Recommend a dedicated Google Drive client ID because rclone's shared client ID is rate-limited and being retired.
 - **`gws` CLI fallback only:** use `gws` solely when `rclone` or the configured remote is unavailable/unconfigured, or for Drive/Docs API metadata operations (`gws drive files list`, sharing/permission metadata). Fallback upload example from the local artifact directory (`cwd` must contain the file for `gws` path-containment checks):
   ```bash
   gws drive +upload ./<artifact.png> --parent <RESULTS_SUBFOLDER_ID> [--name <target_filename>]
@@ -63,6 +63,6 @@ Never treat all Drive failures as one class:
 - `rclone` transparently retries transient transport errors but not per-user upload caps; the ~`5%` `403 userRateLimitExceeded` pressure from concurrent uploads must be avoided by single-flight pacing.
 - Treat `403 userRateLimitExceeded` as back-pressure rather than corruption; verify checksums after the cooldown.
 - Never print, cat, or commit `rclone.conf`, OAuth tokens, or client secrets.
-- Never run bare `rclone dedupe`; audit drift with read-only `rclone dedupe --dedupe-mode list <remote:path>` only.
+- NEVER run bare `rclone dedupe`; audit drift with read-only `rclone dedupe --dedupe-mode list <remote:path>` only.
 - Record the exact error class, retry decision, and next action in `_handoff/HANDOFF.md`; keep the machine-wide lock and single-flight rule intact.
 - `agent-harness` gate: `wakeup --json` exposes the lock and receipt state; a live lock or stale receipt blocks dispatch and rotation until cleared.

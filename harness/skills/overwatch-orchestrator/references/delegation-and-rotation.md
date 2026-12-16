@@ -1,24 +1,25 @@
 # Delegation and Rotation Playbook
 
-Load this reference when a tier must fail over, a queue callback is stale, or a rotation cutoff fires. Keep the main orchestrator thread thin: resolve models with tools, delegate execution, and preserve evidence in the handoff.
+Load this reference when a tier must fail over, a queue callback is stale, a scope lock is needed, or a rotation cutoff fires. Keep the main orchestrator thread thin: resolve models with tools, delegate execution, and preserve evidence in the handoff.
 
-## Provider-Blip Hysteresis
+## Scope Lock & Event-Driven Subagents
 
-- Treat `orchestrator_capabilities` as a reachability check only. Never use the catalog to choose or infer a provider or model when a tier lookup is available.
-- Resolve the lane tier with `node scripts/agent/overwatch.mjs models --repo . --tier <tier> --json` and keep the returned `modelSelection` exact.
+- **Hard single-project scope lock:** pin explicit `projectId` on every `t3_thread_list(projectId=..., includeSubagents=true)` and launch/query inside a single-project chat, including short recovery messages (`"check again"`, `"they stopped"`). Use `allProjects=true` only when the operator explicitly requests a cross-project fleet view.
+- **Event-driven `delegate_task`:** prefer in-thread `delegate_task` with linked `parentThreadId` and automatic completion callbacks (`notifyOnCompletion: true`) instead of disconnected top-level `t3_thread_launch` plus `sleep`/timer polling (`360s` timers). Keep one writer per worktree and follow `next` on wakeup instead of polling loops.
+
+## Model Tiers & Provider-Blip Hysteresis
+
+- Resolve every lane tier with `node scripts/agent/overwatch.mjs models --repo . --tier <orchestrator|bulk|verifier-high|verifier-bulk|cron> --json` and keep the returned `modelSelection` exact. Local overrides live in gitignored `.agent-harness.local.json`.
+- The fifth `cron` tier serves routine 20m sweeps from the repository root; reserve high-reasoning / `xhigh` for escalations, visual/UI audits, Diataxis audits, and milestone/release audits.
+- Treat `orchestrator_capabilities` as a reachability check instead of using the catalog to choose or infer a provider or model when a tier lookup is available.
 - On a transient provider error, capability mismatch, or timeout, confirm the resolved model is listed as reachable, then spend one clean retry on the same lane with the same `modelSelection`.
 - Only if that clean retry fails, fail the lane over from `bulk tier` to the `high-reasoning tier` with an explicitly resolved `modelSelection`, and record the verified failure evidence.
-- Never fail over the whole fleet after one blip. Never disable OpenCode providers; resolve tiers from untracked local configuration or T3 settings instead.
-- Never write unverified outage claims into `_handoff/HANDOFF.md`. Record only confirmed error text, timestamps, tier, and the observed retry result.
+- Fail over only the affected lane instead of the whole fleet after one blip, and keep OpenCode providers enabled while resolving tiers from untracked local configuration or T3 settings.
+- Record only confirmed error text, timestamps, tier, and the observed retry result in `_handoff/HANDOFF.md`; emit `RESEARCH_NEEDED:` when an outage claim cannot be verified.
 
-## `t3_queue` Hygiene
+## Queue Hygiene Pointer
 
-- Before `settle`, archiving, or rotating any thread, read every queued entry with `t3_queue`, including its message and `targetRunId`.
-- Classify each entry as handled-callback, stale, or duplicate when its target run is already settled or completed, or the callback was already processed. Classify it as live or unhandled when work is still pending or mid-flight.
-- Cancel only verified handled-callback, stale, or duplicate entries. Never blind-cancel the whole queue and never cancel live or unhandled work.
-- Promote or forward still-needed follow-ups to the live successor or active run before settling the old thread. Never settle a thread while stale callbacks remain queued to it.
-- Keep `STALE_QUEUE_CALLBACKS` and `queuedStaleCount` telemetry visible in the wakeup report.
-- Clear the count with `node scripts/agent/overwatch.mjs session-record --repo . --queued-stale 0` only after a genuine drain, and record what was cancelled versus promoted in `_handoff/HANDOFF.md`.
+Follow the sole-owner `t3-code-agent` rules for `mode: "steer"` and `t3_queue` classification and drain: inspect message + `targetRunId`, cancel only verified handled-callback/stale/duplicate entries, promote live follow-ups, keep `STALE_QUEUE_CALLBACKS` / `queuedStaleCount` visible, and clear `session-record --queued-stale 0` only after a genuine drain.
 
 ## Rotation Checklist
 
@@ -27,11 +28,13 @@ Load this reference when a tier must fail over, a queue callback is stale, or a 
 - Commit the clean state and run the required `agent-harness` gates before handoff.
 - Write a `<= 40`-line `_handoff/HANDOFF.md` pointer map containing objective, active session topology, verified state, pending follow-ups, and the next action.
 - Resolve the successor tier with `node scripts/agent/overwatch.mjs models --repo . --tier orchestrator --json` and launch the successor with the returned `modelSelection` verbatim.
-- Drain stale `t3_queue` callbacks, promote live follow-ups, settle the predecessor, and record the new session telemetry with `session-record`.
-- Record rotation evidence in the handoff and never continue a compacted thread or wait for a later cutoff after `SESSION_COMPACTED`.
+- Drain stale `t3_queue` callbacks per the sole-owner `t3-code-agent` rules, promote live follow-ups, settle the predecessor, and record the new session telemetry with `session-record`.
+- Record rotation evidence in the handoff and rotate immediately after `SESSION_COMPACTED` instead of continuing a compacted thread.
 
-## Evidence Hygiene
+## Evidence & Capability Hygiene
 
 - Keep prompts pointer-based: details stay in `.cache/briefs/<lane>.md`, while launch and steer messages stay `< 1,500` chars.
-- Keep `_handoff/HANDOFF.md` compact and link to durable artifacts instead of pasting logs.
+- Keep `_handoff/HANDOFF.md` compact and link to durable artifacts instead of pasting logs; keep raw `.md` `INDEX.md` + mandatory `docs/` current and verify with `drive-code-sync.mjs --audit-workspace`.
+- Treat `DRIVE_CODE_MIDWAVE_LAG` as advisory when clean `< 6h`, escalating to `DRIVE_CODE_STALE_HEAD` at `>= 6h` and `DRIVE_CODE_RECEIPT_STALE` at `>= 24h`.
+- Sync the five `overwatch-*` role skills with `agent-overwatch skills sync`, resolve `duplicate-skill-dirs` findings, and run `overwatch.mjs archive` before living docs bloat.
 - Report only commands actually run, their exit codes, and artifact paths relative to the repository.

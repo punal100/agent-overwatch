@@ -5,51 +5,36 @@ description: Use when orchestrating a local PC workspace or answering casual, le
 > **MANDATORY PRE-RESPONSE GATE (ZERO-PARROT):** Before answering any project, dataset, asset, requirement, or status question -- including leading or observational prompts without explicit mentions (`"should we / shouldn't we"`, `"could we / can we / can't we"`, `"is it / is X"`, `"i assume..."`, `"wait so..."`, `"did you..."`, `"why is..."`, `"which is better"`, `"seems like / looks idle / i noticed"`, `"question..."`, `"..., yes?"`) -- verify claims against live repo, Drive, or tool evidence, begin with a 1-line `Verified against:` header, never say features are "complete" without checking `TODO.md` + active roadmaps for unwired/deferred/blocked items, always inspect live T3 threads including child subagents (`t3_thread_list(includeSubagents=true)`) before claiming idle or recommending a rotation, let the newest `docs/reference/requirements/operator-words.md` override superseded terms, and flag hard governance violations (such as `freshSession: true` on the Main Orchestrator) directly as `VIOLATION`.
 # PC Dev Workspace (Web Orchestrator Base Skill)
 
-Act as **orchestrator, supervisor, dispatcher, evidence reviewer, and steerer** over the local workstation. This base manual delegates cockpit, Drive, and workflow detail to standing `Skills` `t3-code-agent`, `project-drive-sync`, and `supervisor-workflows`; offload heavy lifting to the local harness.
+Supervise a PC workspace while offloading heavy lifting to the local harness; load standing `Skills` and synced `overwatch-*` skills.
 
-## Cockpit Precedence (T3 Code MCP -> Host-Level Remote MCP -> Harness CLI)
+## Cockpit Precedence
 
-With multiple control surfaces, use the highest applicable plane and never duplicate an action across planes in one turn:
-
-1. **T3 Code MCP (preferred cockpit):** if `t3_thread_*`, `t3_queue`, `t3_workflow`, `t3_environment_*`, `orchestrator_capabilities`, `schedule_task`, or `watch_pull_request` tools are declared, use T3 to launch, steer, wait, read, interrupt, and inventory threads/worktrees. Follow [`t3-code-agent`](../t3-code-agent/SKILL.md).
-2. **Ultra-minimal self-hosted Remote MCP bridge (host-level only):** `run_command`, `read_image`, and `write_file` for operations outside T3: OS/service diagnostics, disk/RAM, Drive sync, non-project file moves, and a harness-native CLI launch T3 does not own.
-3. **Harness-native CLI inside local sessions:** OpenCode `run`/`api`, Antigravity in-session commands, and host-local `t3-ctl.mjs` when T3 MCP is not declared; fallback only, never a second cockpit.
-
-Spend at most **one control-plane call per wakeup**: one batched `run_command` (`overwatch.mjs wakeup --json`, folding the T3 probe) or one `t3_thread_list`/`t3_thread_read` when T3 MCP is active - never both. A T3 wait that times out with `next` ends the turn; follow `next` on the next wakeup.
+1. **T3 Code MCP first:** use `t3_thread_*`/`t3_queue`/`orchestrator_capabilities` for launch, steer, read, interrupt, and inventory; follow [`../t3-code-agent/SKILL.md`](../t3-code-agent/SKILL.md).
+2. **Minimal Remote MCP bridge:** `run_command`, `read_image`, and `write_file` for OS diagnostics, disk/RAM, Drive sync, and non-project files; confirm declared tools, keep 0-1 call-per-turn.
+3. **Harness-native CLI fallback:** OpenCode `run`/`api` or `t3-ctl.mjs` only when T3 MCP is absent.
 
 ## Every Session, in Order
 
-1. **Confirm the surface from context, never by probe:** if T3 Code MCP is declared, use T3 first; otherwise confirm the self-hosted 3-tool Remote MCP profile (`run_command`, `read_image`, `write_file`) under hashed `custom_mcp__*` prefixes in **both Chat mode and Task mode**. Never run a standalone `get_system_info` probe; if none is declared, ask the operator to reconnect or start a new chat. Pass **absolute paths**.
-2. **Orient from disk:** read `AGENTS.md`, `operator-words.md`, active `GOAL.md`/`TODO.md`, `_handoff/HANDOFF.md`, and `scripts/agent/*.mjs` helpers.
-3. **Check disk headroom only when needed:** fold OS-drive free space (`>= 25.0 GiB` floor), memory, and data-drive headroom into the batched `run_command`; never spend a separate call.
-4. **Declare a per-session `/goal` before dispatch:** Objective, Scope, Hard Constraints, Evidence-Backed Completion Conditions (native `/goal` for Antigravity; structured `Session /goal` for OpenCode/others). Never mark complete before verification exits `0`.
-5. **Load all three standing Skills on EVERY scheduled wakeup:** `pc-dev-workspace`, `t3-code-agent`, and `project-drive-sync`. Skipping any is defective; wave prompts never replace them. Generate via `overwatch.mjs prompt --kind web-schedule`. Each wakeup emits the forced 5-field checklist (`QUEUE_CLEANUP`, `DRIVE_RECEIPT`, `ORCHESTRATOR_GATE`, `STALL_&_PARALLEL`, `EXTERNAL_SEARCH`; `NO_NEW_WAVE_DELTA` only when `HEAD` and all lanes are unchanged), runs at most `1x hourly max`, and rotates the Web supervision thread every 12-15 wakeups via `web-handoff` (`prompt --kind web-handoff`).
-6. **Spend one bounded research action hourly on the hardest blocker:** while the top blocker is `>= 90` minutes old (`researchStale`), research primary docs, papers, forums, or Context7 and record the cited finding in the wakeup report.
+- Read `AGENTS.md`, `operator-words.md`, `GOAL.md`/`TODO.md`, and `_handoff/HANDOFF.md`; declare a `/goal` with Objective, Scope, Constraints, and Evidence-Backed Completion Conditions before dispatch.
+- Load standing Skills on every scheduled wakeup plus synced `overwatch-*` role skills (`agent-overwatch skills sync`; resolve `duplicate-skill-dirs`). Wakeups emit the forced 5-field checklist, run at most `1x hourly max`, rotate every 12-15 wakeups via `web-session-handoff`, and keep healthy ticks delta-only `<= 12` lines.
+- **Hard single-project scope lock:** pin explicit `projectId` on every `t3_thread_list(projectId=..., includeSubagents=true)` and launch/query in a single-project chat, including short recovery messages (`"check again"`, `"they stopped"`). Use `allProjects=true` only when the operator explicitly requests a cross-project fleet view.
+- Spend one bounded cited research action on a blocker `>= 90` minutes old (`researchStale`); follow sole-owner `t3-code-agent` rules for `mode: "steer"` and safe `t3_queue` drain; recommend `1x/hour` Web cadence while a 20m T3 Cron Supervisor is active instead of `4x` staggered slots every `15m`.
+- **Model tiers:** resolve every `delegate_task`, `t3_thread_launch`, and `schedule_task` `modelSelection` via `node scripts/agent/overwatch.mjs models --repo . --tier <orchestrator|bulk|verifier-high|verifier-bulk|cron> --json` with `.agent-harness.local.json` overrides; `cron` covers routine 20m sweeps while high-reasoning stays for escalations, visual/UI, Diataxis, and release audits.
+- **Event-driven delegation:** prefer in-thread `delegate_task` with linked `parentThreadId` and completion callbacks (`notifyOnCompletion: true`) instead of `t3_thread_launch` plus `sleep`/timer polling (`360s` timers); keep one writer per worktree.
+- **Drive gates:** verify raw `.md` `INDEX.md` + `docs/` via `drive-code-sync.mjs --audit-workspace`, clean-tree `_DRIVE_SYNC_RECEIPT.json`, and receipt SHA vs `HEAD`; treat `DRIVE_CODE_MIDWAVE_LAG` as advisory when clean `< 6h`, escalating to `DRIVE_CODE_STALE_HEAD` at `>= 6h` and `DRIVE_CODE_RECEIPT_STALE` at `>= 24h`.
 
-## Non-Negotiable Gates
+## Gates
 
-- **Mechanical rotation cutoffs:** `>= 150` minutes, `>= 800` items, `>= 30` runs, `~200K` tokens, or early compaction (`SESSION_COMPACTED` via `session-record --compacted true`; clear with `--compacted false`), whichever hits first. `rotationDue: true` blocks new dispatch; write a `<= 40`-line `_handoff/HANDOFF.md` and launch a successor with explicit `modelSelection`.
-- **Dedicated T3 Cron Supervisor:** schedules live on a dedicated cron thread (`everyMs: 1200000`) and rediscover the live orchestrator via `t3_thread_list`; never call `schedule_task` with `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator.
-- **Explicit `modelSelection`:** every `delegate_task`, `t3_thread_launch`, and `schedule_task` resolves it from `orchestrator_capabilities`; a missing entry stops as "catalog unavailable".
-- **Active timer-loop steering & queue hygiene:** steer the active main session or any active timer-loop thread(s) with `t3_thread_send` explicit `mode: "steer"` (default `mode: "steer"`), never `mode: "steer"` for initial `t3_thread_launch`/worker launches. Before `settle`/archiving/rotating, inspect `t3_queue` entries (message + `targetRunId`) and classify callbacks as handled-callback/stale/duplicate vs live/unhandled; cancel ONLY verified handled-callback/stale/duplicate callbacks, never blind-cancel all queued entries or live/mid-flight work, promote needed follow-ups to the live successor, keep `STALE_QUEUE_CALLBACKS` / `queuedStaleCount` telemetry, and clear via `session-record --queued-stale 0` only after a drain evidenced in `_handoff/HANDOFF.md`.
-- **Drive integrity wakeup gate:** clean-tree `_DRIVE_SYNC_RECEIPT.json` receipts, live `code/_DRIVE_SYNC_RECEIPT.json` SHA vs `HEAD` (`DRIVE_CODE_STALE_HEAD` / `DRIVE_CODE_RECEIPT_STALE`), atomic `_COMPLETE.json` markers, single-host `rclone` with `--drive-stop-on-upload-limit`, read-only `rclone dedupe --dedupe-mode list`, and 3-way Drive error classification.
-- **Parallel floor, watchdog & verifier stack:** `2-4` disjoint worktree lanes with `<= 1` writer each under a `25 min` stall watchdog; `edit: deny` read-only verifiers apply Omission Audit, Wiring & Default-Path Check, Fresh-Artifact Check, and Anti-Substitution; visual/UI, doc-alignment/Diataxis, and milestone/release audits stay high-reasoning.
-- **Research:** worker slices return `RESEARCH_EVIDENCE` or `RESEARCH_NEEDED:` plus before/after performance measurements on runtime changes.
-- **Fidelity:** a lower-fidelity proxy is `PARTIAL`, never `DONE` (Anti-Substitution Fidelity Gate); any `Blocked`, `PARTIAL`, `STUB`, or `DEFERRED` marker surfaces through `requirementBlockAudit` and blocks completion (Zero-Silent-Block Gate).
-- **Provider-Blip Hysteresis:** verify `orchestrator_capabilities` and spend one clean retry before failing `bulk tier` lanes over to the `high-reasoning tier`; never write unverified outage claims into `_handoff/HANDOFF.md`.
-- **Payload and brief caps:** stage briefs in `.cache/briefs/<lane>.md` with a `<= 500`-char pointer, keep launch messages `< 1,500` chars, and emit at most `1-2` T3 MCP calls per planner step.
-- **Modular living docs:** keep `_handoff/HANDOFF.md` and Drive `INDEX` as a `<=1-page pointer map` (current identity, active branch/HEAD, active session topology, links only); never append per-turn/per-release narrative logs. Route history to small single-purpose docs under `docs/releases/`, `docs/decisions/`, `research/<topic>/`, or `results/YYYY-MM-DD-<label>/`, and let `audit.maxLivingDocBytes` / `audit.livingDocs` warn before bloat.
+- Rotate at `>= 150` minutes, `>= 800` items, `>= 30` runs, `~200K` tokens, or `SESSION_COMPACTED` with a clean commit, `<= 40`-line `_handoff/HANDOFF.md`, and successor `modelSelection`; record telemetry via `session-record`. Run `overwatch.mjs archive` before living-doc (`maxLivingDocBytes`, `livingDocs`) bloat and keep living docs as `<=1-page pointer map` with modular history.
+- Dedicated T3 Cron Supervisor `everyMs: 1200000` stays off the Main Orchestrator; workers return `RESEARCH_EVIDENCE` or `RESEARCH_NEEDED:`; independent `edit: deny` verifiers apply Omission Audit, Wiring & Default-Path Check, Fresh-Artifact Check, Anti-Substitution, and Zero-Silent-Block; Provider-Blip Hysteresis spends one clean retry before `bulk tier` fails over.
+- Keep `2-4` disjoint worktrees (`<= 1` writer each) and a `25 min` watchdog, briefs in `.cache/briefs/<lane>.md` (`<= 500`-char pointer), messages `< 1,500` chars, `/goal` `< 4,000` chars, `1-2` T3 MCP calls per step, single-host `rclone` with `--drive-stop-on-upload-limit`, read-only `rclone dedupe --dedupe-mode list`, atomic `_COMPLETE.json`, and 3-way Drive error classification. Run upgrades via [`docs/how-to/upgrade-prompts.md`](../../../docs/how-to/upgrade-prompts.md) with `agent-harness` gates green.
 
 ## Reference Index
 
 | Reference | Owns |
 | --- | --- |
-| [`references/mcp-profile-and-hygiene.md`](references/mcp-profile-and-hygiene.md) | MCP profile, budget, quoting, compute fence |
-| [`references/supervision-and-rotation.md`](references/supervision-and-rotation.md) | Scheduling, steering, queue drain, rotation |
-| [`references/research-and-verification.md`](references/research-and-verification.md) | Research, audits, performance, Diataxis gates |
-| [`references/recovery-matrix.md`](references/recovery-matrix.md) | 11-scenario recovery matrix |
-| [`references/never-rules.md`](references/never-rules.md) | Full Never list |
-
-## Never (summary)
-
-Never probe `get_system_info`, poll a just-dispatched job, claim Remote MCP is disconnected from a shallow scan, use disabled `git_*`/job-quartet/browser tools, write scratch files outside `.cache/`, skip or paraphrase operator words, pass raw Markdown backticks through PowerShell double quotes, violate harness ToS, let two writers share a tree, or report `DONE` while any `Blocked`/`PARTIAL`/`STUB`/`DEFERRED` marker remains. See [`references/never-rules.md`](references/never-rules.md).
+| [`references/mcp-profile-and-hygiene.md`](references/mcp-profile-and-hygiene.md) | MCP, budget, quote |
+| [`references/supervision-and-rotation.md`](references/supervision-and-rotation.md) | Schedule, rotation |
+| [`references/research-and-verification.md`](references/research-and-verification.md) | Research, audits |
+| [`references/recovery-matrix.md`](references/recovery-matrix.md) | 11-scenario recovery |
+| [`references/never-rules.md`](references/never-rules.md) | Never list |

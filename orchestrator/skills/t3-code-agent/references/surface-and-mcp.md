@@ -31,8 +31,9 @@ Launching, messaging, and stopping require **Supervised or above**. Workflow sta
 - **Idempotency and worktrees:** pass `clientRequestId`; `workspaceStrategy: { type: "worktree", baseRef, branch, startFromOrigin }` creates isolated worktrees. Independently published work starts from the remote default branch with `startFromOrigin: true`; unpublished stacked work uses the local base. `root` and `existing_worktree` are the other discriminants. There is no `t3_worktree_create`; commit before launching because T3 does not copy uncommitted edits.
 - **Per-session `/goal`:** every launched or rotated thread declares Objective, Target Worktree/Files, Hard Constraints, and Evidence-Backed Completion Conditions before its first tool call. Antigravity uses native `/goal <Instructions>` (or `[/goal](slashCommand;goal) <Instructions>` when rotating through `ConversationService`); OpenCode and providers that do not expand `/goal` use an explicit structured `Session /goal` block. Record major numbered goals with `node scripts/agent/record-prompt.mjs --kind goal`. Never mark complete before verification exits `0`.
 
-## Wait, Read, Steer & Queue
+## Wait, Read, Steer & Queue (Sole Owner)
 
+- **Event-driven `delegate_task`:** inside a T3 thread prefer `delegate_task` with linked `parentThreadId` and automatic completion callbacks (`notifyOnCompletion: true`) over disconnected top-level `t3_thread_launch` plus `sleep`/timer polling (`360s` timers). Use `delegate_task` for in-thread child work and keep one writer per worktree; wait once and follow `next` instead of spinning.
 1. **Launch, then wait once:** `t3_thread_wait` with no `runId` waits on the latest run; `timeoutMs` defaults to `30000` and caps at `45000`. Use `untilDelegatedWorkSettled` when child work must finish, and `untilOutput` for structured output.
 2. **Follow `next`, never spin:** on timeout with `next`, end the turn and follow it on the next wakeup. Without `next`, call `t3_thread_wait` again only when the current turn genuinely needs the result; never poll back-to-back and never run fixed sleep loops. Launch helpers with `notifyOnCompletion: true` (and `outputSchema` when needed) so completion wakes the caller reactively.
 3. **Read incrementally:** `t3_thread_read` returns newest-first `messages` (or `activity`). Page with `beforePosition`, `afterPosition: -1` + `nextPosition`, and `itemId` + `textOffset`; cap payloads with `limit` and `maxCharsPerItem`.
@@ -42,6 +43,7 @@ Launching, messaging, and stopping require **Supervised or above**. Workflow sta
 
 ## Inventory, Environment & Shared MCP
 
+- **Hard single-project scope lock:** in a single-project supervision chat, pin explicit `projectId` on every `t3_thread_list(projectId=..., includeSubagents=true)` and launch/query, including short recovery messages (`"check again"`, `"they stopped"`); use `allProjects=true` only when the operator explicitly requests a cross-project fleet view.
 - **Inventory:** `t3_thread_list` needs an explicit `projectId` or `allProjects: true`; filter by `statuses`, `titleContains`, `settled`, and page with `cursor`. `t3_worktree_list` requires an explicit `threadId` for a supervisor; cross-check `git worktree list` before declaring topology.
 - **Machine load:** `t3_environment_read` returns platform, preferences, and `machine` pressure (`memory`/`cpu`/`io`/`disk`); place new work on the least loaded machine that can run the pinned provider.
 - **Capabilities:** `orchestrator_capabilities` lists provider instances, models, options, runtime modes, and features (`scheduledTasks`, `batchThreadCreation`, `incrementalThreadRead`, `maxBatchThreads`); call it before `t3_thread_launch`, `t3_thread_configure`, or `delegate_task`.

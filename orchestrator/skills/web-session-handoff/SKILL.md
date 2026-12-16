@@ -5,67 +5,69 @@ description: Use for manual handoff, continuation, context rollover, or a fresh 
 > **MANDATORY PRE-RESPONSE GATE (ZERO-PARROT):** Before answering any project, dataset, asset, requirement, or status question -- including leading or observational prompts without explicit mentions (`"should we / shouldn't we"`, `"could we / can we / can't we"`, `"is it / is X"`, `"i assume..."`, `"wait so..."`, `"did you..."`, `"why is..."`, `"which is better"`, `"seems like / looks idle / i noticed"`, `"question..."`, `"..., yes?"`) -- verify claims against live repo, Drive, or tool evidence, begin with a 1-line `Verified against:` header, never say features are "complete" without checking `TODO.md` + active roadmaps for unwired/deferred/blocked items, always inspect live T3 threads including child subagents (`t3_thread_list(includeSubagents=true)`) before claiming idle or recommending a rotation, let the newest `docs/reference/requirements/operator-words.md` override superseded terms, and flag hard governance violations (such as `freshSession: true` on the Main Orchestrator) directly as `VIOLATION`.
 # Web Session Handoff (Web Orchestrator Skill)
 
-Carry a Web orchestrator session across a manual handoff without losing accepted decisions, rejected dead ends, or verified evidence. The protocol is a **two-artifact split**: durable state that outlives the session, and a short list of pointers the successor resolves against live tools. A handoff is never a narrative recap of the old conversation.
+Carry a session across a manual handoff without losing accepted decisions, rejected dead ends, or verified evidence. Use a **two-artifact split**: durable state plus a short pointer list resolved against live tools instead of a narrative recap.
 
 ## When This Applies
 
 - The operator says to wrap up, hand off, continue in a new session, roll over context, or open a fresh session.
-- The current session is approaching its rotation cutoffs and its successor must inherit exactly the same work.
-- A project, dataset, asset, requirement, or status prompt implies that the current session is ending.
+- The session approaches rotation cutoffs and its successor inherits the same work.
+- A project, dataset, asset, requirement, or status prompt implies the current session is ending.
+- **Brand-new session:** every handoff opens a brand-new session; use a fresh session instead of pasting a cold-start handoff into an existing long session.
 
 ### Context-Rotted Outgoing-Session Escape Hatch
 
-If the outgoing session is already heavily context-rotted (repeated loops, contradictory claims, or lost decisions), skip asking it for a handoff and paste the blank template from [`web-session-handoff.md`](../../workflows/web-session-handoff.md) directly into a fresh session with only `<Project Name>` filled in, then let the successor verify live state and recover from durable artifacts.
+If the outgoing session is already context-rotted (repeated loops, contradictory claims, or lost decisions), skip asking it for a handoff and paste the blank template from [`web-session-handoff.md`](../../workflows/web-session-handoff.md) directly into a fresh session with only `<Project Name>` filled in, then have the successor verify live state and recover from durable artifacts.
 
 ## Artifact 1 - Flush Durable State First (Step 1)
 
-Step 1 finishes before any handoff prompt is drafted: flush unsaved decisions first, because unsaved state, rejected dead ends, and verified research all die with the session, and inherited prose is never evidence.
+Finish Step 1 before drafting any handoff prompt: flush unsaved decisions first, because unsaved state, rejected dead ends, and verified research all die with the session, and inherited prose is never evidence.
 
-- **Accepted decisions:** record the choice, the date, and the evidence behind it in the owning repository document.
-- **Rejected dead ends:** record what was attempted, why it failed, and the smallest reproducer, so the successor never repeats it.
+- **Accepted decisions:** record the choice, date, and evidence in the owning repository document.
+- **Rejected dead ends:** record what was attempted, why it failed, and the smallest reproducer so the successor avoids repeating it.
 - **Verified research:** record each cited finding with source, version, and confidence in a `research/` note or the owning `docs/` page.
-- **Live pointers:** keep the Drive `INDEX` and the active roadmap current, so the pointer list resolves instead of aging.
+- **Live pointers:** keep the raw `.md` `INDEX.md`, mandatory `docs/` folder, and active roadmap current (replacing the legacy Drive `INDEX`), so each pointer resolves instead of aging.
+- **Model tiers:** point the successor at `node scripts/agent/overwatch.mjs models --repo . --tier <tier> --json` so it resolves `modelSelection` from deterministic local config.
 
 Rules:
 
-1. Durable repository docs, `research/` notes, and the Drive `INDEX` are the only destinations for flushed state.
+1. Durable repository docs, `research/` notes, and the raw `.md` `INDEX.md` are the only destinations for flushed state.
 2. Never seed AI prose into `docs/reference/requirements/operator-words.md`. That file is human-only Rank-1 authority holding verbatim operator words, never orchestration prose or a handoff packet.
-3. Anything still unverified, blocked, or open is written as a `KNOWN GAP:` line in the same durable artifact, never smoothed over with confident prose.
+3. Write anything unverified, blocked, or open as a `KNOWN GAP:` line in the same durable artifact, never smoothed over with confident prose.
 
 ## Artifact 2 - Emit the Pointer-Only Handoff Prompt (Step 2)
 
-The outgoing session emits `<= 20` lines that contain pointers only:
+The outgoing session emits `<= 20` pointer-only lines:
 
-- The generic `<project-id>`, repository paths, the Drive `INDEX` path, and the active document locations the successor must read.
+- The generic `<project-id>`, repository paths, the raw `.md` `INDEX.md` path, mandatory `docs/`, and active document locations the successor reads.
 - `<= 5` standing constraints or rejected dead ends, each with an explicit `WHY`.
 - One `KNOWN GAP:` line per unverified, blocked, or open item.
 - Zero pasted logs, code dumps, transcript excerpts, or cached status prose.
 
 ### Stranger Test
 
-A fresh session with zero prior conversation memory must be able to orient solely from the pointers plus live tools. If the successor would need the old transcript to make sense of the pointer list, Step 1 is incomplete and the prompt is rejected.
+A fresh session with zero prior conversation memory must orient solely from pointers plus live tools; needing the old transcript means Step 1 is incomplete and the prompt is rejected.
 
 ## Incoming Session Protocol
 
-The successor verifies live state directly instead of trusting the incoming text:
+The successor verifies live state directly instead of trusting incoming text:
 
 - Live T3 threads including child subagents, through `t3_thread_list(includeSubagents=true)`.
-- The Drive `INDEX` and its freshness.
+- The raw `.md` `INDEX.md`, mandatory `docs/`, and their freshness.
 - `docs/reference/requirements/operator-words.md` for the newest operator words.
 - `TODO.md` plus active roadmaps for unwired, deferred, or blocked work.
 
 Then:
 
 1. Open the first reply with a 1-line `Verified against:` header naming the exact sources checked.
-2. Report any disagreement between the handoff pointers and live state as `VIOLATION` or an explicit `KNOWN GAP:`, never silently.
+2. Report any disagreement between handoff pointers and live state as `VIOLATION` or an explicit `KNOWN GAP:`, never silently.
 3. **STOP.** The operator decides the next prompt. Never auto-dispatch, never auto-launch a worker, and never act unasked.
 
 ## Generate the Prompt
 
-`node scripts/agent/overwatch.mjs prompt --kind web-handoff` prints the canonical handoff prompt. The copy-paste template and its one-block contract live in [`web-session-handoff.md`](../../workflows/web-session-handoff.md). The protocol details, Never table, and `agent-harness` gate notes live in [`references/handoff-protocol.md`](references/handoff-protocol.md).
+`node scripts/agent/overwatch.mjs prompt --kind web-handoff` prints the canonical prompt. Template in [`web-session-handoff.md`](../../workflows/web-session-handoff.md); details and the Never table in [`references/handoff-protocol.md`](references/handoff-protocol.md).
 
 ## Reference Index
 
 | Reference | Owns |
 | --- | --- |
-| [`references/handoff-protocol.md`](references/handoff-protocol.md) | Durable-state destination rules, pointer budgets, Stranger Test rejection cases, incoming verification and the full Never table |
+| [`references/handoff-protocol.md`](references/handoff-protocol.md) | Destinations, budgets, Stranger Test, incoming verification, Never table |

@@ -6,10 +6,10 @@ Owned by `pc-dev-workspace`. Load the standing `Skills` (`pc-dev-workspace`, `t3
 
 Gemini Web does not allow self-chaining schedules: only a single one-time schedule or a **never-expiring recurring schedule with a 1-hour minimum interval** is supported. Default to a recurring 1-hour never-expiring schedule on Gemini Web, and never assume host-specific task limits on Claude Web or ChatGPT Web.
 
-- **Platform best practice:** 1-hour minimum for Web AI schedules; 20-minute (`everyMs: 1200000`) for the Dedicated T3 Cron Supervisor on its own thread.
-- **Notification:** the Web AI UI notifies the operator on completion or scheduling; no separate notification tool exists in the minimal profile. Never rely on a T3 thread finishing silently.
-- **Cadence ceiling:** run scheduled Web supervision at most `1x hourly max` (never 4x staggered slots that collide within minutes). Rotate the supervision thread every 12-15 wakeups via `web-handoff`.
-- **Dedicated T3 Cron Supervisor:** it rediscovers the live orchestrator through `t3_thread_list` and `Active Sessions & Harness Topology` in `_handoff/HANDOFF.md`. Never call `schedule_task` with `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator.
+- **Platform best practice:** 1-hour minimum for orchestrator schedules; 20-minute (`everyMs: 1200000`) for the Dedicated T3 Cron Supervisor on its own thread.
+- **Notification:** the orchestrator UI notifies the operator on completion or scheduling; no separate notification tool exists in the minimal profile. Never rely on a T3 thread finishing silently.
+- **Cadence ceiling:** run scheduled Web supervision at most `1x hourly max` (never 4x staggered slots that collide within minutes). Keep healthy/unchanged wakeups to compact delta-only output (`<= 12` lines), recommend `1x/hour` Web cadence while a 20m T3 Cron Supervisor is active instead of `4x` staggered slots every `15m`, and rotate the supervision thread every 12-15 wakeups via `web-handoff` into a brand-new session. Wakeups emit the forced 5-field checklist (`QUEUE_CLEANUP`, `DRIVE_RECEIPT`, `ORCHESTRATOR_GATE`, `STALL_&_PARALLEL`, `EXTERNAL_SEARCH`; `NO_NEW_WAVE_DELTA` only when `HEAD` and lanes are unchanged).
+- **Dedicated T3 Cron Supervisor:** it runs routine 20m sweeps (`everyMs: 1200000`) with the fifth `cron` tier resolved via `node scripts/agent/overwatch.mjs models --repo . --tier cron --json` (local `.agent-harness.local.json` overrides) while high-reasoning/`xhigh` stays for escalations, visual/UI, Diataxis, and release audits; it rediscovers the live orchestrator through `t3_thread_list(projectId=..., includeSubagents=true)` and `Active Sessions & Harness Topology` in `_handoff/HANDOFF.md`. Never call `schedule_task` with `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator.
 
 ## Research Cadence & Verifier Stack
 
@@ -23,13 +23,14 @@ Gemini Web does not allow self-chaining schedules: only a single one-time schedu
 
 ## Tight Live Supervision Loop (Zero-Polling)
 
-- **Default mode:** Web AI is the scheduler and evidence reviewer; the local coding harness does the heavy lifting, while the active main session gets periodic steers and remains the single ongoing thread.
+- **Default mode:** the orchestrator is the scheduler and evidence reviewer; the local coding harness does the heavy lifting, while the active main session gets periodic steers and remains the single ongoing thread.
 - **Dual-harness pairing & operator override:** pair OpenCode with Antigravity for planning, research, audit, and cross-check; enforce single-writer safety on shared trees or isolated `git worktree` checkouts, and let the operator override to `single-harness` or `dual-harness`.
 - **Main Coordinator Session hierarchy:** keep one authoritative `Main Coordinator Session` per project, tracking active sessions/roles/harnesses/worktrees in `_handoff/HANDOFF.md` under `Active Sessions & Harness Topology` and owning integration order. Each session still runs its own `subagent swarm`: `2-4` parallel read-only explorer/verifier subagents plus `<= 1` scoped writer per worktree (never let one session's swarm edit another's tree).
 - **Silent watchdog model:** use platform-native scheduled tasks (or the `_handoff/inbox/` fallback) as the reactive watchdog; never busy-loop in chat. Each tick spends exactly one control-plane call as defined in `references/mcp-profile-and-hygiene.md` (linked from `SKILL.md`).
+- **Hard single-project scope lock:** pin explicit `projectId` on every `t3_thread_list(projectId=..., includeSubagents=true)` and launch/query in a single-project chat, including short recovery messages (`"check again"`, `"they stopped"`). Use `allProjects=true` only when the operator explicitly requests a cross-project fleet view.
+- **Event-driven `delegate_task`:** prefer in-thread `delegate_task` with linked `parentThreadId` and automatic completion callbacks (`notifyOnCompletion: true`) instead of disconnected top-level `t3_thread_launch` plus `sleep`/timer polling (`360s` timers). Keep one writer per worktree.
 - **Close the loop on wakeup:** verify live state, compare with prior handoff, surface blockers, then spend at most one bounded steering action. Never spawn colliding sessions and never re-arm a schedule bound to the working thread.
-- **Steering default:** steer the active main session or any active timer-loop thread(s) with `t3_thread_send` explicit `mode: "steer"` (default `mode: "steer"`); use `queue`/`restart` only when intentionally queueing or restarting, and never `mode: "steer"` for initial `t3_thread_launch`/worker launches.
-- **Queue hygiene before `settle`:** inspect `t3_queue` entries (message + `targetRunId`) and classify callbacks as handled-callback/stale/duplicate vs live/unhandled work; safely cancel ONLY verified handled-callback/stale/duplicate callbacks, never blind-cancel all queued entries or live/mid-flight work; promote still-needed follow-ups to the live successor; keep `STALE_QUEUE_CALLBACKS` / `queuedStaleCount` telemetry; clear via `session-record --queued-stale 0` only after a genuine drain with evidence in `_handoff/HANDOFF.md`.
+- **Steering default:** steer the active main session or each active timer-loop thread via `t3_thread_send` `mode: "steer"` and safe `t3_queue` classification/drain per sole-owner `t3-code-agent` rules; keep `STALE_QUEUE_CALLBACKS` / `queuedStaleCount` visible and clear via `session-record --queued-stale 0` only after evidence in `_handoff/HANDOFF.md`.
 
 ## Operator Words Capture
 
@@ -47,7 +48,7 @@ Rotate before the model's context rots; hard mechanical anchors are authoritativ
 - Supervisor runs/wakeups `>= 30`;
 - Active main-session context approaches `~200K` tokens (before forced lossy compaction) or `SESSION_COMPACTED` already occurred.
 
-`overwatch.mjs wakeup --repo . --json` reports `sessionHealth.rotationDue` reasons for age, items, runs, and `compaction`; `session-record` merges `startedAt`/`ageMin`, `itemCount`, `runCount`, workers, research/rotation timestamps, `--compacted <true|false>`, and `--queued-stale <n>` into `.cache/overwatch-session.json`. `rotationDue: true` blocks new dispatch until a successor is live.
+`overwatch.mjs wakeup --repo . --json` reports `sessionHealth.rotationDue` reasons for age, items, runs, and `compaction`; `session-record` merges `startedAt`/`ageMin`, `itemCount`, `runCount`, `--cron-runs <n>`, `--cron-items <n>`, workers, research/rotation timestamps, `--compacted <true|false>` (set `--compacted true` on `SESSION_COMPACTED`), and `--queued-stale <n>` into `.cache/overwatch-session.json`. `rotationDue: true` blocks new dispatch until a successor is live; also surface `STALE_QUEUE_CALLBACKS` / `queuedStaleCount`, `DRIVE_CODE_STALE_HEAD`, `DRIVE_CODE_RECEIPT_STALE`, and `CRON_ROTATION_DUE` at `>= 100` runs or `>= 1,500` items.
 
 Write a compact `<= 40`-line `_handoff/HANDOFF.md` (`HEAD` SHA, clean `git status`, landed commits/decisions, open metrics, exact next task and verification commands), then rotate in cockpit order:
 
@@ -66,7 +67,9 @@ Flag each of these directly as `VIOLATION` or a failed gate, never rationalize t
 - visual/UI audits, doc-alignment/Diataxis audits, or milestone/release code audits routed to the bulk tier.
 - missing explicit `modelSelection` on bulk workers, and skipped mandatory external research (`RESEARCH_NEEDED:` ignored, or parametric-memory fallback instead of citations).
 - `>= 25m` stalled threads left unread, unsteered, or unrelaunched.
-- stale Drive `INDEX` or stale `code/`, empty `snapshots/` after major milestones, dirty or unreceipted Drive syncs, unreceipted uploads, and bundles missing atomic `_COMPLETE.json` markers or immutable milestone `snapshots/` verification.
+- stale Drive `INDEX` or stale `code/`, raw `.md` `INDEX.md` or mandatory `docs/` drift, empty `snapshots/` after major milestones, dirty or unreceipted Drive syncs, unreceipted uploads, and bundles missing atomic `_COMPLETE.json` markers or immutable milestone `snapshots/` verification.
+- **Drive integrity wakeup gate:** verify raw `.md` `INDEX.md` + mandatory `docs/` via `drive-code-sync.mjs --audit-workspace`, clean-tree `_DRIVE_SYNC_RECEIPT.json` SHA vs `HEAD`, `DRIVE_CODE_MIDWAVE_LAG` advisory when clean `< 6h`, `DRIVE_CODE_STALE_HEAD` at `>= 6h`, and `DRIVE_CODE_RECEIPT_STALE` at `>= 24h`; resolve rclone config via `--config`/`RCLONE_CONFIG`/untracked `.agent-harness.local.json` `rcloneConfigPath` (never tracked `.agent-harness.json`), single-host `rclone --drive-stop-on-upload-limit` with 3-way error classification (`rateLimitExceeded`, `userRateLimitExceeded`, `invalid_grant`), read-only `rclone dedupe --dedupe-mode list`, and one designated sync host.
+- **Session, skills and docs parity:** never bind `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator; keep `overwatch.mjs archive` for living-doc (`maxLivingDocBytes`, `livingDocs`) bloat, sync the five `overwatch-*` role skills via `agent-overwatch skills sync`, resolve `duplicate-skill-dirs`, keep `_handoff/HANDOFF.md`, `TODO.md`, `GOAL.md`, and raw `.md` `INDEX.md` as `<=1-page pointer map` docs with history under `docs/releases/`, `docs/decisions/`, `research/<topic>/`, and `results/YYYY-MM-DD-<label>/` instead of `narrative logs`, and run zero-interference upgrades per `docs/how-to/upgrade-prompts.md` (`chore/overwatch-v<ver>`, `overwatch.mjs verify --repo . --skip-hooks`).
 
 ## Payload & Compaction Caps
 
