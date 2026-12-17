@@ -392,6 +392,11 @@ test("v1.3.10 local-only rcloneConfigPath: precedence, tracked-config ignore, am
     const base = { repo, env: {}, home: homeDir, platform: "linux" };
     assert.equal(resolveRcloneConfig(base), localConfigFile, "relative local rcloneConfigPath resolves against repo root");
     assert.equal(
+      resolveRcloneConfig({ repoRoot: repo, env: {}, home: homeDir, platform: "linux" }),
+      localConfigFile,
+      "relative local rcloneConfigPath resolves against repoRoot callers",
+    );
+    assert.equal(
       resolveRcloneConfig({ ...base, env: { RCLONE_CONFIG: envConfig } }),
       envConfig,
       "RCLONE_CONFIG overrides local rcloneConfigPath",
@@ -507,6 +512,88 @@ test("v1.3.10 local-only rcloneConfigPath: precedence, tracked-config ignore, am
     fs.rmSync(localCfgPath, { force: true });
     assert.equal(resolveRcloneConfig({ ...base, home: singleHome }), path.join(singleHome, ".config", "rclone", "rclone.conf"));
     assert.ok(fs.existsSync(autoConfig));
+
+    const ambiguityHome = path.join(dir, "home-ambiguous");
+    writeFile(ambiguityHome, ".config/rclone/rclone.conf", "[one]\ntype = drive\n");
+    writeFile(ambiguityHome, ".rclone.conf", "[two]\ntype = drive\n");
+    assert.equal(
+      resolveRcloneConfig({ ...base, home: ambiguityHome }),
+      null,
+      "exported resolver must fail closed on auto-discovery ambiguity",
+    );
+
+    writeJsonAt(localCfgPath, { rcloneConfigPath: "cfg/local-rclone.conf" });
+    const bundleDir = path.join(dir, "complete-bundle");
+    fs.mkdirSync(bundleDir, { recursive: true });
+    writeFile(bundleDir, "summary.txt", "done\n");
+    const mockLog = path.join(dir, "rclone-args.jsonl");
+    const mockScript = writeFile(
+      dir,
+      "mock-rclone.cjs",
+      `const fs = require("node:fs");\nfs.appendFileSync(${JSON.stringify(mockLog)}, JSON.stringify(process.argv.slice(2)) + "\\n");\n`,
+    );
+    const completeRun = runSyncCaptured({
+      ...parseSyncArgs(["--repo", repo, "--remote", "remote:Projects/App/results/run-1", "--write-complete", bundleDir, "--apply", "--json"]),
+      lockPath,
+      rclone: [process.execPath, mockScript],
+      rcloneDetector: () => 0,
+      env: {},
+      home: homeDir,
+      platform: "linux",
+    });
+    assert.equal(completeRun.code, 0, JSON.stringify(completeRun));
+    assert.equal(completeRun.json.status, "uploaded");
+    const completeCalls = fs.readFileSync(mockLog, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const bundleCall = completeCalls.find((args) => args[0] === "copy");
+    assert.ok(bundleCall, "write-complete must copy the bundle to the remote");
+    assert.equal(bundleCall[bundleCall.indexOf("--config") + 1], localConfigFile, "write-complete bundle copy must use local-only rcloneConfigPath");
+    const markerCall = completeCalls.find((args) => args[0] === "copyto" && args.some((arg) => arg.includes("_COMPLETE.json")));
+    assert.ok(markerCall, "write-complete must upload the completion marker last");
+    assert.equal(markerCall[markerCall.indexOf("--config") + 1], localConfigFile, "write-complete marker copyto must use local-only rcloneConfigPath");
+  });
+});
+
+test("v1.3.10 doctor rclone-config: --repo <dir> from another cwd reads <dir>/.agent-harness.local.json and ambiguity fails closed", () => {
+  withTemp("v1310-doctor-rclone-", (dir) => {
+    const repo = tempGitRepo(dir, "repo");
+    const otherCwd = path.join(dir, "other-cwd");
+    fs.mkdirSync(otherCwd, { recursive: true });
+    const homeDir = path.join(dir, "home-empty");
+    fs.mkdirSync(homeDir, { recursive: true });
+    writeFile(repo, "cfg/local-rclone.conf", "[local]\ntype = drive\n");
+    writeJson(repo, ".agent-harness.local.json", { rcloneConfigPath: "cfg/local-rclone.conf" });
+    const baseEnv = {
+      ...process.env,
+      HOME: homeDir,
+      USERPROFILE: homeDir,
+      XDG_CONFIG_HOME: path.join(homeDir, ".config"),
+      APPDATA: path.join(homeDir, "AppData", "Roaming"),
+      RCLONE_CONFIG: "",
+    };
+    const doctor = runNode([OVERWATCH_BIN, "doctor", "--repo", repo, "--min-free-gib", "0.001", "--json"], { cwd: otherCwd, env: baseEnv });
+    assert.ok(doctor.stdout.trim(), `doctor must emit JSON: ${doctor.stderr}`);
+    const payload = JSON.parse(doctor.stdout);
+    const rcloneCheck = payload.checks.find((check) => check.name === "rclone-config");
+    assert.ok(rcloneCheck, "doctor JSON must include rclone-config check");
+    assert.equal(rcloneCheck.status, "PASS", `doctor --repo from another cwd must resolve <repo>/.agent-harness.local.json (got ${JSON.stringify(rcloneCheck)})`);
+
+    const ambiguousHome = path.join(dir, "home-ambiguous");
+    writeFile(ambiguousHome, ".config/rclone/rclone.conf", "[one]\ntype = drive\n");
+    writeFile(ambiguousHome, ".rclone.conf", "[two]\ntype = drive\n");
+    writeJson(repo, ".agent-harness.local.json", {});
+    const ambiguousEnv = {
+      ...baseEnv,
+      HOME: ambiguousHome,
+      USERPROFILE: ambiguousHome,
+      XDG_CONFIG_HOME: path.join(ambiguousHome, ".config"),
+      APPDATA: path.join(ambiguousHome, "AppData", "Roaming"),
+    };
+    const ambiguousDoctor = runNode([OVERWATCH_BIN, "doctor", "--repo", repo, "--min-free-gib", "0.001", "--json"], { cwd: otherCwd, env: ambiguousEnv });
+    assert.ok(ambiguousDoctor.stdout.trim(), `doctor must emit JSON on ambiguity: ${ambiguousDoctor.stderr}`);
+    const ambiguousPayload = JSON.parse(ambiguousDoctor.stdout);
+    const ambiguousCheck = ambiguousPayload.checks.find((check) => check.name === "rclone-config");
+    assert.ok(ambiguousCheck, "doctor JSON must include rclone-config check on ambiguity");
+    assert.equal(ambiguousCheck.status, "WARN", "ambiguous auto-discovered rclone configs must fail closed in doctor");
   });
 });
 
@@ -1469,6 +1556,39 @@ test("v1.3.10 single-owner skills: t3-code-agent owns steer/t3_queue, supervisor
     assert.equal(text.includes("never blind-cancel all queued entries"), false, `${rel} must not duplicate the full drain procedure`);
   }
 
+  const nonOwnerRefFiles = [];
+  const orchestratorSkillsDir = path.join(REPO_ROOT, "orchestrator", "skills");
+  for (const entry of fs.readdirSync(orchestratorSkillsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!entry.isDirectory() || entry.name === "t3-code-agent") continue;
+    const refsDir = path.join(orchestratorSkillsDir, entry.name, "references");
+    if (!fs.existsSync(refsDir)) continue;
+    for (const name of fs.readdirSync(refsDir).sort()) {
+      if (name.endsWith(".md")) nonOwnerRefFiles.push(`orchestrator/skills/${entry.name}/references/${name}`);
+    }
+  }
+  assert.ok(nonOwnerRefFiles.length >= 10, `expected non-owner skill references, got ${nonOwnerRefFiles.length}`);
+  const workflowDir = path.join(REPO_ROOT, "orchestrator", "workflows");
+  const workflowFiles = fs.readdirSync(workflowDir).filter((name) => name.endsWith(".md")).sort();
+  assert.equal(workflowFiles.length >= 5, true, "orchestrator/workflows must keep all workflow surfaces");
+  const duplicateTokens = [
+    "handled-callback/stale/duplicate",
+    "never blind-cancel all queued entries",
+    "cancel ONLY verified handled-callback/stale/duplicate",
+    "cancel only verified handled-callback/stale/duplicate",
+  ];
+  for (const rel of [
+    ...nonOwnerRefFiles,
+    ...workflowFiles.map((name) => `orchestrator/workflows/${name}`),
+  ]) {
+    const text = readRepoFile(rel);
+    for (const token of duplicateTokens) {
+      assert.equal(text.includes(token), false, `${rel} must not duplicate sole-owner steer/queue boilerplate "${token}"`);
+    }
+    if (text.includes('mode: "steer"') || text.includes("t3_queue") || text.includes("STALE_QUEUE_CALLBACKS")) {
+      assert.equal(text.includes("t3-code-agent"), true, `${rel} must point to sole-owner t3-code-agent`);
+    }
+  }
+
   const skillRoots = [
     path.join(REPO_ROOT, "orchestrator", "skills"),
     path.join(REPO_ROOT, "harness", "skills"),
@@ -1502,13 +1622,50 @@ test("v1.3.10 operator-words: P24/P25/P26 verbatim under 15360 B with zero priva
   const text = readRepoFile(rel);
   const bytes = Buffer.byteLength(text, "utf8");
   assert.equal(bytes < 15360, true, `${rel} must stay under 15360 B (got ${bytes} B)`);
-  for (const [id, headingToken, bodyToken] of [
-    ["P24", "### P24 (2026-12-16 12:43 UTC)", "this will be v1.3.10"],
-    ["P25", "### P25 (2026-12-16 14:15 UTC)", "the user should just be calling the skill with minimal words"],
-    ["P26", "### P26 (2026-12-16 15:47 UTC)", "put the examples inside agent-overwatch and git commit for 1.3.10 release"],
+  const extractDirectiveBody = (id, headingToken) => {
+    const headingIndex = text.indexOf(headingToken);
+    assert.equal(headingIndex >= 0, true, `${rel} must preserve ${id} heading`);
+    const match = text.slice(headingIndex).match(/```text\n([\s\S]*?)\n```/);
+    assert.ok(match, `${rel} ${id} must keep a fenced text directive block`);
+    return match[1];
+  };
+  const expectedDirectiveBodies = {
+    P24: [
+      "shipt 1.3.9",
+      "audit this `https://drive.google.com/drive/folders/<REDACTED_DRIVE_FOLDER_ID>` and  all the t3code sessions if any improvements can be made",
+      "any advices to the user who does the prompting as well",
+      "",
+      "ad most importantly prompt engineering best practices are being followed or broken",
+      "",
+      "this will be v1.3.10",
+    ].join("\n"),
+    P25: [
+      "`<repo>/orchestrator/workflows/web-supervisor-prompts.md` seesm outdated?",
+      "i dont see it mentioning the new skill?",
+      "",
+      "just to be sure check my previous operator prompts, it seems like you missed many things",
+      "",
+      "yes,",
+      "and also instrucit on how to make propts for user,",
+      "most importantly prompt engineering best practices are being followed or broken",
+      "",
+      "the user should just be calling the skill with minimal words,",
+      "since you audited the sessions i given you earlier in gdrive based on that make Many Prompt example with the `at` skills and they have to be mean",
+    ].join("\n"),
+    P26: [
+      "good you pasted the prompts here, put the examples inside agent-overwatch and git commit for 1.3.10 release",
+    ].join("\n"),
+  };
+  for (const [id, headingToken] of [
+    ["P24", "### P24 (2026-12-16 12:43 UTC)"],
+    ["P25", "### P25 (2026-12-16 14:15 UTC)"],
+    ["P26", "### P26 (2026-12-16 15:47 UTC)"],
   ]) {
-    assert.equal(text.includes(headingToken), true, `${rel} must preserve ${id} heading`);
-    assert.equal(text.includes(bodyToken), true, `${rel} must preserve ${id} directive body`);
+    assert.equal(
+      extractDirectiveBody(id, headingToken),
+      expectedDirectiveBodies[id],
+      `${rel} must preserve the full verbatim ${id} directive body`,
+    );
   }
   const p24Index = text.indexOf("### P24 (");
   const p25Index = text.indexOf("### P25 (");

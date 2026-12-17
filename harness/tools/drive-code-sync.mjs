@@ -1732,14 +1732,7 @@ function resolveRcloneConfigDetailed(opts = {}) {
 export function resolveRcloneConfig(opts = {}) {
   try {
     const resolved = resolveRcloneConfigDetailed(opts);
-    if (resolved.configPath) return resolved.configPath;
-    // Preserve legacy doctor/helper behavior for auto-discovered ambiguity while sync
-    // resolution stays fail-closed through resolveConfigOrNull.
-    if (resolved.source === "auto" && typeof resolved.error === "string" && resolved.error.startsWith("Multiple rclone configs found")) {
-      const found = listRcloneConfigs(opts);
-      return found.length > 0 ? found[0] : null;
-    }
-    return null;
+    return resolved.configPath || null;
   } catch {
     return null;
   }
