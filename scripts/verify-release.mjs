@@ -13,6 +13,10 @@ const MAX_SKILL_LINES = 180;
 const MAX_SKILL_BYTES = 9728;
 const MAX_GLOBAL_SKILL_LINES = 150;
 const MAX_GLOBAL_SKILL_BYTES = 6144;
+const CURRENT_RELEASE_VERSION = "1.3.10";
+const V1310_RELEASE_DOC_REL = "docs/releases/v1.3.10.md";
+const V1310_PROMPT_GUIDE_REL = "docs/how-to/operator-prompting-guide.md";
+const V1310_TEST_SUITE_REL = "tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
@@ -325,6 +329,51 @@ export function verifyReleaseIntegrity({
     }
   }
 
+  if (version === CURRENT_RELEASE_VERSION) {
+    for (const [rel, label] of [
+      [V1310_RELEASE_DOC_REL, "v1.3.10 curated release notes"],
+      [V1310_PROMPT_GUIDE_REL, "operator prompting guide"],
+      [V1310_TEST_SUITE_REL, "v1.3.10 prompt-hygiene/T3-efficiency test suite"],
+    ]) {
+      if (!fs.existsSync(path.join(repoRoot, rel))) {
+        errors.push(`Missing ${label} at "${rel}".`);
+      }
+    }
+    const guidePath = path.join(repoRoot, V1310_PROMPT_GUIDE_REL);
+    if (fs.existsSync(guidePath)) {
+      const guide = fs.readFileSync(guidePath, "utf8");
+      for (const requiredSection of [
+        "## How to Write Lean & Mean Prompts",
+        "## Prompt Engineering Best-Practices Scorecard",
+        "## Ready-to-Use Lean `@skill` Prompt Library",
+        "## Self-Check Command",
+      ]) {
+        if (!guide.includes(requiredSection)) {
+          errors.push(`${V1310_PROMPT_GUIDE_REL} missing required section "${requiredSection}".`);
+        }
+      }
+      for (const token of [
+        "4-part formula",
+        "@supervisor-workflows",
+        "auditPromptHygiene()",
+        "PROMPT_OVERSIZED_INLINE_CARD",
+        "PROMPT_NEGATIVE_CONSTRAINT_DENSITY",
+        "PROMPT_FOREIGN_TERM_LEAK",
+        "maxInlinePromptChars",
+      ]) {
+        if (!guide.includes(token)) errors.push(`${V1310_PROMPT_GUIDE_REL} missing required token "${token}".`);
+      }
+    }
+    const v1310TestPath = path.join(repoRoot, V1310_TEST_SUITE_REL);
+    if (fs.existsSync(v1310TestPath)) {
+      const suite = fs.readFileSync(v1310TestPath, "utf8");
+      if (!suite.includes('from "node:test"')) errors.push(`${V1310_TEST_SUITE_REL} must be a node:test suite.`);
+    }
+    if (!pkg.scripts || typeof pkg.scripts.test !== "string" || !pkg.scripts.test.includes(V1310_TEST_SUITE_REL)) {
+      errors.push(`package.json scripts.test must include "${V1310_TEST_SUITE_REL}".`);
+    }
+  }
+
   // Documentation coverage invariant: every config key, CLI verb/flag, and harness adapter must be documented.
   const cfgDocPath = path.join(repoRoot, "docs", "reference", "configuration.md");
   if (!fs.existsSync(cfgDocPath)) {
@@ -526,6 +575,25 @@ export function verifyReleaseIntegrity({
       "MODEL_TIER_MISMATCH",
       "LOCAL_CONFIG_TRACKED",
       ".agent-harness.local.json",
+      "cron",
+      "OVERWATCH_MODEL_CRON",
+      "rcloneConfigPath",
+      "midwaveLagWarnHours",
+      "DRIVE_CODE_MIDWAVE_LAG",
+      "--cron-runs",
+      "--cron-items",
+      "CRON_ROTATION_DUE",
+      "maxCronRuns",
+      "maxCronItems",
+      "protectedCronWorktreeBranches",
+      "prompt-hygiene",
+      "auditPromptHygiene",
+      "PROMPT_FOREIGN_TERM_LEAK",
+      "PROMPT_NEGATIVE_CONSTRAINT_DENSITY",
+      "PROMPT_OVERSIZED_INLINE_CARD",
+      "maxInlinePromptChars",
+      "foreignProjectTerms",
+      "operator-prompting-guide.md",
     ]) {
       if (!cliDoc.includes(token)) {
         errors.push(`Undocumented CLI surface "${token}" in docs/reference/cli-tools.md.`);

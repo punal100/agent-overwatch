@@ -1,4 +1,4 @@
-<!-- overwatch:managed:start version="1.3.9" -->
+<!-- overwatch:managed:start version="1.3.10" -->
 # Repository Instructions for Coding Agents
 
 T3 Code cockpit (`cockpit: "t3"`, `t3.mode: "mcp"`); managed block only, project rules untouched.
