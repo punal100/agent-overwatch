@@ -1,4 +1,4 @@
-# Operator words — verbatim (active)
+# Operator words - verbatim (active)
 
 Rank-1 authority for this repository (`< 15 KB` active cap; older entries auto-archive via `node scripts/agent/record-prompt.mjs --kind operator`).
 

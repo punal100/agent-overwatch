@@ -30,7 +30,7 @@ Canonical list: [`orchestrator/workflows/recovery-playbooks.md`](../../../workfl
 7. **Fidelity substitution / stale Drive handoff:** mark the substituted artifact `PARTIAL`, name the proxy, and refresh Drive via clean-tree `drive-code-sync.mjs` before continuing; never mark `DONE`.
 8. **Missed rotation, hijacked thread, or orphaned schedule:** discover via `t3_thread_list`, use the Dedicated T3 Cron Supervisor, and rotate via `_handoff/HANDOFF.md` + successor launch.
 9. **Early auto-compaction:** treat `SESSION_COMPACTED` as immediate rotation even below `150m`/`800`/`30`; never bare-retry a compacted turn.
-10. **Stale `t3_queue` callbacks:** inspect message + `targetRunId`, cancel only verified handled-callback/stale/duplicate callbacks, promote live work, and drain `STALE_QUEUE_CALLBACKS` before `settle`.
+10. **Stale `t3_queue` callbacks:** follow sole-owner `t3-code-agent` steer and safe `t3_queue` drain rules before `settle` (`STALE_QUEUE_CALLBACKS`).
 11. **Provider-blip hysteresis:** verify `orchestrator_capabilities` and spend 1 clean retry before failing `bulk tier` to `high-reasoning tier`; never log unverified outages.
 
 ## Queue & Steering Interface

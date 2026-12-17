@@ -6,22 +6,22 @@ T3 Code cockpit (`cockpit: "t3"`, `t3.mode: "mcp"`); managed block only, project
 ## Precedence & Entry
 
 1. Precedence: `docs/reference/requirements/operator-words.md` > project `AGENTS.md` & `<repo>/.agents/skills/` > global `~/.agents/skills/` > generic defaults.
-2. Read `operator-words.md`; record human directives verbatim (`record-prompt.mjs`) and commit `docs(requirements): record P<NN> verbatim operator directive` before edits. Human-only `< 15 KiB`; scaffold if missing; no magic numbers.
+2. Read `operator-words.md`; record directives verbatim (`record-prompt.mjs`) and commit `docs(requirements): record P<NN> verbatim operator directive` before edits. Human-only `< 15 KiB`; scaffold if missing; no magic numbers.
 3. Read `docs/progress/GOAL.md`, `docs/progress/TODO.md`, `_handoff/HANDOFF.md`, then load the owning skill below.
-4. `agent-overwatch skills sync` (`--apply` writes) populates `~/.agents/skills/`; project skills only in `<repo>/.agents/skills/`. Never disable model providers; resolve models with tools.
+4. `agent-overwatch skills sync` (`--apply` writes) fills `~/.agents/skills/`; project skills only in `<repo>/.agents/skills/`. Never disable model providers; resolve models with tools.
 
 ## Commands (`node scripts/agent/overwatch.mjs`)
 
-- `models --repo . --tier <orchestrator|bulk|verifier-high|verifier-bulk> --json` returns `modelSelection` (fail closed `MODEL_TIER_UNRESOLVED`; `models --verify` catches `MODEL_TIER_MISMATCH`). Never guess models; `orchestrator_capabilities` checks reachability only.
+- `models --repo . --tier <orchestrator|bulk|verifier-high|verifier-bulk|cron> --json` returns `modelSelection` (fail closed `MODEL_TIER_UNRESOLVED`; `models --verify` catches `MODEL_TIER_MISMATCH`; `OVERWATCH_MODEL_CRON` env + untracked `.agent-harness.local.json` override tiers; never commit model slugs). Never guess models; `orchestrator_capabilities` checks reachability only.
 - `wakeup --strict`, `audit --stage all --strict`, `doctor --redact-paths --strict`, `session-record` (`--compacted <true|false>`, `--queued-stale <n>`), `verify`.
-- `overwatch.mjs prompt --kind <web-schedule|web-instructions|web-handoff|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier> --brief-out .cache/briefs/<lane>.md` writes the brief; launch with the printed pointer.
+- `overwatch.mjs prompt --kind <web-schedule|web-instructions|web-handoff|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier> --brief-out .cache/briefs/<lane>.md` writes the brief; launch via printed pointer.
 
 ## Operating Invariants
 
-- **Thin-Coordinator:** delegate slices; `1` writer/worktree (`<= 1`), `2-4` read-only scouts, `edit: deny` verifiers; pointer briefs `< 1,500` chars (`<= 500` `/goal`), `1-2` T3 MCP calls/step. Workers return `RESEARCH_EVIDENCE`/`RESEARCH_NEEDED:`; verifiers run Omission Audit, Wiring & Default-Path Check, Fresh-Artifact Check; `Blocked`/`PARTIAL`/`STUB`/`DEFERRED` block done.
-- **Provider-Blip Hysteresis:** verify `orchestrator_capabilities` + `1` clean retry before failing `bulk tier` to `high-reasoning tier`; never log unverified outages in `_handoff/HANDOFF.md`.
-- **Steering & queue:** `t3_thread_send` explicit `mode: "steer"` (default) for active timer-loop thread(s), never on initial worker launches; `queue`/`restart` only when intentional. Before `settle`, inspect `t3_queue` (`targetRunId`), cancel only verified handled-callback/stale/duplicate callbacks (never blind-cancel live work), promote live work, drain `STALE_QUEUE_CALLBACKS` / `queuedStaleCount`, clear `session-record --queued-stale 0` after drain.
-- **Gates, privacy & living docs:** privacy-clean tracked files (no paths/hostnames/IDs/slugs), clean tree, atomic commits; run `agent-harness` gates (`verify`, `audit --strict`, `doctor --strict`, tests) before done. Keep `_handoff/HANDOFF.md`, `TODO.md`, `GOAL.md`, raw `.md` Drive `INDEX.md` `<=1-page pointer map` (no narrative logs) + `docs/`; archive to `docs/releases/`, `docs/decisions/`, `research/<topic>/`, `results/YYYY-MM-DD-<label>/`; ban native Google Docs; honor `audit.maxLivingDocBytes`/`livingDocs`.
+- **Thin-Coordinator:** delegate slices; `1` writer/worktree (`<= 1`), `2-4` read-only scouts, `edit: deny` verifiers; pointer briefs `< 1,500` chars (`<= 500` `/goal`), `1-2` T3 MCP calls/step. Return `RESEARCH_EVIDENCE`/`RESEARCH_NEEDED:`; verifiers run Omission Audit, Wiring & Default-Path Check, Fresh-Artifact Check; `Blocked`/`PARTIAL`/`STUB`/`DEFERRED` block done.
+- **Provider-Blip Hysteresis:** verify `orchestrator_capabilities` + 1 clean retry before failing `bulk tier` to `high-reasoning tier`; never log unverified outages in `_handoff/HANDOFF.md`.
+- **Steering & queue:** `t3_thread_send` explicit `mode: "steer"` for active timer-loop thread(s), never on initial worker launches; `queue`/`restart` only when intentional. Before `settle`, inspect `t3_queue` (`targetRunId`), cancel only verified handled-callback/stale/duplicate callbacks (never blind-cancel live work), promote live work, drain `STALE_QUEUE_CALLBACKS` / `queuedStaleCount`, clear `session-record --queued-stale 0` after drain.
+- **Gates, privacy & living docs:** privacy-clean, clean tree, atomic commits; run `agent-harness` gates (`verify`, `audit --strict`, `doctor --strict`, tests) before done. Keep `_handoff/HANDOFF.md`, `TODO.md`, `GOAL.md`, raw `.md` Drive `INDEX.md` `<=1-page pointer map` (no narrative logs) + `docs/`; archive to `docs/releases/`, `docs/decisions/`, `research/<topic>/`, `results/YYYY-MM-DD-<label>/`; ban native Google Docs; honor `audit.maxLivingDocBytes`/`livingDocs`.
 
 ## Native Scheduling
 
@@ -32,13 +32,13 @@ T3 Code cockpit (`cockpit: "t3"`, `t3.mode: "mcp"`); managed block only, project
 
 | Skill (`~/.agents/skills/<name>/SKILL.md` or `.agents/skills/<name>/SKILL.md`) | Contains | Load when |
 | --- | --- | --- |
-| `overwatch-orchestrator` | Loop, models, queue, rotation | Coordinating/rotating |
-| `overwatch-worker` | Worktree slice, evidence, commit | Implementing slice |
-| `overwatch-verifier` | Read-only gates, verdict | Verify diff/release |
-| `overwatch-cron-sweep` | 20m sweep, wakeup, drift, steer | Every cron tick |
+| `overwatch-orchestrator` | Loop, models, queue, rotation | Coordinate/rotate |
+| `overwatch-worker` | Worktree slice, evidence, commit | Implement slice |
+| `overwatch-verifier` | Read-only gates, verdict | Verify |
+| `overwatch-cron-sweep` | 20m sweep, wakeup, drift, steer | Cron tick |
 | `overwatch-drive-ship` | Drive sync, complete, snapshots | Drive closeout |
 | `repo-guardrails` | Frozen files, cache env, copies, guards | Task start/checks |
-| `repo-ui-audit` (optional) | Visual/a11y checks, screenshots | UI verification |
+| `repo-ui-audit` (optional) | Visual/a11y checks, screenshots | UI verify |
 <!-- overwatch:managed:end -->
 
 <!-- Project-owned rules below this line are preserved untouched by `overwatch upgrade`. -->

@@ -100,6 +100,13 @@ test("v1.3.3 managed AGENTS templates keep valid managed blocks and codify every
     assert.match(text, /session-record/, `${rel} must reference overwatch.mjs session-record`);
   }
 
+  for (const rel of [...TEMPLATES, "examples/theo-t3-recommended/AGENTS.md"]) {
+    const text = read(rel);
+    for (const token of ["|cron>", "OVERWATCH_MODEL_CRON", ".agent-harness.local.json"]) {
+      assert.equal(text.includes(token), true, `${rel} must document the cron tier token "${token}"`);
+    }
+  }
+
   // The T3 greenfield scaffold sets forbiddenHarnessTerms for these vendors, so the T3 template
   // must stay free of them while still carrying the payload/compaction evidence generically.
   const t3Template = read("harness/templates/AGENTS.t3.md");

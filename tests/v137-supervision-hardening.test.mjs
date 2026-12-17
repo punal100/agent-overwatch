@@ -1787,10 +1787,19 @@ test("v1.3.7 P15 historical 8-prompt references stay in release notes while curr
   }
   const historicalUpgrade = readRepoFile("docs/how-to/upgrade-prompts.md");
   assertContainsAll("docs/how-to/upgrade-prompts.md", historicalUpgrade, [
-    "(P15 Option A)",
-    "the 8 lean copy-paste prompts",
-    "upgrading the v1.3.6 Web AI prompt pack to 8 prompts",
+    "## v1.3.10 Upgrade Notes",
+    "21-prompt Lean & Mean `@skill` catalog",
+    "docs/how-to/operator-prompting-guide.md",
+    "## Project & Harness Auto-Upgrade Prompt",
+    "## Web AI Orchestrator Auto-Upgrade Prompt",
   ]);
+  assert.equal(/\bPrompts?\s+[1-8]\b/.test(historicalUpgrade), false, "upgrade-prompts.md must not use positional prompt numbers");
+  assert.equal(historicalUpgrade.includes("Prompts 5-6"), false, "upgrade-prompts.md must not use positional Prompts 5-6 references");
+  assert.equal(
+    /\b(?:8|eight)[- ](?:lean|copy-paste|prompt|prompts|Web AI|supervisor)/i.test(historicalUpgrade),
+    false,
+    "upgrade-prompts.md must not advertise the stale 8-prompt pack",
+  );
 
   const changelog = readRepoFile("CHANGELOG.md");
   const v137 = changelogVersionSection(changelog, "1.3.7");
@@ -1802,6 +1811,47 @@ test("v1.3.7 P15 historical 8-prompt references stay in release notes while curr
     "Prompt 8",
     "sweeps all current-version 6/six prompt counts to 8/eight",
   ]);
+});
+
+test("v1.3.10 active docs, workflows, and prompts carry zero positional Prompt 1..8 or Prompts 5-6 references", () => {
+  const roots = ["docs", "orchestrator", "harness", "examples"];
+  const isExcluded = (rel) => {
+    if (/(?:^|\/)(?:archives?|operator-words-archive|__fixtures__|fixtures?)(?:\/|$)/i.test(rel)) return true;
+    if (rel === "docs/reference/requirements/operator-words.md") return true;
+    const releaseMatch = rel.match(/^docs\/releases\/v(\d+)\.(\d+)\.(\d+)\.md$/);
+    if (releaseMatch) {
+      const [major, minor, patch] = releaseMatch.slice(1).map(Number);
+      if (major < 1 || (major === 1 && (minor < 3 || (minor === 3 && patch <= 9)))) return true;
+    }
+    return false;
+  };
+  const walk = (dirRel) => {
+    const fullDir = path.join(REPO_ROOT, ...dirRel.split("/"));
+    if (!fs.existsSync(fullDir) || !fs.statSync(fullDir).isDirectory()) return [];
+    const out = [];
+    for (const entry of fs.readdirSync(fullDir, { withFileTypes: true })) {
+      if (entry.name.startsWith(".")) continue;
+      const rel = `${dirRel}/${entry.name}`;
+      if (entry.isDirectory()) out.push(...walk(rel));
+      else if (entry.isFile() && entry.name.endsWith(".md")) out.push(rel);
+    }
+    return out;
+  };
+  const activeDocs = roots.flatMap(walk).filter((rel) => !isExcluded(rel)).sort();
+  assert.equal(activeDocs.includes("docs/how-to/upgrade-prompts.md"), true, "upgrade-prompts.md must be scanned as an active doc");
+  assert.equal(activeDocs.includes("docs/releases/v1.3.10.md"), true, "v1.3.10 release notes must be scanned as an active doc");
+  assert.equal(activeDocs.includes("docs/releases/v1.3.7.md"), false, "historical v1.3.9-and-earlier release notes are exempt");
+  const offenders = [];
+  for (const rel of activeDocs) {
+    const lines = readRepoFile(rel).split(/\r?\n/);
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index];
+      if (/\bprompts?\s+[1-8]\b/i.test(line) || /prompts?\s+5-6/i.test(line)) {
+        offenders.push(`${rel}:${index + 1}: ${line.trim().slice(0, 120)}`);
+      }
+    }
+  }
+  assert.deepEqual(offenders, [], `active docs/workflows/prompts must not use positional prompt numbers:\n${offenders.join("\n")}`);
 });
 
 test("v1.3.7 P15 operator directive is captured verbatim in operator-words.md", () => {

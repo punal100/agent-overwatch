@@ -3095,7 +3095,8 @@ export async function runDoctor(opts = {}) {
   add("git", gitVer ? "PASS" : "FAIL", gitVer || "missing", probeMs);
   add("git-repo", gitInfo.isRepo ? "PASS" : "FAIL", gitInfo.isRepo ? `${gitInfo.branch || "HEAD"} @ ${gitInfo.head || "(unborn)"}` : "not a git repository", probeMs);
   add("rclone", rcloneRes.ok && rcloneRes.status === 0 ? "PASS" : "WARN", rcloneRes.stdout ? rcloneRes.stdout.split(/\r?\n/)[0] : "not found", probeMs);
-  add("rclone-config", resolveRcloneConfig() ? "PASS" : "WARN", "resolved without reading credentials", 0);
+  const doctorRcloneConfig = resolveRcloneConfig({ repoRoot, env: opts.env, home: opts["home"], platform: opts.platform });
+  add("rclone-config", doctorRcloneConfig ? "PASS" : "WARN", "resolved without reading credentials", 0);
 
   const tTools = Date.now();
   const scriptsAgentDir = path.join(repoRoot, "scripts", "agent");

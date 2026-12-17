@@ -1628,13 +1628,11 @@ test("v1.3.10 Slice 3B: supervisor prompt workflow uses 21-prompt catalog + sema
 });
 
 test("v1.3.8 supervisor templates, skills, scheduled-wakeup, recovery Scenario 10, and how-tos stay synced on steer and queue hygiene", () => {
-  const surfaces = [
+  const fullProtocolSurfaces = [
     "harness/templates/AGENTS.md",
     "harness/templates/AGENTS.t3.md",
     "examples/theo-t3-recommended/AGENTS.md",
     "orchestrator/skills/t3-code-agent/SKILL.md",
-    "orchestrator/workflows/scheduled-wakeup.md",
-    "orchestrator/workflows/recovery-playbooks.md",
     "docs/how-to/web-supervision-schedule.md",
     "docs/how-to/t3-self-rotation-and-cron.md",
     "docs/how-to/rotate-sessions-safely.md",
@@ -1642,6 +1640,11 @@ test("v1.3.8 supervisor templates, skills, scheduled-wakeup, recovery Scenario 1
     "docs/how-to/upgrade-prompts.md",
     "docs/how-to/web-supervisor-prompts.md",
   ];
+  const pointerWorkflowSurfaces = [
+    "orchestrator/workflows/scheduled-wakeup.md",
+    "orchestrator/workflows/recovery-playbooks.md",
+  ];
+  const surfaces = [...fullProtocolSurfaces, ...pointerWorkflowSurfaces];
   const sharedTokens = [
     ...V138_STEER_QUEUE_TOKENS,
     "never blind-cancel",
@@ -1657,8 +1660,23 @@ test("v1.3.8 supervisor templates, skills, scheduled-wakeup, recovery Scenario 1
     const text = v138ReadRepoFile(rel);
     v138AssertLfHygiene(rel, text);
     const flat = v138Squash(text);
-    for (const token of sharedTokens) {
-      assert.equal(flat.includes(token), true, `${rel} must include "${token}"`);
+    if (fullProtocolSurfaces.includes(rel)) {
+      for (const token of sharedTokens) {
+        assert.equal(flat.includes(token), true, `${rel} must include "${token}"`);
+      }
+    } else {
+      assert.equal(flat.includes("t3-code-agent"), true, `${rel} must point to sole-owner t3-code-agent`);
+      for (const token of ["STALE_QUEUE_CALLBACKS", "queuedStaleCount", "session-record --queued-stale 0", "_handoff/HANDOFF.md"]) {
+        assert.equal(flat.includes(token), true, `${rel} must keep telemetry token "${token}"`);
+      }
+      for (const duplicate of [
+        "handled-callback/stale/duplicate",
+        "never blind-cancel all queued entries",
+        "cancel ONLY verified handled-callback/stale/duplicate",
+        "inspect entries (message + `targetRunId`) and classify",
+      ]) {
+        assert.equal(flat.includes(duplicate), false, `${rel} must point to t3-code-agent instead of duplicating "${duplicate}"`);
+      }
     }
     const lower = text.toLowerCase();
     for (const slug of ["neon", "hydrogen", "deepseek", "gemini-4"]) {
@@ -1697,20 +1715,34 @@ test("v1.3.8 supervisor templates, skills, scheduled-wakeup, recovery Scenario 1
   const scenario10 = nextHeading === -1 ? recovery.slice(scenarioStart) : recovery.slice(scenarioStart, scenarioStart + "## Scenario 10".length + nextHeading);
   const scenarioFlat = v138Squash(scenario10);
   for (const token of [
-    ...V138_STEER_QUEUE_TOKENS,
-    "list/read queued entries (message + `targetRunId`)",
-    "never blind-cancel all queued entries",
-    "never cancel a callback whose target run is live/unhandled or mid-flight",
-    "Promote/forward still-needed follow-ups to the live successor/active run",
+    "t3-code-agent",
     "STALE_QUEUE_CALLBACKS",
     "queuedStaleCount",
-    "session-record --repo . --queued-stale 0",
+    "session-record --queued-stale 0",
     "_handoff/HANDOFF.md",
   ]) {
     assert.equal(scenarioFlat.includes(token), true, `recovery Scenario 10 missing "${token}"`);
   }
-  assert.equal(scenario10.includes("handled-callback/stale/duplicate"), true, "Scenario 10 must classify handled-callback/stale/duplicate vs live/unhandled work");
-  assert.equal(scenario10.includes("target run already settled/completed or callback already processed"), true, "Scenario 10 must define handled/stale/duplicate classification");
+  for (const duplicate of [
+    "handled-callback/stale/duplicate",
+    "never blind-cancel all queued entries",
+    "cancel ONLY verified handled-callback/stale/duplicate",
+  ]) {
+    assert.equal(scenario10.includes(duplicate), false, `Scenario 10 must point to t3-code-agent instead of duplicating "${duplicate}"`);
+  }
+  for (const token of [
+    ...V138_STEER_QUEUE_TOKENS,
+    "handled-callback/stale/duplicate",
+    "target run already settled/completed or callback already processed",
+    "never blind-cancel all queued entries or cancel a live/unhandled/mid-flight callback",
+    "promote still-needed follow-ups to the live successor",
+    "session-record --queued-stale 0",
+    "_handoff/HANDOFF.md",
+    "STALE_QUEUE_CALLBACKS",
+    "queuedStaleCount",
+  ]) {
+    assert.equal(ownerSkill.includes(token), true, `t3-code-agent sole owner must preserve Scenario 10 behavioral token "${token}"`);
+  }
 
   const agentsT3 = v138ReadRepoFile("harness/templates/AGENTS.t3.md");
   for (const term of ["opencode", "antigravity", "inbox-watchdog"]) {
@@ -2700,7 +2732,35 @@ test("v1.3.8 P16: active operational prompts and docs use Skills terminology and
     }
   }
 
-  assert.equal(v138ReadRepoFile("docs/how-to/web-supervision-schedule.md").includes("## Required Skills - load on EVERY tick"), true);
+  const webSchedulePrompt = generatePrompt("web-schedule");
+  assert.equal(webSchedulePrompt.split("\n")[0], "# Web Supervision Schedule (generic project)", "generated web-schedule prompt must keep its title contract");
+  for (const token of [
+    "Web Supervisor <project-id> (scheduled/fast tier)",
+    "supervisor-workflows",
+    "hourly-wakeup",
+    "supervision-check",
+    "pc-dev-workspace",
+    "t3-code-agent",
+    "project-drive-sync",
+  ]) {
+    assert.equal(webSchedulePrompt.includes(token), true, `generated web-schedule prompt must include "${token}"`);
+  }
+  const scheduleCli = spawnSync(process.execPath, [OVERWATCH_BIN, "prompt", "--kind", "web-schedule", "--repo", REPO_ROOT], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+    timeout: 120000,
+    windowsHide: true,
+  });
+  assert.equal(scheduleCli.status, 0, `web-schedule CLI prompt must exit 0: ${scheduleCli.stderr}`);
+  assert.equal(
+    scheduleCli.stdout.replace(/\r\n/g, "\n").trimEnd(),
+    webSchedulePrompt.replace(/\r\n/g, "\n").trimEnd(),
+    "web-schedule CLI output must match generatePrompt()",
+  );
+  const scheduleHowto = v138ReadRepoFile("docs/how-to/web-supervision-schedule.md");
+  assert.equal(scheduleHowto.includes("# Web Supervision Schedule (generic project)"), true, "schedule how-to must document the generated title");
+  assert.equal(scheduleHowto.includes("Web Supervisor <project-id> (scheduled/fast tier)"), true, "schedule how-to must verify the generated Web Supervisor line");
+  assert.equal(scheduleHowto.includes("## Required Skills - load on EVERY tick"), false, "schedule how-to must not require a heading the generator does not emit");
   assert.equal(v138ReadRepoFile("orchestrator/workflows/scheduled-wakeup.md").includes("Standing Skills - load all three on EVERY run"), true);
 });
 

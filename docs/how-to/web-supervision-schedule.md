@@ -28,7 +28,7 @@ node scripts/agent/overwatch.mjs prompt --kind web-schedule --repo . --json
 
 1. Open the platform's scheduled-task or recurring-prompt surface.
 2. Paste the generated prompt verbatim, replacing `<project-id>` and `<provider>/<model>#<variant>` with your project and model values.
-3. Confirm line 1 is `# Web Supervision Schedule (generic project)` followed by `## Required Skills - load on EVERY tick` listing all three standing skills (`pc-dev-workspace`, `t3-code-agent`, `project-drive-sync`); if it does not, regenerate instead of editing.
+3. Confirm line 1 is `# Web Supervision Schedule (generic project)` and line 3 opens with `Web Supervisor <project-id> (scheduled/fast tier)` while invoking `supervisor-workflows` (`hourly-wakeup`/`supervision-check`) plus all three standing skills (`pc-dev-workspace`, `t3-code-agent`, `project-drive-sync`); if it does not, regenerate instead of editing.
 4. Save the schedule and record its id plus cadence in `_handoff/HANDOFF.md`.
 
 ## 4. Verify the First Two Wakeups
