@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.3.10] - 2026-12-16
+
+Full release notes: [`docs/releases/v1.3.10.md`](docs/releases/v1.3.10.md)
+
+### Added
+- **Prompt Hygiene Linter & Wiring (`harness/tools/audit-guard.mjs`, `harness/tools/harness-config.mjs`, `harness/tools/control-plane.mjs`, `harness/tools/overwatch.mjs`, `docs/reference/configuration.md`):** Adds `auditPromptHygiene(repo, cfg)` (`audit.promptHygiene` defaults `enabled: true`, `foreignProjectTerms: []`, `maxNegativeConstraintRatio: 0.35`, `maxNegativeLines: 12`, `maxInlinePromptChars: 1800`) wired into `audit` Stage 4 (`prompt-hygiene`) and `doctor` (`prompt-hygiene`; advisory `WARN` by default, `FAIL` under `--strict`). Emits `PROMPT_FOREIGN_TERM_LEAK` for custom case-insensitive boundary-safe `foreignProjectTerms[]`, `PROMPT_NEGATIVE_CONSTRAINT_DENSITY` for bare prohibition lines lacking paired positive alternatives, and `PROMPT_OVERSIZED_INLINE_CARD` for fenced prompt cards above `maxInlinePromptChars` (`1800` chars default) across active prompt surfaces.
+- **Fifth `cron` Model Tier (`harness/tools/model-resolver.mjs`, `harness/tools/overwatch.mjs`, `.agent-harness.local.json`):** Adds `cron` to `VALID_MODEL_TIERS` (`models --tier cron --json`, `models --all --json`, `session-record --tier cron`) with strict precedence `OVERWATCH_MODEL_CRON` env override -> local `tiers.cron` -> bulk-tier fallback (never an `xhigh` orchestrator default), while preserving the four existing tiers and never advising provider disabling.
+- **Local-Only `rcloneConfigPath` (`harness/tools/drive-code-sync.mjs`, `.agent-harness.local.json`):** Resolves rclone config precedence `--config` > `RCLONE_CONFIG` > `.agent-harness.local.json` `rcloneConfigPath` (repo-relative or absolute) > single auto-discovered config > fail-closed ambiguity/missing/invalid error; tracked `.agent-harness.json` is ignored and credential file contents are never read or printed.
+- **Tiered Drive Freshness (`harness/tools/overwatch.mjs`, `harness/tools/harness-config.mjs`):** Adds `drive.midwaveLagWarnHours` (default `6`) and tiered wakeup warnings: `DRIVE_CODE_MIDWAVE_LAG` advisory when a clean receipt trails local `HEAD` under the window, escalating to `DRIVE_CODE_STALE_HEAD` at `>= midwaveLagWarnHours` or when `dirty === true`, and `DRIVE_CODE_RECEIPT_STALE` at `>= 24h`.
+- **Cron Hygiene & Protected Cron Worktrees (`harness/tools/overwatch.mjs`, `harness/tools/harness-config.mjs`):** Adds `sessionHealth.maxCronRuns` (`100`), `sessionHealth.maxCronItems` (`1500`), `session-record --cron-runs <n> --cron-items <n>`, and `CRON_ROTATION_DUE` (warning, critical under `wakeup --strict`); adds `sessionHealth.protectedCronWorktreeBranches` so clean merged cron worktrees are bucketed as `protectedCron` PASS in `doctor` `stale-worktrees` with read-only repo-root advisory while dirty, prunable, and non-cron stale worktrees still fail.
+- **Lean 21-Prompt `@skill` Catalog & Operator Prompting Guide (`orchestrator/workflows/web-supervisor-prompts.md`, `docs/how-to/web-supervisor-prompts.md`, `docs/how-to/operator-prompting-guide.md`, `README.md`, `docs/README.md`, `.agent-harness.json`):** Embeds the 21-prompt Lean & Mean `@skill` catalog across all five categories with the 4-part formula (`@<skill> + <PROJECT> ONLY + <exact action / file pointer> + <output cap & gate>`), removes positional prompt numbering, keeps every fenced card under 1,800 chars, documents single-project scope lock, and adds the indexed Diataxis operator prompting guide with scorecard, anti-patterns/replacements, and prompt library.
+### Changed
+- **Single-Owner Skill Deduplication & T3 Efficiency (`orchestrator/skills/t3-code-agent/`, `orchestrator/skills/supervisor-workflows/`, `orchestrator/skills/*/`, `harness/skills/`):** `t3-code-agent` becomes sole owner of the full `mode: "steer"` and safe `t3_queue` drain protocol (`handled-callback`, `targetRunId`, `STALE_QUEUE_CALLBACKS`, `queuedStaleCount`); other skills and slim `supervisor-workflows/references/*.md` point to that owner, enforce event-driven `delegate_task`, hard single-project scope lock, delta-only wakeups (`<= 12` lines), `1x/hour` Web cadence, and brand-new chat handoff while keeping every `SKILL.md` >= 200 B below the `9,728 B` cap.
+- **Living-Doc Archive P2 Fixes (`harness/tools/living-doc-archive.mjs`):** Standalone CLI error output now redacts local repo paths under `--redact-paths` (text and `--json`), and archiving never detaches indented completed `- [x]` descendants from open `- [ ]` parents at any nesting depth.
+- **Release Metadata & Docs (`package.json`, `installer/version.mjs`, `.agent-harness.json`, `README.md`, `docs/README.md`, `docs/how-to/upgrade-prompts.md`, `docs/reference/cli/*.md`, `docs/releases/v1.3.10.md`, `CHANGELOG.md`, `harness/templates/AGENTS*.md`, `examples/theo-t3-recommended/AGENTS.md`, `scripts/verify-release.mjs`):** Bumps `1.3.9` to `1.3.10`, updates managed-block markers to `1.3.10`, indexes `docs/releases/v1.3.10.md` and `docs/how-to/operator-prompting-guide.md`, documents every new flag/tier/code/`rcloneConfigPath`, updates release links (`v1.3.10...HEAD`, `releases/tag/v1.3.10`), and extends `verify-release.mjs` to check `docs/releases/v1.3.10.md`, `CHANGELOG.md`, `docs/how-to/operator-prompting-guide.md`, `tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs`, and all v1.3.10 CLI documentation tokens.
+
+### Tests
+- **`tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs`:** Adds non-vacuous unit, CLI/subprocess, and edge-case coverage for `cron` tier precedence/fallback/CLI, local-only `rcloneConfigPath` precedence and fail-closed privacy, tiered Drive freshness warnings, archive path redaction and nested open-parent preservation, all three `auditPromptHygiene` detectors plus Stage 4/`doctor` advisory vs `--strict` wiring and live-repo zero findings, `CRON_ROTATION_DUE` thresholds, protected cron worktree bucketing, the 21-prompt `@skill` catalog/cards/parity/operator guide/single-owner skill dedup, and v1.3.10 release metadata parity.
+
 ## [1.3.9] - 2026-12-15
 
 Full release notes: [`docs/releases/v1.3.9.md`](docs/releases/v1.3.9.md)
@@ -374,7 +393,8 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.9...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.10...HEAD
+[1.3.10]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.10
 [1.3.9]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.9
 [1.3.8]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.8
 [1.3.7]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.7
