@@ -3,12 +3,20 @@
 //
 // Personal model slugs stay out of tracked files. Tiers resolve strictly from untracked local sources
 // in precedence order: repo-local override, machine-global local config, then T3 settings.
+//
+// Repo-local lock keys in .agent-harness.local.json (untracked, gitignored):
+//   providerOverride: "<instanceId>/<model>[#k=v,...]" (or an object accepted by parseModelSpec)
+//   lockedTier: one of VALID_MODEL_TIERS naming the tier the lock was derived from.
+// When present, lock keys override every requested tier and every other source (repo-local tiers,
+// global-local, OVERWATCH_MODEL_CRON, T3 settings) so all five tiers resolve to one selection.
+// Use lockModelTier() or `overwatch.mjs models --lock-tier <tier> [--provider-override <spec>]`
+// and `--unlock` / `--dry-run` to manage locks without editing the local JSON by hand.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { modelsMatch } from "./t3-ctl.mjs";
-import { cleanGitEnv } from "./fs-git-safety.mjs";
+import { cleanGitEnv, writeFileAtomicSync } from "./fs-git-safety.mjs";
 
 export const VALID_MODEL_TIERS = Object.freeze(["orchestrator", "bulk", "verifier-high", "verifier-bulk", "cron"]);
 export const LOCAL_CONFIG_FILENAME = ".agent-harness.local.json";
@@ -17,13 +25,20 @@ export const MODEL_CODES = Object.freeze({
   MISMATCH: "MODEL_TIER_MISMATCH",
   UNRESOLVED: "MODEL_TIER_UNRESOLVED",
   BLOCKED: "MODEL_TIER_BLOCKED",
+  LOCKED: "MODEL_TIER_LOCKED",
+  UNLOCKED: "MODEL_TIER_UNLOCKED",
   LOCAL_CONFIG_TRACKED: "LOCAL_CONFIG_TRACKED",
+  LOCAL_CONFIG_UNIGNORED: "LOCAL_CONFIG_UNIGNORED",
 });
 
 const RESOLVED_CODE = "MODEL_TIER_RESOLVED";
+const LOCK_SOURCE = "repo-local-lock";
 const GITIGNORE_MISSING_CODE = "LOCAL_CONFIG_GITIGNORE_MISSING";
 const PRIVATE_CODE = "LOCAL_CONFIG_PRIVATE";
 const UNIGNORED_CODE = "LOCAL_CONFIG_UNIGNORED";
+const LOCAL_CONFIG_UNSAFE_CODE = "LOCAL_CONFIG_UNSAFE";
+const LOCAL_CONFIG_MALFORMED_CODE = "LOCAL_CONFIG_MALFORMED";
+const LOCAL_CONFIG_WRITE_FAILED_CODE = "LOCAL_CONFIG_WRITE_FAILED";
 const OPTION_ALIAS_KEYS = new Set(["variant", "thought_level", "option"]);
 const GIT_MAX_BUFFER = 4 * 1024 * 1024;
 
@@ -342,55 +357,21 @@ function resolveTierFromLocalConfigs({ tier, localConfig, localPath, globalConfi
   return { resolved: null };
 }
 
-export function resolveModelTier(options = {}) {
-  const opts = options && typeof options === "object" ? options : {};
-  const repoRoot = path.resolve(opts.repoRoot || process.cwd());
-  const tier = String(opts.tier ?? "").trim();
-  const env = opts.env && typeof opts.env === "object" ? opts.env : process.env;
-  const homedir = typeof opts.homedir === "string" && opts.homedir ? opts.homedir : os.homedir();
-  if (!VALID_MODEL_TIERS.includes(tier)) {
-    return unresolvedResult(
-      tier,
-      `Invalid model tier "${tier}". Expected one of: ${VALID_MODEL_TIERS.join(", ")}.`,
-      `Pass one of: ${VALID_MODEL_TIERS.join(", ")}.`,
-    );
-  }
-  const localPath = opts.localConfigPath
-    ? path.resolve(String(opts.localConfigPath))
-    : path.join(repoRoot, LOCAL_CONFIG_FILENAME);
+function resolveUnlockedTier({
+  tier,
+  localConfig,
+  localPath,
+  globalConfig,
+  globalPathUsed,
+  projectId,
+  env,
+  opts,
+  allow,
+  deny,
+  repoRoot,
+  homedir,
+}) {
   const remediationCtx = { repoRoot, tier, localPath, homedir };
-  const localRead = readJsonConfig(localPath, "repo-local model config");
-  if (localRead.error) {
-    return unresolvedResult(tier, localRead.error, `Fix or remove malformed ${localPath}, then re-run. ${buildRemediation(remediationCtx)}`);
-  }
-  const localConfig = localRead.data;
-  let projectId = typeof opts.projectId === "string" && opts.projectId.trim() ? opts.projectId.trim() : null;
-  if (!projectId && localConfig && typeof localConfig.projectId === "string" && localConfig.projectId.trim()) {
-    projectId = localConfig.projectId.trim();
-  }
-
-  const globalPaths = opts.globalConfigPath
-    ? [path.resolve(String(opts.globalConfigPath))]
-    : defaultGlobalConfigPaths(env, homedir);
-  let globalConfig = null;
-  let globalPathUsed = null;
-  for (const candidate of globalPaths) {
-    const read = readJsonConfig(candidate, "global model config");
-    if (read.error) {
-      return unresolvedResult(tier, read.error, `Fix or remove malformed ${candidate}, then re-run.`);
-    }
-    if (read.present) {
-      globalConfig = read.data;
-      globalPathUsed = candidate;
-      break;
-    }
-  }
-
-  const localPatterns = collectPatterns(localConfig, projectId);
-  const globalPatterns = collectPatterns(globalConfig, projectId);
-  const allow = [...localPatterns.allow, ...globalPatterns.allow];
-  const deny = [...localPatterns.deny, ...globalPatterns.deny];
-
   let resolved = null;
   const envCronOverride = tier === "cron" && typeof env.OVERWATCH_MODEL_CRON === "string"
     ? env.OVERWATCH_MODEL_CRON.trim()
@@ -498,6 +479,201 @@ export function resolveModelTier(options = {}) {
     source: resolved.source,
     sourcePath: resolved.sourcePath,
   };
+}
+
+function hasActiveLockValue(config, key) {
+  if (!config || typeof config !== "object" || Array.isArray(config)) return false;
+  if (!Object.prototype.hasOwnProperty.call(config, key)) return false;
+  const value = config[key];
+  return value !== null && value !== undefined;
+}
+
+function withLockMeta(result, meta) {
+  const out = { ...result };
+  if (meta && meta.lockedTier) out.lockedTier = meta.lockedTier;
+  if (meta && meta.lockSource) out.lockSource = meta.lockSource;
+  return out;
+}
+
+function resolveRepoLocalLock({
+  requestedTier,
+  localConfig,
+  localPath,
+  repoRoot,
+  homedir,
+  projectId,
+  opts,
+  env,
+  globalConfig,
+  globalPathUsed,
+  allow,
+  deny,
+}) {
+  const hasOverride = hasActiveLockValue(localConfig, "providerOverride");
+  const hasLockedTier = hasActiveLockValue(localConfig, "lockedTier");
+  if (!hasOverride && !hasLockedTier) return null;
+  const unlockHint = `Run \`node scripts/agent/overwatch.mjs models --unlock --repo .\` or fix ${localPath}.`;
+  let lockedTier = null;
+  if (hasLockedTier) {
+    const raw = localConfig.lockedTier;
+    const normalized = typeof raw === "string" ? raw.trim() : "";
+    if (!VALID_MODEL_TIERS.includes(normalized)) {
+      return unresolvedResult(
+        requestedTier,
+        `Repo-local lockedTier in ${localPath} is invalid. Expected one of: ${VALID_MODEL_TIERS.join(", ")}.`,
+        unlockHint,
+      );
+    }
+    lockedTier = normalized;
+  }
+  const meta = { lockedTier, lockSource: hasOverride ? "provider-override" : "locked-tier" };
+  if (hasOverride) {
+    const spec = parseModelSpec(localConfig.providerOverride);
+    if (!spec) {
+      return unresolvedResult(
+        requestedTier,
+        `Repo-local providerOverride in ${localPath} is not a valid model spec. Expected <instanceId>/<model>[#<option>] or an object with instanceId and model.`,
+        unlockHint,
+      );
+    }
+    const policy = evaluatePolicy(spec, allow, deny);
+    if (policy.blocked) {
+      return withLockMeta(blockedResult(
+        requestedTier,
+        policy.blockedBy,
+        `Model tier "${requestedTier}" locked by repo-local providerOverride is blocked by the local ${policy.blockedBy} policy.`,
+        `Update allowlist/denylist in ${LOCAL_CONFIG_FILENAME} or run \`node scripts/agent/overwatch.mjs models --unlock --repo .\` to remove the lock; keep tier maps untracked.`,
+        LOCK_SOURCE,
+        localPath,
+      ), meta);
+    }
+    return withLockMeta({
+      ok: true,
+      code: RESOLVED_CODE,
+      tier: requestedTier,
+      modelSelection: { instanceId: spec.instanceId, model: spec.model, options: { ...spec.options } },
+      source: LOCK_SOURCE,
+      sourcePath: localPath,
+    }, meta);
+  }
+
+  const derived = resolveUnlockedTier({
+    tier: lockedTier,
+    localConfig,
+    localPath,
+    globalConfig,
+    globalPathUsed,
+    projectId,
+    env,
+    opts,
+    allow,
+    deny,
+    repoRoot,
+    homedir,
+  });
+  if (!derived.ok) {
+    const failure = {
+      ...derived,
+      tier: requestedTier,
+      ...(derived.code === MODEL_CODES.BLOCKED ? { source: LOCK_SOURCE, sourcePath: localPath } : {}),
+    };
+    return withLockMeta(failure, meta);
+  }
+  return withLockMeta({
+    ok: true,
+    code: RESOLVED_CODE,
+    tier: requestedTier,
+    modelSelection: {
+      instanceId: derived.modelSelection.instanceId,
+      model: derived.modelSelection.model,
+      options: { ...derived.modelSelection.options },
+    },
+    source: LOCK_SOURCE,
+    sourcePath: localPath,
+  }, meta);
+}
+
+export function resolveModelTier(options = {}) {
+  const opts = options && typeof options === "object" ? options : {};
+  const repoRoot = path.resolve(opts.repoRoot || process.cwd());
+  const tier = String(opts.tier ?? "").trim();
+  const env = opts.env && typeof opts.env === "object" ? opts.env : process.env;
+  const homedir = typeof opts.homedir === "string" && opts.homedir ? opts.homedir : os.homedir();
+  if (!VALID_MODEL_TIERS.includes(tier)) {
+    return unresolvedResult(
+      tier,
+      `Invalid model tier "${tier}". Expected one of: ${VALID_MODEL_TIERS.join(", ")}.`,
+      `Pass one of: ${VALID_MODEL_TIERS.join(", ")}.`,
+    );
+  }
+  const localPath = opts.localConfigPath
+    ? path.resolve(String(opts.localConfigPath))
+    : path.join(repoRoot, LOCAL_CONFIG_FILENAME);
+  const remediationCtx = { repoRoot, tier, localPath, homedir };
+  const localRead = readJsonConfig(localPath, "repo-local model config");
+  if (localRead.error) {
+    return unresolvedResult(tier, localRead.error, `Fix or remove malformed ${localPath}, then re-run. ${buildRemediation(remediationCtx)}`);
+  }
+  const localConfig = localRead.data;
+  let projectId = typeof opts.projectId === "string" && opts.projectId.trim() ? opts.projectId.trim() : null;
+  if (!projectId && localConfig && typeof localConfig.projectId === "string" && localConfig.projectId.trim()) {
+    projectId = localConfig.projectId.trim();
+  }
+
+  const globalPaths = opts.globalConfigPath
+    ? [path.resolve(String(opts.globalConfigPath))]
+    : defaultGlobalConfigPaths(env, homedir);
+  let globalConfig = null;
+  let globalPathUsed = null;
+  for (const candidate of globalPaths) {
+    const read = readJsonConfig(candidate, "global model config");
+    if (read.error) {
+      return unresolvedResult(tier, read.error, `Fix or remove malformed ${candidate}, then re-run.`);
+    }
+    if (read.present) {
+      globalConfig = read.data;
+      globalPathUsed = candidate;
+      break;
+    }
+  }
+
+  const localPatterns = collectPatterns(localConfig, projectId);
+  const globalPatterns = collectPatterns(globalConfig, projectId);
+  const allow = [...localPatterns.allow, ...globalPatterns.allow];
+  const deny = [...localPatterns.deny, ...globalPatterns.deny];
+
+  if (opts.ignoreLock !== true) {
+    const locked = resolveRepoLocalLock({
+      requestedTier: tier,
+      localConfig,
+      localPath,
+      repoRoot,
+      homedir,
+      projectId,
+      opts,
+      env,
+      globalConfig,
+      globalPathUsed,
+      allow,
+      deny,
+    });
+    if (locked) return locked;
+  }
+
+  return resolveUnlockedTier({
+    tier,
+    localConfig,
+    localPath,
+    globalConfig,
+    globalPathUsed,
+    projectId,
+    env,
+    opts,
+    allow,
+    deny,
+    repoRoot,
+    homedir,
+  });
 }
 
 export function resolveAllModelTiers(options = {}) {
@@ -827,5 +1003,223 @@ export function checkLocalConfigPrivacy({ repoRoot = process.cwd(), gitRunner } 
     code: PRIVATE_CODE,
     ...base,
     message: `${PRIVATE_CODE}: ${LOCAL_CONFIG_FILENAME} is not tracked and is covered by .gitignore.`,
+  };
+}
+
+function formatModelSpec(selection) {
+  const base = `${selection.instanceId}/${selection.model}`;
+  const options = selection.options && typeof selection.options === "object" ? selection.options : {};
+  const entries = Object.entries(options)
+    .filter(([, value]) => value !== undefined && value !== null && String(value).trim() !== "")
+    .sort(([left], [right]) => (left < right ? -1 : (left > right ? 1 : 0)));
+  if (entries.length === 0) return base;
+  const suffix = entries
+    .map(([key, value]) => `${key}=${typeof value === "boolean" ? String(value) : String(value).trim()}`)
+    .join(",");
+  return `${base}#${suffix}`;
+}
+
+function sameResolvedPath(left, right) {
+  const a = path.resolve(left);
+  const b = path.resolve(right);
+  return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+function isPathInsideDir(root, target) {
+  const rel = path.relative(root, target);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+export function lockModelTier(options = {}) {
+  const opts = options && typeof options === "object" ? options : {};
+  const repoRoot = path.resolve(opts.repoRoot || process.cwd());
+  const env = opts.env && typeof opts.env === "object" ? opts.env : process.env;
+  const homedir = typeof opts.homedir === "string" && opts.homedir ? opts.homedir : os.homedir();
+  const localPath = opts.localConfigPath
+    ? path.resolve(String(opts.localConfigPath))
+    : path.join(repoRoot, LOCAL_CONFIG_FILENAME);
+  const dryRun = opts.dryRun === true;
+  const unlock = opts.unlock === true;
+  const rawLockTier = opts.lockTier === null || opts.lockTier === undefined ? null : opts.lockTier;
+  const rawProviderOverride = opts.providerOverride === null || opts.providerOverride === undefined
+    ? null
+    : opts.providerOverride;
+  const fail = (code, message, extra = {}) => ({ ok: false, code, message, ...extra });
+
+  if (!unlock && rawLockTier === null && rawProviderOverride === null) {
+    return fail("MODELS_INVALID_ARGS", "Provide --lock-tier <tier>, --provider-override <spec>, or --unlock.");
+  }
+  if (unlock && (rawLockTier !== null || rawProviderOverride !== null)) {
+    return fail("MODELS_INVALID_ARGS", "Cannot combine --unlock with --lock-tier or --provider-override.");
+  }
+  let lockTier = null;
+  if (rawLockTier !== null) {
+    lockTier = typeof rawLockTier === "string" ? rawLockTier.trim() : "";
+    if (!VALID_MODEL_TIERS.includes(lockTier)) {
+      return fail("MODELS_INVALID_ARGS", `Invalid --lock-tier. Expected one of: ${VALID_MODEL_TIERS.join(", ")}.`);
+    }
+  }
+
+  // Never touch global local config or T3 settings from the repo-local lock helper.
+  const forbiddenPaths = [
+    ...defaultGlobalConfigPaths(env, homedir),
+    defaultT3SettingsPath(env, homedir),
+    opts.globalConfigPath ? path.resolve(String(opts.globalConfigPath)) : null,
+    opts.t3SettingsPath ? path.resolve(String(opts.t3SettingsPath)) : null,
+  ].filter(Boolean);
+  for (const forbidden of forbiddenPaths) {
+    if (sameResolvedPath(localPath, forbidden)) {
+      return fail(
+        LOCAL_CONFIG_UNSAFE_CODE,
+        "Refusing to modify global local config or T3 settings; lock keys are written only to the repo-local config.",
+      );
+    }
+  }
+
+  let lstat = null;
+  try {
+    lstat = fs.lstatSync(localPath);
+  } catch (err) {
+    if (!err || err.code !== "ENOENT") {
+      return fail(
+        LOCAL_CONFIG_UNSAFE_CODE,
+        `Repo-local config could not be inspected (${localPath}): ${err && err.message ? err.message : String(err)}`,
+      );
+    }
+  }
+  let exists = false;
+  let existing = {};
+  if (lstat) {
+    if (lstat.isSymbolicLink() || !lstat.isFile()) {
+      return fail(
+        LOCAL_CONFIG_UNSAFE_CODE,
+        `Repo-local config must be a real regular file (not a symlink, directory, or other special file): ${localPath}`,
+      );
+    }
+    exists = true;
+    const read = readJsonConfig(localPath, "repo-local model config");
+    if (read.error) {
+      return fail(LOCAL_CONFIG_MALFORMED_CODE, read.error);
+    }
+    if (read.present && read.data) existing = read.data;
+  }
+
+  if (unlock && !exists) {
+    return {
+      ok: true,
+      code: MODEL_CODES.UNLOCKED,
+      dryRun,
+      changed: false,
+      lockedTier: null,
+      modelSelection: null,
+      source: LOCK_SOURCE,
+      sourcePath: localPath,
+      localConfigPath: localPath,
+    };
+  }
+
+  if (isPathInsideDir(repoRoot, localPath)) {
+    const rel = path.relative(repoRoot, localPath).split(path.sep).join("/");
+    const trackedRes = invokeGit(opts.gitRunner, ["ls-files", "--error-unmatch", "--", rel], repoRoot);
+    if (trackedRes.status === 0) {
+      return fail(
+        MODEL_CODES.LOCAL_CONFIG_TRACKED,
+        `${MODEL_CODES.LOCAL_CONFIG_TRACKED}: ${rel} is tracked by git; remove it from the index and keep local lock keys untracked.`,
+      );
+    }
+    const ignoreRes = invokeGit(opts.gitRunner, ["check-ignore", "-q", "--", rel], repoRoot);
+    if (ignoreRes.status !== 0) {
+      return fail(
+        MODEL_CODES.LOCAL_CONFIG_UNIGNORED,
+        `${MODEL_CODES.LOCAL_CONFIG_UNIGNORED}: ${rel} is not ignored by git; add ${LOCAL_CONFIG_FILENAME} to .gitignore before locking.`,
+      );
+    }
+  }
+
+  const nextConfig = { ...existing };
+  let resultLockedTier = null;
+  let modelSelection = null;
+  let lockSource = null;
+  if (unlock) {
+    delete nextConfig.lockedTier;
+    delete nextConfig.providerOverride;
+  } else if (lockTier !== null) {
+    let spec = null;
+    if (rawProviderOverride !== null) {
+      spec = parseModelSpec(rawProviderOverride);
+      if (!spec) {
+        return fail(
+          MODEL_CODES.UNRESOLVED,
+          "providerOverride is not a valid model spec. Expected <instanceId>/<model>[#<option>] or an object with instanceId and model.",
+        );
+      }
+    } else {
+      const resolved = resolveModelTier({
+        repoRoot,
+        tier: lockTier,
+        projectId: opts.projectId ?? null,
+        localConfigPath: localPath,
+        globalConfigPath: opts.globalConfigPath ?? null,
+        t3SettingsPath: opts.t3SettingsPath ?? null,
+        env,
+        homedir,
+        ignoreLock: true,
+      });
+      if (!resolved.ok) {
+        return fail(resolved.code || MODEL_CODES.UNRESOLVED, resolved.error || `Could not resolve tier "${lockTier}".`, {
+          remediation: resolved.remediation,
+          ...(resolved.blockedBy ? { blockedBy: resolved.blockedBy } : {}),
+        });
+      }
+      spec = parseModelSpec(resolved.modelSelection);
+      if (!spec) {
+        return fail(MODEL_CODES.UNRESOLVED, `Resolved selection for tier "${lockTier}" could not be normalized as a model spec.`);
+      }
+    }
+    nextConfig.lockedTier = lockTier;
+    nextConfig.providerOverride = formatModelSpec(spec);
+    resultLockedTier = lockTier;
+    modelSelection = { instanceId: spec.instanceId, model: spec.model, options: { ...spec.options } };
+    lockSource = rawProviderOverride !== null ? "provider-override" : "locked-tier";
+  } else {
+    const spec = parseModelSpec(rawProviderOverride);
+    if (!spec) {
+      return fail(
+        MODEL_CODES.UNRESOLVED,
+        "providerOverride is not a valid model spec. Expected <instanceId>/<model>[#<option>] or an object with instanceId and model.",
+      );
+    }
+    delete nextConfig.lockedTier;
+    nextConfig.providerOverride = formatModelSpec(spec);
+    modelSelection = { instanceId: spec.instanceId, model: spec.model, options: { ...spec.options } };
+    lockSource = "provider-override";
+  }
+
+  const changed = !exists || JSON.stringify(existing) !== JSON.stringify(nextConfig);
+  if (changed && !dryRun) {
+    try {
+      writeFileAtomicSync(localPath, `${JSON.stringify(nextConfig, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+      if (process.platform !== "win32") {
+        try { fs.chmodSync(localPath, 0o600); } catch {}
+      }
+    } catch (err) {
+      return fail(
+        LOCAL_CONFIG_WRITE_FAILED_CODE,
+        `Could not write repo-local config (${localPath}): ${err && err.message ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  return {
+    ok: true,
+    code: unlock ? MODEL_CODES.UNLOCKED : MODEL_CODES.LOCKED,
+    dryRun,
+    changed,
+    lockedTier: unlock ? null : resultLockedTier,
+    modelSelection: unlock ? null : modelSelection,
+    source: LOCK_SOURCE,
+    sourcePath: localPath,
+    localConfigPath: localPath,
+    ...(unlock ? {} : { lockSource }),
   };
 }
