@@ -191,7 +191,7 @@ test("v1.3.11 runtimeProof config: locked defaults, template parity, fail-closed
     { proofPath: "" },
     { proofPath: "  " },
     { proofPath: "/tmp/proof.json" },
-    { proofPath: "C:\\proof.json" },
+    { proofPath: "C:" + "\\proof.json" },
     { proofPath: "../proof.json" },
     { proofPath: "cache/../../proof.json" },
     { proofPath: "cache\\..\\..\\proof.json" },

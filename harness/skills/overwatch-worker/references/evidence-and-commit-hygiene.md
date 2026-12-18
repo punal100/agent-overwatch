@@ -8,6 +8,9 @@ Load this reference when gathering before/after proof, formatting measurements, 
 - Separate expected behavior from observed behavior with one concrete example input and output.
 - For bugs, record the failing test or command before the fix and the passing result after the fix.
 - Mark any claim that depends on an external service or unavailable artifact with `RESEARCH_NEEDED:` instead of a placeholder result.
+- **Runtime accelerator proof:** record target-host linked GPU/CUDA/TRT runtimes (`runtimeProof.hosts`) and non-zero GPU utilization; fail closed on silent CPU fallback (`RUNTIME_PROOF_MISSING`, `RUNTIME_PROOF_INVALID`, `RUNTIME_PROOF_MISSING_HOST`, `RUNTIME_PROOF_STALE`, `RUNTIME_ACCELERATOR_UNLINKED`, `RUNTIME_GPU_IDLE`, `RUNTIME_CPU_FALLBACK`). On a broken binary, halt queued GPU runs immediately and keep the next GPU job pre-staged.
+- **Never-Blame-Input raw inspection:** before claiming user footage, datasets, or hardware are defective, inspect raw metadata and artifacts (dimensions, checksums, decode/raw values, device logs) instead of repeating a worker summary; treat summaries as hypotheses until raw evidence confirms them.
+- **Cold-start launchability proof:** before milestone/release sign-off record automated weight/prerequisite bootstrap, live server startup, and fresh rendered UI/output artifacts uploaded; green unit tests alone are not enough.
 
 ## Before/After Benchmark Table
 

@@ -9,7 +9,7 @@ Drive layout, asset offload, and zero-MCP visual verification; load standing `Sk
 
 ## Orient & Strict 7-Part Raw `.md` Layout
 
-Search `Projects` (`<DRIVE_PROJECTS_FOLDER_ID>`) first, mirror user grouping, then read raw `.md` `INDEX.md` and `docs/`. Under Drive `Projects/` keep seven parts per project:
+Search `Projects` (`<DRIVE_PROJECTS_FOLDER_ID>`) first, mirror user grouping, then raw `.md` `INDEX.md` and `docs/`. Keep seven parts per project:
 
 1. `INDEX.md` - raw UTF-8 `.md` `<=1-page pointer map` instead of native Google Docs or narrative logs.
 2. `code/` - one-way PC -> Drive git-tracked copy (`git ls-files` whitelist) via `drive-code-sync.mjs`.
@@ -19,20 +19,21 @@ Search `Projects` (`<DRIVE_PROJECTS_FOLDER_ID>`) first, mirror user grouping, th
 6. `data/` - heavy assets, shared cross-project datasets in `Projects/_<Shared_Dataset>/` with `schema_version` and `legacy_folder_map`.
 7. `snapshots/YYYY-MM-DD-<milestone>/` - immutable dated backups with `_COMPLETE.json` strictly LAST.
 
-Use raw `.md` only for agent-consumed docs (`INDEX.md`, `docs/`, `research/`, `results/`) instead of native Google Docs (`.doc`/`.docx`); author with local single-flight `rclone copyto` / `drive-code-sync.mjs`. Keep docs under `50 KB` (`51200` B), `INDEX.md` a pointer map, and run `overwatch.mjs archive` before living-doc (`maxLivingDocBytes`, `livingDocs`) bloat.
+Use raw `.md` only for agent docs (`INDEX.md`, `docs/`, `research/`, `results/`) rather than native Google Docs (`.doc`/`.docx`); author via single-flight `rclone copyto` / `drive-code-sync.mjs`. Keep docs under `50 KB` (`51200` B), `INDEX.md` a pointer map, and run `overwatch.mjs archive` before living-doc (`maxLivingDocBytes`, `livingDocs`) bloat.
 
 ## Drive Freshness Gate
 
-- Run `node scripts/agent/drive-code-sync.mjs --audit-workspace --remote <remote>:<project> --strict` (advisory default, `--json`, offline `--fixture <json>`; `rclone lsjson` read-only). Findings: `DRIVE_MISSING_INDEX_MD`, `DRIVE_MISSING_DOCS_FOLDER`, `DRIVE_NON_MARKDOWN_DOC`, `DRIVE_DUPLICATE_STEM_FORMATS`, `DRIVE_DOC_MONOLITH_OR_CATCHALL`, `DRIVE_MISSING_COMPLETE_MARKER`.
+- Run `node scripts/agent/drive-code-sync.mjs --audit-workspace --remote <remote>:<project> --strict` (read-only `rclone lsjson`). Findings: `DRIVE_MISSING_INDEX_MD`, `DRIVE_MISSING_DOCS_FOLDER`, `DRIVE_NON_MARKDOWN_DOC`, `DRIVE_DUPLICATE_STEM_FORMATS`, `DRIVE_DOC_MONOLITH_OR_CATCHALL`, `DRIVE_MISSING_COMPLETE_MARKER`.
 - Compare Drive `code/` and `INDEX.md` with local `HEAD <sha>`; refresh one-way on mismatch. Treat `INDEX.md` as stale when older than `24h`, behind `HEAD`, or pointing at a settled or pre-rotation Main Orchestrator thread.
-- Verify `code/_DRIVE_SYNC_RECEIPT.json` SHA (`head`) against local `git rev-parse HEAD`; surface `DRIVE_CODE_STALE_HEAD`, `DRIVE_CODE_RECEIPT_STALE`, and `DRIVE_CODE_DIRTY_SYNC` from `wakeup --json` `report.drive.receipt` (`agent-harness` gate). Treat `DRIVE_CODE_MIDWAVE_LAG` as advisory when clean `< 6h`, escalating to `DRIVE_CODE_STALE_HEAD` at `>= 6h` and `DRIVE_CODE_RECEIPT_STALE` at `>= 24h`.
+- Verify `code/_DRIVE_SYNC_RECEIPT.json` SHA (`head`) against `git rev-parse HEAD`; surface `DRIVE_CODE_STALE_HEAD`, `DRIVE_CODE_RECEIPT_STALE`, `DRIVE_CODE_DIRTY_SYNC` from `wakeup --json` `report.drive.receipt` (`agent-harness` gate); keep `DRIVE_CODE_MIDWAVE_LAG` advisory clean `< 6h` (escalating at `>= 6h` / `>= 24h`).
 - **Expanded Zero-Parrot Gate:** flag stale raw `.md` `INDEX.md`/`docs/` or stale `code/`, `snapshots/` left empty after major milestones, dirty or unreceipted Drive sync, receipt SHA mismatch, and any `--audit-workspace --strict` finding as `VIOLATION`; fail closed when refresh cannot complete.
 
 ## Transport, Wakeup & Rotation
 
-- `rclone` is primary (flags in [`references/rclone-errors-and-flags.md`](references/rclone-errors-and-flags.md)), `gws` fallback only. Resolve `rcloneConfigPath` from local `.agent-harness.local.json` instead of tracked `.agent-harness.json`; hold the machine-wide single-flight lock, assert zero active `rclone` processes, run one repo at a time from ONE designated sync host, and use read-only `--check-dedupe` instead of bare `rclone dedupe`. **Full-resolution audits:** The local harness runs the multi-image audit and writes `summary.md`; spot-check `1-2` images via `read_image` instead of base64 over MCP.
+- `rclone` is primary (flags in [`references/rclone-errors-and-flags.md`](references/rclone-errors-and-flags.md)), `gws` fallback only. Resolve `rcloneConfigPath` from local `.agent-harness.local.json` instead of tracked `.agent-harness.json`; hold the single-flight lock, assert zero active `rclone` processes, run from ONE designated sync host, and use read-only `--check-dedupe` instead of bare `rclone dedupe`. **Full-resolution audits:** The local harness runs the multi-image audit and writes `summary.md`; spot-check `1-2` images via `read_image`.
 - Read `operator-words.md`, `GOAL.md`, `TODO.md`, and `_handoff/HANDOFF.md`; confirm the Dedicated T3 Cron Supervisor (`everyMs: 1200000`) owns the schedule and spend at most one control-plane call. Keep healthy/unchanged wakeups delta-only `<= 12` lines, rotate every 12-15 wakeups via `web-handoff`, and resolve models via `overwatch.mjs models --repo . --tier <tier> --json` (5 tiers incl `cron`, `.agent-harness.local.json`).
-- Spend one bounded research action on a blocker `>= 90` minutes old (`researchStale`). Rotate at `>= 150` minutes, `>= 800` items, `>= 30` runs, `~200K` tokens, or `SESSION_COMPACTED` after the Freshness Gate passes: write `<= 40`-line `_handoff/HANDOFF.md`, launch a successor with `modelSelection`, and pass `agent-harness` gates plus an `edit: deny` verifier.
+- Spend one research action on a `>= 90`min blocker (`researchStale`). Rotate at `>= 150` minutes, `>= 800` items, `>= 30` runs, `~200K` tokens, or `SESSION_COMPACTED` after Freshness Gate passes: write `<= 40`-line `_handoff/HANDOFF.md`, launch a successor with `modelSelection`, confirm it is `running` via `t3_thread_list` (`session-record --successor-running true`) before settle, and pass `agent-harness` gates plus an `edit: deny` verifier.
+- **Anti-drift & launchability:** repeated `VIOLATION` across 2 turns (`DRIVE_NON_MARKDOWN_DOC` etc.) -> `session-record --violation <code>` (`VIOLATION_ESCALATION_REQUIRED`) + bounded cleanup worker; fresh rendered UI/output artifacts uploaded with bootstrap + live server prove cold-start launchability before sign-off; `<= 12-15`-line replies, `Always allow` Turn 1, `<= 20`-line handoffs.
 
 ## Reference Index
 

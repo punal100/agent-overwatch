@@ -5,6 +5,8 @@
 - **Timestamp (UTC):** YYYY-MM-DD HH:MM UTC
 - **Branch & HEAD:** `<branch>` @ `<short-sha>` (`git status` clean: yes)
 - **Rotation Reason:** `<focused-goal-complete | 2h-age-cap | 200k-token-cap | recovery-reset>`
+- **Successor Confirmation:** `<running via t3_thread_list + session-record --successor-running true; SUCCESSOR_NOT_RUNNING>`
+- **Evidence & Launch Gates:** target-host runtime proof (`runtimeProof.hosts`/Compute Lease, GPU/CUDA/TRT utilization, fail closed on `RUNTIME_CPU_FALLBACK`), never-blame-input raw artifact inspection, cold-start launchability (bootstrap + live server + fresh rendered UI/output uploaded), `<= 12-15`-line replies, `Always allow` Turn 1, `<= 20`-line handoffs; record 2-turn `VIOLATION` escalation (`session-record --violation <code>`, `VIOLATION_ESCALATION_REQUIRED`).
 
 ## Completed This Session
 - `<sha>` - `<REQ-ID> <summary>` (`<files touched>`)

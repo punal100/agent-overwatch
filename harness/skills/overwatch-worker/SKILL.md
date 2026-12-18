@@ -24,6 +24,9 @@ Execute exactly one delegated slice in an isolated worktree. Stay inside the sta
 - Run the narrowest inner tests first for the files touched, then the repo's documented verification commands before committing.
 - On runtime, algorithm, memory, I/O, or compute changes, record before and after measurements with the same command, environment, and sample size; include the table in the handback.
 - Report exact commands and exit codes; never claim a pass without a fresh run in this worktree.
+- **Runtime accelerator proof & GPU queue hygiene:** verify target-host linked GPU/CUDA/TRT runtimes (`runtimeProof.hosts`) and non-zero utilization; fail closed on silent CPU fallback (`RUNTIME_CPU_FALLBACK`, `RUNTIME_ACCELERATOR_UNLINKED`, `RUNTIME_GPU_IDLE`); on a broken binary halt queued GPU runs immediately and keep the next GPU job pre-staged to avoid idle GPU waste.
+- **Never blame input:** inspect raw metadata/artifacts (dimensions, checksums, decode/raw values, device logs) before attributing failure to footage, datasets, or hardware; treat worker failure summaries as hypotheses until raw evidence confirms them.
+- **Cold-start launchability:** before milestone/release sign-off prove automated weight/prerequisite bootstrap, live server startup, and fresh rendered UI/output artifacts uploaded - not just green unit tests.
 
 ## Commit & Handback Hygiene
 

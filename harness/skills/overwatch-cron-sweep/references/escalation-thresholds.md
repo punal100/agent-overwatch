@@ -20,6 +20,9 @@ Load this reference when a wakeup tick is not ok, a cutoff or stall triggers, or
 | Drive clean lag | `< 6h` clean | Emit advisory `DRIVE_CODE_MIDWAVE_LAG` only |
 | Drive head mismatch | `>= 6h` or dirty | Escalate to `DRIVE_CODE_STALE_HEAD` |
 | Drive receipt age | `>= 24h` | Escalate to `DRIVE_CODE_RECEIPT_STALE` |
+| Repeated violation | same `VIOLATION` 2 consecutive turns | Record `session-record --violation <code>` (`VIOLATION_ESCALATION_REQUIRED`) and dispatch a bounded cleanup worker instead of re-reporting |
+| Successor before settle | rotation/settle/archive | Confirm successor `running` via `t3_thread_list` and record `session-record --successor-running true` (`SUCCESSOR_NOT_RUNNING` warns) |
+| Quota lock | provider quota exhausted | `node scripts/agent/overwatch.mjs models --repo . --lock-tier <bulk|...>` / `--provider-override <spec>` / `--unlock` keeping providers enabled |
 
 ## Recovery Routing
 
@@ -41,8 +44,9 @@ Route each failure class by its primary symptom and keep the response proportion
 
 - Run the Web supervision prompt at `1x/hour` while the 20m T3 Cron Supervisor is active; avoid `4x` staggered schedules every `15m`.
 - Pin `projectId` on every `t3_thread_list(projectId=..., includeSubagents=true)` in a single-project chat, including short recovery messages; use `allProjects=true` only for an explicit cross-project fleet view.
-- Keep healthy wakeup output delta-only (`<= 12` lines) and rotate Web supervision sessions through `web-session-handoff` every 12-15 wakeups.
+- Keep healthy wakeup output delta-only (`<= 12-15` lines) and rotate Web supervision sessions through `web-session-handoff` every 12-15 wakeups; use `Always allow` on Turn 1 and keep handoffs `<= 20` lines.
 - Verify raw `.md` `INDEX.md` + mandatory `docs/` freshness with `drive-code-sync.mjs --audit-workspace`; sync the five `overwatch-*` role skills via `agent-overwatch skills sync`, resolve `duplicate-skill-dirs`, and run `overwatch.mjs archive` before living docs bloat.
+- **Runtime & launch proof:** verify declared `runtimeProof.hosts`/Compute Lease (not local default) for linked GPU/CUDA/TRT + non-zero utilization; fail closed on silent CPU fallback (`RUNTIME_PROOF_MISSING`, `RUNTIME_PROOF_INVALID`, `RUNTIME_PROOF_MISSING_HOST`, `RUNTIME_PROOF_STALE`, `RUNTIME_ACCELERATOR_UNLINKED`, `RUNTIME_GPU_IDLE`, `RUNTIME_CPU_FALLBACK`); inspect raw metadata/artifacts before blaming input footage, datasets, or hardware; require cold-start launchability (bootstrap, live server, fresh rendered UI/output uploaded) before milestone/release sign-off.
 
 ## Steer Contract (`< 500` Chars)
 
@@ -61,4 +65,4 @@ STOP <symptom> at <file:line or command result>. <Single action>. Report <comple
 
 ## Quiet-Exit Rule
 
-When wakeup is ok, no threshold fired, model verification matches, and the Drive receipt is fresh, send no steer and exit with at most a compact delta-only OK receipt (`<= 12` lines). Escalate to the operator only for a hard blocker such as expired auth, exhausted disk headroom, or a repeated failure loop.
+When wakeup is ok, no threshold fired, model verification matches, and the Drive receipt is fresh, send no steer and exit with at most a compact delta-only OK receipt (`<= 12-15` lines). Escalate to the operator only for a hard blocker such as expired auth, exhausted disk headroom, or a repeated failure loop.
