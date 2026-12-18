@@ -9,12 +9,12 @@ The prompt is mode-neutral, carries no local paths or real identifiers, and keep
 Close Web session <project-id>: executable handoff, not narrative; continue in brand-new chat (fresh chat).
 ## Step 1 - Flush durable state
 Save decisions, dead ends, verified research to docs/, research/, raw
-.md Drive INDEX.md (docs/ folder). operator-words.md is human-only Rank-1 verbatim; never seed AI prose. Fast-ship inner loop: git diff --check, privacy scan, targeted tests, verbatim operator-words; heavy audits only milestone/release; clean .cache/briefs/.
+.md Drive INDEX.md (docs/ folder) when project uses Drive/rclone. operator-words.md is human-only Rank-1 verbatim; never seed AI prose. Fast-ship inner loop: git diff --check, privacy scan, targeted tests, verbatim operator-words; heavy audits only milestone/release; clean .cache/briefs/.
 ## Step 2 - Pointer-only handoff (<= 20 lines)
 - Pointers only: <project-id>, raw .md INDEX.md, docs/, active docs; no logs/code/status.
 - <= 5 constraints/dead ends with WHY; one KNOWN GAP: per item.
 - Stranger Test: fresh session orients from pointers + live tools.
 ## Step 3 - Incoming protocol
 Open brand-new chat; verify t3_thread_list(includeSubagents=true), INDEX.md, docs/, docs/reference/requirements/operator-words.md, TODO.md, active roadmaps; resolve tiers via `node scripts/agent/overwatch.mjs models`. Open with `Verified against: ...`; then STOP: never auto-dispatch, never auto-launch, never act unasked; act only on next prompt.
-Generate: node scripts/agent/overwatch.mjs prompt --kind web-handoff
+Generate: overwatch.mjs prompt --kind web-handoff
 ```

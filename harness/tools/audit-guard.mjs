@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Harness-agnostic pre-commit / pre-gate discipline guard:
-// <15 KB operator-words.md, GFM & HTML links/anchors, dynamic path/identity leaks, UTF-8 / HTML-alt / '?' encoding corruption, diff hygiene, and optional CMake gates.
+// <15 KB operator-words.md, GFM & HTML links/anchors, dynamic path/identity leaks, UTF-8 / HTML-alt / '?' encoding corruption, diff hygiene, and optional build gates.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -15,6 +15,7 @@ import {
   HarnessConfigError,
   stripInlineCodeSpans,
   resolveRequirementsConfig,
+  normalizeBuildGateScripts,
 } from "./harness-config.mjs";
 import { validateSafeRelativePath } from "./fs-git-safety.mjs";
 import {
@@ -36,7 +37,7 @@ const SNIPPET_MAX_CHARS = 160;
 const MAX_TUTORIAL_TABLE_ROWS = 25;
 const DEFAULT_MAX_OPERATOR_WORDS_BYTES = 15360;
 const GIT_DIFF_MAX_BUFFER = 16 * 1024 * 1024;
-const CMAKE_MAX_BUFFER = 16 * 1024 * 1024;
+const BUILD_GATE_MAX_BUFFER = 16 * 1024 * 1024;
 const DOC_READ_CONCURRENCY = DEFAULT_SCAN_CONCURRENCY;
 const MAX_HARDCODE_FILE_BYTES = 1 * 1024 * 1024;
 const DEFAULT_CUSTOM_CHECK_TIMEOUT_MS = 120000;
@@ -3137,21 +3138,37 @@ export function auditDiff({ repoRoot = REPO_ROOT, staged = false } = {}) {
   return { files: touchedFiles.size, forbiddenArtifacts, uiTokenViolations, error: null };
 }
 
-export function runCmakeGates(repoRoot = REPO_ROOT) {
+export function runBuildGates(repoRoot = REPO_ROOT) {
   const cfg = loadHarnessConfig(repoRoot);
   const passed = [];
-  for (const entry of cfg.cmakeGateScripts || []) {
-    const args = entry.withSourceDir ? [`-DSOURCE_DIR=${repoRoot}`, "-P", entry.script] : ["-P", entry.script];
-    execFileSync("cmake", args, {
-      cwd: repoRoot,
-      encoding: "utf8",
-      maxBuffer: CMAKE_MAX_BUFFER,
-      stdio: "pipe",
-    });
-    passed.push(entry.script);
+  for (const entry of normalizeBuildGateScripts(cfg)) {
+    if (entry.command) {
+      execFileSync(entry.command, entry.args, {
+        cwd: repoRoot,
+        encoding: "utf8",
+        maxBuffer: BUILD_GATE_MAX_BUFFER,
+        stdio: "pipe",
+        shell: false,
+        windowsHide: true,
+      });
+      passed.push(entry.args.length > 0 ? `${entry.command} ${entry.args.join(" ")}` : entry.command);
+    } else if (entry.script) {
+      const args = entry.withSourceDir ? [`-DSOURCE_DIR=${repoRoot}`, "-P", entry.script] : ["-P", entry.script];
+      execFileSync("cmake", args, {
+        cwd: repoRoot,
+        encoding: "utf8",
+        maxBuffer: BUILD_GATE_MAX_BUFFER,
+        stdio: "pipe",
+        windowsHide: true,
+      });
+      passed.push(entry.script);
+    }
   }
   return passed;
 }
+
+// Backward-compatible alias for callers of the former CMake-only gate runner.
+export const runCmakeGates = runBuildGates;
 
 function cleanCustomAuditCheckEnv(baseEnv = process.env) {
   const env = {};
@@ -3393,7 +3410,7 @@ if (isMainModule(import.meta.url)) {
     const args = process.argv.slice(2);
     let staged = false;
     let strict = false;
-    let withCmake = false;
+    let withBuildGates = false;
     let checkDiataxis = undefined;
     let asJson = false;
     let repoRoot = REPO_ROOT;
@@ -3402,7 +3419,7 @@ if (isMainModule(import.meta.url)) {
       const a = args[i];
       if (a === "--staged") staged = true;
       else if (a === "--strict-diff") strict = true;
-      else if (a === "--cmake") withCmake = true;
+      else if (a === "--build-gates" || a === "--cmake") withBuildGates = true;
       else if (a === "--diataxis") checkDiataxis = true;
       else if (a === "--no-diataxis") checkDiataxis = false;
       else if (a === "--json") asJson = true;
@@ -3411,7 +3428,7 @@ if (isMainModule(import.meta.url)) {
         if (!raw || raw.startsWith("-")) throw new Error("Missing value for --repo.");
         repoRoot = path.resolve(raw);
       } else if (a === "-h" || a === "--help") {
-        console.log("Usage: node scripts/agent/audit-guard.mjs [--repo <dir>] [--staged] [--strict-diff] [--diataxis|--no-diataxis] [--cmake] [--json]");
+        console.log("Usage: node scripts/agent/audit-guard.mjs [--repo <dir>] [--staged] [--strict-diff] [--diataxis|--no-diataxis] [--build-gates|--cmake] [--json]");
         process.exit(0);
       } else {
         throw new Error(`Unknown option "${a}". Run with --help for usage.`);
@@ -3420,9 +3437,9 @@ if (isMainModule(import.meta.url)) {
 
     const docRes = auditDocs(repoRoot, { checkDiataxis });
     const diffRes = auditDiff({ repoRoot, staged });
-    let cmakePassed = [];
-    if (withCmake) {
-      cmakePassed = runCmakeGates(repoRoot);
+    let buildGatesPassed = [];
+    if (withBuildGates) {
+      buildGatesPassed = runBuildGates(repoRoot);
     }
     let failed =
       !docRes.owUnder15KB ||
@@ -3436,7 +3453,7 @@ if (isMainModule(import.meta.url)) {
       diffRes.forbiddenArtifacts.length > 0;
     if (strict && diffRes.uiTokenViolations.length > 0) failed = true;
     if (asJson) {
-      console.log(JSON.stringify({ ok: !failed, docs: docRes, diff: diffRes, cmakePassed }, null, 2));
+      console.log(JSON.stringify({ ok: !failed, docs: docRes, diff: diffRes, buildGatesPassed, cmakePassed: buildGatesPassed }, null, 2));
     } else {
       console.log(
         `Docs audit: files=${docRes.docsCount}, operator-words.md=${docRes.owSize} B (<15KB=${docRes.owUnder15KB}), broken=${docRes.brokenLinks.length}, leaks=${docRes.leaks.length}, encoding=${docRes.encodingIssues.length}, forbiddenTerms=${docRes.forbiddenTerms.length}, privacyFiles=${docRes.privacy.filesScanned}, aiPackets=${docRes.aiPackets.length}${docRes.diataxis ? `, diataxisErrors=${docRes.diataxis.errors.length}` : ""}`,
@@ -3454,8 +3471,8 @@ if (isMainModule(import.meta.url)) {
       if (diffRes.error) console.log(`  DIFF_ERROR: ${diffRes.error}`);
       for (const f of diffRes.forbiddenArtifacts) console.log(`  FORBIDDEN_ARTIFACT: ${f}`);
       for (const u of diffRes.uiTokenViolations) console.log(`  UI_TOKEN_VIOLATION: ${u}`);
-      if (withCmake) {
-        console.log(`CMake script gates passed (${cmakePassed.length}): ${cmakePassed.join(", ")}`);
+      if (withBuildGates) {
+        console.log(`Build gates passed (${buildGatesPassed.length}): ${buildGatesPassed.join(", ")}`);
       }
     }
     process.exit(failed ? 1 : 0);

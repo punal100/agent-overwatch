@@ -29,7 +29,7 @@ Standing instructions for a repository driven by OpenCode plus Antigravity (or a
 ## Single-Writer Discipline
 
 - One implementation writer per working tree. Parallel writers use isolated `git worktree` checkouts (`<=3` disjoint vertical slices, never file-level micro-splits); no two packets claim the same path.
-- Enforce single-owner hotspot config files (`package.json`, `CMakeLists.txt`, schemas), dependency-ordered sequential merges, separate frontend/backend remote build locks, and `.cache/briefs/` cleanup after use.
+- Enforce single-owner hotspot config files (`package.json`, build configs, schemas), dependency-ordered sequential merges, separate frontend/backend remote build locks when separate frontend/backend or multiple remote build queues exist, and `.cache/briefs/` cleanup after use.
 - Pin the model and verify it at launch; never accept a silent catalog default or commit model slugs.
 - A read-only scout that writes files invalidates its findings; discard them and re-audit with the task-first L3 verifier.
 - A verifier reads the final diff and never edits (`edit: deny`); single task-first L3 review runs at milestone/release/UI.
@@ -48,7 +48,7 @@ Standing instructions for a repository driven by OpenCode plus Antigravity (or a
 - **Privacy:** never commit real paths, usernames, hostnames, Drive IDs, environment IDs, or private model/router flags. Use placeholders such as `<REPO_PATH>`, `<provider-id>`, `<model-slug>`, and `provider/model#variant`; keep tracked files privacy-clean.
 - **Verification:** each commit/merge runs the `<5s` inner loop: `git diff --check`, privacy scan (`node scripts/agent/privacy-scan.mjs --repo .`), targeted tests for touched modules, and the verbatim `operator-words.md` check. Heavy `npm test`, `npm run audit:docs`, `npm run pack:check`, and `npm run release:check` (releases) run only at explicit milestone/release, never per-commit ceremony. Skip per-branch read-only verifiers on <=5 files, doc/comment-only, conflict syncs, and R2+ fixups; merge on green compiled/targeted tests. Single task-first L3 review at milestone/release/UI blocks ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF production code, privacy/frozen-surface leaks, or merge conflicts (never comments/doc phrasing).
 - **Fresh artifacts:** track content-anchored proof - tracked-source mtime <= binary mtime via `git ls-files` (excluding generated build manifests) plus `.cache/build-stamp.json` input tree/dirty hash and artifact SHA-256; never walk gitignored paths or stamp only HEAD SHA.
-- **Fidelity:** a placeholder render, mocked service, trimmed dataset, or synthetic fixture is `PARTIAL`, not `DONE`, until the operator signs off.
+- **Fidelity:** a mock, stub, synthetic stand-in, trimmed or synthetic data, or degraded fallback is `PARTIAL`, not `DONE`, until the operator signs off.
 
 ## Helper Commands
 

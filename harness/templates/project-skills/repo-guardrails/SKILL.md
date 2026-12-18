@@ -48,8 +48,8 @@ Keep the routine inner-loop gate fast (`< 5s` per commit/merge) and move heavy g
 
 ## Integration & Artifact Hygiene
 
-- Cap parallel feature worktrees at `<=3` disjoint vertical slices; assign single-owner hotspot config files (`package.json`, `CMakeLists.txt`, schemas) to one slice.
-- Land dependency-ordered sequential merges and keep frontend/backend remote build locks separate. Clean `.cache/briefs/` after use.
+- Cap parallel feature worktrees at `<=3` disjoint vertical slices; assign single-owner hotspot config files (`package.json`, build configs, schemas) to one slice.
+- Land dependency-ordered sequential merges and keep frontend/backend remote build locks separate when separate frontend/backend or multiple remote build queues exist. Clean `.cache/briefs/` after use.
 - Prove fresh artifacts with tracked-source mtime <= binary mtime via `git ls-files` (excluding generated build manifests) AND `.cache/build-stamp.json` storing the git-tracked input tree/dirty hash AND artifact SHA-256; never walk gitignored paths or stamp only HEAD SHA.
 
 ## Maintenance

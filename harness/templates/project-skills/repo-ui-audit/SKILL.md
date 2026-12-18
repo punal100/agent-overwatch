@@ -16,7 +16,7 @@ Optional project template loaded only by UI workers and visual verifiers at UI m
 
 - Start command: `<command>`
 - Preview URL or entry point: `<url-or-path>`
-- Required fixture or seeded data: `<fixture command or dataset>`
+- Required fixture or seeded data: `<fixture command or seeded data>`
 - Teardown command: `<command>`
 
 ## Screenshot Capture

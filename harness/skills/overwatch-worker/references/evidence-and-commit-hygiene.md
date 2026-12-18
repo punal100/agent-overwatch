@@ -17,9 +17,9 @@ Load this reference when gathering proof, formatting measurements, checking fres
 - Separate expected behavior from observed behavior with one concrete example input and output.
 - For bugs, record the failing test or command before the fix and the passing result after the fix.
 - Mark any claim that depends on an external service or unavailable artifact with `RESEARCH_NEEDED:` instead of a placeholder result.
-- **Runtime accelerator proof:** record target-host linked GPU/CUDA/TRT runtimes (`runtimeProof.hosts`) and non-zero GPU utilization; fail closed on silent CPU fallback (`RUNTIME_PROOF_MISSING`, `RUNTIME_PROOF_INVALID`, `RUNTIME_PROOF_MISSING_HOST`, `RUNTIME_PROOF_STALE`, `RUNTIME_ACCELERATOR_UNLINKED`, `RUNTIME_GPU_IDLE`, `RUNTIME_CPU_FALLBACK`). On a broken binary, halt queued GPU runs immediately and keep the next GPU job pre-staged.
-- **Never-Blame-Input raw inspection:** inspect raw metadata and artifacts (dimensions, checksums, decode/raw values, device logs) before claiming footage, datasets, or hardware are defective; treat worker summaries as hypotheses until raw evidence confirms them.
-- **Cold-start launchability proof:** before milestone/release sign-off record automated weight/prerequisite bootstrap, live server startup, and fresh rendered UI/output artifacts uploaded; green unit tests alone are not enough.
+- **Runtime capability proof:** record every declared host on target without silent local or degraded fallback (`runtimeProof.hosts`), linked required runtime capabilities, and non-zero utilization when accelerator required; fail closed on silent CPU fallback (`RUNTIME_PROOF_MISSING`, `RUNTIME_PROOF_INVALID`, `RUNTIME_PROOF_MISSING_HOST`, `RUNTIME_PROOF_STALE`, `RUNTIME_ACCELERATOR_UNLINKED`, `RUNTIME_GPU_IDLE`, `RUNTIME_CPU_FALLBACK`). When a build is broken, cancel queued runs immediately and keep the next job pre-staged.
+- **Never-Blame-Input raw inspection:** inspect raw inputs/metadata/artifacts/logs (dimensions, checksums, decode/raw values, device logs) before claiming inputs, environment, or hardware are defective; treat worker summaries as hypotheses until raw evidence confirms them.
+- **Cold-start launchability proof:** before milestone/release sign-off record real end-to-end startup and execution appropriate to the project type (CLI, library, service, UI, or app), plus fresh rendered UI/output artifacts when UI/visual output exists; green unit tests alone are not enough.
 
 ## Before/After Benchmark Table
 

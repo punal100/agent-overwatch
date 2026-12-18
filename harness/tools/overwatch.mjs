@@ -1747,60 +1747,60 @@ export const VALID_PROMPT_KINDS = Object.freeze([
 ]);
 
 const PROMPT_TEMPLATES = Object.freeze({
-  "web-instructions": `1. **Zero-Parrot / Verify-First:** Verify live evidence first; open replies with "Verified against: <source>" (or "Verified against: none (unverified)"). Never call features complete without TODO.md + active roadmaps; inspect t3_thread_list(includeSubagents=true). Hard single-project scope lock: pass projectId always; allProjects=true only for fleet view. Lean Fast-Ship inner loop: git diff --check, privacy scan, targeted tests, verbatim docs/reference/requirements/operator-words.md check; heavy audit --strict/doctor --strict/Diataxis/Drive workspace scans only explicit milestone/release.
+  "web-instructions": `1. **Zero-Parrot / Verify-First:** Verify live evidence first; open replies with "Verified against: <source>" (or "Verified against: none (unverified)"). Never call features complete without TODO.md + active roadmaps; inspect t3_thread_list(includeSubagents=true). Hard single-project scope lock: pass projectId always; allProjects=true only for fleet view. Lean Fast-Ship inner loop: git diff --check, privacy scan, targeted tests, verbatim docs/reference/requirements/operator-words.md check; heavy audit --strict/doctor --strict/Diataxis/Drive scans only milestone/release.
 2. **Always Load Project Skills:** Load pc-dev-workspace, t3-code-agent, project-drive-sync, supervisor-workflows, web-session-handoff on prompts including should we / shouldn't we, could we / can we / can't we, is it / is X, i assume..., wait so..., did you..., why is..., which is better, seems like / looks idle / i noticed, question..., ..., yes?.
-3. **Superseded Terms & Hard Violations:** Newest docs/reference/requirements/operator-words.md entry wins; flag freshSession: true on Main Orchestrator, skipped read-only verification, or hidden Blocked/PARTIAL/STUB work as VIOLATION. Fast-ship: skip <=5-file/doc/comment-only/conflict sync/R2+ verifiers; merge green compiled/targeted tests; single L3 review milestone/release/UI blocks ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF, privacy/frozen-surface leaks, merge conflicts (never comments/doc phrasing); 20m cron OFF by default (opt-in unattended/overnight only, never auto-schedule); no mid-wave rotation while child workers run; zero Start-Sleep/t3_thread_wait polling loops; <=3 disjoint worktrees, single-owner hotspots, sequential merges, frontend/backend build locks, clean .cache/briefs/.
+3. **Superseded Terms & Hard Violations:** Newest docs/reference/requirements/operator-words.md entry wins; flag freshSession: true on Main Orchestrator, skipped read-only verification, or hidden Blocked/PARTIAL/STUB work as VIOLATION. Fast-ship: skip <=5-file/doc/comment-only/conflict sync/R2+ verifiers; merge green compiled/targeted tests; single L3 milestone/release/UI blocks ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF, privacy/frozen-surface leaks, merge conflicts (never comments/doc phrasing); 20m cron OFF by default (opt-in unattended/overnight only, never auto-schedule); no mid-wave rotation while child workers run; zero Start-Sleep/t3_thread_wait polling loops; <=3 disjoint worktrees, single-owner hotspots, sequential merges, build locks when multiple queues exist, clean .cache/briefs/.
 `,
   "web-handoff": `# Web Session Handoff (generic project)
 Close Web session <project-id>: executable handoff, not narrative; continue in brand-new chat (fresh chat).
 ## Step 1 - Flush durable state
 Save decisions, dead ends, verified research to docs/, research/, raw
-.md Drive INDEX.md (docs/ folder). operator-words.md is human-only Rank-1 verbatim; never seed AI prose. Fast-ship inner loop: git diff --check, privacy scan, targeted tests, verbatim operator-words; heavy audits only milestone/release; clean .cache/briefs/.
+.md Drive INDEX.md (docs/ folder) when project uses Drive/rclone. operator-words.md is human-only Rank-1 verbatim; never seed AI prose. Fast-ship inner loop: git diff --check, privacy scan, targeted tests, verbatim operator-words; heavy audits only milestone/release; clean .cache/briefs/.
 ## Step 2 - Pointer-only handoff (<= 20 lines)
 - Pointers only: <project-id>, raw .md INDEX.md, docs/, active docs; no logs/code/status.
 - <= 5 constraints/dead ends with WHY; one KNOWN GAP: per item.
 - Stranger Test: fresh session orients from pointers + live tools.
 ## Step 3 - Incoming protocol
 Open brand-new chat; verify t3_thread_list(includeSubagents=true), INDEX.md, docs/, docs/reference/requirements/operator-words.md, TODO.md, active roadmaps; resolve tiers via \`node scripts/agent/overwatch.mjs models\`. Open with \`Verified against: ...\`; then STOP: never auto-dispatch, never auto-launch, never act unasked; act only on next prompt.
-Generate: node scripts/agent/overwatch.mjs prompt --kind web-handoff
+Generate: overwatch.mjs prompt --kind web-handoff
 `,
   "web-schedule": `# Web Supervision Schedule (generic project)
-Web Supervisor <project-id> (scheduled/fast tier). Load supervisor-workflows (hourly-wakeup, supervision-check), pc-dev-workspace, t3-code-agent, project-drive-sync, web-session-handoff; single-project scope lock (projectId; allProjects=true only fleet view).
-Lean Fast-Ship: git diff --check, privacy scan, targeted tests, verbatim operator-words; heavy audit --strict/doctor --strict/Diataxis/Drive workspace scans only milestone/release; skip per-branch verifiers <=5 files, doc/comment-only, conflict syncs, R2+ fixups; merge green compiled/targeted tests; task-first L3 review milestone/release/UI blocks ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF, privacy/frozen-surface leaks, merge conflicts (never comments/doc phrasing); <=3 disjoint worktrees, single-owner hotspot config files (package.json, CMakeLists.txt, schemas), dependency-ordered sequential merges, separate frontend/backend remote build locks, clean .cache/briefs/; 20m cron OFF by default (opt-in unattended/overnight only, never auto-schedule); no mid-wave rotation while child workers run (drain active wave first, confirm successor running before settle); zero Start-Sleep/t3_thread_wait polling loops.
+Web Supervisor <project-id> (scheduled/fast tier). Load supervisor-workflows (hourly-wakeup, supervision-check), pc-dev-workspace, t3-code-agent, project-drive-sync, web-session-handoff; single-project scope lock (projectId; allProjects only fleet).
+Lean Fast-Ship: git diff --check, privacy scan, targeted tests, verbatim operator-words; heavy audit --strict/doctor --strict/Diataxis/Drive scans only milestone/release; skip per-branch verifiers <=5 files, doc/comment-only, conflict syncs, R2+ fixups; merge green tests; task-first L3 milestone/release/UI blocks ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF, privacy/frozen-surface leaks, merge conflicts (never comments/doc phrasing); <=3 disjoint worktrees, single-owner hotspot config files (package.json, build configs, schemas), dependency-ordered sequential merges, separate frontend/backend remote build locks when multiple queues exist, clean .cache/briefs/; 20m cron OFF by default (opt-in unattended/overnight only, never auto-schedule); no mid-wave rotation while child workers run (drain active wave first, confirm successor running before settle); zero Start-Sleep/t3_thread_wait polling loops.
 1. QUEUE_CLEANUP: t3_queue targetRunId; steer active timer-loop thread(s) t3_thread_send mode: "steer" (never on initial launch); cancel handled-callback/stale/duplicate only, never blind-cancel; drain STALE_QUEUE_CALLBACKS/queuedStaleCount; session-record --queued-stale 0 with _handoff/HANDOFF.md.
 2. DRIVE_RECEIPT: code/_DRIVE_SYNC_RECEIPT.json; INDEX.md+docs/; DRIVE_CODE_STALE_HEAD; DRIVE_CODE_RECEIPT_STALE.
-3. ORCHESTRATOR_GATE: scripts/agent/overwatch.mjs wakeup --repo . --json single-plane T3 telemetry; rotate 150m/800/30 or SESSION_COMPACTED; Dedicated Cron Supervisor; NEVER run cron on Main Orchestrator; 1x/hour Web (1x hourly); confirm successor running (--successor-running true); 2-turn VIOLATION (--violation <code>, VIOLATION_ESCALATION_REQUIRED).
-4. STALL_&_PARALLEL: 2-4 lanes; modelSelection (cron); delegate_task; 25m; Anti-Substitution PARTIAL/STUB; runtimeProof.hosts; GPU/CUDA/TRT; RUNTIME_CPU_FALLBACK; Never-Blame-Input raw; cold-start launchability; --lock-tier/--provider-override/--unlock.
-5. EXTERNAL_SEARCH: 1 cited query hourly (stale 90m) or NO_NEW_WAVE_DELTA if HEAD unchanged.
+3. ORCHESTRATOR_GATE: wakeup --repo . --json; rotate 150m/800/30 or SESSION_COMPACTED; Dedicated T3 Cron Supervisor; NEVER run cron on Main Orchestrator; 1x/hour Web; confirm successor running (--successor-running true); 2-turn VIOLATION (--violation <code>, VIOLATION_ESCALATION_REQUIRED).
+4. STALL_&_PARALLEL: 2-4 lanes; modelSelection (cron); delegate_task; 25m; Anti-Substitution PARTIAL/STUB; runtimeProof.hosts when declared; required runtime capabilities; RUNTIME_CPU_FALLBACK; Never-Blame-Input raw; cold-start launchability (real end-to-end startup and execution appropriate to the project type; fresh rendered UI/output artifacts when UI/visual output exists); --lock-tier/--provider-override/--unlock.
+5. EXTERNAL_SEARCH: 1 cited query or NO_NEW_WAVE_DELTA if HEAD unchanged.
 delta-only <= 12-15 lines; Always allow Turn 1; <= 20-line handoffs; rotate 12-15 wakeups via web-handoff in brand-new chat.`,
   "cron-supervisor": `# Dedicated T3 Cron Supervisor (generic project)
 Use overwatch-cron-sweep <project-id> on own 20-minute thread (everyMs: 1200000, freshSession: true); 20m cron OFF by default: opt-in unattended/overnight only, never auto-schedule; never Main Orchestrator.
-- Run scripts/agent/overwatch.mjs wakeup --repo . --strict --redact-paths --json; t3_thread_list(includeSubagents=true, limit=20); models --verify; session-record.
+- Run overwatch.mjs wakeup --repo . --strict --redact-paths --json; t3_thread_list(includeSubagents=true); models --verify; session-record.
 - One < 500-char t3_thread_send mode: "steer" active timer-loop thread(s) (never on initial launch).
-- Fast-ship: skip per-branch verifiers <=5 files, doc/comment-only, conflict syncs, R2+ fixups; merge green compiled/targeted tests; task-first L3 milestone/release/UI blocks ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF, privacy/frozen-surface leaks, merge conflicts (never comments/doc phrasing). No mid-wave rotation while child workers run: drain active wave first, confirm successor running before settle. Zero Start-Sleep/t3_thread_wait polling loops.
-- t3_queue targetRunId; cancel handled-callback/stale/duplicate only, never blind-cancel; STALE_QUEUE_CALLBACKS/queuedStaleCount; session-record --queued-stale 0 with _handoff/HANDOFF.md; honor SESSION_COMPACTED/compacted; drive.receipt (DRIVE_CODE_STALE_HEAD/DRIVE_CODE_RECEIPT_STALE); never wipe context.
+- Fast-ship: skip per-branch verifiers <=5 files, doc/comment-only, conflict syncs, R2+ fixups; merge green tests; task-first L3 milestone/release/UI blocks ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF, privacy/frozen-surface leaks, merge conflicts (never comments/doc phrasing). No mid-wave rotation while child workers run: drain active wave first, confirm successor running before settle. Zero Start-Sleep/t3_thread_wait polling loops.
+- t3_queue targetRunId; cancel handled-callback/stale/duplicate only, never blind-cancel; STALE_QUEUE_CALLBACKS/queuedStaleCount; session-record --queued-stale 0 with _handoff/HANDOFF.md; honor SESSION_COMPACTED/compacted; drive.receipt (DRIVE_CODE_STALE_HEAD/DRIVE_CODE_RECEIPT_STALE).
 - Confirm running (--successor-running true; SUCCESSOR_NOT_RUNNING); 2-turn VIOLATION (--violation <code>, VIOLATION_ESCALATION_REQUIRED) cleanup; <= 12-15 lines.`,
   "orchestrator-goal": `# Main Orchestrator /goal (generic project)
-Use overwatch-orchestrator <project-id>. Coordinate only; never implement slices.
-- scripts/agent/overwatch.mjs models --repo . --tier <tier> --json -> modelSelection; MODEL_TIER_UNRESOLVED; never guess models or disable providers; --lock-tier/--provider-override/--unlock.
+Use overwatch-orchestrator <project-id>; coordinate only.
+- overwatch.mjs models --repo . --tier <tier> --json -> modelSelection; MODEL_TIER_UNRESOLVED; never guess models or disable providers; --lock-tier/--provider-override/--unlock.
 - Lean Fast-Ship: git diff --check, privacy scan, targeted tests, operator-words; heavy audit --strict/doctor --strict/Diataxis/Drive scans only milestone/release; skip per-branch verifiers <=5 files, doc/comment-only, conflict syncs, R2+ fixups; merge green compiled/targeted tests; task-first L3 milestone/release/UI blocks ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF, privacy/frozen-surface leaks, merge conflicts (never comments/doc phrasing).
-- Worktrees: <=3 disjoint vertical slices; single-owner hotspot config files (package.json, CMakeLists.txt, schemas); dependency-ordered sequential merges; separate frontend/backend remote build locks; clean .cache/briefs/; 1 writer/isolated worktree; .cache/briefs/<lane>.md (< 1,500); edit: deny verifier.
+- Worktrees: <=3 disjoint vertical slices; single-owner hotspot config files (package.json, build configs, schemas); dependency-ordered sequential merges; separate frontend/backend remote build locks when multiple queues exist; clean .cache/briefs/; 1 writer/worktree; briefs .cache/briefs/<lane>.md (<1,500); edit: deny.
 - 20m cron OFF by default (opt-in unattended/overnight only, never auto-schedule); no mid-wave rotation while child workers run (drain active wave first, confirm successor running before settle); zero Start-Sleep/t3_thread_wait polling loops.
-- Rotate >= 150m/>= 800/>= 30 on SESSION_COMPACTED auto-compaction; <= 40-line _handoff/HANDOFF.md; t3_thread_launch successor modelSelection; confirm running (--successor-running true; SUCCESSOR_NOT_RUNNING); 25m.
+- Rotate >=150m/>=800/>=30 or SESSION_COMPACTED; <= 40-line _handoff/HANDOFF.md; successor modelSelection; confirm running (--successor-running true; SUCCESSOR_NOT_RUNNING); 25m.
 - Provider-Blip Hysteresis: orchestrator_capabilities + 1 clean retry before bulk tier -> high-reasoning tier.
-- Steer active timer-loop thread(s) t3_thread_send mode: "steer" (never on initial launch).
-- t3_queue targetRunId; cancel handled-callback/stale/duplicate only, never blind-cancel; drain STALE_QUEUE_CALLBACKS (session-record --queued-stale 0); 2-turn VIOLATION (--violation <code>, VIOLATION_ESCALATION_REQUIRED) cleanup. Blocked/PARTIAL/STUB/DEFERRED block done.
+- Steer active timer-loop thread(s) t3_thread_send mode: "steer" (not on launch).
+- t3_queue targetRunId; cancel handled-callback/stale/duplicate only, never blind-cancel; drain STALE_QUEUE_CALLBACKS (session-record --queued-stale 0); 2-turn VIOLATION (--violation <code>, VIOLATION_ESCALATION_REQUIRED). Blocked/PARTIAL/STUB/DEFERRED block done.
 - <= 12-15 lines; Always allow Turn 1.`,
   "worker-slice": `## Session /goal
-Implement one slice <project-id>: <slice-name> via overwatch-worker; single writer, isolated worktree, disjoint ownership, skeptical checks; cite RESEARCH_EVIDENCE or RESEARCH_NEEDED:.
+Implement one slice <project-id>: <slice-name> via overwatch-worker; single writer, isolated worktree, disjoint, skeptical; cite RESEARCH_EVIDENCE or RESEARCH_NEEDED:.
 - Routine inner loop: git diff --check, privacy scan, targeted tests touched modules, verbatim operator-words; heavy audit --strict/doctor --strict/Diataxis/Drive workspace scans only explicit milestone/release; merge green compiled/targeted tests without per-branch verifier on <=5 files/doc/comment-only/conflict sync/R2+ fixups; commit atomically; clean .cache/briefs/.
-- Raw artifacts + metadata before blaming footage/datasets/hardware; target-host GPU/CUDA/TRT runtime proof (RUNTIME_CPU_FALLBACK); halt queued GPU runs on broken binary, pre-stage next; cold-start launchability (bootstrap/live server/fresh UI).
+- Raw artifacts + logs before blaming inputs/environment/hardware; when declared, verify target-host runtime proof (required runtimes, fail closed RUNTIME_CPU_FALLBACK); cancel/pre-stage queued runs on broken builds; cold-start launchability (real end-to-end startup/execution; fresh UI/output when UI exists).
 - Record before/after on runtime paths; targeted tests; report SHA/files/counts + Blocked/PARTIAL/STUB.\n`,
   "adversarial-verifier": `# Adversarial Verifier (edit: deny)
-Use overwatch-verifier <project-id>; edit: deny read-only; agent-harness gates. Lean Fast-Ship: single task-first L3 review milestone/release/UI; block ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF production code, privacy/frozen-surface leaks, merge conflicts (never comments/doc phrasing); heavy audit --strict/doctor --strict/Diataxis/Drive workspace scans only explicit milestone/release.
+Use overwatch-verifier <project-id>; edit: deny read-only; agent-harness gates. Lean Fast-Ship: task-first L3 review milestone/release/UI; block ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF, privacy/frozen-surface leaks, merge conflicts (never comments/doc phrasing); heavy audit --strict/doctor --strict/Diataxis/Drive scans only milestone/release.
 1. Inspect git diff.
 2. Omission Audit: docs/reference/requirements/operator-words.md.
-3. Wiring & Default-Path Check: live production wiring, Default-ON production wiring, non-mocked E2E default OFF guards; Fresh-Artifact Check (latest patch commit); Target-Host Runtime Proof (runtimeProof.hosts, GPU/CUDA/TRT, RUNTIME_PROOF_MISSING/RUNTIME_CPU_FALLBACK); Never-Blame-Input raw artifacts; Cold-Start Launchability (bootstrap/live server/fresh UI); successor running (--successor-running true).
+3. Wiring & Default-Path Check: live production wiring, Default-ON production wiring, non-mocked E2E default OFF guards + default-path E2E proof; Fresh-Artifact Check (latest patch commit); Target-Host Runtime Proof (when runtimeProof.hosts/required runtimes declared: every declared host on target, no local/degraded fallback, RUNTIME_PROOF_MISSING/RUNTIME_CPU_FALLBACK); Never-Blame-Input raw artifacts; Cold-Start Launchability (real end-to-end startup/execution, fresh UI/output when UI exists); successor running (--successor-running true).
 4. Return APPROVE_MERGE, APPROVE_RELEASE, or HOLD_FOR_FIX.\n`,
 });
 
@@ -1851,12 +1851,12 @@ Read compacted and queuedStaleCount; before settle inspect t3_queue targetRunId;
   "worker-slice": `## Session /goal
 Read {{BRIEF}}.
 - Single writer, isolated worktree, disjoint; skeptical; cite RESEARCH_EVIDENCE or RESEARCH_NEEDED:.
-- Raw artifacts; GPU/CUDA/TRT proof; cold-start launchability (bootstrap/server/fresh UI); measure before/after on runtime paths.
+- Raw artifacts; declared-host runtime proof; cold-start launchability (real startup/execution; fresh UI/output when UI exists); measure before/after.
 - Fast-ship: git diff --check, privacy scan, targeted tests, operator-words; clean .cache/briefs/; commit atomically; Blocked/PARTIAL/STUB.
 `,
   "adversarial-verifier": `# Verifier (edit: deny)
 {{BRIEF}}
-git diff; Omission Audit; Wiring & Default-Path Check (Default-ON wiring); Fresh-Artifact Check; runtimeProof.hosts (CPU fallback); Never-Blame-Input; cold-start launchability.
+Omission Audit; Wiring & Default-Path (Default-ON play); Fresh-Artifact; runtimeProof.hosts if declared, no local fallback; Never-Blame-Input; cold-start (real startup; fresh UI/output if UI).
 L3 milestone/release/UI blocks only functional bugs, failing tests, silent CPU fallback, unwired/default-OFF, privacy leaks, conflicts (never doc phrasing).
 APPROVE_MERGE/APPROVE_RELEASE/HOLD_FOR_FIX.
 `,
@@ -2454,16 +2454,18 @@ export function buildRuntimeProofReport(repoRoot, options = {}) {
     };
   }
   const proof = loaded.proof;
-  const requireAccelerator = proofCfg.requireAccelerator !== false;
+  const requireAccelerator = proofCfg.requireAccelerator === true;
   const maxAgeHours = Number.isFinite(proofCfg.maxProofAgeHours) && proofCfg.maxProofAgeHours > 0
     ? proofCfg.maxProofAgeHours
     : defaults.maxProofAgeHours;
   const minUtilization = Number.isFinite(proofCfg.minGpuUtilizationPercent)
     ? proofCfg.minGpuUtilizationPercent
     : defaults.minGpuUtilizationPercent;
-  const requiredRuntimes = Array.isArray(proofCfg.requiredRuntimes) && proofCfg.requiredRuntimes.length > 0
-    ? proofCfg.requiredRuntimes.filter((name) => typeof name === "string" && name.length > 0)
+  const requiredRuntimes = Array.isArray(proofCfg.requiredRuntimes)
+    ? proofCfg.requiredRuntimes.filter((name) => typeof name === "string" && name.trim().length > 0)
     : defaults.requiredRuntimes;
+  const requiresAccelerator = requireAccelerator
+    || requiredRuntimes.some((name) => name.toLowerCase() === "gpu");
   const maxAgeMs = maxAgeHours * MS_PER_HOUR;
   const warningSet = [];
   const addWarnings = (problems) => {
@@ -2506,11 +2508,20 @@ export function buildRuntimeProofReport(repoRoot, options = {}) {
           });
         }
       }
-      if (requireAccelerator) {
+      const runtimes = entry.runtimes;
+      for (const runtime of requiredRuntimes) {
+        if (!runtimes || typeof runtimes !== "object" || Array.isArray(runtimes) || runtimes[runtime] !== true) {
+          problems.push({
+            code: "RUNTIME_ACCELERATOR_UNLINKED",
+            message: `Runtime proof for host "${host}" does not confirm required runtime/capability "${runtime}" is true.`,
+          });
+        }
+      }
+      if (requiresAccelerator) {
         if (entry.cpuFallback === true) {
           problems.push({
             code: "RUNTIME_CPU_FALLBACK",
-            message: `Runtime proof for host "${host}" reports cpuFallback=true; silent CPU fallback fails closed.`,
+            message: `Runtime proof for host "${host}" reports cpuFallback=true; silent CPU or degraded fallback fails closed.`,
           });
         }
         if (typeof entry.device !== "string" || entry.device.trim().length === 0) {
@@ -2518,15 +2529,6 @@ export function buildRuntimeProofReport(repoRoot, options = {}) {
             code: "RUNTIME_CPU_FALLBACK",
             message: `Runtime proof for host "${host}" must declare a non-empty accelerator device name.`,
           });
-        }
-        const runtimes = entry.runtimes;
-        for (const runtime of requiredRuntimes) {
-          if (!runtimes || typeof runtimes !== "object" || Array.isArray(runtimes) || runtimes[runtime] !== true) {
-            problems.push({
-              code: "RUNTIME_ACCELERATOR_UNLINKED",
-              message: `Runtime proof for host "${host}" does not confirm required runtime "${runtime}" is linked.`,
-            });
-          }
         }
         const utilization = entry.gpuUtilizationPercent;
         if (
@@ -2537,7 +2539,7 @@ export function buildRuntimeProofReport(repoRoot, options = {}) {
         ) {
           problems.push({
             code: "RUNTIME_GPU_IDLE",
-            message: `Runtime proof for host "${host}" has invalid or idle gpuUtilizationPercent (expected finite numeric >= ${minUtilization} and > 0).`,
+            message: `Runtime proof for host "${host}" has invalid or idle gpuUtilizationPercent (expected finite numeric >= max(minGpuUtilizationPercent=${minUtilization}, > 0)).`,
           });
         }
       }
