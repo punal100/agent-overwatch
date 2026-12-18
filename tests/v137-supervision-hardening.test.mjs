@@ -759,7 +759,7 @@ test("v1.3.7 compacted true forces early rotation and compacted false clears it 
   assert.equal(health.rotationRequired, true);
   assert.equal(health.rotationDue, true);
   assert.deepEqual(health.rotationReasons, ["compaction"]);
-  assert.deepEqual(health.warnings, ["SESSION_ROTATION_REQUIRED", "SESSION_COMPACTED"]);
+  assert.deepEqual(health.warnings, ["SESSION_ROTATION_REQUIRED", "SESSION_COMPACTED", "SUCCESSOR_NOT_RUNNING"]);
 
   const repo = tempGitRepo();
   try {
@@ -1417,15 +1417,15 @@ test("v1.3.7 malformed hand-edited session numbers fall back to 0 in health eval
 
 test("v1.3.7 agent-overwatch --help and HELP_TEXT document session-record compacted and queued-stale parity", () => {
   const expectedLine =
-    "agent-overwatch session-record [--repo|--target <dir>] [--started-at <iso>] [--run-count <n>] [--item-count <n>] [--cron-role <role>] [--compacted <true|false>] [--queued-stale <n>] [--reset] [--json]";
+    "agent-overwatch session-record [--repo|--target <dir>] [--started-at <iso>] [--run-count <n>] [--item-count <n>] [--cron-role <role>] [--compacted <true|false>] [--queued-stale <n>] [--successor-running <true|false>] [--reset] [--json]";
   assert.equal(HELP_TEXT.includes(expectedLine), true, "HELP_TEXT must document session-record --compacted and --queued-stale");
-  for (const token of ["--compacted <true|false>", "--queued-stale <n>"]) {
+  for (const token of ["--compacted <true|false>", "--queued-stale <n>", "--successor-running <true|false>"]) {
     assert.equal(HELP_TEXT.includes(token), true, `HELP_TEXT missing ${token}`);
   }
   const res = spawnSync(process.execPath, [BIN_PATH, "--help"], { encoding: "utf8", windowsHide: true });
   assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
   assert.equal(res.stdout.includes(expectedLine), true, "agent-overwatch --help must include the session-record telemetry flags");
-  for (const token of ["--compacted <true|false>", "--queued-stale <n>"]) {
+  for (const token of ["--compacted <true|false>", "--queued-stale <n>", "--successor-running <true|false>"]) {
     assert.equal(res.stdout.includes(token), true, `agent-overwatch --help missing ${token}`);
   }
 });

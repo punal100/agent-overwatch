@@ -90,7 +90,7 @@ Session & Prompt Recording:
   agent-overwatch prompt --kind <role> [--repo|--target <dir>] [--brief-out <path>] [--pointer] [--json]
       Generate canonical skill-anchored prompts (web-schedule, web-instructions, web-handoff, cron-supervisor, orchestrator-goal, worker-slice, adversarial-verifier).
       Example: agent-overwatch prompt --kind web-schedule --repo . --json
-  agent-overwatch session-record [--repo|--target <dir>] [--started-at <iso>] [--run-count <n>] [--item-count <n>] [--cron-role <role>] [--compacted <true|false>] [--queued-stale <n>] [--reset] [--json]
+  agent-overwatch session-record [--repo|--target <dir>] [--started-at <iso>] [--run-count <n>] [--item-count <n>] [--cron-role <role>] [--compacted <true|false>] [--queued-stale <n>] [--successor-running <true|false>] [--reset] [--json]
       Merge session health telemetry into .cache/overwatch-session.json for wakeup rotation cutoffs.
       Example: agent-overwatch session-record --repo . --run-count 1 --item-count 50 --json
   agent-overwatch models [--repo|--target <dir>] --tier <orchestrator|bulk|cron|verifier-high|verifier-bulk> [--json] [--redact] [--redact-paths]

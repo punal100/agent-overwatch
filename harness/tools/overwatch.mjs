@@ -101,6 +101,8 @@ const DEFAULT_T3_CLI_TIMEOUT_MS = 5000;
 const DEFAULT_MIN_SYSTEM_FREE_GIB = 25;
 const DEFAULT_DRIVE_INDEX_MAX_AGE_HOURS = 24;
 const DEFAULT_DRIVE_MIDWAVE_LAG_WARN_HOURS = 6;
+const RUNTIME_PROOF_FUTURE_TOLERANCE_MS = 5 * 60 * 1000;
+const SUCCESSOR_NOT_RUNNING_MESSAGE = "SUCCESSOR_NOT_RUNNING: confirm successor thread status is running via t3_thread_list before settle.";
 const MIN_QUIET_WINDOW_MIN = 30;
 const MS_PER_MINUTE = 60000;
 const MS_PER_HOUR = 3600000;
@@ -177,6 +179,7 @@ const OVERWATCH_KNOWN_FLAGS = Object.freeze([
   "--backlog-open",
   "--compacted",
   "--queued-stale",
+  "--successor-running",
   "--last-research-at",
   "--last-rotation-at",
   "--cron-role",
@@ -1193,6 +1196,8 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
       cronHijackRisk: false,
       cronRotationDue: false,
       cronRotation: null,
+      successorRunning: false,
+      successorGap: false,
       warnings: [],
     };
     if (parseError) {
@@ -1251,6 +1256,11 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
     }
     : null;
 
+  const rotationRequired = rotationReasons.length > 0;
+  const rotationDue = rotationRequired;
+  const successorRunning = state.successorRunning === true;
+  const successorGap = (rotationRequired || rotationDue || compacted) && !successorRunning;
+
   const hasThrashFields = SESSION_THRASH_KEYS.some((key) => Object.prototype.hasOwnProperty.call(state, key));
   const thrash = hasThrashFields
     ? evaluateThrashAndOscillation(state, { repoRoot: repoRoot || process.cwd(), currentHeadSha })
@@ -1274,8 +1284,8 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
     lastRotationAt,
     cronThreadRole,
     thresholds,
-    rotationRequired: rotationReasons.length > 0,
-    rotationDue: rotationReasons.length > 0,
+    rotationRequired,
+    rotationDue,
     rotationReasons,
     stalledWorkers,
     parallelismDeficit,
@@ -1283,6 +1293,8 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
     cronHijackRisk,
     cronRotationDue,
     cronRotation,
+    successorRunning,
+    successorGap,
     warnings: [],
   };
   if (hasThrashFields) health.thrash = thrash;
@@ -1295,6 +1307,14 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
   if (researchStale) health.warnings.push("RESEARCH_STALE");
   if (cronHijackRisk) health.warnings.push("CRON_HIJACK_RISK");
   if (cronRotationDue) health.warnings.push("CRON_ROTATION_DUE");
+  if (successorGap) {
+    health.successor = {
+      code: "SUCCESSOR_NOT_RUNNING",
+      running: false,
+      message: SUCCESSOR_NOT_RUNNING_MESSAGE,
+    };
+    health.warnings.push("SUCCESSOR_NOT_RUNNING");
+  }
   for (const code of thrash.warningCodes) {
     if (!health.warnings.includes(code)) health.warnings.push(code);
   }
@@ -1428,6 +1448,12 @@ function buildSessionFields(session = {}) {
     }
     fields.queuedStaleCount = parseSessionCount(session.queuedStale, "--queued-stale");
   }
+  if (session.successorRunning !== null && session.successorRunning !== undefined) {
+    if (session.successorRunning !== "true" && session.successorRunning !== "false") {
+      throw new SessionRecordError("SESSION_INVALID_ARGS", `Invalid --successor-running "${session.successorRunning}". Expected true or false.`);
+    }
+    fields.successorRunning = session.successorRunning === "true";
+  }
   if (session.lastResearchAt !== null && session.lastResearchAt !== undefined) fields.lastResearchAt = parseSessionIso(session.lastResearchAt, "--last-research-at");
   if (session.lastRotationAt !== null && session.lastRotationAt !== undefined) fields.lastRotationAt = parseSessionIso(session.lastRotationAt, "--last-rotation-at");
   if (session.cronRole !== null && session.cronRole !== undefined) {
@@ -1522,6 +1548,7 @@ export function recordSessionState({ repo = process.cwd(), reset = false, sessio
   };
   if (typeof base.modelTier === "string" && VALID_MODEL_TIERS.includes(base.modelTier)) next.modelTier = base.modelTier;
   if (typeof base.actualModel === "string" && base.actualModel.trim()) next.actualModel = base.actualModel.trim();
+  if (typeof base.successorRunning === "boolean") next.successorRunning = base.successorRunning;
   for (const [key, value] of Object.entries(fields)) {
     if (key === "workerIdleMin") Object.assign(next.workerIdleMin, value);
     else next[key] = value;
@@ -1973,6 +2000,7 @@ export const SESSION_RECORD_HELP = [
   "  --backlog-open <true|false>     Whether the backlog is open",
   "  --compacted <true|false>        Whether early auto-compaction was observed",
   "  --queued-stale <n>              Stale t3_queue callback count",
+  "  --successor-running <true|false>  Whether the successor thread is confirmed running before settle",
   "  --last-research-at <iso>        Last external research timestamp",
   "  --last-rotation-at <iso>        Last orchestrator rotation timestamp",
   "  --cron-role <role>              dedicated-supervisor | main-orchestrator | none",
@@ -2193,6 +2221,280 @@ export function runModelsCli(opts = {}, io = {}) {
   return emit(resolveModelTier({ ...resolverOpts, tier: opts.tier }));
 }
 
+function resolveRepoRelativeFile(repoRoot, relPath) {
+  const root = path.resolve(repoRoot);
+  const verdict = validateSafeRelativePath(relPath);
+  if (!verdict.ok) return { ok: false, reason: "invalid-path" };
+  const segments = verdict.value.split("/");
+  let cur = root;
+  for (const segment of segments) {
+    cur = path.join(cur, segment);
+    const rel = path.relative(root, cur);
+    if (rel === "" || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+      return { ok: false, reason: "escapes-repo" };
+    }
+  }
+  return { ok: true, root, fullPath: cur, relPath: verdict.value };
+}
+
+function loadRuntimeProofFile(repoRoot, proofPath) {
+  const resolved = resolveRepoRelativeFile(repoRoot, proofPath);
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      code: "RUNTIME_PROOF_INVALID",
+      message: `Runtime proof path "${proofPath}" is not a safe repo-relative path.`,
+    };
+  }
+  const segments = resolved.relPath.split("/");
+  let cur = resolved.root;
+  for (let index = 0; index < segments.length; index += 1) {
+    cur = path.join(cur, segments[index]);
+    let st;
+    try {
+      st = fs.lstatSync(cur);
+    } catch (err) {
+      if (err && err.code === "ENOENT") {
+        return {
+          ok: false,
+          code: "RUNTIME_PROOF_MISSING",
+          message: `Runtime proof file "${resolved.relPath}" is missing.`,
+        };
+      }
+      return {
+        ok: false,
+        code: "RUNTIME_PROOF_INVALID",
+        message: `Runtime proof file "${resolved.relPath}" could not be inspected.`,
+      };
+    }
+    if (st.isSymbolicLink()) {
+      return {
+        ok: false,
+        code: "RUNTIME_PROOF_INVALID",
+        message: `Runtime proof path "${resolved.relPath}" must not contain symlinks.`,
+      };
+    }
+    const last = index === segments.length - 1;
+    if (last && !st.isFile()) {
+      return {
+        ok: false,
+        code: "RUNTIME_PROOF_INVALID",
+        message: `Runtime proof path "${resolved.relPath}" must be a regular file.`,
+      };
+    }
+    if (!last && !st.isDirectory()) {
+      return {
+        ok: false,
+        code: "RUNTIME_PROOF_INVALID",
+        message: `Runtime proof path "${resolved.relPath}" has a non-directory ancestor.`,
+      };
+    }
+  }
+  let rootReal;
+  let fullReal;
+  try {
+    rootReal = fs.realpathSync(resolved.root);
+    fullReal = fs.realpathSync(resolved.fullPath);
+  } catch {
+    return {
+      ok: false,
+      code: "RUNTIME_PROOF_INVALID",
+      message: `Runtime proof file "${resolved.relPath}" could not be resolved.`,
+    };
+  }
+  const realRel = path.relative(rootReal, fullReal);
+  const normRoot = process.platform === "win32" ? rootReal.toLowerCase() : rootReal;
+  const normFull = process.platform === "win32" ? fullReal.toLowerCase() : fullReal;
+  const normRel = path.relative(normRoot, normFull);
+  if (!realRel || normRel === ".." || normRel.startsWith(`..${path.sep}`) || path.isAbsolute(normRel)) {
+    return {
+      ok: false,
+      code: "RUNTIME_PROOF_INVALID",
+      message: `Runtime proof file "${resolved.relPath}" escapes the repository root.`,
+    };
+  }
+  let parsed;
+  try {
+    const raw = fs.readFileSync(resolved.fullPath, "utf8").replace(/^\uFEFF/, "");
+    parsed = JSON.parse(raw);
+  } catch {
+    return {
+      ok: false,
+      code: "RUNTIME_PROOF_INVALID",
+      message: `Runtime proof file "${resolved.relPath}" is malformed JSON.`,
+    };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return {
+      ok: false,
+      code: "RUNTIME_PROOF_INVALID",
+      message: `Runtime proof file "${resolved.relPath}" must contain a JSON object.`,
+    };
+  }
+  if (parsed.schemaVersion !== 1) {
+    return {
+      ok: false,
+      code: "RUNTIME_PROOF_INVALID",
+      message: `Runtime proof file "${resolved.relPath}" must declare schemaVersion: 1.`,
+    };
+  }
+  if (!parsed.hosts || typeof parsed.hosts !== "object" || Array.isArray(parsed.hosts)) {
+    return {
+      ok: false,
+      code: "RUNTIME_PROOF_INVALID",
+      message: `Runtime proof file "${resolved.relPath}" must declare a hosts object.`,
+    };
+  }
+  return { ok: true, proof: parsed, relPath: resolved.relPath };
+}
+
+export function buildRuntimeProofReport(repoRoot, options = {}) {
+  const defaults = DEFAULT_HARNESS_CONFIG.runtimeProof;
+  const rawCfg = options && options.runtimeProof !== undefined
+    ? options.runtimeProof
+    : (options && options.cfg && options.cfg.runtimeProof !== undefined ? options.cfg.runtimeProof : defaults);
+  const proofCfg = rawCfg && typeof rawCfg === "object" && !Array.isArray(rawCfg)
+    ? { ...structuredClone(defaults), ...rawCfg }
+    : structuredClone(defaults);
+  const enabled = proofCfg.enabled === true;
+  const declaredHosts = Array.isArray(proofCfg.hosts) ? proofCfg.hosts.filter((host) => typeof host === "string") : [];
+  if (!enabled || declaredHosts.length === 0) {
+    return {
+      enabled,
+      configured: false,
+      declaredHosts,
+      hosts: [],
+      status: "not-configured",
+      ok: true,
+      warnings: [],
+      checks: [],
+    };
+  }
+  const nowMs = Number.isFinite(options && options.nowMs) ? options.nowMs : Date.now();
+  const proofPath = typeof proofCfg.proofPath === "string" ? proofCfg.proofPath.replace(/\\/g, "/") : "";
+  const base = {
+    enabled: true,
+    configured: true,
+    declaredHosts,
+    proofPath,
+    hosts: declaredHosts.slice(),
+  };
+  const loaded = loadRuntimeProofFile(repoRoot, proofPath);
+  if (!loaded.ok) {
+    return {
+      ...base,
+      status: "fail",
+      ok: false,
+      checks: declaredHosts.map((host) => ({
+        host,
+        ok: false,
+        problems: [{ code: loaded.code, message: loaded.message }],
+      })),
+      warnings: [loaded.code],
+    };
+  }
+  const proof = loaded.proof;
+  const requireAccelerator = proofCfg.requireAccelerator !== false;
+  const maxAgeHours = Number.isFinite(proofCfg.maxProofAgeHours) && proofCfg.maxProofAgeHours > 0
+    ? proofCfg.maxProofAgeHours
+    : defaults.maxProofAgeHours;
+  const minUtilization = Number.isFinite(proofCfg.minGpuUtilizationPercent)
+    ? proofCfg.minGpuUtilizationPercent
+    : defaults.minGpuUtilizationPercent;
+  const requiredRuntimes = Array.isArray(proofCfg.requiredRuntimes) && proofCfg.requiredRuntimes.length > 0
+    ? proofCfg.requiredRuntimes.filter((name) => typeof name === "string" && name.length > 0)
+    : defaults.requiredRuntimes;
+  const maxAgeMs = maxAgeHours * MS_PER_HOUR;
+  const warningSet = [];
+  const addWarnings = (problems) => {
+    for (const problem of problems) {
+      if (!warningSet.includes(problem.code)) warningSet.push(problem.code);
+    }
+  };
+  const checks = declaredHosts.map((host) => {
+    const problems = [];
+    if (!Object.prototype.hasOwnProperty.call(proof.hosts, host)) {
+      problems.push({
+        code: "RUNTIME_PROOF_MISSING_HOST",
+        message: `Runtime proof is missing declared host "${host}" (never defaulting to the local host).`,
+      });
+    } else if (!proof.hosts[host] || typeof proof.hosts[host] !== "object" || Array.isArray(proof.hosts[host])) {
+      problems.push({
+        code: "RUNTIME_PROOF_INVALID",
+        message: `Runtime proof entry for declared host "${host}" must be a JSON object.`,
+      });
+    } else {
+      const entry = proof.hosts[host];
+      const checkedAtRaw = entry.checkedAt;
+      const checkedAtMs = typeof checkedAtRaw === "string" ? Date.parse(checkedAtRaw) : NaN;
+      if (!Number.isFinite(checkedAtMs)) {
+        problems.push({
+          code: "RUNTIME_PROOF_STALE",
+          message: `Runtime proof for host "${host}" has a missing or unparseable checkedAt timestamp.`,
+        });
+      } else {
+        const ageMs = nowMs - checkedAtMs;
+        if (ageMs > maxAgeMs) {
+          problems.push({
+            code: "RUNTIME_PROOF_STALE",
+            message: `Runtime proof for host "${host}" is older than maxProofAgeHours=${maxAgeHours}.`,
+          });
+        } else if (ageMs < -RUNTIME_PROOF_FUTURE_TOLERANCE_MS) {
+          problems.push({
+            code: "RUNTIME_PROOF_STALE",
+            message: `Runtime proof for host "${host}" has a checkedAt timestamp in the future.`,
+          });
+        }
+      }
+      if (requireAccelerator) {
+        if (entry.cpuFallback === true) {
+          problems.push({
+            code: "RUNTIME_CPU_FALLBACK",
+            message: `Runtime proof for host "${host}" reports cpuFallback=true; silent CPU fallback fails closed.`,
+          });
+        }
+        if (typeof entry.device !== "string" || entry.device.trim().length === 0) {
+          problems.push({
+            code: "RUNTIME_CPU_FALLBACK",
+            message: `Runtime proof for host "${host}" must declare a non-empty accelerator device name.`,
+          });
+        }
+        const runtimes = entry.runtimes;
+        for (const runtime of requiredRuntimes) {
+          if (!runtimes || typeof runtimes !== "object" || Array.isArray(runtimes) || runtimes[runtime] !== true) {
+            problems.push({
+              code: "RUNTIME_ACCELERATOR_UNLINKED",
+              message: `Runtime proof for host "${host}" does not confirm required runtime "${runtime}" is linked.`,
+            });
+          }
+        }
+        const utilization = entry.gpuUtilizationPercent;
+        if (
+          typeof utilization !== "number"
+          || !Number.isFinite(utilization)
+          || utilization < minUtilization
+          || utilization <= 0
+        ) {
+          problems.push({
+            code: "RUNTIME_GPU_IDLE",
+            message: `Runtime proof for host "${host}" has invalid or idle gpuUtilizationPercent (expected finite numeric >= ${minUtilization} and > 0).`,
+          });
+        }
+      }
+    }
+    addWarnings(problems);
+    return { host, ok: problems.length === 0, problems };
+  });
+  const ok = checks.every((check) => check.ok);
+  return {
+    ...base,
+    status: ok ? "pass" : "fail",
+    ok,
+    checks,
+    warnings: warningSet,
+  };
+}
+
 export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   const repoRoot = path.resolve(opts.repo || process.cwd());
   const cfg = loadHarnessConfig(repoRoot);
@@ -2219,6 +2521,7 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
     currentHeadSha: git.head,
   });
   const requirementBlockAudit = auditRequirementBlocks(repoRoot, { cfg, strict: Boolean(opts.strict) });
+  const runtimeProof = buildRuntimeProofReport(repoRoot, { runtimeProof: cfg.runtimeProof, nowMs });
   const recordedModelTier = sessionState.state && typeof sessionState.state.modelTier === "string"
     ? sessionState.state.modelTier.trim()
     : null;
@@ -2349,6 +2652,7 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
     sessionHealth,
     modelVerification,
     requirementBlockAudit,
+    runtimeProof,
     opencode: { skipped: true, reachable: null, reason: "disabled-in-t3-cockpit" },
     antigravity: { status: "SKIPPED", skipped: true, reason: "disabled-in-t3-cockpit" },
     t3: null,
@@ -2506,6 +2810,9 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   for (const warning of driveReceipt.warnings) {
     if (!warningSet.includes(warning)) warningSet.push(warning);
   }
+  for (const warning of runtimeProof.warnings) {
+    if (!warningSet.includes(warning)) warningSet.push(warning);
+  }
   if (t3CronHijack && !warningSet.includes("CRON_HIJACK_RISK")) warningSet.push("CRON_HIJACK_RISK");
   const modelWarning = modelVerification && modelVerification.ok === false
     ? (modelVerification.code || MODEL_CODES.MISMATCH)
@@ -2534,6 +2841,11 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   if (report.inbox && !report.inbox.skipped && report.inbox.staleReady.length > 0 && !report.inbox.watcherAlive) critical.push("STALE_INBOX_NO_WATCHER");
   if ((sessionHealth.cronHijackRisk === true || t3CronHijack) && !critical.includes("CRON_HIJACK_RISK")) critical.push("CRON_HIJACK_RISK");
   if (sessionHealth.compacted === true && !critical.includes("SESSION_COMPACTED")) critical.push("SESSION_COMPACTED");
+  if (runtimeProof.ok === false) {
+    for (const warning of runtimeProof.warnings) {
+      if (!critical.includes(warning)) critical.push(warning);
+    }
+  }
   if (requirementWarning && !requirementBlockAudit.ok && !critical.includes("REQUIREMENT_BLOCKS")) critical.push("REQUIREMENT_BLOCKS");
   if (cfg.t3WakeupCritical === true) {
     for (const warning of t3Warnings) {
@@ -2542,6 +2854,7 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   }
   if (modelWarning && opts.strict === true && !critical.includes(modelWarning)) critical.push(modelWarning);
   if (sessionHealth.cronRotationDue === true && opts.strict === true && !critical.includes("CRON_ROTATION_DUE")) critical.push("CRON_ROTATION_DUE");
+  if (sessionHealth.successorGap === true && opts.strict === true && !critical.includes("SUCCESSOR_NOT_RUNNING")) critical.push("SUCCESSOR_NOT_RUNNING");
   report.critical = critical;
   report.ok = critical.length === 0;
   return report;
@@ -2584,6 +2897,9 @@ function formatSessionHealthLine(health) {
     const maxRuns = health.thresholds ? health.thresholds.maxCronRuns : DEFAULT_SESSION_THRESHOLDS.maxCronRuns;
     const maxItems = health.thresholds ? health.thresholds.maxCronItems : DEFAULT_SESSION_THRESHOLDS.maxCronItems;
     bits.push(`CRON_ROTATION_DUE(runs=${health.cronRuns}/${maxRuns},items=${health.cronItems}/${maxItems}; rotate the cron thread and run read-only sweeps from repo root)`);
+  }
+  if (health.successorGap === true) {
+    bits.push("SUCCESSOR_NOT_RUNNING(confirm successor thread status is running via t3_thread_list before settle)");
   }
   if (Array.isArray(health.warnings)) {
     for (const code of ["THRASH_TWO_STRIKE", "CHECKPOINT_SHA_UNRESOLVED", "STATE_OSCILLATION_LOOP"]) {
@@ -2661,6 +2977,14 @@ export function formatWakeup(report) {
         ? "clean (0 markers)"
         : `${rb.findings.length} unacknowledged marker(s)${rb.ok ? " (advisory)" : " FAIL"}`);
     lines.push(`Requirement Blocks: ${rbText}`);
+  }
+  if (report.runtimeProof && typeof report.runtimeProof === "object") {
+    const rp = report.runtimeProof;
+    const rpHosts = Array.isArray(rp.declaredHosts) ? rp.declaredHosts : [];
+    const rpHostText = rpHosts.length === 0 ? "none" : rpHosts.join(",");
+    const rpProof = typeof rp.proofPath === "string" && rp.proofPath ? ` proof=${rp.proofPath}` : "";
+    const rpCodes = Array.isArray(rp.warnings) && rp.warnings.length > 0 ? ` codes=${rp.warnings.join(",")}` : "";
+    lines.push(`Runtime Proof: ${rp.status} hosts=${rpHostText}${rpProof}${rpCodes}`);
   }
   if (Array.isArray(report.warnings) && report.warnings.length > 0) lines.push(`Warnings: ${report.warnings.join(", ")}`);
   const d = report.drive;
@@ -4704,6 +5028,7 @@ function parseArgs(argv) {
       backlogOpen: null,
       compacted: null,
       queuedStale: null,
+      successorRunning: null,
       lastResearchAt: null,
       lastRotationAt: null,
       cronRole: null,
@@ -4831,6 +5156,14 @@ function parseArgs(argv) {
     else if (a === "--backlog-open") opts.session.backlogOpen = requireVal(argv, i++, "--backlog-open");
     else if (a === "--compacted") opts.session.compacted = requireVal(argv, i++, "--compacted", { allowNegativeNumber: true });
     else if (a === "--queued-stale") opts.session.queuedStale = requireVal(argv, i++, "--queued-stale", { allowNegativeNumber: true });
+    else if (a === "--successor-running") {
+      const val = argv[i + 1];
+      if (val === undefined || val.startsWith("-")) {
+        throw new SessionRecordError("SESSION_INVALID_ARGS", `Invalid --successor-running "${val ?? ""}". Expected true or false.`);
+      }
+      i += 1;
+      opts.session.successorRunning = val;
+    }
     else if (a === "--last-research-at") opts.session.lastResearchAt = requireVal(argv, i++, "--last-research-at");
     else if (a === "--last-rotation-at") opts.session.lastRotationAt = requireVal(argv, i++, "--last-rotation-at");
     else if (a === "--cron-role") opts.session.cronRole = requireVal(argv, i++, "--cron-role");
@@ -5050,7 +5383,8 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
         out(JSON.stringify(visible, null, 2));
       } else {
         const state = visible.state;
-        out(`Session record: ${visible.stateFile} updatedAt=${state.updatedAt} runs=${state.runCount} items=${state.itemCount} cronRuns=${state.cronRuns} cronItems=${state.cronItems} workers=${state.activeWorkers} verifiers=${state.activeVerifiers} compacted=${state.compacted} queuedStale=${state.queuedStaleCount}`);
+        const successorText = typeof state.successorRunning === "boolean" ? ` successorRunning=${state.successorRunning}` : "";
+  out(`Session record: ${visible.stateFile} updatedAt=${state.updatedAt} runs=${state.runCount} items=${state.itemCount} cronRuns=${state.cronRuns} cronItems=${state.cronItems} workers=${state.activeWorkers} verifiers=${state.activeVerifiers} compacted=${state.compacted} queuedStale=${state.queuedStaleCount}${successorText}`);
       }
       return 0;
     } catch (nextErr) {

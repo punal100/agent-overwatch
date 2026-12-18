@@ -132,6 +132,8 @@ test("v1.3.3 session health reports the documented absent-state shape with safe 
     cronHijackRisk: false,
     cronRotationDue: false,
     cronRotation: null,
+    successorRunning: false,
+    successorGap: false,
     warnings: [],
   });
   assert.deepEqual(sessionHealthThresholds(DEFAULT_HARNESS_CONFIG), { ...DEFAULT_SESSION_THRESHOLDS });
@@ -1113,6 +1115,7 @@ test("v1.3.3 wakeup exposes requirementBlockAudit and rotationDue, and strict fa
         startedAt: new Date(Date.now() - 15 * 60000).toISOString(),
         lastResearchAt: new Date().toISOString(),
         runCount: 30,
+        successorRunning: "true",
       },
     });
     const rotating = await collectWakeup({ repo, minSystemFreeGiB: 0.001 });

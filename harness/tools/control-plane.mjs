@@ -82,6 +82,7 @@ const NESTED_OBJECT_KEYS = Object.freeze({
   requirements: Object.freeze(["operatorWordsPath", "archiveDir", "requirementDir", "goalPromptsPath", "ignorePathRegexes"]),
   drive: Object.freeze(["midwaveLagWarnHours"]),
   sessionHealth: Object.freeze(["maxCronRuns", "maxCronItems", "protectedCronWorktreeBranches"]),
+  runtimeProof: Object.freeze(["enabled", "hosts", "requireAccelerator", "requiredRuntimes", "minGpuUtilizationPercent", "proofPath", "maxProofAgeHours"]),
 });
 const PROMPT_HYGIENE_OBJECT_KEYS = Object.freeze(["enabled", "foreignProjectTerms", "maxNegativeConstraintRatio", "maxNegativeLines", "maxInlinePromptChars"]);
 const DEFAULT_ON_WIRING_OBJECT_KEYS = Object.freeze(["enabled", "include", "exclude", "allowPatterns"]);

@@ -460,7 +460,7 @@ export const SUBCOMMAND_HELP = {
   },
   "session-record": {
     purpose: "Merge session health telemetry into .cache/overwatch-session.json for wakeup rotation cutoffs.",
-    usage: "[--repo|--target <dir>] [--started-at <iso>] [--run-count <n>] [--item-count <n>] [--cron-runs <n>] [--cron-items <n>] [--compacted <true|false>] [--queued-stale <n>] [--cron-role <role>] [--reset] [--json]",
+    usage: "[--repo|--target <dir>] [--started-at <iso>] [--run-count <n>] [--item-count <n>] [--cron-runs <n>] [--cron-items <n>] [--compacted <true|false>] [--queued-stale <n>] [--successor-running <true|false>] [--cron-role <role>] [--reset] [--json]",
     options: [
       ...GLOBAL_OPTIONS,
       { flag: "--started-at <iso>", description: "Session start timestamp (ISO 8601)." },
@@ -474,6 +474,7 @@ export const SUBCOMMAND_HELP = {
       { flag: "--backlog-open <true|false>", description: "Whether the backlog is open." },
       { flag: "--compacted <true|false>", description: "Whether early auto-compaction was observed." },
       { flag: "--queued-stale <n>", description: "Stale t3_queue callback count." },
+      { flag: "--successor-running <true|false>", description: "Whether the successor thread is confirmed running before settle (warns SUCCESSOR_NOT_RUNNING on rotation when not true)." },
       { flag: "--last-research-at <iso>", description: "Last external research timestamp." },
       { flag: "--last-rotation-at <iso>", description: "Last orchestrator rotation timestamp." },
       { flag: "--cron-role <role>", description: "dedicated-supervisor | main-orchestrator | none." },
