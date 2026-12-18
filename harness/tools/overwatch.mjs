@@ -1621,75 +1621,39 @@ prompt.
 Generate this prompt with: node scripts/agent/overwatch.mjs prompt --kind web-handoff
 `,
   "web-schedule": `# Web Supervision Schedule (generic project)
-
-Web Supervisor <project-id> (scheduled/fast tier). Invoke \`supervisor-workflows\`
-(\`hourly-wakeup\`/\`supervision-check\`), \`pc-dev-workspace\`, \`t3-code-agent\`,
-\`project-drive-sync\`, and \`web-session-handoff\` on every tick. Enforce single-project scope lock:
-pass \`projectId\` and use \`allProjects=true\` only when explicitly asked for a cross-project
-fleet view. Sync \`overwatch-*\` role skills via \`agent-overwatch skills sync --apply\`.
-
-1. QUEUE_CLEANUP: inspect \`t3_queue\` (message + \`targetRunId\`) per \`t3-code-agent\` steer
-   and safe drain rules. Steer active timer-loop thread(s) via \`t3_thread_send\` explicit
-   \`mode: "steer"\` (default; never use mode: "steer" for initial t3_thread_launch or worker
-   launches; queue/restart only when intentionally queueing or restarting). Cancel only
-   verified handled-callback/stale/duplicate callbacks, never blind-cancel live work, promote
-   follow-ups, surface \`STALE_QUEUE_CALLBACKS\`/\`queuedStaleCount\`, and clear via
-   \`session-record --queued-stale 0\` only after evidence in \`_handoff/HANDOFF.md\`.
-2. DRIVE_RECEIPT: verify live \`code/_DRIVE_SYNC_RECEIPT.json\` SHA vs \`HEAD\` (raw \`.md\`
-   \`INDEX.md\` + \`docs/\` + \`--audit-workspace\`). Treat \`DRIVE_CODE_MIDWAVE_LAG\` as advisory
-   for clean receipts behind \`HEAD\`; surface \`DRIVE_CODE_STALE_HEAD\` and
-   \`DRIVE_CODE_RECEIPT_STALE\`.
-3. ORCHESTRATOR_GATE: \`node scripts/agent/overwatch.mjs wakeup --repo . --json\` is
-   single-plane T3 telemetry; open with \`Verified against:\`. Rotate at \`>= 150m\`,
-   \`>= 800\` items, \`>= 30\` runs, or \`SESSION_COMPACTED\` early auto-compaction. Keep the
-   Dedicated Cron Supervisor healthy; NEVER run cron on the Main Orchestrator; use
-   \`1x/hour\` Web cadence when a 20m T3 cron is active.
-4. STALL_&_PARALLEL: \`2-4\` lanes, explicit \`modelSelection\` via
-   \`overwatch.mjs models --tier <tier>\` (tiers include \`cron\`), event-driven
-   \`delegate_task\`, \`25m\` watchdog, Anti-Substitution (\`Blocked\`/\`PARTIAL\`/\`STUB\`).
-5. EXTERNAL_SEARCH: one cited query hourly (stale \`>= 90m\`), or \`NO_NEW_WAVE_DELTA\` only
-   when HEAD and all lanes are unchanged.
-
-emit delta-only \`<= 12\` lines when healthy; \`1x hourly\` max; rotate \`12-15 wakeups via web-handoff\`
-(\`node scripts/agent/overwatch.mjs prompt --kind web-handoff\`) in a brand-new chat.
-`,
-  "cron-supervisor": `# Dedicated T3 Cron Supervisor (generic project)
-
-Use \`overwatch-cron-sweep\` for <project-id> on your own 20-minute thread (\`everyMs: 1200000\`, \`freshSession: true\`); never bind to the Main Orchestrator.
-
-- \`node scripts/agent/overwatch.mjs wakeup --repo . --strict --redact-paths --json\`; one \`t3_thread_list(includeSubagents=true, limit=20)\`; \`overwatch.mjs models --verify --tier <tier> --actual <spec>\`; \`session-record --repo . --json\`.
-- Healthy: exit quietly. Actionable: one \`< 500\`-char \`t3_thread_send\` with explicit \`mode: "steer"\` (never use mode: "steer" for initial t3_thread_launch or worker launches; queue/restart only when intentionally queueing or restarting) to active timer-loop thread(s).
-- Before \`settle\`, inspect \`t3_queue\` (\`targetRunId\`), cancel only verified handled-callback/stale/duplicate callbacks, never blind-cancel live work, promote follow-ups, drain \`STALE_QUEUE_CALLBACKS\` / \`queuedStaleCount\` (\`session-record --queued-stale 0\` after evidence in \`_handoff/HANDOFF.md\`); honor \`SESSION_COMPACTED\`, \`compacted\`, and \`drive.receipt\` (\`DRIVE_CODE_STALE_HEAD\` / \`DRIVE_CODE_RECEIPT_STALE\`); never wipe active context.
-`,
-  "orchestrator-goal": `# Thin Main Orchestrator /goal (generic project)
-
-Use \`overwatch-orchestrator\` for <project-id>. Coordinate only; never implement or clean up slices.
-
-- Resolve launches with \`node scripts/agent/overwatch.mjs models --repo . --tier <tier> --json\`; pass \`modelSelection\` verbatim, fail closed on \`MODEL_TIER_UNRESOLVED\`, never guess models or disable providers.
-- Keep \`1\` writer per isolated worktree, write specs to \`.cache/briefs/<lane>.md\`, dispatch \`< 1,500\`-char pointers, and gate every diff behind an independent read-only \`edit: deny\` verifier.
-- Rotate at \`>= 150m\`, \`>= 800\` items, \`>= 30\` runs, or \`SESSION_COMPACTED\`; write a \`<= 40\`-line \`_handoff/HANDOFF.md\`, launch successor with \`t3_thread_launch\`, watch lanes at \`25m\`.
-- Provider-Blip Hysteresis: verify \`orchestrator_capabilities\` and spend \`1\` clean retry before failing \`bulk tier\` to \`high-reasoning tier\`; never log unverified outages.
-- Steer active timer-loop thread(s) with \`t3_thread_send\` explicit \`mode: "steer"\` (default); never use mode: "steer" for initial t3_thread_launch or worker launches; queue/restart only when intentionally queueing or restarting.
-- Before \`settle\`, inspect \`t3_queue\` (\`targetRunId\`), cancel only verified handled-callback/stale/duplicate callbacks, never blind-cancel live work, promote follow-ups, and drain \`STALE_QUEUE_CALLBACKS\` (\`session-record --queued-stale 0\` after evidence in \`_handoff/HANDOFF.md\`). Blocked/PARTIAL/STUB/DEFERRED block completion.
-`,
+Web Supervisor <project-id> (scheduled/fast tier). Load \`supervisor-workflows\` (\`hourly-wakeup\`/\`supervision-check\`), \`pc-dev-workspace\`, \`t3-code-agent\`, \`project-drive-sync\`, \`web-session-handoff\`; single-project scope lock (\`projectId\`; \`allProjects=true\` only explicit fleet view).
+1. QUEUE_CLEANUP: \`t3_queue\` (\`targetRunId\`); steer active timer-loop thread(s) \`t3_thread_send\` \`mode: "steer"\` (never use mode: "steer" for initial t3_thread_launch or worker launches; queue/restart only when intentionally queueing or restarting); cancel handled-callback/stale/duplicate only, never blind-cancel, promote, drain \`STALE_QUEUE_CALLBACKS\`/\`queuedStaleCount\`, clear \`session-record --queued-stale 0\` after \`_handoff/HANDOFF.md\`.
+2. DRIVE_RECEIPT: \`code/_DRIVE_SYNC_RECEIPT.json\` SHA vs \`HEAD\`; raw \`.md\` \`INDEX.md\`+\`docs/\`+\`--audit-workspace\`; \`DRIVE_CODE_MIDWAVE_LAG\` advisory; \`DRIVE_CODE_STALE_HEAD\`; \`DRIVE_CODE_RECEIPT_STALE\`.
+3. ORCHESTRATOR_GATE: \`node scripts/agent/overwatch.mjs wakeup --repo . --json\` single-plane T3 telemetry; \`Verified against:\`; rotate \`>= 150m\`/\`>= 800\`/\`>= 30\` or \`SESSION_COMPACTED\` auto-compaction; Dedicated Cron Supervisor; NEVER run cron on Main Orchestrator; \`1x/hour\` Web with 20m cron; confirm successor \`running\` (\`--successor-running true\`) pre-settle; 2-turn \`VIOLATION\` (\`--violation <code>\`, \`VIOLATION_ESCALATION_REQUIRED\`) cleanup.
+4. STALL_&_PARALLEL: \`2-4\` lanes, \`modelSelection\` via \`overwatch.mjs models --tier <tier>\` incl \`cron\`, \`delegate_task\`, \`25m\` watchdog, Anti-Substitution (\`Blocked\`/\`PARTIAL\`/\`STUB\`); target-host runtime proof (\`runtimeProof.hosts\`, GPU/CUDA/TRT, \`RUNTIME_CPU_FALLBACK\`), Never-Blame-Input raw, cold-start launchability, quota-lock \`--lock-tier\`/\`--provider-override\`/\`--unlock\`.
+5. EXTERNAL_SEARCH: 1 cited query hourly (stale \`>= 90m\`) or \`NO_NEW_WAVE_DELTA\` if HEAD/lanes unchanged.
+emit delta-only \`<= 12-15\` lines; \`Always allow\` Turn 1; \`<= 20\`-line handoffs; \`1x hourly\` max; rotate \`12-15 wakeups via web-handoff\` (prompt --kind web-handoff) in brand-new chat.`,
+"cron-supervisor": `# Dedicated T3 Cron Supervisor (generic project)
+Use \`overwatch-cron-sweep\` <project-id> on own 20-minute thread (\`everyMs: 1200000\`, \`freshSession: true\`); never Main Orchestrator.
+- \`node scripts/agent/overwatch.mjs wakeup --repo . --strict --redact-paths --json\`; \`t3_thread_list(includeSubagents=true, limit=20)\`; \`models --verify\`; \`session-record\`.
+- Healthy: quiet. Actionable: one \`< 500\`-char \`t3_thread_send\` \`mode: "steer"\` active timer-loop thread(s) (never use mode: "steer" for initial t3_thread_launch or worker launches; queue/restart only when intentionally queueing or restarting).
+- Pre-\`settle\`, \`t3_queue\` (\`targetRunId\`), cancel handled-callback/stale/duplicate only, never blind-cancel, \`STALE_QUEUE_CALLBACKS\`/\`queuedStaleCount\` (\`session-record --queued-stale 0\`, \`_handoff/HANDOFF.md\`); honor \`SESSION_COMPACTED\`/\`compacted\`/\`drive.receipt\` (\`DRIVE_CODE_STALE_HEAD\`/\`DRIVE_CODE_RECEIPT_STALE\`); never wipe active context.
+- Confirm successor \`running\` (\`--successor-running true\`) pre-settle (\`SUCCESSOR_NOT_RUNNING\`); 2-turn \`VIOLATION\` (\`--violation <code>\`, \`VIOLATION_ESCALATION_REQUIRED\`) cleanup.`,
+  "orchestrator-goal": `# Main Orchestrator /goal (generic project)
+Use \`overwatch-orchestrator\` <project-id>. Coordinate only; never implement slices.
+- \`node scripts/agent/overwatch.mjs models --repo . --tier <tier> --json\` -> \`modelSelection\`; fail \`MODEL_TIER_UNRESOLVED\`; never guess models or disable providers.
+- \`1\` writer/isolated worktree; \`.cache/briefs/<lane>.md\` (\`< 1,500\`); \`edit: deny\` verifier. Split-by-Audit-Type: \`bulk tier\` Round-2+ math/CUDA/geometry/concurrency; visual/UI audits, doc-alignment/Diataxis audits, milestone/release code audits on Read-Only high-reasoning tier.
+- Rotate \`>= 150m\`/\`>= 800\`/\`>= 30\` or \`SESSION_COMPACTED\` auto-compaction; \`<= 40\`-line \`_handoff/HANDOFF.md\`; \`t3_thread_launch\` successor \`modelSelection\`; confirm \`running\` via \`t3_thread_list\` (\`--successor-running true\`) pre-settle (\`SUCCESSOR_NOT_RUNNING\`); \`25m\`.
+- Provider-Blip Hysteresis: \`orchestrator_capabilities\` + 1 clean retry before \`bulk tier\` -> \`high-reasoning tier\`.
+- Steer active timer-loop thread(s) with \`t3_thread_send\` \`mode: "steer"\` default (never use mode: "steer" for initial t3_thread_launch or worker launches; queue/restart only when intentionally queueing or restarting).
+- Pre-\`settle\`, \`t3_queue\` (\`targetRunId\`), cancel handled-callback/stale/duplicate only, never blind-cancel, drain \`STALE_QUEUE_CALLBACKS\` (\`session-record --queued-stale 0\`, \`_handoff/HANDOFF.md\`); 2-turn \`VIOLATION\` (\`--violation <code>\`, \`VIOLATION_ESCALATION_REQUIRED\`) cleanup; quota-lock \`--lock-tier\`/\`--provider-override\`/\`--unlock\`. Blocked/PARTIAL/STUB/DEFERRED block completion.
+- \`<= 12-15\`-line replies, \`Always allow\` Turn 1.`,
   "worker-slice": `## Session /goal
-
-Implement one slice for <project-id>: <slice-name> using the \`overwatch-worker\` skill.
-
-- Work only in your isolated git worktree on branch <branch-name>; own exactly <file-1>, <file-2> as single writer (disjoint ownership, skeptical checks).
-- Cite \`RESEARCH_EVIDENCE\` or emit \`RESEARCH_NEEDED:\` when evidence is unavailable; never guess APIs. Record before/after measurements for runtime changes.
-- Run targeted tests + repo gates, commit atomically, report commit SHA, files, test counts, and Blocked/PARTIAL/STUB marker.
-`,
+Implement one slice <project-id>: <slice-name> via \`overwatch-worker\`; single writer, isolated worktree, disjoint ownership, skeptical checks; cite \`RESEARCH_EVIDENCE\` or \`RESEARCH_NEEDED:\`.
+- Raw metadata/artifacts (dimensions, checksums, decode, logs) before blaming footage/datasets/hardware; target-host GPU/CUDA/TRT runtime proof (\`RUNTIME_CPU_FALLBACK\`); halt queued GPU runs on broken binary, pre-stage next; cold-start launchability (bootstrap/live server/fresh UI).
+- Record before/after on runtime paths; targeted tests + gates; commit atomically; report SHA/files/counts + Blocked/PARTIAL/STUB.\n`,
   "adversarial-verifier": `# Adversarial Verifier (read-only, edit: deny)
-
-Use \`overwatch-verifier\` for <project-id>. Read-only (\`edit: deny\`): never modify, format, or delete files.
-
-1. Inspect the real \`git diff\` including staged and untracked files.
-2. Run repository \`agent-harness\` gates and targeted tests; record commands and counts.
-3. Apply the three verifier gates: Omission Audit against \`docs/reference/requirements/operator-words.md\`, Wiring & Default-Path Check (live production wiring, Default-ON production wiring for verified operator-mandated features, non-mocked E2E for default OFF guards, reject parked default=false/legacy dual paths unless the operator asked for opt-in), and Fresh-Artifact Check (artifacts built after the latest patch commit).
-4. Check edge cases, hardcodes, privacy leaks, Diataxis purity, and Split-by-Audit-Type routing.
-5. Return one verdict: \`APPROVE_MERGE\`, \`APPROVE_RELEASE\`, or \`HOLD_FOR_FIX\`, with \`file:line\` evidence.
-`,
+Use \`overwatch-verifier\` <project-id>; \`edit: deny\` read-only, never edit; re-run \`agent-harness\` gates.
+1. Inspect \`git diff\` (staged/untracked); record commands/counts; Split-by-Audit-Type.
+2. Omission Audit: \`docs/reference/requirements/operator-words.md\`.
+3. Wiring & Default-Path Check: live production wiring, Default-ON production wiring (operator-mandated verified features), non-mocked E2E for default OFF guards, reject parked default=false/legacy dual-path unless operator-requested opt-in; Fresh-Artifact Check (latest patch commit); Target-Host Runtime Proof (\`runtimeProof.hosts\`/Compute Lease, GPU/CUDA/TRT, non-zero utilization, fail closed \`RUNTIME_PROOF_MISSING\`/\`RUNTIME_CPU_FALLBACK\`); Never-Blame-Input raw artifacts; Cold-Start Launchability (bootstrap/live server/fresh UI); successor \`running\` (\`--successor-running true\`).
+4. Edge cases, hardcodes, privacy, Diataxis, successor \`running\`.
+5. Return \`APPROVE_MERGE\`, \`APPROVE_RELEASE\`, or \`HOLD_FOR_FIX\` with \`file:line\` evidence.\n`,
 });
 
 export const PROMPT_POINTER_MAX_CHARS = 1500;
@@ -1735,20 +1699,20 @@ INDEX.md, docs/, operator-words.md, TODO.md, opens with Verified against:, STOP.
 
 Brief: {{BRIEF}}
 
-Enforce single-project scope lock: pass projectId; allProjects=true only if asked. Load
-all five skills: pc-dev-workspace, t3-code-agent, project-drive-sync, supervisor-workflows,
-web-session-handoff. Follow t3-code-agent for steer/queue rules. Steer active timer-loop thread(s)
-via t3_thread_send mode: "steer" (default; not on launch; queue/restart only if intentional).
-Emit all 5 fields non-empty: QUEUE_CLEANUP (t3_queue targetRunId; handled-callback/stale/duplicate
-only; never blind-cancel), DRIVE_RECEIPT (code/_DRIVE_SYNC_RECEIPT.json SHA vs HEAD;
-DRIVE_CODE_MIDWAVE_LAG advisory; DRIVE_CODE_STALE_HEAD; DRIVE_CODE_RECEIPT_STALE; INDEX.md + docs/),
-ORCHESTRATOR_GATE (wakeup --repo . --json; single-plane T3 telemetry; rotate 150m/800/30 or
-SESSION_COMPACTED; Dedicated Cron Supervisor; NEVER run cron on Main Orchestrator; 1x/hour Web
-when 20m T3 cron active), STALL_&_PARALLEL (2-4 lanes; explicit modelSelection via
-overwatch.mjs models --tier <tier> incl cron; 25m watchdog; event-driven delegate_task;
-Anti-Substitution PARTIAL/STUB), EXTERNAL_SEARCH (1 cited query hourly, stale 90m, or
-NO_NEW_WAVE_DELTA only if unchanged). emit delta-only <=12 lines when healthy; rotate every
-12-15 wakeups via web-handoff in a brand-new chat.
+single-project scope lock: pass projectId; allProjects=true only if asked. Load all five skills:
+pc-dev-workspace, t3-code-agent, project-drive-sync, supervisor-workflows, web-session-handoff.
+Follow t3-code-agent steer/queue rules. Steer active timer-loop thread(s) via t3_thread_send
+mode: "steer" (default; not on launch; queue/restart if intentional). Emit 5 fields: QUEUE_CLEANUP
+(t3_queue targetRunId; handled-callback/stale/duplicate only; never blind-cancel), DRIVE_RECEIPT
+(code/_DRIVE_SYNC_RECEIPT.json SHA vs HEAD; DRIVE_CODE_MIDWAVE_LAG advisory; DRIVE_CODE_STALE_HEAD;
+DRIVE_CODE_RECEIPT_STALE; INDEX.md + docs/), ORCHESTRATOR_GATE (wakeup --repo . --json; single-plane
+T3 telemetry; rotate 150m/800/30 or SESSION_COMPACTED; Dedicated Cron Supervisor; 1x/hour Web when
+20m T3 cron active), STALL_&_PARALLEL (2-4 lanes; explicit modelSelection via overwatch.mjs models
+--tier <tier> incl cron; 25m watchdog; event-driven delegate_task; Anti-Substitution PARTIAL/STUB),
+EXTERNAL_SEARCH (1 cited query hourly, stale 90m, or NO_NEW_WAVE_DELTA only if unchanged).
+Confirm successor running (--successor-running true) before settle; 2-turn VIOLATION
+(--violation <code>, VIOLATION_ESCALATION_REQUIRED) -> cleanup worker; emit delta-only <=12-15 lines
+when healthy; Always allow Turn 1; <=20-line handoffs; rotate every 12-15 wakeups via web-handoff in brand-new chat.
 `,
   "cron-supervisor": `# Dedicated T3 Cron Supervisor pointer
 
@@ -1758,47 +1722,38 @@ Run every ${DEFAULT_T3_CRON_INTERVAL_MIN} minutes (everyMs: ${DEFAULT_T3_CRON_IN
 freshSession: true on your OWN thread, never bound to the Main Orchestrator.
 Discover the active Main Orchestrator with t3_thread_list, then evaluate
 node scripts/agent/overwatch.mjs wakeup --repo . --json. Steer active timer-loop thread(s)
-via t3_thread_send mode: "steer" (default; lands in active turn, not behind timer
-wakeups; queue/restart only if intentional; not on launch). Read compacted and
-queuedStaleCount from sessionHealth; before settling inspect t3_queue message +
+via t3_thread_send mode: "steer" (default; not on launch; queue/restart if intentional).
+Read compacted and queuedStaleCount from sessionHealth; before settling inspect t3_queue message +
 targetRunId and safely cancel ONLY verified handled-callback/stale/duplicate callbacks
-(never blind-cancel live/unhandled work; promote follow-ups; STALE_QUEUE_CALLBACKS;
-clear via session-record --queued-stale 0 only after genuine drain with evidence in
-_handoff/HANDOFF.md); honor SESSION_COMPACTED for immediate rotation even when
-age < 150m, items < 800, and runs < 30; inspect drive.receipt and report
+(never blind-cancel; promote follow-ups; STALE_QUEUE_CALLBACKS; clear via
+session-record --queued-stale 0 after genuine drain with evidence in _handoff/HANDOFF.md);
+honor SESSION_COMPACTED for immediate rotation; inspect drive.receipt and report
 DRIVE_CODE_STALE_HEAD / DRIVE_CODE_RECEIPT_STALE. Rotate via _handoff/HANDOFF.md and
-t3_thread_launch with explicit modelSelection. Settle the old thread only after the
-handoff is durable; never wipe active context.
+t3_thread_launch with explicit modelSelection; settle the old thread only after the
+handoff is durable and successor is confirmed running (--successor-running true); escalate
+2-turn VIOLATION (--violation <code>, VIOLATION_ESCALATION_REQUIRED) -> cleanup worker;
+emit <=12-15 line replies. Never wipe active context.
 `,
-  "orchestrator-goal": `Orchestrator
-
-{{BRIEF}}
-
-- modelSelection; SESSION_COMPACTED <150m/800/30.
-- Thin coordinator: delegate all slices.
+  "orchestrator-goal": `Thin coordinator: delegate all slices; SESSION_COMPACTED. {{BRIEF}}
 - Provider-Blip Hysteresis: orchestrator_capabilities + 1 clean retry.
-- No PARTIAL/STUB.
-- active timer-loop thread(s): t3_thread_send mode: "steer" default; queue/restart if intended; not on launch.
-- t3_queue handled-callback: targetRunId; cancel verified stale/duplicate only; never blind-cancel live; promote.
+- active timer-loop thread(s): t3_thread_send mode: "steer" default; not on launch.
+- t3_queue handled-callback/targetRunId: cancel verified stale/duplicate only; never blind-cancel.
+- --successor-running true before settle; 2-turn --violation <code>; <=12-15 lines; Always allow Turn 1.
 `,
   "worker-slice": `## Session /goal
 
-Read the full slice brief at {{BRIEF}} before editing.
+Read {{BRIEF}}.
 
-- Single writer, isolated worktree, explicit disjoint ownership; skeptical checks.
-- Cite RESEARCH_EVIDENCE (or RESEARCH_NEEDED: <topic>); measure before/after on
-  runtime paths.
-- Commit atomically; no PARTIAL, STUB, or silent Blocked.
+- Single writer, isolated worktree, disjoint ownership.
+- Cite RESEARCH_EVIDENCE (or RESEARCH_NEEDED: <topic>); measure before/after on runtime paths.
+- Raw artifacts before blaming input; target-host GPU/CUDA/TRT proof; halt queued GPU runs on broken binary, pre-stage next; cold-start launchability (bootstrap/server/fresh UI); commit atomically; surface Blocked/PARTIAL/STUB.
 `,
-  "adversarial-verifier": `# Adversarial Verifier pointer (edit: deny)
+  "adversarial-verifier": `# Adversarial Verifier (edit: deny)
 
-Full brief: {{BRIEF}}
+{{BRIEF}}
 
-- Inspect real git diff; run tests, invariants, Omission Audit, Wiring & Default-Path
-  Check (Default-ON wiring, non-mocked E2E), Fresh-Artifact Check;
-  apply Split-by-Audit-Type.
-- Probe edge cases, hardcodes, privacy leaks, silent PARTIAL/STUB.
-- Check Diataxis purity; do not edit files.
+- git diff + tests; Omission Audit; Wiring & Default-Path Check (Default-ON wiring, non-mocked E2E); Fresh-Artifact Check; Split-by-Audit-Type.
+- Target-host runtime proof (runtimeProof.hosts, GPU/CUDA/TRT, CPU fallback), Never-Blame-Input raw checks, cold-start launchability; edge cases, privacy, Diataxis; PARTIAL/STUB.
 - Return APPROVE_MERGE, APPROVE_RELEASE, or HOLD_FOR_FIX.
 `,
 });

@@ -19,6 +19,8 @@ Owned by `web-session-handoff`. Load the standing `Skills` (`pc-dev-workspace`, 
 - Emit `<= 20` lines: generic `<project-id>`, repository paths, the raw `.md` `INDEX.md` path, mandatory `docs/` paths, and active document locations.
 - Keep to `<= 5` standing constraints or rejected dead ends, each with an explicit `WHY`.
 - One `KNOWN GAP:` line per unverified, blocked, or open item; zero pasted logs, code dumps, transcript excerpts, or cached status prose.
+- **Approval & reply friction:** keep delta-only replies `<= 12-15` lines, use `Always allow` on Turn 1, and keep handoffs `<= 20` lines to prevent `100+`-click approval churn and early context rot.
+- **Successor-before-settle:** confirm the successor is `running` via `t3_thread_list` (`session-record --successor-running true`, `SUCCESSOR_NOT_RUNNING`) before stopping, settling, or archiving (no 0-active-session gap); escalate a repeated `VIOLATION` on 2 consecutive turns (`session-record --violation <code>`, `VIOLATION_ESCALATION_REQUIRED`) to a bounded cleanup worker.
 - A fresh session with zero prior conversation memory must orient solely from pointers plus live tools; if it needs the old transcript, Step 1 is incomplete and the pointer prompt is rejected.
 
 ## Incoming Verification & Stop
@@ -35,7 +37,7 @@ Owned by `web-session-handoff`. Load the standing `Skills` (`pc-dev-workspace`, 
 | Paste logs, code dumps, or a narrative recap into the handoff prompt | The successor inherits stale claims and stops verifying live state |
 | Seed AI-written prose into `docs/reference/requirements/operator-words.md` | Rank-1 authority must stay verbatim operator wording |
 | Skip Step 1 because the pointer prompt "already explains it" | Unflushed decisions and rejected dead ends are lost at the session boundary |
-| Exceed `<= 20` pointer lines or `<= 5` constraints/dead ends with `WHY` | Long handoffs recreate the context rot they were meant to prevent |
+| Exceed `<= 20` pointer lines or `<= 5` constraints/dead ends with `WHY` | Long handoffs recreate the context rot they were meant to prevent; pair with `Always allow` Turn 1 and `<= 12-15`-line replies to avoid `100+`-click approval churn |
 | Let the successor act on the handoff without a `Verified against:` header | Unverified continuation is indistinguishable from parroted memory |
 | Auto-dispatch or auto-launch the next slice from the successor | The operator owns the next prompt; a handoff is a pause, not a command |
 | Mix a recurring supervision loop (the periodic Web supervision prompt kind) into a manual `web-handoff` prompt | Recurring supervision loops have their own dedicated prompt and lifecycle; a manual handoff is a one-shot pause for the operator, and mixing the two breaks both contracts |

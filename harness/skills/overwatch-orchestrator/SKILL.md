@@ -19,12 +19,14 @@ Coordinate one repository through the T3 Code control plane while keeping the pr
 - **Pointer dispatch:** write detailed specs to `.cache/briefs/<lane>.md` and send a `< 1,500`-char pointer that names the owning role skill, target files, invariants, and completion command. Keep launch messages under the same cap.
 - **Provider-Blip Hysteresis:** verify reachability and spend one clean retry on the same resolved model before failing a `bulk tier` lane over to the `high-reasoning tier`; record verified failure evidence in `_handoff/HANDOFF.md` instead of unverified outage claims.
 - **Capability parity:** keep the five global `overwatch-*` role skills synced via `agent-overwatch skills sync`, resolve `duplicate-skill-dirs` findings, check raw `.md` `INDEX.md` + mandatory `docs/` freshness via `drive-code-sync.mjs --audit-workspace`, and run `overwatch.mjs archive` before living docs bloat.
+- **Successor-before-settle & anti-drift:** confirm the successor thread is `running` via `t3_thread_list` and record `session-record --successor-running true` before stopping, settling, or archiving (no 0-active-session gap; `SUCCESSOR_NOT_RUNNING` warns); on a repeated `VIOLATION` across 2 consecutive turns (for example stale `research/`), record `session-record --violation <code>` (`VIOLATION_ESCALATION_REQUIRED` at streak `>= 2`) and dispatch a bounded cleanup worker. Quota-lock with `overwatch.mjs models --repo . --lock-tier <bulk|...>` / `--provider-override <spec>` / `--unlock`, keeping providers enabled.
+- **Reply & approval hygiene:** keep supervision replies `<= 12-15` lines, use `Always allow` on Turn 1, and keep handoffs `<= 20` lines to prevent `100+`-click approval churn and early context rot.
 
 ## Mechanical & Early-Compaction Rotation
 
 Rotate whenever any cutoff fires, whichever comes first: runtime `>= 150 min (2.5h)`, consumed items `>= 800`, completed runs `>= 30`, or early auto-compaction `SESSION_COMPACTED` (from `wakeup --strict` and `session-record --compacted true`).
 
-At rotation, commit atomically, write a `<= 40`-line `_handoff/HANDOFF.md` pointer map (objective, active topology, verified state, pending queue follow-ups, next action), resolve the successor `orchestrator` tier with `overwatch.mjs models --tier orchestrator --json`, launch the successor with that `modelSelection`, then settle the predecessor only after its queue drain. Keep healthy wakeups delta-only (`<= 12` lines) and run Web supervision at `1x/hour` while a 20m T3 Cron Supervisor is active.
+At rotation, commit atomically, write a `<= 40`-line `_handoff/HANDOFF.md` pointer map (objective, active topology, verified state, pending queue follow-ups, next action), resolve the successor `orchestrator` tier with `overwatch.mjs models --tier orchestrator --json`, launch the successor with that `modelSelection`, confirm it is `running` via `t3_thread_list` (`session-record --successor-running true`), then settle the predecessor only after its queue drain. Keep healthy wakeups delta-only (`<= 12-15` lines) and run Web supervision at `1x/hour` while a 20m T3 Cron Supervisor is active.
 
 ## Gates
 

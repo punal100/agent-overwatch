@@ -10,8 +10,8 @@ Use with standing Skills; see [`references/surface-and-mcp.md`](references/surfa
 ## Scope Lock, Launch & Event-Driven Delegation
 
 - **Hard single-project scope lock:** pin explicit `projectId` on every `t3_thread_list(projectId=..., includeSubagents=true)` and launch/query in a single-project chat, including short recovery messages. Use `allProjects=true` only for an explicit cross-project fleet view.
-- **Launch and `/goal`:** pass `projectId` (or `scratch: true`), `clientRequestId`, and `modelSelection` from `orchestrator_capabilities`; isolate writers in a committed `worktree`; declare Objective, Target Files, Constraints, and Evidence-Backed Completion Conditions in `/goal`.
-- **Event-driven `delegate_task`:** prefer in-thread `delegate_task` (`parentThreadId`, `notifyOnCompletion: true` callbacks) over `t3_thread_launch` + `sleep`/timer polling; one writer/worktree. Omit `runtimeMode` on `delegate_task`/`t3_thread_launch` successors (inherit full-access, no approval popups); read-only verifiers use `role: "review"`, `interactionMode: "plan"`, prompt-level `edit: deny` instead of approval prompts, never passing `approval-required` on delegated tasks.
+- **Launch and `/goal`:** pass `projectId` (or `scratch: true`), `clientRequestId`, and `modelSelection` from `orchestrator_capabilities`; isolate writers in a committed `worktree`; declare Objective, Target Files, Constraints, Evidence-Backed Completion Conditions in `/goal`.
+- **Event-driven `delegate_task`:** prefer in-thread `delegate_task` (`parentThreadId`, `notifyOnCompletion: true` callbacks) over `t3_thread_launch` + `sleep`/timer polling; one writer/worktree. Omit `runtimeMode` on `delegate_task`/`t3_thread_launch` successors (inherit full-access, no approval popups); read-only verifiers use `role: "review"`, `interactionMode: "plan"`, `edit: deny`; never pass `approval-required` on delegated tasks.
 
 ## Wait, Read, Steer & Queue Hygiene (Sole Owner)
 
@@ -22,13 +22,13 @@ Use with standing Skills; see [`references/surface-and-mcp.md`](references/surfa
 
 ## Five-Tier Model Resolution
 
-- **Five model tiers:** resolve `node scripts/agent/overwatch.mjs models --repo . --tier <orchestrator|bulk|verifier-high|verifier-bulk|cron> --json` and pass `modelSelection` verbatim; local overrides in `.agent-harness.local.json`. Quota-lock: `models --repo . --lock-tier bulk` / `--unlock`, never disable providers. Reserve `cron` for 20m sweeps at root and high-reasoning/`xhigh` for escalations, visual/UI, Diataxis, and release audits.
+- **Five model tiers:** resolve `node scripts/agent/overwatch.mjs models --repo . --tier <orchestrator|bulk|verifier-high|verifier-bulk|cron> --json`, pass `modelSelection` verbatim; local overrides in `.agent-harness.local.json`. Quota-lock: `models --repo . --lock-tier <bulk|...>` / `--provider-override <spec>` / `--unlock`, keeping providers enabled. Reserve `cron` for 20m root sweeps and high-reasoning/`xhigh` for escalations, visual/UI, Diataxis, release audits.
 
 ## Gates
 
-- **Rotation and Drive:** rotate at `>= 150` minutes, `>= 800` items, `>= 30` runs, `~200K` tokens, or `SESSION_COMPACTED`. Keep raw `.md` `INDEX.md` + `docs/` (`drive-code-sync.mjs --audit-workspace`); `DRIVE_CODE_MIDWAVE_LAG` (`< 6h` clean), `DRIVE_CODE_STALE_HEAD` (`>= 6h`), `DRIVE_CODE_RECEIPT_STALE` (`>= 24h`).
-- **Routing and verifiers:** every launch/`schedule_task` carries explicit `modelSelection`; visual/UI, Diataxis, and release audits use Read-Only high-reasoning auditors; mechanical verifiers stay bulk tier. Verify `orchestrator_capabilities` with one clean retry before `bulk tier` fails over to `high-reasoning tier`. Delegate across `2-4` worktrees with `<= 1` writer each and a `25 min` watchdog; `edit: deny` verifiers apply Omission Audit, Wiring & Default-Path Check, Fresh-Artifact Check, Anti-Substitution, and Zero-Silent-Block.
-- **Payload and docs:** run `overwatch.mjs archive`, sync five `overwatch-*` skills via `skills sync`, resolve `duplicate-skill-dirs`, and see [`references/payload-and-verifier-gates.md`](references/payload-and-verifier-gates.md) for payload caps.
+- **Rotation and Drive:** rotate at `>= 150`, `>= 800`, `>= 30`, `~200K`, or `SESSION_COMPACTED`. Keep raw `.md` `INDEX.md` + `docs/` (`drive-code-sync.mjs --audit-workspace`); `DRIVE_CODE_MIDWAVE_LAG` (`< 6h` clean), `DRIVE_CODE_STALE_HEAD` (`>= 6h`), `DRIVE_CODE_RECEIPT_STALE` (`>= 24h`).
+- **Routing and verifiers:** every launch/`schedule_task` carries explicit `modelSelection`; visual/UI, Diataxis, and release audits use Read-Only high-reasoning auditors; mechanical verifiers stay bulk tier. Verify `orchestrator_capabilities` with one clean retry before `bulk tier` fails over to `high-reasoning tier`. Use `2-4` worktrees with `<= 1` writer each and a `25 min` watchdog; `edit: deny` verifiers apply Omission Audit, Wiring & Default-Path Check, Fresh-Artifact Check, Anti-Substitution, and Zero-Silent-Block. Confirm successor `running` via `t3_thread_list` (`session-record --successor-running true`) before settle; escalate repeated `VIOLATION` on 2 turns (`session-record --violation <code>`).
+- **Payload and docs:** run `overwatch.mjs archive`, sync five `overwatch-*` skills via `skills sync`, resolve `duplicate-skill-dirs`; payload caps in [`references/payload-and-verifier-gates.md`](references/payload-and-verifier-gates.md).
 
 ## Reference Index
 

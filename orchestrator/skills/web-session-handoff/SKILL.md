@@ -42,6 +42,7 @@ The outgoing session emits `<= 20` pointer-only lines:
 - `<= 5` standing constraints or rejected dead ends, each with an explicit `WHY`.
 - One `KNOWN GAP:` line per unverified, blocked, or open item.
 - Zero pasted logs, code dumps, transcript excerpts, or cached status prose.
+- Reply and approval budget: keep delta-only replies `<= 12-15` lines, use `Always allow` on Turn 1, and keep handoffs `<= 20` lines to prevent `100+`-click approval churn and early context rot.
 
 ### Stranger Test
 

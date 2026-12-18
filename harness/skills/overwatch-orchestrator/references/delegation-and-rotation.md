@@ -29,12 +29,16 @@ Follow the sole-owner `t3-code-agent` rules for `mode: "steer"` and `t3_queue` c
 - Commit the clean state and run the required `agent-harness` gates before handoff.
 - Write a `<= 40`-line `_handoff/HANDOFF.md` pointer map containing objective, active session topology, verified state, pending follow-ups, and the next action.
 - Resolve the successor tier with `node scripts/agent/overwatch.mjs models --repo . --tier orchestrator --json` and launch the successor with the returned `modelSelection` verbatim.
+- Confirm the successor thread is `running` via `t3_thread_list` and record `session-record --successor-running true` before stopping, settling, or archiving the predecessor (no 0-active-session gap; `SUCCESSOR_NOT_RUNNING` warns).
 - Drain stale `t3_queue` callbacks per the sole-owner `t3-code-agent` rules, promote live follow-ups, settle the predecessor, and record the new session telemetry with `session-record`.
 - Record rotation evidence in the handoff and rotate immediately after `SESSION_COMPACTED` instead of continuing a compacted thread.
+- On a repeated `VIOLATION` across 2 consecutive turns (for example `DRIVE_NON_MARKDOWN_DOC`, `CRON_ROTATION_DUE`, or stale `research/`), record `session-record --violation <code>` (`VIOLATION_ESCALATION_REQUIRED` at streak `>= 2`) and dispatch a bounded cleanup worker instead of re-reporting; on a broken GPU binary halt queued GPU runs immediately and keep the next GPU job pre-staged.
+- Quota-lock cleanly to one provider via `node scripts/agent/overwatch.mjs models --repo . --lock-tier <bulk|...>` / `--provider-override <spec>` / `--unlock` without stray defaults while keeping providers enabled.
 
 ## Evidence & Capability Hygiene
 
 - Keep prompts pointer-based: details stay in `.cache/briefs/<lane>.md`, while launch and steer messages stay `< 1,500` chars.
+- Keep delta-only supervision replies `<= 12-15` lines, use `Always allow` on Turn 1, and keep handoffs `<= 20` lines to prevent `100+`-click approval churn and early context rot; require target-host runtime proof (`runtimeProof.hosts`/Compute Lease, GPU/CUDA/TRT utilization, fail closed on `RUNTIME_CPU_FALLBACK`), Never-Blame-Input raw artifact inspection, and cold-start launchability before milestone/release sign-off.
 - Keep `_handoff/HANDOFF.md` compact and link to durable artifacts instead of pasting logs; keep raw `.md` `INDEX.md` + mandatory `docs/` current and verify with `drive-code-sync.mjs --audit-workspace`.
 - Treat `DRIVE_CODE_MIDWAVE_LAG` as advisory when clean `< 6h`, escalating to `DRIVE_CODE_STALE_HEAD` at `>= 6h` and `DRIVE_CODE_RECEIPT_STALE` at `>= 24h`.
 - Sync the five `overwatch-*` role skills with `agent-overwatch skills sync`, resolve `duplicate-skill-dirs` findings, and run `overwatch.mjs archive` before living docs bloat.

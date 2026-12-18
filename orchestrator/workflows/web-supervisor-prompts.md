@@ -172,7 +172,9 @@ Replace only the angle-bracket placeholders inside your live chat or schedule UI
 - **Living docs:** archive completed sections with `node scripts/agent/overwatch.mjs archive`; keep `_handoff/HANDOFF.md` and `INDEX.md` a `<=1-page pointer map`.
 - **Control plane:** enforce a hard single-project scope lock (`projectId`; `allProjects=true` only when explicitly asked for a cross-project fleet view), prefer event-driven `delegate_task` over sleep timers, and follow `t3-code-agent` for the complete `mode: "steer"` and safe `t3_queue` drain protocol.
 - **Drive receipts:** treat `DRIVE_CODE_MIDWAVE_LAG` as an advisory for clean receipts behind `HEAD` and `DRIVE_CODE_STALE_HEAD` / `DRIVE_CODE_RECEIPT_STALE` as stale-receipt warnings.
-- **Cadence:** run Web scheduled supervision at `1x/hour` when a 20-minute T3 cron is active, and emit delta-only reports (`<= 12` lines when healthy).
+- **Cadence:** run Web scheduled supervision at `1x/hour` when a 20-minute T3 cron is active, and emit delta-only reports (`<= 12-15` lines when healthy).
+- **Anti-drift & reply hygiene:** confirm successor `running` via `t3_thread_list` + `session-record --successor-running true` before settle (`SUCCESSOR_NOT_RUNNING`); escalate repeated `VIOLATION` on 2 consecutive turns via `session-record --violation <code>` (`VIOLATION_ESCALATION_REQUIRED`) to a bounded cleanup worker; quota-lock via `overwatch.mjs models --lock-tier <bulk|...>` / `--provider-override <spec>` / `--unlock` keeping providers enabled; keep delta-only replies `<= 12-15` lines, `Always allow` Turn 1, and `<= 20`-line handoffs.
+- **Proof gates:** verify target-host runtime proof (`runtimeProof.hosts`/Compute Lease, linked GPU/CUDA/TRT utilization, fail closed on `RUNTIME_CPU_FALLBACK`), never-blame-input raw artifact inspection, and cold-start launchability (automated weight/prerequisite bootstrap, live server startup, fresh rendered UI/output uploaded) before milestone/release sign-off.
 
 ## Fallback Cards (Runtimes Without Skill Loading)
 
