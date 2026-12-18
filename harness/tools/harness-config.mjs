@@ -731,6 +731,15 @@ export const DEFAULT_HARNESS_CONFIG = {
       "(?:^|[/-])cron(?:-supervisor)?$",
     ],
   },
+  runtimeProof: {
+    enabled: true,
+    hosts: [],
+    requireAccelerator: true,
+    requiredRuntimes: ["gpu", "cuda", "trt"],
+    minGpuUtilizationPercent: 1,
+    proofPath: ".cache/overwatch-runtime-proof.json",
+    maxProofAgeHours: 24,
+  },
   workerStallWarnMin: 25,
   researchStaleWarnMin: 90,
   minParallelWorkers: 2,
@@ -1027,6 +1036,64 @@ function validateAuditLivingDocs(auditCfg) {
       configError("INVALID_HARNESS_CONFIG", `audit.livingDocs contains duplicate path "${normalized}".`);
     }
     seen.add(normalized);
+  }
+}
+
+function validateRuntimeProofObject(runtimeProofCfg) {
+  if (!runtimeProofCfg || typeof runtimeProofCfg !== "object" || Array.isArray(runtimeProofCfg)) {
+    configError("INVALID_HARNESS_CONFIG", "runtimeProof must be a JSON object.");
+  }
+  const rp = { ...structuredClone(DEFAULT_HARNESS_CONFIG.runtimeProof), ...runtimeProofCfg };
+  if (typeof rp.enabled !== "boolean") {
+    configError("INVALID_HARNESS_CONFIG", "runtimeProof.enabled must be a boolean.");
+  }
+  if (typeof rp.requireAccelerator !== "boolean") {
+    configError("INVALID_HARNESS_CONFIG", "runtimeProof.requireAccelerator must be a boolean.");
+  }
+  if (!Array.isArray(rp.hosts)) {
+    configError("INVALID_HARNESS_CONFIG", "runtimeProof.hosts must be an array of host strings.");
+  }
+  for (const [index, host] of rp.hosts.entries()) {
+    if (typeof host !== "string" || host.trim().length === 0 || host !== host.trim()) {
+      configError("INVALID_HARNESS_CONFIG", `runtimeProof.hosts[${index}] must be a non-empty trimmed string.`);
+    }
+  }
+  if (!Array.isArray(rp.requiredRuntimes) || rp.requiredRuntimes.length === 0) {
+    configError("INVALID_HARNESS_CONFIG", "runtimeProof.requiredRuntimes must be a non-empty array of runtime names.");
+  }
+  for (const [index, runtime] of rp.requiredRuntimes.entries()) {
+    if (typeof runtime !== "string" || runtime.trim().length === 0 || runtime !== runtime.trim()) {
+      configError("INVALID_HARNESS_CONFIG", `runtimeProof.requiredRuntimes[${index}] must be a non-empty trimmed string.`);
+    }
+  }
+  if (
+    typeof rp.minGpuUtilizationPercent !== "number"
+    || !Number.isFinite(rp.minGpuUtilizationPercent)
+    || rp.minGpuUtilizationPercent < 0
+    || rp.minGpuUtilizationPercent > 100
+  ) {
+    configError("INVALID_HARNESS_CONFIG", "runtimeProof.minGpuUtilizationPercent must be a finite number between 0 and 100.");
+  }
+  if (
+    typeof rp.maxProofAgeHours !== "number"
+    || !Number.isFinite(rp.maxProofAgeHours)
+    || rp.maxProofAgeHours <= 0
+  ) {
+    configError("INVALID_HARNESS_CONFIG", "runtimeProof.maxProofAgeHours must be a positive finite number.");
+  }
+  if (typeof rp.proofPath !== "string" || rp.proofPath.trim().length === 0 || rp.proofPath !== rp.proofPath.trim()) {
+    configError("INVALID_HARNESS_CONFIG", "runtimeProof.proofPath must be a non-empty repo-relative path.");
+  }
+  if (rp.proofPath.includes("\0") || /^[A-Za-z]:/.test(rp.proofPath) || path.isAbsolute(rp.proofPath) || path.win32.isAbsolute(rp.proofPath)) {
+    configError("INVALID_HARNESS_CONFIG", "runtimeProof.proofPath must be a safe repo-relative path (absolute paths refused).");
+  }
+  const normalized = rp.proofPath.replace(/\\/g, "/");
+  if (normalized === "." || normalized.startsWith("../") || normalized.includes("/../") || normalized.endsWith("/..")) {
+    configError("INVALID_HARNESS_CONFIG", "runtimeProof.proofPath must stay inside the repository.");
+  }
+  const verdict = validateSafeRelativePath(normalized);
+  if (!verdict.ok) {
+    configError("INVALID_HARNESS_CONFIG", `runtimeProof.proofPath must be a safe repo-relative path (${verdict.reason}).`);
   }
 }
 
@@ -1340,6 +1407,12 @@ export function validateHarnessConfig(config) {
     }
   }
 
+  if (Object.prototype.hasOwnProperty.call(cfg, "runtimeProof")) {
+    validateRuntimeProofObject(cfg.runtimeProof);
+  } else {
+    configError("INVALID_HARNESS_CONFIG", "runtimeProof must be a JSON object.");
+  }
+
   // v1.3.3 locked rotation / stall / research / parallelism keys.
   requireNumber(cfg, "sessionRotationMaxItems", { integer: true, min: 1 });
   requireNumber(cfg, "sessionRotationMaxRuns", { integer: true, min: 1 });
@@ -1472,6 +1545,7 @@ export function loadHarnessConfig(repoRoot) {
     requirements: mergeNestedDefaults("requirements"),
     drive: mergeNestedDefaults("drive"),
     sessionHealth: mergeNestedDefaults("sessionHealth"),
+    runtimeProof: mergeNestedDefaults("runtimeProof"),
   };
   const validated = validateHarnessConfig(merged);
   if (validated.autoIncludeRequirementDocsAsStanding) {

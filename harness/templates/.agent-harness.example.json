@@ -173,6 +173,19 @@
       "(?:^|[/-])cron(?:-supervisor)?$"
     ]
   },
+  "runtimeProof": {
+    "enabled": true,
+    "hosts": [],
+    "requireAccelerator": true,
+    "requiredRuntimes": [
+      "gpu",
+      "cuda",
+      "trt"
+    ],
+    "minGpuUtilizationPercent": 1,
+    "proofPath": ".cache/overwatch-runtime-proof.json",
+    "maxProofAgeHours": 24
+  },
   "workerStallWarnMin": 25,
   "researchStaleWarnMin": 90,
   "minParallelWorkers": 2,
