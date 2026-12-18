@@ -41,6 +41,10 @@ Ownership does not permit substitution. If a heavy render or model run is fenced
 
 See the **Anti-Substitution Fidelity Gate** in `harness/agents/verifier.md` and `orchestrator/workflows/recovery-playbooks.md`.
 
+## Runtime proof and GPU queue hygiene
+
+The compute lease and `runtimeProof` config describe the same declared target host(s) (`runtimeProof.hosts` or the `Compute Lease` line; `requireAccelerator`, `requiredRuntimes`, `minGpuUtilizationPercent`, `proofPath`, `maxProofAgeHours`). Verify linked GPU/CUDA/TRT runtimes and non-zero utilization on the declared host and fail closed on silent CPU fallback (`RUNTIME_CPU_FALLBACK`) rather than treating a local run as proof. On a broken GPU binary, halt queued GPU runs immediately and keep the next GPU job pre-staged so the accelerator does not sit idle between waves; record target-host proof before claiming a GPU result.
+
 ## What this policy does not do
 
 - It does not identify hardware, vendors, drivers, or machines.

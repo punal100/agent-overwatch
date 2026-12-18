@@ -79,6 +79,13 @@ The two procedures belong together: a schedule bound to the orchestrator dies or
 3. Only if that clean retry also fails, fail the lane over from the `bulk tier` to the `high-reasoning tier` with an explicit `modelSelection` and record the evidence.
 4. Never write unverified transient outage claims into `_handoff/HANDOFF.md` and never reroute the whole fleet after a single provider blip.
 
+## 10. Anti-Drift, Quota-Lock, and Approval-Friction Guards
+
+1. Confirm the successor is `running` via `t3_thread_list` and record `session-record --successor-running true` before settling or archiving the predecessor (no 0-active-session gap; `SUCCESSOR_NOT_RUNNING` warns, critical under `--strict`).
+2. Escalate the same `VIOLATION` across 2 consecutive turns with `session-record --violation <code>` (`VIOLATION_ESCALATION_REQUIRED` at `violationStreak >= 2`) to a bounded cleanup worker instead of re-reporting.
+3. Quota-lock on provider exhaustion with `overwatch.mjs models --repo . --lock-tier <tier> [--provider-override <spec>] [--dry-run]` and `--unlock`, keeping providers enabled.
+4. Keep delta-only replies `<= 12-15` lines, use `Always allow` on Turn 1, and keep handoffs `<= 20` lines to prevent `100+`-click approval churn and early context rot; require target-host `runtimeProof.hosts` proof, Never-Blame-Input raw inspection, and cold-start launchability before milestone sign-off; halt queued GPU runs on a broken GPU binary and keep the next GPU job pre-staged.
+
 ## Related Guides
 
 - [Operator Prompting Guide (Formula, Scorecard, and Library)](operator-prompting-guide.md)

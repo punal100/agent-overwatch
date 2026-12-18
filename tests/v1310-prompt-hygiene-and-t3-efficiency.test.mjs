@@ -1867,9 +1867,9 @@ test("v1.3.10 operator-words: P24/P25/P26 verbatim under 15360 B with zero priva
 });
 
 test("v1.3.10 release metadata: 1.3.10 package/version, release notes, changelog, indexes, managed markers, CLI docs, and verify-release parity", () => {
-  assert.equal(PACKAGE_VERSION, "1.3.10");
+  assert.equal(PACKAGE_VERSION, "1.3.11");
   const pkg = JSON.parse(readRepoFile("package.json"));
-  assert.equal(pkg.version, "1.3.10");
+  assert.equal(pkg.version, "1.3.11");
   assert.equal(pkg.scripts.test.includes("tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs"), true);
   assert.equal(readRepoFile("installer/version.mjs").includes("PACKAGE_VERSION"), true, "installer/version.mjs derives PACKAGE_VERSION from package.json");
 
@@ -1907,7 +1907,7 @@ test("v1.3.10 release metadata: 1.3.10 package/version, release notes, changelog
 
   const changelog = readRepoFile("CHANGELOG.md");
   assert.match(changelog, /^## \[1\.3\.10\] - 2026-12-16$/m);
-  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.10...HEAD"), true);
+  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.11...HEAD"), true);
   assert.equal(changelog.includes("[1.3.10]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.10"), true);
   assert.equal(changelog.indexOf("## [1.3.10] - 2026-12-16") < changelog.indexOf("## [1.3.9] - 2026-12-15"), true);
 
@@ -1924,7 +1924,7 @@ test("v1.3.10 release metadata: 1.3.10 package/version, release notes, changelog
     "harness/templates/AGENTS.t3.md",
     "examples/theo-t3-recommended/AGENTS.md",
   ]) {
-    assert.equal(readRepoFile(rel).split("\n")[0], '<!-- overwatch:managed:start version="1.3.10" -->', `${rel} managed marker must be 1.3.10`);
+    assert.equal(readRepoFile(rel).split("\n")[0], '<!-- overwatch:managed:start version="1.3.11" -->', `${rel} managed marker must be 1.3.11`);
   }
 
   const cliDir = path.join(REPO_ROOT, "docs", "reference", "cli");
@@ -1958,8 +1958,8 @@ test("v1.3.10 release metadata: 1.3.10 package/version, release notes, changelog
 
   const integrity = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, allowUntagged: true });
   assert.equal(integrity.ok, true, `verify-release failed: ${integrity.errors.join("; ")}`);
-  assert.equal(integrity.version, "1.3.10");
-  assert.equal(integrity.releaseNoteRel, "docs/releases/v1.3.10.md");
+  assert.equal(integrity.version, "1.3.11");
+  assert.equal(integrity.releaseNoteRel, "docs/releases/v1.3.11.md");
   assert.equal(integrity.privacy.findings.length, 0);
   assert.equal(integrity.privacy.truncated, false);
   assert.equal(integrity.diataxis && integrity.diataxis.ok, true);
