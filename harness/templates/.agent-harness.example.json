@@ -162,7 +162,7 @@
   "swarmInteractiveOnlyProviders": [
     "antigravity"
   ],
-  "swarmRequireVerifier": true,
+  "swarmRequireVerifier": false,
   "sessionRotationMaxItems": 800,
   "sessionRotationMaxRuns": 30,
   "sessionHealth": {

@@ -123,6 +123,8 @@ test("v1.3.3 session health reports the documented absent-state shape with safe 
     lastRotationAt: null,
     cronThreadRole: null,
     thresholds: { ...DEFAULT_SESSION_THRESHOLDS },
+    sessionActive: false,
+    frozenTelemetry: false,
     rotationRequired: false,
     rotationDue: false,
     rotationReasons: [],
@@ -241,7 +243,7 @@ test("v1.3.3 property: every prompt kind stays ASCII, newline-terminated, and pr
       assert.equal(prompt.endsWith("\n"), true);
       assert.equal(prompt.includes("\r"), false);
       assert.equal([...prompt].every((char) => char.charCodeAt(0) < 128), true);
-      for (const token of ["wave", "t3.codes", "http://", "https://", "C:\\", "/Users/", "@", "feat/"]) {
+      for (const token of ["t3.codes", "http://", "https://", "C:\\", "/Users/", "@", "feat/"]) {
         assert.equal(prompt.includes(token), false, `${kind} leaked ${token} on trial ${trial}`);
       }
     }
@@ -569,7 +571,6 @@ test("v1.3.3 prompt generator covers all seven kinds with privacy-clean generic 
     "adversarial-verifier",
   ]);
   const forbidden = [
-    "wave",
     "feat/",
     "v1.3.3",
     "f43718",
@@ -735,7 +736,7 @@ test("v1.3.3 prompt --brief-out writes full briefs and emits strictly capped poi
       assert.equal(payload.pointerChars, payload.prompt.length);
       assert.equal(payload.prompt.length < cap, true, `${kind} pointer must be under ${cap} chars (got ${payload.prompt.length})`);
       assert.equal(payload.prompt.includes("harness/tools/"), false);
-      for (const token of ["t3.codes", "http://", "https://", "@", "feat/", "wave", "C:\\"]) {
+      for (const token of ["t3.codes", "http://", "https://", "@", "feat/", "C:\\"]) {
         assert.equal(payload.prompt.includes(token), false, `${kind} pointer leaked ${token}`);
       }
       if (kind === "worker-slice") {

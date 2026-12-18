@@ -69,7 +69,22 @@ import {
   classifyWorktreeSafety,
   validateSafeRelativePath,
   validateSafePathSegment,
+  BUILD_STAMP_REL,
+  BUILD_STAMP_SCHEMA_VERSION,
+  listTrackedInputFiles,
+  computeInputTreeHash,
+  writeBuildStamp,
+  checkFreshArtifact,
 } from "./fs-git-safety.mjs";
+
+export {
+  BUILD_STAMP_REL,
+  BUILD_STAMP_SCHEMA_VERSION,
+  listTrackedInputFiles,
+  computeInputTreeHash,
+  writeBuildStamp,
+  checkFreshArtifact,
+};
 import {
   buildControlCoverageSummary,
   evaluateThrashAndOscillation,
@@ -133,6 +148,7 @@ const OVERWATCH_COMMANDS = Object.freeze([
   "models",
   "skills",
   "archive",
+  "fresh-artifact",
   "help",
 ]);
 const OVERWATCH_KNOWN_FLAGS = Object.freeze([
@@ -215,6 +231,10 @@ const OVERWATCH_KNOWN_FLAGS = Object.freeze([
   "--watermark-bytes",
   "--archive-dir",
   "--date",
+  "--artifact",
+  "--stamp",
+  "--write",
+  "--exclude",
   "--help",
   "-h",
 ]);
@@ -298,6 +318,94 @@ export function runExecFileAsync(bin, args, { cwd = process.cwd(), timeout = RCL
       });
     }
   });
+}
+
+const DEFAULT_PROBE_RETRY_DELAY_MS = 50;
+const MAX_PROBE_RETRIES = 5;
+
+function defaultAsyncSleep(ms) {
+  return new Promise((resolve) => {
+    setTimeout(resolve, Math.max(0, Number(ms) || 0));
+  });
+}
+
+export async function runProbeWithRetry(
+  probeFn,
+  {
+    retries = 1,
+    isRetryable = (res) => Boolean(res && res.timedOut),
+    sleepFn = defaultAsyncSleep,
+    delayMs = DEFAULT_PROBE_RETRY_DELAY_MS,
+  } = {},
+) {
+  if (typeof probeFn !== "function") {
+    throw new TypeError("runProbeWithRetry requires a probeFn function.");
+  }
+  const boundedRetries = Number.isInteger(retries) && retries >= 0
+    ? Math.min(retries, MAX_PROBE_RETRIES)
+    : 1;
+  const delay = Number.isFinite(Number(delayMs)) && Number(delayMs) >= 0
+    ? Number(delayMs)
+    : DEFAULT_PROBE_RETRY_DELAY_MS;
+  const retryable = typeof isRetryable === "function" ? isRetryable : (res) => Boolean(res && res.timedOut);
+  const sleep = typeof sleepFn === "function" ? sleepFn : defaultAsyncSleep;
+  let lastResult = null;
+  for (let attempt = 0; attempt <= boundedRetries; attempt++) {
+    try {
+      lastResult = await probeFn(attempt);
+    } catch (error) {
+      lastResult = {
+        ok: false,
+        status: 1,
+        stdout: "",
+        stderr: "",
+        error,
+        timedOut: Boolean(error && (error.killed || error.code === "ETIMEDOUT")),
+      };
+    }
+    if (attempt >= boundedRetries || !retryable(lastResult)) return lastResult;
+    if (delay > 0) await sleep(delay, attempt);
+  }
+  return lastResult;
+}
+
+function invokeProbeRunner(probeRunner, bin, args, options) {
+  if (typeof probeRunner !== "function") return runExecFileAsync(bin, args, options);
+  return Promise.resolve()
+    .then(() => probeRunner(bin, args, options))
+    .catch((error) => ({
+      ok: false,
+      status: 1,
+      stdout: "",
+      stderr: "",
+      error,
+      timedOut: Boolean(error && (error.killed || error.code === "ETIMEDOUT")),
+    }));
+}
+
+async function probeGitVersion(repoRoot, tracker = null, probeRunner = null) {
+  const result = await runProbeWithRetry(
+    () => invokeProbeRunner(probeRunner, "git", ["--version"], {
+      cwd: repoRoot,
+      env: cleanGitEnv(),
+      timeout: RCLONE_PROBE_TIMEOUT_MS,
+      maxBuffer: DEFAULT_SPAWN_MAX_BUFFER,
+      tracker,
+    }),
+    { retries: 1, delayMs: DEFAULT_PROBE_RETRY_DELAY_MS },
+  );
+  return result && result.ok ? String(result.stdout || "").trim() : null;
+}
+
+async function probeRcloneVersion(repoRoot, tracker = null, probeRunner = null) {
+  return runProbeWithRetry(
+    () => invokeProbeRunner(probeRunner, "rclone", ["version"], {
+      cwd: repoRoot,
+      timeout: RCLONE_PROBE_TIMEOUT_MS,
+      tracker,
+    }),
+    { retries: 1, delayMs: DEFAULT_PROBE_RETRY_DELAY_MS },
+  );
 }
 
 export async function cleanupTrackedProbes(tracker, probesPromise) {
@@ -1190,6 +1298,8 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
       lastRotationAt: null,
       cronThreadRole: null,
       thresholds,
+      sessionActive: false,
+      frozenTelemetry: false,
       rotationRequired: false,
       rotationDue: false,
       rotationReasons: [],
@@ -1233,17 +1343,24 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
     ? state.cronThreadRole
     : null;
 
+  const recentSessionUpdate = updatedAgeMin !== null && updatedAgeMin < thresholds.agentAgeWarnMin;
+  const sessionActive = recentSessionUpdate || activeWorkers > 0 || activeVerifiers > 0;
+  const frozenTelemetry = !sessionActive;
   const rotationReasons = [];
-  if (ageMin !== null && ageMin >= thresholds.agentAgeWarnMin) rotationReasons.push("age");
-  if (itemCount >= thresholds.sessionRotationMaxItems) rotationReasons.push("items");
-  if (runCount >= thresholds.sessionRotationMaxRuns) rotationReasons.push("runs");
-  if (compacted) rotationReasons.push("compaction");
+  if (sessionActive) {
+    if (ageMin !== null && ageMin >= thresholds.agentAgeWarnMin) rotationReasons.push("age");
+    if (itemCount >= thresholds.sessionRotationMaxItems) rotationReasons.push("items");
+    if (runCount >= thresholds.sessionRotationMaxRuns) rotationReasons.push("runs");
+    if (compacted) rotationReasons.push("compaction");
+  }
 
   const stalledWorkers = normalizeWorkerIdleRows(state.workerIdleMin)
     .filter((row) => row.idleMin >= thresholds.workerStallWarnMin);
   const parallelismDeficit = backlogOpen && activeWorkers < thresholds.minParallelWorkers;
-  const researchStale = (lastResearchAgeMin !== null && lastResearchAgeMin >= thresholds.researchStaleWarnMin)
-    || (lastResearchAgeMin === null && ageMin !== null && ageMin >= thresholds.researchStaleWarnMin);
+  const researchStale = sessionActive && (
+    (lastResearchAgeMin !== null && lastResearchAgeMin >= thresholds.researchStaleWarnMin)
+    || (lastResearchAgeMin === null && ageMin !== null && ageMin >= thresholds.researchStaleWarnMin)
+  );
   const cronHijackRisk = cronThreadRole === "main-orchestrator";
   const cronRotationReasons = [];
   if (cronRuns >= thresholds.maxCronRuns) cronRotationReasons.push("cronRuns");
@@ -1295,6 +1412,8 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
     lastRotationAt,
     cronThreadRole,
     thresholds,
+    sessionActive,
+    frozenTelemetry,
     rotationRequired,
     rotationDue,
     rotationReasons,
@@ -1628,77 +1747,61 @@ export const VALID_PROMPT_KINDS = Object.freeze([
 ]);
 
 const PROMPT_TEMPLATES = Object.freeze({
-  "web-instructions": `1. **Zero-Parrot / Verify-First:** Never repeat or extrapolate project status, datasets, assets, code, or requirements from conversation memory; verify against live repository, Drive, or tool evidence first, and begin every substantive project reply with a 1-line \`Verified against:\` header naming the checked source (or \`Verified against: none (unverified)\` if no live check ran). Never say features are "complete" without checking \`TODO.md\` + active roadmaps for unwired, deferred, or blocked items, and always inspect live T3 threads including subagents (\`t3_thread_list(includeSubagents=true)\`) before claiming idle or rotation. Hard single-project scope lock: always pass \`projectId\` on T3 calls and use \`allProjects=true\` only when explicitly asked for a cross-project fleet view.
-2. **Always Load Project Skills:** Load the five core standing Skills (\`pc-dev-workspace\`, \`t3-code-agent\`, \`project-drive-sync\`, \`supervisor-workflows\`, \`web-session-handoff\`) even on casual, leading, or observational project, dataset, asset, requirement, or status prompts without explicit mentions -- including \`"should we / shouldn't we"\`, \`"could we / can we / can't we"\`, \`"is it / is X"\`, \`"i assume..."\`, \`"wait so..."\`, \`"did you..."\`, \`"why is..."\`, \`"which is better"\`, \`"seems like / looks idle / i noticed"\`, \`"question..."\`, and \`"..., yes?"\` -- not only on formal supervision ticks.
-3. **Superseded Terms & Hard Violations:** When older docs, templates, or summaries conflict with newer directives, the newest entry in \`docs/reference/requirements/operator-words.md\` always wins; flag hard governance violations (such as \`freshSession: true\` on the Main Orchestrator, skipping read-only adversarial verification, or hiding \`Blocked\`/\`PARTIAL\`/\`STUB\` work) directly as \`VIOLATION\`.
+  "web-instructions": `1. **Zero-Parrot / Verify-First:** Verify live evidence first; open replies with "Verified against: <source>" (or "Verified against: none (unverified)"). Never call features complete without TODO.md + active roadmaps; inspect t3_thread_list(includeSubagents=true). Hard single-project scope lock: pass projectId always; allProjects=true only for fleet view. Lean Fast-Ship inner loop: git diff --check, privacy scan, targeted tests, verbatim docs/reference/requirements/operator-words.md check; heavy audit --strict/doctor --strict/Diataxis/Drive workspace scans only explicit milestone/release.
+2. **Always Load Project Skills:** Load pc-dev-workspace, t3-code-agent, project-drive-sync, supervisor-workflows, web-session-handoff on prompts including should we / shouldn't we, could we / can we / can't we, is it / is X, i assume..., wait so..., did you..., why is..., which is better, seems like / looks idle / i noticed, question..., ..., yes?.
+3. **Superseded Terms & Hard Violations:** Newest docs/reference/requirements/operator-words.md entry wins; flag freshSession: true on Main Orchestrator, skipped read-only verification, or hidden Blocked/PARTIAL/STUB work as VIOLATION. Fast-ship: skip <=5-file/doc/comment-only/conflict sync/R2+ verifiers; merge green compiled/targeted tests; single L3 review milestone/release/UI blocks ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF, privacy/frozen-surface leaks, merge conflicts (never comments/doc phrasing); 20m cron OFF by default (opt-in unattended/overnight only, never auto-schedule); no mid-wave rotation while child workers run; zero Start-Sleep/t3_thread_wait polling loops; <=3 disjoint worktrees, single-owner hotspots, sequential merges, frontend/backend build locks, clean .cache/briefs/.
 `,
   "web-handoff": `# Web Session Handoff (generic project)
-
-You are closing a Web orchestrator session for <project-id>. Produce a handoff a
-stranger can execute, not a narrative. Open the continuation in a brand-new chat:
-use a fresh chat instead of pasting into an existing long chat.
-
-## Step 1 - Flush durable state first
-Before drafting, write every unsaved decision, rejected dead end, and
-verified research finding into durable artifacts: docs/, research/, and the raw
-.md Drive INDEX.md (mandatory docs/ folder). Never seed AI prose into
-docs/reference/requirements/operator-words.md; that file is human-only Rank-1
-verbatim authority.
-
-## Step 2 - Emit a pointer-only handoff prompt (<= 20 lines)
-- Pointers only: <project-id>, repository paths, the raw .md INDEX.md path, docs/
-  locations, and active docs. No pasted logs, no code dumps, no cached status.
-- <= 5 standing constraints or rejected dead ends, each with an explicit WHY.
-- One KNOWN GAP: line per unverified, blocked, or open item.
-- Stranger Test: a fresh session with zero prior memory must orient from these
-  pointers and live tools alone, without trusting stale claims.
-
-## Step 3 - Incoming session protocol
-Open a brand-new chat; verify live state directly:
-t3_thread_list(includeSubagents=true), the raw .md Drive INDEX.md, docs/,
-docs/reference/requirements/operator-words.md, TODO.md, and active roadmaps.
-Resolve any model tier via \`node scripts/agent/overwatch.mjs models\` before
-launching work. Open the first reply with a 1-line \`Verified against: ...\` header,
-then STOP so the operator decides the next prompt: never auto-dispatch, never
-auto-launch a worker, never act unasked, and act only on the operator's next
-prompt.
-
-Generate this prompt with: node scripts/agent/overwatch.mjs prompt --kind web-handoff
+Close Web session <project-id>: executable handoff, not narrative; continue in brand-new chat (fresh chat).
+## Step 1 - Flush durable state
+Save decisions, dead ends, verified research to docs/, research/, raw
+.md Drive INDEX.md (docs/ folder). operator-words.md is human-only Rank-1 verbatim; never seed AI prose. Fast-ship inner loop: git diff --check, privacy scan, targeted tests, verbatim operator-words; heavy audits only milestone/release; clean .cache/briefs/.
+## Step 2 - Pointer-only handoff (<= 20 lines)
+- Pointers only: <project-id>, raw .md INDEX.md, docs/, active docs; no logs/code/status.
+- <= 5 constraints/dead ends with WHY; one KNOWN GAP: per item.
+- Stranger Test: fresh session orients from pointers + live tools.
+## Step 3 - Incoming protocol
+Open brand-new chat; verify t3_thread_list(includeSubagents=true), INDEX.md, docs/, docs/reference/requirements/operator-words.md, TODO.md, active roadmaps; resolve tiers via \`node scripts/agent/overwatch.mjs models\`. Open with \`Verified against: ...\`; then STOP: never auto-dispatch, never auto-launch, never act unasked; act only on next prompt.
+Generate: node scripts/agent/overwatch.mjs prompt --kind web-handoff
 `,
   "web-schedule": `# Web Supervision Schedule (generic project)
-Web Supervisor <project-id> (scheduled/fast tier). Load \`supervisor-workflows\` (\`hourly-wakeup\`/\`supervision-check\`), \`pc-dev-workspace\`, \`t3-code-agent\`, \`project-drive-sync\`, \`web-session-handoff\`; single-project scope lock (\`projectId\`; \`allProjects=true\` only explicit fleet view).
-1. QUEUE_CLEANUP: \`t3_queue\` (\`targetRunId\`); steer active timer-loop thread(s) \`t3_thread_send\` \`mode: "steer"\` (never use mode: "steer" for initial t3_thread_launch or worker launches; queue/restart only when intentionally queueing or restarting); cancel handled-callback/stale/duplicate only, never blind-cancel, promote, drain \`STALE_QUEUE_CALLBACKS\`/\`queuedStaleCount\`, clear \`session-record --queued-stale 0\` after \`_handoff/HANDOFF.md\`.
-2. DRIVE_RECEIPT: \`code/_DRIVE_SYNC_RECEIPT.json\` SHA vs \`HEAD\`; raw \`.md\` \`INDEX.md\`+\`docs/\`+\`--audit-workspace\`; \`DRIVE_CODE_MIDWAVE_LAG\` advisory; \`DRIVE_CODE_STALE_HEAD\`; \`DRIVE_CODE_RECEIPT_STALE\`.
-3. ORCHESTRATOR_GATE: \`node scripts/agent/overwatch.mjs wakeup --repo . --json\` single-plane T3 telemetry; \`Verified against:\`; rotate \`>= 150m\`/\`>= 800\`/\`>= 30\` or \`SESSION_COMPACTED\` auto-compaction; Dedicated Cron Supervisor; NEVER run cron on Main Orchestrator; \`1x/hour\` Web with 20m cron; confirm successor \`running\` (\`--successor-running true\`) pre-settle; 2-turn \`VIOLATION\` (\`--violation <code>\`, \`VIOLATION_ESCALATION_REQUIRED\`) cleanup.
-4. STALL_&_PARALLEL: \`2-4\` lanes, \`modelSelection\` via \`overwatch.mjs models --tier <tier>\` incl \`cron\`, \`delegate_task\`, \`25m\` watchdog, Anti-Substitution (\`Blocked\`/\`PARTIAL\`/\`STUB\`); target-host runtime proof (\`runtimeProof.hosts\`, GPU/CUDA/TRT, \`RUNTIME_CPU_FALLBACK\`), Never-Blame-Input raw, cold-start launchability, quota-lock \`--lock-tier\`/\`--provider-override\`/\`--unlock\`.
-5. EXTERNAL_SEARCH: 1 cited query hourly (stale \`>= 90m\`) or \`NO_NEW_WAVE_DELTA\` if HEAD/lanes unchanged.
-emit delta-only \`<= 12-15\` lines; \`Always allow\` Turn 1; \`<= 20\`-line handoffs; \`1x hourly\` max; rotate \`12-15 wakeups via web-handoff\` (prompt --kind web-handoff) in brand-new chat.`,
-"cron-supervisor": `# Dedicated T3 Cron Supervisor (generic project)
-Use \`overwatch-cron-sweep\` <project-id> on own 20-minute thread (\`everyMs: 1200000\`, \`freshSession: true\`); never Main Orchestrator.
-- \`node scripts/agent/overwatch.mjs wakeup --repo . --strict --redact-paths --json\`; \`t3_thread_list(includeSubagents=true, limit=20)\`; \`models --verify\`; \`session-record\`.
-- Healthy: quiet. Actionable: one \`< 500\`-char \`t3_thread_send\` \`mode: "steer"\` active timer-loop thread(s) (never use mode: "steer" for initial t3_thread_launch or worker launches; queue/restart only when intentionally queueing or restarting).
-- Pre-\`settle\`, \`t3_queue\` (\`targetRunId\`), cancel handled-callback/stale/duplicate only, never blind-cancel, \`STALE_QUEUE_CALLBACKS\`/\`queuedStaleCount\` (\`session-record --queued-stale 0\`, \`_handoff/HANDOFF.md\`); honor \`SESSION_COMPACTED\`/\`compacted\`/\`drive.receipt\` (\`DRIVE_CODE_STALE_HEAD\`/\`DRIVE_CODE_RECEIPT_STALE\`); never wipe active context.
-- Confirm successor \`running\` (\`--successor-running true\`) pre-settle (\`SUCCESSOR_NOT_RUNNING\`); 2-turn \`VIOLATION\` (\`--violation <code>\`, \`VIOLATION_ESCALATION_REQUIRED\`) cleanup.`,
+Web Supervisor <project-id> (scheduled/fast tier). Load supervisor-workflows (hourly-wakeup, supervision-check), pc-dev-workspace, t3-code-agent, project-drive-sync, web-session-handoff; single-project scope lock (projectId; allProjects=true only fleet view).
+Lean Fast-Ship: git diff --check, privacy scan, targeted tests, verbatim operator-words; heavy audit --strict/doctor --strict/Diataxis/Drive workspace scans only milestone/release; skip per-branch verifiers <=5 files, doc/comment-only, conflict syncs, R2+ fixups; merge green compiled/targeted tests; task-first L3 review milestone/release/UI blocks ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF, privacy/frozen-surface leaks, merge conflicts (never comments/doc phrasing); <=3 disjoint worktrees, single-owner hotspot config files (package.json, CMakeLists.txt, schemas), dependency-ordered sequential merges, separate frontend/backend remote build locks, clean .cache/briefs/; 20m cron OFF by default (opt-in unattended/overnight only, never auto-schedule); no mid-wave rotation while child workers run (drain active wave first, confirm successor running before settle); zero Start-Sleep/t3_thread_wait polling loops.
+1. QUEUE_CLEANUP: t3_queue targetRunId; steer active timer-loop thread(s) t3_thread_send mode: "steer" (never on initial launch); cancel handled-callback/stale/duplicate only, never blind-cancel; drain STALE_QUEUE_CALLBACKS/queuedStaleCount; session-record --queued-stale 0 with _handoff/HANDOFF.md.
+2. DRIVE_RECEIPT: code/_DRIVE_SYNC_RECEIPT.json; INDEX.md+docs/; DRIVE_CODE_STALE_HEAD; DRIVE_CODE_RECEIPT_STALE.
+3. ORCHESTRATOR_GATE: scripts/agent/overwatch.mjs wakeup --repo . --json single-plane T3 telemetry; rotate 150m/800/30 or SESSION_COMPACTED; Dedicated Cron Supervisor; NEVER run cron on Main Orchestrator; 1x/hour Web (1x hourly); confirm successor running (--successor-running true); 2-turn VIOLATION (--violation <code>, VIOLATION_ESCALATION_REQUIRED).
+4. STALL_&_PARALLEL: 2-4 lanes; modelSelection (cron); delegate_task; 25m; Anti-Substitution PARTIAL/STUB; runtimeProof.hosts; GPU/CUDA/TRT; RUNTIME_CPU_FALLBACK; Never-Blame-Input raw; cold-start launchability; --lock-tier/--provider-override/--unlock.
+5. EXTERNAL_SEARCH: 1 cited query hourly (stale 90m) or NO_NEW_WAVE_DELTA if HEAD unchanged.
+delta-only <= 12-15 lines; Always allow Turn 1; <= 20-line handoffs; rotate 12-15 wakeups via web-handoff in brand-new chat.`,
+  "cron-supervisor": `# Dedicated T3 Cron Supervisor (generic project)
+Use overwatch-cron-sweep <project-id> on own 20-minute thread (everyMs: 1200000, freshSession: true); 20m cron OFF by default: opt-in unattended/overnight only, never auto-schedule; never Main Orchestrator.
+- Run scripts/agent/overwatch.mjs wakeup --repo . --strict --redact-paths --json; t3_thread_list(includeSubagents=true, limit=20); models --verify; session-record.
+- One < 500-char t3_thread_send mode: "steer" active timer-loop thread(s) (never on initial launch).
+- Fast-ship: skip per-branch verifiers <=5 files, doc/comment-only, conflict syncs, R2+ fixups; merge green compiled/targeted tests; task-first L3 milestone/release/UI blocks ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF, privacy/frozen-surface leaks, merge conflicts (never comments/doc phrasing). No mid-wave rotation while child workers run: drain active wave first, confirm successor running before settle. Zero Start-Sleep/t3_thread_wait polling loops.
+- t3_queue targetRunId; cancel handled-callback/stale/duplicate only, never blind-cancel; STALE_QUEUE_CALLBACKS/queuedStaleCount; session-record --queued-stale 0 with _handoff/HANDOFF.md; honor SESSION_COMPACTED/compacted; drive.receipt (DRIVE_CODE_STALE_HEAD/DRIVE_CODE_RECEIPT_STALE); never wipe context.
+- Confirm running (--successor-running true; SUCCESSOR_NOT_RUNNING); 2-turn VIOLATION (--violation <code>, VIOLATION_ESCALATION_REQUIRED) cleanup; <= 12-15 lines.`,
   "orchestrator-goal": `# Main Orchestrator /goal (generic project)
-Use \`overwatch-orchestrator\` <project-id>. Coordinate only; never implement slices.
-- \`node scripts/agent/overwatch.mjs models --repo . --tier <tier> --json\` -> \`modelSelection\`; fail \`MODEL_TIER_UNRESOLVED\`; never guess models or disable providers.
-- \`1\` writer/isolated worktree; \`.cache/briefs/<lane>.md\` (\`< 1,500\`); \`edit: deny\` verifier. Split-by-Audit-Type: \`bulk tier\` Round-2+ math/CUDA/geometry/concurrency; visual/UI audits, doc-alignment/Diataxis audits, milestone/release code audits on Read-Only high-reasoning tier.
-- Rotate \`>= 150m\`/\`>= 800\`/\`>= 30\` or \`SESSION_COMPACTED\` auto-compaction; \`<= 40\`-line \`_handoff/HANDOFF.md\`; \`t3_thread_launch\` successor \`modelSelection\`; confirm \`running\` via \`t3_thread_list\` (\`--successor-running true\`) pre-settle (\`SUCCESSOR_NOT_RUNNING\`); \`25m\`.
-- Provider-Blip Hysteresis: \`orchestrator_capabilities\` + 1 clean retry before \`bulk tier\` -> \`high-reasoning tier\`.
-- Steer active timer-loop thread(s) with \`t3_thread_send\` \`mode: "steer"\` default (never use mode: "steer" for initial t3_thread_launch or worker launches; queue/restart only when intentionally queueing or restarting).
-- Pre-\`settle\`, \`t3_queue\` (\`targetRunId\`), cancel handled-callback/stale/duplicate only, never blind-cancel, drain \`STALE_QUEUE_CALLBACKS\` (\`session-record --queued-stale 0\`, \`_handoff/HANDOFF.md\`); 2-turn \`VIOLATION\` (\`--violation <code>\`, \`VIOLATION_ESCALATION_REQUIRED\`) cleanup; quota-lock \`--lock-tier\`/\`--provider-override\`/\`--unlock\`. Blocked/PARTIAL/STUB/DEFERRED block completion.
-- \`<= 12-15\`-line replies, \`Always allow\` Turn 1.`,
+Use overwatch-orchestrator <project-id>. Coordinate only; never implement slices.
+- scripts/agent/overwatch.mjs models --repo . --tier <tier> --json -> modelSelection; MODEL_TIER_UNRESOLVED; never guess models or disable providers; --lock-tier/--provider-override/--unlock.
+- Lean Fast-Ship: git diff --check, privacy scan, targeted tests, operator-words; heavy audit --strict/doctor --strict/Diataxis/Drive scans only milestone/release; skip per-branch verifiers <=5 files, doc/comment-only, conflict syncs, R2+ fixups; merge green compiled/targeted tests; task-first L3 milestone/release/UI blocks ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF, privacy/frozen-surface leaks, merge conflicts (never comments/doc phrasing).
+- Worktrees: <=3 disjoint vertical slices; single-owner hotspot config files (package.json, CMakeLists.txt, schemas); dependency-ordered sequential merges; separate frontend/backend remote build locks; clean .cache/briefs/; 1 writer/isolated worktree; .cache/briefs/<lane>.md (< 1,500); edit: deny verifier.
+- 20m cron OFF by default (opt-in unattended/overnight only, never auto-schedule); no mid-wave rotation while child workers run (drain active wave first, confirm successor running before settle); zero Start-Sleep/t3_thread_wait polling loops.
+- Rotate >= 150m/>= 800/>= 30 on SESSION_COMPACTED auto-compaction; <= 40-line _handoff/HANDOFF.md; t3_thread_launch successor modelSelection; confirm running (--successor-running true; SUCCESSOR_NOT_RUNNING); 25m.
+- Provider-Blip Hysteresis: orchestrator_capabilities + 1 clean retry before bulk tier -> high-reasoning tier.
+- Steer active timer-loop thread(s) t3_thread_send mode: "steer" (never on initial launch).
+- t3_queue targetRunId; cancel handled-callback/stale/duplicate only, never blind-cancel; drain STALE_QUEUE_CALLBACKS (session-record --queued-stale 0); 2-turn VIOLATION (--violation <code>, VIOLATION_ESCALATION_REQUIRED) cleanup. Blocked/PARTIAL/STUB/DEFERRED block done.
+- <= 12-15 lines; Always allow Turn 1.`,
   "worker-slice": `## Session /goal
-Implement one slice <project-id>: <slice-name> via \`overwatch-worker\`; single writer, isolated worktree, disjoint ownership, skeptical checks; cite \`RESEARCH_EVIDENCE\` or \`RESEARCH_NEEDED:\`.
-- Raw metadata/artifacts (dimensions, checksums, decode, logs) before blaming footage/datasets/hardware; target-host GPU/CUDA/TRT runtime proof (\`RUNTIME_CPU_FALLBACK\`); halt queued GPU runs on broken binary, pre-stage next; cold-start launchability (bootstrap/live server/fresh UI).
-- Record before/after on runtime paths; targeted tests + gates; commit atomically; report SHA/files/counts + Blocked/PARTIAL/STUB.\n`,
-  "adversarial-verifier": `# Adversarial Verifier (read-only, edit: deny)
-Use \`overwatch-verifier\` <project-id>; \`edit: deny\` read-only, never edit; re-run \`agent-harness\` gates.
-1. Inspect \`git diff\` (staged/untracked); record commands/counts; Split-by-Audit-Type.
-2. Omission Audit: \`docs/reference/requirements/operator-words.md\`.
-3. Wiring & Default-Path Check: live production wiring, Default-ON production wiring (operator-mandated verified features), non-mocked E2E for default OFF guards, reject parked default=false/legacy dual-path unless operator-requested opt-in; Fresh-Artifact Check (latest patch commit); Target-Host Runtime Proof (\`runtimeProof.hosts\`/Compute Lease, GPU/CUDA/TRT, non-zero utilization, fail closed \`RUNTIME_PROOF_MISSING\`/\`RUNTIME_CPU_FALLBACK\`); Never-Blame-Input raw artifacts; Cold-Start Launchability (bootstrap/live server/fresh UI); successor \`running\` (\`--successor-running true\`).
-4. Edge cases, hardcodes, privacy, Diataxis, successor \`running\`.
-5. Return \`APPROVE_MERGE\`, \`APPROVE_RELEASE\`, or \`HOLD_FOR_FIX\` with \`file:line\` evidence.\n`,
+Implement one slice <project-id>: <slice-name> via overwatch-worker; single writer, isolated worktree, disjoint ownership, skeptical checks; cite RESEARCH_EVIDENCE or RESEARCH_NEEDED:.
+- Routine inner loop: git diff --check, privacy scan, targeted tests touched modules, verbatim operator-words; heavy audit --strict/doctor --strict/Diataxis/Drive workspace scans only explicit milestone/release; merge green compiled/targeted tests without per-branch verifier on <=5 files/doc/comment-only/conflict sync/R2+ fixups; commit atomically; clean .cache/briefs/.
+- Raw artifacts + metadata before blaming footage/datasets/hardware; target-host GPU/CUDA/TRT runtime proof (RUNTIME_CPU_FALLBACK); halt queued GPU runs on broken binary, pre-stage next; cold-start launchability (bootstrap/live server/fresh UI).
+- Record before/after on runtime paths; targeted tests; report SHA/files/counts + Blocked/PARTIAL/STUB.\n`,
+  "adversarial-verifier": `# Adversarial Verifier (edit: deny)
+Use overwatch-verifier <project-id>; edit: deny read-only; agent-harness gates. Lean Fast-Ship: single task-first L3 review milestone/release/UI; block ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF production code, privacy/frozen-surface leaks, merge conflicts (never comments/doc phrasing); heavy audit --strict/doctor --strict/Diataxis/Drive workspace scans only explicit milestone/release.
+1. Inspect git diff.
+2. Omission Audit: docs/reference/requirements/operator-words.md.
+3. Wiring & Default-Path Check: live production wiring, Default-ON production wiring, non-mocked E2E default OFF guards; Fresh-Artifact Check (latest patch commit); Target-Host Runtime Proof (runtimeProof.hosts, GPU/CUDA/TRT, RUNTIME_PROOF_MISSING/RUNTIME_CPU_FALLBACK); Never-Blame-Input raw artifacts; Cold-Start Launchability (bootstrap/live server/fresh UI); successor running (--successor-running true).
+4. Return APPROVE_MERGE, APPROVE_RELEASE, or HOLD_FOR_FIX.\n`,
 });
 
 export const PROMPT_POINTER_MAX_CHARS = 1500;
@@ -1707,99 +1810,55 @@ const PROMPT_COMPACT_POINTER_KINDS = new Set(["web-instructions", "web-handoff",
 
 const PROMPT_PAYLOAD_GUARDRAILS = `
 ## Payload & compaction caps
-- Keep every t3_thread_launch, t3_thread_send, delegate_task, and schedule_task message
-  strictly under 1,500 characters. Stage the detailed brief in .cache/briefs/<lane>.md
-  with prompt --brief-out, then send a pointer under 500 characters.
-- Emit at most 1-2 T3 MCP calls per planner step (pingdotgg/t3code#51506 and #53720).
-  Respect the OpenCode 4,000-char /goal cap and never lead a worker slice with /goal.
-- Sticky post-compaction recovery: rotate proactively BEFORE auto-compaction. Never
-  bare-retry a failed batched 400 turn; advance state with 1 single non-batched call or
-  rotate cleanly.
+- t3_thread_launch/t3_thread_send/delegate_task/schedule_task < 1,500; briefs .cache/briefs/<lane>.md (--brief-out); pointers < 500.
+- 1-2 MCP calls/step (pingdotgg/t3code#51506, #53720); OpenCode 4,000-char /goal; rotate before auto-compaction; never bare-retry 400.
 `;
 
 const PROMPT_CAPPED_KINDS = new Set(["web-schedule", "cron-supervisor", "orchestrator-goal"]);
 
 const PROMPT_POINTER_TEMPLATES = Object.freeze({
   "web-instructions": `# Web AI Custom Instructions pointer
-
-Read {{BRIEF}}.
-
-Verify live; open with Verified against:. Load pc-dev-workspace, t3-code-agent,
-project-drive-sync, supervisor-workflows, web-session-handoff on prompts.
-single-project scope lock: pass projectId; allProjects=true only if asked.
-operator-words.md wins. DRIVE_CODE_MIDWAVE_LAG advisory; cron tier,
-event-driven delegate_task, 1x/hour Web, delta-only <=12 lines.
+{{BRIEF}}
+pc-dev-workspace, t3-code-agent, project-drive-sync, supervisor-workflows, web-session-handoff.
+single-project scope lock: pass projectId; allProjects only if asked. operator-words wins.
+cron, delegate_task, 1x/hour, delta-only. Fast-ship: git diff --check, privacy scan, targeted tests; skip <=5-file/doc verifier; L3 milestone/release; 20m cron OFF; no polling.
 `,
   "web-handoff": `# Web Handoff pointer
-
 Brief: {{BRIEF}}
-
-Flush decisions/dead ends/research to docs/, research/, raw .md INDEX.md
-(keep operator-words.md human-only). Open brand-new chat; emit <= 20-line
-pointer handoff: <project-id>, <= 5 constraints+WHY, KNOWN GAP:, Stranger Test.
-Incoming uses overwatch.mjs models, checks t3_thread_list(includeSubagents=true),
-INDEX.md, docs/, operator-words.md, TODO.md, opens with Verified against:, STOP.
+Flush decisions/dead ends/research to docs/, research/, raw .md INDEX.md (operator-words.md human-only). Brand-new chat: emit <= 20-line pointer handoff with <project-id>, <= 5 constraints+WHY, KNOWN GAP:, Stranger Test. Incoming uses overwatch.mjs models, t3_thread_list(includeSubagents=true), INDEX.md, docs/, operator-words.md, TODO.md, opens with Verified against:, then STOP.
 `,
   "web-schedule": `# Web Supervision Schedule pointer
-
 Brief: {{BRIEF}}
-
-single-project scope lock: pass projectId; allProjects=true only if asked. Load all five skills:
-pc-dev-workspace, t3-code-agent, project-drive-sync, supervisor-workflows, web-session-handoff.
-Follow t3-code-agent steer/queue rules. Steer active timer-loop thread(s) via t3_thread_send
-mode: "steer" (default; not on launch; queue/restart if intentional). Emit 5 fields: QUEUE_CLEANUP
-(t3_queue targetRunId; handled-callback/stale/duplicate only; never blind-cancel), DRIVE_RECEIPT
-(code/_DRIVE_SYNC_RECEIPT.json SHA vs HEAD; DRIVE_CODE_MIDWAVE_LAG advisory; DRIVE_CODE_STALE_HEAD;
-DRIVE_CODE_RECEIPT_STALE; INDEX.md + docs/), ORCHESTRATOR_GATE (wakeup --repo . --json; single-plane
-T3 telemetry; rotate 150m/800/30 or SESSION_COMPACTED; Dedicated Cron Supervisor; 1x/hour Web when
-20m T3 cron active), STALL_&_PARALLEL (2-4 lanes; explicit modelSelection via overwatch.mjs models
---tier <tier> incl cron; 25m watchdog; event-driven delegate_task; Anti-Substitution PARTIAL/STUB),
-EXTERNAL_SEARCH (1 cited query hourly, stale 90m, or NO_NEW_WAVE_DELTA only if unchanged).
-Confirm successor running (--successor-running true) before settle; 2-turn VIOLATION
-(--violation <code>, VIOLATION_ESCALATION_REQUIRED) -> cleanup worker; emit delta-only <=12-15 lines
-when healthy; Always allow Turn 1; <=20-line handoffs; rotate every 12-15 wakeups via web-handoff in brand-new chat.
+scope lock/projectId; allProjects only if asked. Skills: pc-dev-workspace, t3-code-agent, project-drive-sync, supervisor-workflows, web-session-handoff.
+Fast-ship: git diff --check, privacy scan, targeted tests, operator-words; skip <=5-file/doc/conflict/R2+ verifier; task-first L3 milestone/release/UI blocks ONLY functional bugs, failing tests, silent CPU fallback, unwired/default-OFF, privacy leaks, conflicts (never doc phrasing); <=3 worktrees, single-owner configs/sequential merges/build locks, clean .cache/briefs/; 20m cron OFF default, never auto-schedule; no mid-wave rotation (drain active wave, confirm successor); zero Start-Sleep/t3_thread_wait polling.
+delegate_task steer: active timer-loop thread(s) t3_thread_send mode: "steer" (not on launch); t3_queue targetRunId handled-callback/stale/duplicate only, never blind-cancel. Fields: QUEUE_CLEANUP, DRIVE_RECEIPT (DRIVE_CODE_STALE_HEAD; DRIVE_CODE_RECEIPT_STALE), ORCHESTRATOR_GATE (wakeup --repo . --json; SESSION_COMPACTED; 1x/hour Web; cron), STALL_&_PARALLEL (2-4 lanes; modelSelection; 25m; PARTIAL/STUB), EXTERNAL_SEARCH (NO_NEW_WAVE_DELTA).
+--successor-running true pre-settle; 2-turn VIOLATION (--violation <code>, VIOLATION_ESCALATION_REQUIRED); delta-only <=12-15; Always allow; <=20 handoffs; web-handoff; brand-new chat.
 `,
   "cron-supervisor": `# Dedicated T3 Cron Supervisor pointer
-
-Read the full brief at {{BRIEF}} before the cycle.
-
-Run every ${DEFAULT_T3_CRON_INTERVAL_MIN} minutes (everyMs: ${DEFAULT_T3_CRON_INTERVAL_MS}; distinct from 1h Web schedules) with
-freshSession: true on your OWN thread, never bound to the Main Orchestrator.
-Discover the active Main Orchestrator with t3_thread_list, then evaluate
-node scripts/agent/overwatch.mjs wakeup --repo . --json. Steer active timer-loop thread(s)
-via t3_thread_send mode: "steer" (default; not on launch; queue/restart if intentional).
-Read compacted and queuedStaleCount from sessionHealth; before settling inspect t3_queue message +
-targetRunId and safely cancel ONLY verified handled-callback/stale/duplicate callbacks
-(never blind-cancel; promote follow-ups; STALE_QUEUE_CALLBACKS; clear via
-session-record --queued-stale 0 after genuine drain with evidence in _handoff/HANDOFF.md);
-honor SESSION_COMPACTED for immediate rotation; inspect drive.receipt and report
-DRIVE_CODE_STALE_HEAD / DRIVE_CODE_RECEIPT_STALE. Rotate via _handoff/HANDOFF.md and
-t3_thread_launch with explicit modelSelection; settle the old thread only after the
-handoff is durable and successor is confirmed running (--successor-running true); escalate
-2-turn VIOLATION (--violation <code>, VIOLATION_ESCALATION_REQUIRED) -> cleanup worker;
-emit <=12-15 line replies. Never wipe active context.
+Brief: {{BRIEF}}
+Run every ${DEFAULT_T3_CRON_INTERVAL_MIN} minutes (everyMs: ${DEFAULT_T3_CRON_INTERVAL_MS}) on own thread, freshSession: true; 20m cron OFF default (opt-in unattended/overnight only; never auto-schedule); never Main Orchestrator.
+Run scripts/agent/overwatch.mjs wakeup --repo . --strict --redact-paths --json; discover via t3_thread_list; steer active timer-loop thread(s) t3_thread_send mode: "steer" (not on launch); never wipe active context.
+Fast-ship: skip per-branch verifiers <=5 files, doc/comment-only, conflict syncs, R2+ fixups; merge green compiled/targeted tests; task-first L3 milestone/release/UI blocks ONLY functional bugs, failing tests, silent CPU fallback, unwired/default-OFF, privacy leaks, conflicts (never doc phrasing). No mid-wave rotation while child workers run: drain active wave, confirm successor running before settle. Zero Start-Sleep/t3_thread_wait polling.
+Read compacted and queuedStaleCount; before settle inspect t3_queue targetRunId; cancel ONLY handled-callback/stale/duplicate (never blind-cancel); clear STALE_QUEUE_CALLBACKS via session-record --queued-stale 0 with _handoff/HANDOFF.md; honor SESSION_COMPACTED; inspect drive.receipt (DRIVE_CODE_STALE_HEAD/DRIVE_CODE_RECEIPT_STALE). Confirm successor running (--successor-running true); 2-turn VIOLATION (--violation <code>, VIOLATION_ESCALATION_REQUIRED); <=12-15.
 `,
   "orchestrator-goal": `Thin coordinator: delegate all slices; SESSION_COMPACTED. {{BRIEF}}
 - Provider-Blip Hysteresis: orchestrator_capabilities + 1 clean retry.
-- active timer-loop thread(s): t3_thread_send mode: "steer" default; not on launch.
-- t3_queue handled-callback/targetRunId: cancel verified stale/duplicate only; never blind-cancel.
-- --successor-running true before settle; 2-turn --violation <code>; <=12-15 lines; Always allow Turn 1.
+- active timer-loop thread(s): t3_thread_send mode: "steer"; not on launch.
+- t3_queue handled-callback/targetRunId: never blind-cancel.
+- --successor-running true pre-settle; --violation <code>; <=12-15; Always allow.
+- L3 milestone/release; <=3 worktrees; no polling; 20m cron OFF.
 `,
   "worker-slice": `## Session /goal
-
 Read {{BRIEF}}.
-
-- Single writer, isolated worktree, disjoint ownership.
-- Cite RESEARCH_EVIDENCE (or RESEARCH_NEEDED: <topic>); measure before/after on runtime paths.
-- Raw artifacts before blaming input; target-host GPU/CUDA/TRT proof; halt queued GPU runs on broken binary, pre-stage next; cold-start launchability (bootstrap/server/fresh UI); commit atomically; surface Blocked/PARTIAL/STUB.
+- Single writer, isolated worktree, disjoint; skeptical; cite RESEARCH_EVIDENCE or RESEARCH_NEEDED:.
+- Raw artifacts; GPU/CUDA/TRT proof; cold-start launchability (bootstrap/server/fresh UI); measure before/after on runtime paths.
+- Fast-ship: git diff --check, privacy scan, targeted tests, operator-words; clean .cache/briefs/; commit atomically; Blocked/PARTIAL/STUB.
 `,
-  "adversarial-verifier": `# Adversarial Verifier (edit: deny)
-
+  "adversarial-verifier": `# Verifier (edit: deny)
 {{BRIEF}}
-
-- git diff + tests; Omission Audit; Wiring & Default-Path Check (Default-ON wiring, non-mocked E2E); Fresh-Artifact Check; Split-by-Audit-Type.
-- Target-host runtime proof (runtimeProof.hosts, GPU/CUDA/TRT, CPU fallback), Never-Blame-Input raw checks, cold-start launchability; edge cases, privacy, Diataxis; PARTIAL/STUB.
-- Return APPROVE_MERGE, APPROVE_RELEASE, or HOLD_FOR_FIX.
+git diff; Omission Audit; Wiring & Default-Path Check (Default-ON wiring); Fresh-Artifact Check; runtimeProof.hosts (CPU fallback); Never-Blame-Input; cold-start launchability.
+L3 milestone/release/UI blocks only functional bugs, failing tests, silent CPU fallback, unwired/default-OFF, privacy leaks, conflicts (never doc phrasing).
+APPROVE_MERGE/APPROVE_RELEASE/HOLD_FOR_FIX.
 `,
 });
 
@@ -3466,12 +3525,13 @@ export async function runDoctor(opts = {}) {
   const tProbes = Date.now();
   const needsT3Probe = !opts.t3 && !(t3Mode === "mcp" && !opts.t3Bin && !opts.t3Runner) && t3Mode !== "disabled";
   const probeChildren = opts.precomputedProbes ? null : new Set();
+  const doctorProbeRunner = typeof opts.probeRunner === "function" ? opts.probeRunner : null;
   const probesPromise = opts.precomputedProbes
     ? Promise.resolve(opts.precomputedProbes.results)
     : Promise.all([
-      runGitAsync(["--version"], repoRoot, probeChildren),
+      probeGitVersion(repoRoot, probeChildren, doctorProbeRunner),
       gitReportAsync(repoRoot, probeChildren),
-      runExecFileAsync("rclone", ["version"], { cwd: repoRoot, timeout: RCLONE_PROBE_TIMEOUT_MS, tracker: probeChildren }),
+      probeRcloneVersion(repoRoot, probeChildren, doctorProbeRunner),
       needsT3Probe
         ? probeT3({
           repoRoot,
@@ -4082,10 +4142,11 @@ export async function runVerify(opts = {}) {
   const tProbes = Date.now();
   const needsT3Probe = !opts.t3 && !(t3Mode === "mcp" && !opts.t3Bin && !opts.t3Runner) && t3Mode !== "disabled";
   const verifyProbeChildren = new Set();
+  const verifyProbeRunner = typeof opts.probeRunner === "function" ? opts.probeRunner : null;
   const doctorProbesPromise = Promise.all([
-    runGitAsync(["--version"], repoRoot, verifyProbeChildren),
+    probeGitVersion(repoRoot, verifyProbeChildren, verifyProbeRunner),
     gitReportAsync(repoRoot, verifyProbeChildren),
-    runExecFileAsync("rclone", ["version"], { cwd: repoRoot, timeout: RCLONE_PROBE_TIMEOUT_MS, tracker: verifyProbeChildren }),
+    probeRcloneVersion(repoRoot, verifyProbeChildren, verifyProbeRunner),
     needsT3Probe
       ? probeT3({
         repoRoot,
@@ -5024,6 +5085,12 @@ function parseArgs(argv) {
     watermarkBytes: null,
     archiveDir: null,
     archiveDate: null,
+    freshArtifact: {
+      artifact: null,
+      stamp: null,
+      write: false,
+      exclude: [],
+    },
     session: {
       reset: false,
       startedAt: null,
@@ -5223,6 +5290,10 @@ function parseArgs(argv) {
     else if (a === "--watermark-bytes") opts.watermarkBytes = parseNumericFlag(requireVal(argv, i++, "--watermark-bytes"), "--watermark-bytes", { min: 1, integer: true, max: 100000000 });
     else if (a === "--archive-dir") opts.archiveDir = requireVal(argv, i++, "--archive-dir");
     else if (a === "--date") opts.archiveDate = requireVal(argv, i++, "--date");
+    else if (a === "--artifact") opts.freshArtifact.artifact = requireVal(argv, i++, "--artifact");
+    else if (a === "--stamp") opts.freshArtifact.stamp = requireVal(argv, i++, "--stamp");
+    else if (a === "--write") opts.freshArtifact.write = true;
+    else if (a === "--exclude") opts.freshArtifact.exclude.push(requireVal(argv, i++, "--exclude"));
     else if (a === "-h" || a === "--help") opts.help = true;
     else if (!a.startsWith("-") && !opts.commandExplicit) {
       throw new Error(formatUnknownCommandError(a, OVERWATCH_COMMANDS, { binName: "node scripts/agent/overwatch.mjs" }));
@@ -5278,6 +5349,10 @@ export const HELP = [
   "           List:    node scripts/agent/overwatch.mjs skills list --json",
   "  archive  Living-doc auto-archiver for TODO.md/GOAL.md (dry-run default; --file, --apply, --max-bytes, --watermark-bytes, --json)",
   "           Example: node scripts/agent/overwatch.mjs archive --repo . --file TODO.md --apply",
+  "  fresh-artifact  Content-anchored build freshness check (.cache/build-stamp.json; no gitignored walk)",
+  "           Flags: --repo <dir> --artifact <path> [--stamp <path>] [--write] [--exclude <glob>]... [--json] [--redact-paths]",
+  "           Example: node scripts/agent/overwatch.mjs fresh-artifact --repo . --artifact <path> --write --json",
+  "           Verify:  node scripts/agent/overwatch.mjs fresh-artifact --repo . --artifact <path> --json",
   "  t3       Delegate to t3-ctl.mjs (pass flags after `t3`)",
   "  sync     Delegate to drive-code-sync.mjs (pass flags after `sync`; includes read-only --audit-workspace)",
   "  oc       Delegate to opencode-ctl.mjs when installed (pass flags after `oc`)",
@@ -5291,7 +5366,12 @@ export const HELP = [
   "  --with-docs --no-docs --with-tests --no-tests --source <dir> --redact-paths --help",
   "  --ag-home <dir> --index <file> --index-max-age-h <n> --yellow <n> --red <n>",
   "  --age-warn-min <n> --active-window-min <n> --timeout-ms <n> --min-free-gib <n> --file <path> --max-bytes <n> --watermark-bytes <n>",
+  "  --artifact <path> --stamp <path> --write --exclude <glob>   Content-anchored fresh-artifact controls",
 ].join("\n");
+
+export const FRESH_ARTIFACT_HELP = getSubcommandHelp("fresh-artifact", {
+  binName: "node scripts/agent/overwatch.mjs",
+}) || "";
 
 export async function runCli(argv = process.argv.slice(2), io = {}) {
   const out = io.out || console.log;
@@ -5303,7 +5383,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
     const dashIdx = argv.indexOf("--");
     const beforeDash = dashIdx === -1 ? argv : argv.slice(0, dashIdx);
     const wantsJson = beforeDash.includes("--json");
-    const explicitNewCommand = beforeDash.includes("session-record") || beforeDash.includes("prompt") || beforeDash.includes("models") || beforeDash.includes("archive");
+    const explicitNewCommand = beforeDash.includes("session-record") || beforeDash.includes("prompt") || beforeDash.includes("models") || beforeDash.includes("archive") || beforeDash.includes("fresh-artifact");
     if (explicitNewCommand) {
       const failure = nextErr instanceof SessionRecordError
         ? nextErr
@@ -5321,6 +5401,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
       if (cmd === "models") { out(MODELS_HELP); return true; }
       if (cmd === "skills") { out(SKILLS_HELP); return true; }
       if (cmd === "archive") { out(ARCHIVE_HELP); return true; }
+      if (cmd === "fresh-artifact") { out(FRESH_ARTIFACT_HELP); return true; }
       if (cmd === "status" || alias === "status") {
         const docHelp = getSubcommandHelp("doctor", { binName: "node scripts/agent/overwatch.mjs" });
         if (docHelp) {
@@ -5495,6 +5576,54 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
       return 0;
     } catch (nextErr) {
       const code = nextErr && nextErr.code ? nextErr.code : "ARCHIVE_ERROR";
+      const rawMessage = nextErr && nextErr.message ? nextErr.message : String(nextErr);
+      const message = opts.redactPaths ? redactValue(rawMessage, redactor) : rawMessage;
+      if (opts.json) {
+        const payload = { status: "error", ok: false, code, message };
+        const visible = opts.redactPaths ? redactValue(payload, redactor) : payload;
+        errOut(JSON.stringify(visible, null, 2));
+      } else {
+        const text = `Error [${code}]: ${message}`;
+        errOut(opts.redactPaths ? redactValue(text, redactor) : text);
+      }
+      return 1;
+    }
+  }
+  if (opts.command === "fresh-artifact") {
+    const redactor = buildRedactor(opts.repo || process.cwd());
+    try {
+      const fa = opts.freshArtifact || {};
+      if (!fa.artifact || !String(fa.artifact).trim()) {
+        const err = new Error("Missing required --artifact <path>.");
+        err.code = "FRESH_ARTIFACT_INVALID_ARGS";
+        throw err;
+      }
+      const baseOpts = {
+        repoRoot: opts.repo || process.cwd(),
+        artifactPath: fa.artifact,
+        stampPath: fa.stamp || BUILD_STAMP_REL,
+        excludePatterns: Array.isArray(fa.exclude) && fa.exclude.length > 0 ? fa.exclude : undefined,
+      };
+      if (fa.write) {
+        const wrote = writeBuildStamp(baseOpts);
+        const visible = opts.redactPaths ? redactValue(wrote, redactor) : wrote;
+        if (opts.json) {
+          out(JSON.stringify(visible, null, 2));
+        } else {
+          out(`Fresh artifact stamp written: artifact=${visible.artifactPath} sha256=${String(visible.artifactSha256).slice(0, 12)} inputTree=${String(visible.inputTreeHash).slice(0, 12)} dirty=${visible.dirty} stamp=${visible.stampPath}`);
+        }
+        return 0;
+      }
+      const checked = checkFreshArtifact(baseOpts);
+      const visible = opts.redactPaths ? redactValue(checked, redactor) : checked;
+      if (opts.json) {
+        out(JSON.stringify(visible, null, 2));
+      } else {
+        out(`${visible.ok ? "FRESH" : "STALE"} ${visible.codes.join(",")} artifact=${visible.artifactPath} - ${visible.message}`);
+      }
+      return visible.ok ? 0 : 1;
+    } catch (nextErr) {
+      const code = nextErr && nextErr.code ? nextErr.code : "FRESH_ARTIFACT_ERROR";
       const rawMessage = nextErr && nextErr.message ? nextErr.message : String(nextErr);
       const message = opts.redactPaths ? redactValue(rawMessage, redactor) : rawMessage;
       if (opts.json) {
