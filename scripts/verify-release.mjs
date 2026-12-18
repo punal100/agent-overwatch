@@ -15,13 +15,21 @@ const MAX_SKILL_REFERENCE_LINES = 120;
 const MAX_SKILL_REFERENCE_BYTES = 8192;
 const MAX_GLOBAL_SKILL_LINES = 150;
 const MAX_GLOBAL_SKILL_BYTES = 6144;
-const CURRENT_RELEASE_VERSION = "1.3.11";
+const CURRENT_RELEASE_VERSION = "1.4.0";
 const V1310_RELEASE_DOC_REL = "docs/releases/v1.3.10.md";
 const V1310_PROMPT_GUIDE_REL = "docs/how-to/operator-prompting-guide.md";
 const V1310_TEST_SUITE_REL = "tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs";
 const V1311_RELEASE_DOC_REL = "docs/releases/v1.3.11.md";
 const V1311_PROMPT_GUIDE_REL = "docs/how-to/operator-prompting-guide.md";
 const V1311_TEST_SUITE_REL = "tests/v1311-release.test.mjs";
+const V140_RELEASE_DOC_REL = "docs/releases/v1.4.0.md";
+const V140_TEST_SUITE_REL = "tests/v140-release.test.mjs";
+const V140_TEST_SUITES = [
+  "tests/v140-core.test.mjs",
+  "tests/v140-templates-skills.test.mjs",
+  "tests/v140-web-skills.test.mjs",
+  "tests/v140-release.test.mjs",
+];
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
@@ -488,6 +496,167 @@ export function verifyReleaseIntegrity({
     }
   }
 
+  if (version === CURRENT_RELEASE_VERSION) {
+    for (const [rel, label] of [
+      [V140_RELEASE_DOC_REL, "v1.4.0 curated release notes"],
+      [V140_TEST_SUITE_REL, "v1.4.0 release test suite"],
+    ]) {
+      if (!fs.existsSync(path.join(repoRoot, rel))) {
+        errors.push(`Missing ${label} at "${rel}".`);
+      }
+    }
+    const v140ReleasePath = path.join(repoRoot, V140_RELEASE_DOC_REL);
+    if (fs.existsSync(v140ReleasePath)) {
+      const notes = fs.readFileSync(v140ReleasePath, "utf8");
+      for (const requiredSection of [
+        "## Release Highlights",
+        "## Install & Quickstart",
+        "## Architecture & Subsystem Notes",
+        "## Safety, Governance & Invariants",
+        "## Compatibility & Verification Matrix",
+      ]) {
+        if (!notes.includes(requiredSection)) {
+          errors.push(`${V140_RELEASE_DOC_REL} missing required section "${requiredSection}".`);
+        }
+      }
+      for (const token of [
+        "P27",
+        "Lean Fast-Ship",
+        "sub-5s",
+        "<5s",
+        "git diff --check",
+        "privacy scan",
+        "targeted tests",
+        "audit --strict",
+        "doctor --strict",
+        "Diataxis",
+        "Drive workspace scans",
+        "milestone/release",
+        "swarmRequireVerifier: false",
+        "skip per-branch",
+        "<=5 files",
+        "doc/comment-only",
+        "conflict syncs",
+        "R2+",
+        "green compiled/targeted tests",
+        "task-first L3",
+        "edit: deny",
+        "ONLY functional bugs",
+        "failing real tests",
+        "silent CPU fallback",
+        "unwired/default-OFF",
+        "privacy/frozen-surface leaks",
+        "merge conflicts",
+        "never comments/doc phrasing",
+        "tracked-source mtime <= binary mtime",
+        "git ls-files",
+        "excluding generated build manifests",
+        ".cache/build-stamp.json",
+        "input tree/dirty hash",
+        "artifact SHA-256",
+        "never walk gitignored paths",
+        "never stamp only HEAD SHA",
+        "HEAD SHA",
+        "fresh-artifact",
+        "--artifact",
+        "--stamp",
+        "--write",
+        "--exclude",
+        "FRESH_ARTIFACT_OK",
+        "BUILD_STAMP_MISSING",
+        "BUILD_STAMP_INVALID",
+        "ARTIFACT_MISSING",
+        "ARTIFACT_SHA_MISMATCH",
+        "INPUT_TREE_CHANGED",
+        "SOURCE_NEWER_THAN_ARTIFACT",
+        "20m",
+        "everyMs: 1200000",
+        "Dedicated T3 Cron Supervisor",
+        "OFF by default",
+        "opt-in",
+        "SESSION_ROTATION_REQUIRED",
+        "RESEARCH_STALE",
+        "sessionActive",
+        "frozenTelemetry",
+        "mid-wave rotation",
+        "t3_thread_list",
+        "before settle",
+        "Start-Sleep",
+        "t3_thread_wait",
+        "polling loops",
+        "bounded retry",
+        "KV-cache",
+        "<= 80",
+        "<= 4096",
+        "240",
+        "12288",
+        "120",
+        "8192",
+        "tool-agnostic",
+        "agent-overwatch",
+        "overwatch.mjs",
+        "agent-harness",
+        "supervisor-workflows",
+        "harness-upgrade.md",
+        "six semantic",
+        "de-hardcode",
+        "runtimeProof",
+        "enabled: false",
+        "requireAccelerator",
+        "requiredRuntimes",
+        "generic runtime capabilities",
+        "no GPU assumptions",
+        "forbiddenArtifactExts",
+        "buildGateScripts",
+        "cmakeGateScripts",
+        "deprecated alias",
+        "generic generated-build exclusions",
+        "native /goal",
+        "OpenCode/Codex/Claude",
+        "/goal <pointer>",
+        "<=500",
+        "4,000",
+        "[/goal](slashCommand;goal)",
+        "/goal pause",
+        "/goal resume",
+        "/goal clear",
+        "<=3",
+        "disjoint",
+        "single-owner hotspot config files",
+        "package.json",
+        "build configs",
+        "schemas",
+        "dependency-ordered sequential merges",
+        "frontend/backend",
+        ".cache/briefs/",
+        "tests/v140-core.test.mjs",
+        "tests/v140-templates-skills.test.mjs",
+        "tests/v140-web-skills.test.mjs",
+        "tests/v140-release.test.mjs",
+        "docs/releases/v1.4.0.md",
+        "15,360",
+        "2026-12-19",
+        "verify-release.mjs --tag v1.4.0 --allow-untagged",
+      ]) {
+        if (!notes.includes(token)) errors.push(`${V140_RELEASE_DOC_REL} missing required token "${token}".`);
+      }
+    }
+    const v140TestPath = path.join(repoRoot, V140_TEST_SUITE_REL);
+    if (fs.existsSync(v140TestPath)) {
+      const suite = fs.readFileSync(v140TestPath, "utf8");
+      if (!suite.includes('from "node:test"')) errors.push(`${V140_TEST_SUITE_REL} must be a node:test suite.`);
+    }
+    if (!pkg.scripts || typeof pkg.scripts.test !== "string") {
+      errors.push(`package.json scripts.test must include "${V140_TEST_SUITE_REL}".`);
+    } else {
+      for (const rel of V140_TEST_SUITES) {
+        if (!pkg.scripts.test.includes(rel)) {
+          errors.push(`package.json scripts.test must include "${rel}".`);
+        }
+      }
+    }
+  }
+
   // Documentation coverage invariant: every config key, CLI verb/flag, and harness adapter must be documented.
   const cfgDocPath = path.join(repoRoot, "docs", "reference", "configuration.md");
   if (!fs.existsSync(cfgDocPath)) {
@@ -499,7 +668,7 @@ export function verifyReleaseIntegrity({
         errors.push(`Undocumented DEFAULT_HARNESS_CONFIG key "${key}" in docs/reference/configuration.md.`);
       }
     }
-    for (const key of ["maxAgentsMdBytes", "maxLivingDocBytes", "livingDocs", "maxSkillLines", "maxSkillBytes", "customChecks", "allowRules", "ignorePathRegexes", "operatorWordsPath", "archiveDir", "requirementDir", "goalPromptsPath", "defaultOnWiring", "include", "exclude", "allowPatterns", "DEFAULT_ON_WIRING_VIOLATION", "default-on-allow", "runtimeProof", "hosts", "requireAccelerator", "requiredRuntimes", "minGpuUtilizationPercent", "proofPath", "maxProofAgeHours", "RUNTIME_PROOF_MISSING", "RUNTIME_PROOF_INVALID", "RUNTIME_PROOF_MISSING_HOST", "RUNTIME_PROOF_STALE", "RUNTIME_ACCELERATOR_UNLINKED", "RUNTIME_GPU_IDLE", "RUNTIME_CPU_FALLBACK", "lockedTier", "providerOverride", "repo-local-lock", "MODEL_TIER_LOCKED", "MODEL_TIER_UNLOCKED", "SUCCESSOR_NOT_RUNNING", "VIOLATION_ESCALATION_REQUIRED", "violationStreak", "violationCode"]) {
+    for (const key of ["maxAgentsMdBytes", "maxLivingDocBytes", "livingDocs", "maxSkillLines", "maxSkillBytes", "customChecks", "allowRules", "ignorePathRegexes", "operatorWordsPath", "archiveDir", "requirementDir", "goalPromptsPath", "defaultOnWiring", "include", "exclude", "allowPatterns", "DEFAULT_ON_WIRING_VIOLATION", "default-on-allow", "runtimeProof", "hosts", "requireAccelerator", "requiredRuntimes", "minGpuUtilizationPercent", "proofPath", "maxProofAgeHours", "RUNTIME_PROOF_MISSING", "RUNTIME_PROOF_INVALID", "RUNTIME_PROOF_MISSING_HOST", "RUNTIME_PROOF_STALE", "RUNTIME_ACCELERATOR_UNLINKED", "RUNTIME_GPU_IDLE", "RUNTIME_CPU_FALLBACK", "lockedTier", "providerOverride", "repo-local-lock", "MODEL_TIER_LOCKED", "MODEL_TIER_UNLOCKED", "SUCCESSOR_NOT_RUNNING", "VIOLATION_ESCALATION_REQUIRED", "violationStreak", "violationCode", "buildGateScripts", "cmakeGateScripts", "forbiddenArtifactExts", "deprecated alias", "generic runtime capabilities", "no GPU assumptions", "fresh-artifact", "--artifact", "--stamp", "--write", "--exclude", "FRESH_ARTIFACT_OK", "BUILD_STAMP_MISSING", "BUILD_STAMP_INVALID", "ARTIFACT_MISSING", "ARTIFACT_SHA_MISMATCH", "INPUT_TREE_CHANGED", "SOURCE_NEWER_THAN_ARTIFACT", "FRESH_ARTIFACT_INVALID_ARGS", "FRESH_ARTIFACT_ERROR", ".cache/build-stamp.json", "inputTreeHash", "git ls-files", "tracked-source mtime <= binary mtime", "never walk gitignored paths", "HEAD SHA"]) {
       if (!cfgDoc.includes(key)) {
         errors.push(`Undocumented nested config key "${key}" in docs/reference/configuration.md.`);
       }
@@ -744,6 +913,30 @@ export function verifyReleaseIntegrity({
       "VIOLATION_ESCALATION_REQUIRED",
       "violationStreak",
       "violationCode",
+      "fresh-artifact",
+      "overwatch.mjs fresh-artifact",
+      "--artifact",
+      "--stamp",
+      "--stamp <path>",
+      "--write",
+      "--exclude",
+      "--exclude <glob>",
+      "buildGateScripts",
+      "cmakeGateScripts",
+      "forbiddenArtifactExts",
+      "generic runtime capabilities",
+      "FRESH_ARTIFACT_OK",
+      "BUILD_STAMP_MISSING",
+      "BUILD_STAMP_INVALID",
+      "ARTIFACT_MISSING",
+      "ARTIFACT_SHA_MISMATCH",
+      "INPUT_TREE_CHANGED",
+      "SOURCE_NEWER_THAN_ARTIFACT",
+      "FRESH_ARTIFACT_INVALID_ARGS",
+      ".cache/build-stamp.json",
+      "inputTreeHash",
+      "never walks gitignored paths",
+      "HEAD SHA",
     ]) {
       if (!cliDoc.includes(token)) {
         errors.push(`Undocumented CLI surface "${token}" in docs/reference/cli-tools.md.`);
