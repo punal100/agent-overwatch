@@ -4,7 +4,7 @@
 // One deterministic command replaces fragile inline shell one-liners across Windows,
 // macOS, and Linux: T3 MCP-first status, disk headroom, git + worktree state, audit-guard,
 // privacy-scan, manifest/managed-block verification, declarative verifyHooks, optional
-// legacy probes, rclone lock state, Drive INDEX freshness, and safe init/adopt/upgrade flows.
+// legacy probes, rclone lock state, Drive INDEX.md freshness, and safe init/adopt/upgrade flows.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -1591,16 +1591,36 @@ Generate this prompt with: node scripts/agent/overwatch.mjs prompt --kind web-ha
 `,
   "web-schedule": `# Web Supervision Schedule (generic project)
 
-Web Supervisor <project-id> (scheduled/fast tier). Invoke \`supervisor-workflows\` (\`hourly-wakeup\`/\`supervision-check\`) + \`pc-dev-workspace\`, \`t3-code-agent\`, \`project-drive-sync\`; sync \`overwatch-*\` role skills via \`agent-overwatch skills sync --apply\`.
+Web Supervisor <project-id> (scheduled/fast tier). Invoke \`supervisor-workflows\`
+(\`hourly-wakeup\`/\`supervision-check\`), \`pc-dev-workspace\`, \`t3-code-agent\`,
+\`project-drive-sync\`, and \`web-session-handoff\` on every tick. Enforce single-project scope lock:
+pass \`projectId\` and use \`allProjects=true\` only when explicitly asked for a cross-project
+fleet view. Sync \`overwatch-*\` role skills via \`agent-overwatch skills sync --apply\`.
 
-1. \`node scripts/agent/overwatch.mjs wakeup --repo . --json\`: single-plane T3 telemetry is truth; open \`Verified against:\`.
-2. QUEUE_CLEANUP: inspect \`t3_queue\` (message + \`targetRunId\`) before \`settle\`; cancel only verified handled-callback/stale/duplicate, never blind-cancel live work, promote follow-ups, drain \`STALE_QUEUE_CALLBACKS\` (\`session-record --queued-stale 0\` after evidence in \`_handoff/HANDOFF.md\`).
-3. DRIVE_RECEIPT: \`code/_DRIVE_SYNC_RECEIPT.json\` SHA vs \`HEAD\` (raw \`INDEX.md\` + \`docs/\` + \`--audit-workspace\`; \`DRIVE_CODE_STALE_HEAD\` / \`DRIVE_CODE_RECEIPT_STALE\`).
-4. ORCHESTRATOR_GATE: rotate at \`>= 150m\`, \`>= 800\` items, \`>= 30\` runs, or \`SESSION_COMPACTED\`; Dedicated Cron Supervisor healthy; NEVER run cron on Main Orchestrator; 1x/hour Web cadence when a 20m T3 cron is active.
-5. STALL_&_PARALLEL: \`2-4\` lanes, explicit \`modelSelection\` via \`overwatch.mjs models --tier <tier>\` (incl \`cron\`), \`25m\` watchdog, event-driven \`delegate_task\`, reject PARTIAL/STUB via Anti-Substitution, delta-only <=12 lines when healthy.
-6. EXTERNAL_SEARCH: one cited query hourly (\`>= 90m\` stale) or \`NO_NEW_WAVE_DELTA\` if unchanged.
+1. QUEUE_CLEANUP: inspect \`t3_queue\` (message + \`targetRunId\`) per \`t3-code-agent\` steer
+   and safe drain rules. Steer active timer-loop thread(s) via \`t3_thread_send\` explicit
+   \`mode: "steer"\` (default; never use mode: "steer" for initial t3_thread_launch or worker
+   launches; queue/restart only when intentionally queueing or restarting). Cancel only
+   verified handled-callback/stale/duplicate callbacks, never blind-cancel live work, promote
+   follow-ups, surface \`STALE_QUEUE_CALLBACKS\`/\`queuedStaleCount\`, and clear via
+   \`session-record --queued-stale 0\` only after evidence in \`_handoff/HANDOFF.md\`.
+2. DRIVE_RECEIPT: verify live \`code/_DRIVE_SYNC_RECEIPT.json\` SHA vs \`HEAD\` (raw \`.md\`
+   \`INDEX.md\` + \`docs/\` + \`--audit-workspace\`). Treat \`DRIVE_CODE_MIDWAVE_LAG\` as advisory
+   for clean receipts behind \`HEAD\`; surface \`DRIVE_CODE_STALE_HEAD\` and
+   \`DRIVE_CODE_RECEIPT_STALE\`.
+3. ORCHESTRATOR_GATE: \`node scripts/agent/overwatch.mjs wakeup --repo . --json\` is
+   single-plane T3 telemetry; open with \`Verified against:\`. Rotate at \`>= 150m\`,
+   \`>= 800\` items, \`>= 30\` runs, or \`SESSION_COMPACTED\` early auto-compaction. Keep the
+   Dedicated Cron Supervisor healthy; NEVER run cron on the Main Orchestrator; use
+   \`1x/hour\` Web cadence when a 20m T3 cron is active.
+4. STALL_&_PARALLEL: \`2-4\` lanes, explicit \`modelSelection\` via
+   \`overwatch.mjs models --tier <tier>\` (tiers include \`cron\`), event-driven
+   \`delegate_task\`, \`25m\` watchdog, Anti-Substitution (\`Blocked\`/\`PARTIAL\`/\`STUB\`).
+5. EXTERNAL_SEARCH: one cited query hourly (stale \`>= 90m\`), or \`NO_NEW_WAVE_DELTA\` only
+   when HEAD and all lanes are unchanged.
 
-Steer active timer-loop thread(s) via \`t3_thread_send\` explicit \`mode: "steer"\` (default; never on initial launches); queue/restart only when intentionally queueing or restarting. \`1x hourly max\`; rotate \`12-15 wakeups via web-handoff\`; 11-scenario recovery.
+emit delta-only \`<= 12\` lines when healthy; \`1x hourly\` max; rotate \`12-15 wakeups via web-handoff\`
+(\`node scripts/agent/overwatch.mjs prompt --kind web-handoff\`) in a brand-new chat.
 `,
   "cron-supervisor": `# Dedicated T3 Cron Supervisor (generic project)
 
@@ -1662,11 +1682,13 @@ const PROMPT_CAPPED_KINDS = new Set(["web-schedule", "cron-supervisor", "orchest
 const PROMPT_POINTER_TEMPLATES = Object.freeze({
   "web-instructions": `# Web AI Custom Instructions pointer
 
-Read the full custom instructions at {{BRIEF}} before answering any project question.
+Read {{BRIEF}}.
 
-Verify live evidence, begin with a 1-line Verified against: header, load pc-dev-workspace,
-t3-code-agent, and project-drive-sync on casual project prompts, and treat the newest
-docs/reference/requirements/operator-words.md entry as authoritative.
+Verify live; open with Verified against:. Load pc-dev-workspace, t3-code-agent,
+project-drive-sync, supervisor-workflows, web-session-handoff on prompts.
+single-project scope lock: pass projectId; allProjects=true only if asked.
+operator-words.md wins. DRIVE_CODE_MIDWAVE_LAG advisory; cron tier,
+event-driven delegate_task, 1x/hour Web, delta-only <=12 lines.
 `,
   "web-handoff": `# Web Handoff pointer
 
@@ -1682,22 +1704,20 @@ INDEX.md, docs/, operator-words.md, TODO.md, opens with Verified against:, STOP.
 
 Brief: {{BRIEF}}
 
-Apply pc-dev-workspace, t3-code-agent, project-drive-sync each tick.
-Steer active timer-loop thread(s) via t3_thread_send mode: "steer" (default; lands in
-active turn, not behind timer wakeups; queue/restart only if intentional; not on launch).
-Emit all 5 forced fields non-empty: QUEUE_CLEANUP (t3_queue message + targetRunId; cancel
-ONLY verified handled-callback/stale/duplicate callbacks; never blind-cancel live/unhandled; promote
-follow-ups; clear session-record --queued-stale 0 only after genuine drain with evidence
-in _handoff/HANDOFF.md; STALE_QUEUE_CALLBACKS / queuedStaleCount), DRIVE_RECEIPT (live
-code/_DRIVE_SYNC_RECEIPT.json SHA vs local HEAD, not just INDEX;
-DRIVE_CODE_STALE_HEAD / DRIVE_CODE_RECEIPT_STALE), ORCHESTRATOR_GATE (T3 telemetry via
-node scripts/agent/overwatch.mjs wakeup --repo . --json; rotate at 150m/800/30 or early
-SESSION_COMPACTED; Dedicated Cron Supervisor healthy; NEVER run cron on Main Orchestrator),
-STALL_&_PARALLEL (2-4 lanes, explicit modelSelection, 25m watchdog, thin coordinator,
-Split-by-Audit-Type bulk tier / high-reasoning tier, Anti-Substitution
-Blocked/PARTIAL/STUB), EXTERNAL_SEARCH (1 cited query + source URL, hourly, stale 90m;
-NO_NEW_WAVE_DELTA only if HEAD/lanes unchanged). 1x hourly max; rotate thread every 12-15
-wakeups via node scripts/agent/overwatch.mjs prompt --kind web-handoff.
+Enforce single-project scope lock: pass projectId; allProjects=true only if asked. Load
+all five skills: pc-dev-workspace, t3-code-agent, project-drive-sync, supervisor-workflows,
+web-session-handoff. Follow t3-code-agent for steer/queue rules. Steer active timer-loop thread(s)
+via t3_thread_send mode: "steer" (default; not on launch; queue/restart only if intentional).
+Emit all 5 fields non-empty: QUEUE_CLEANUP (t3_queue targetRunId; handled-callback/stale/duplicate
+only; never blind-cancel), DRIVE_RECEIPT (code/_DRIVE_SYNC_RECEIPT.json SHA vs HEAD;
+DRIVE_CODE_MIDWAVE_LAG advisory; DRIVE_CODE_STALE_HEAD; DRIVE_CODE_RECEIPT_STALE; INDEX.md + docs/),
+ORCHESTRATOR_GATE (wakeup --repo . --json; single-plane T3 telemetry; rotate 150m/800/30 or
+SESSION_COMPACTED; Dedicated Cron Supervisor; NEVER run cron on Main Orchestrator; 1x/hour Web
+when 20m T3 cron active), STALL_&_PARALLEL (2-4 lanes; explicit modelSelection via
+overwatch.mjs models --tier <tier> incl cron; 25m watchdog; event-driven delegate_task;
+Anti-Substitution PARTIAL/STUB), EXTERNAL_SEARCH (1 cited query hourly, stale 90m, or
+NO_NEW_WAVE_DELTA only if unchanged). emit delta-only <=12 lines when healthy; rotate every
+12-15 wakeups via web-handoff in a brand-new chat.
 `,
   "cron-supervisor": `# Dedicated T3 Cron Supervisor pointer
 

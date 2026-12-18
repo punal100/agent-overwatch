@@ -36,6 +36,7 @@ import {
   SESSION_RECORD_HELP,
   MODELS_HELP,
   auditStaleWorktrees,
+  buildPromptPointer,
   collectWakeup,
   evaluateSessionHealth,
   formatWakeup,
@@ -550,6 +551,65 @@ test("v1.3.10 local-only rcloneConfigPath: precedence, tracked-config ignore, am
     const markerCall = completeCalls.find((args) => args[0] === "copyto" && args.some((arg) => arg.includes("_COMPLETE.json")));
     assert.ok(markerCall, "write-complete must upload the completion marker last");
     assert.equal(markerCall[markerCall.indexOf("--config") + 1], localConfigFile, "write-complete marker copyto must use local-only rcloneConfigPath");
+  });
+});
+
+test("v1.3.10 plan mode fails closed on invalid, malformed, ambiguous, and tracked local rclone config", () => {
+  withTemp("v1310-plan-rclone-failclosed-", (dir) => {
+    const repo = tempGitRepo(dir, "repo");
+    const emptyHome = path.join(dir, "home-empty");
+    fs.mkdirSync(emptyHome, { recursive: true });
+    writeFile(repo, "cfg/local-rclone.conf", "[local]\ntype = drive\nsecret = SYNTHETIC_LOCAL_SECRET\n");
+    const localCfgPath = path.join(repo, ".agent-harness.local.json");
+    const lockPath = path.join(dir, "sync.lock");
+    const planOpts = (home = emptyHome) => ({
+      ...parseSyncArgs(["--repo", repo, "--remote", REMOTE, "--min-files", "1", "--json"]),
+      lockPath,
+      env: {},
+      home,
+      platform: "linux",
+    });
+    const assertPlanError = (res, pattern, label) => {
+      assert.equal(res.code, 4, `${label}: ${JSON.stringify(res)}`);
+      assert.equal(res.json.status, "error", `${label}: plan mode must emit a structured error`);
+      assert.match(res.json.message, pattern, `${label}: unexpected error message`);
+      const text = `${res.out.join("\n")}\n${res.err.join("\n")}`;
+      assert.equal(text.includes("SYNTHETIC_LOCAL_SECRET"), false, `${label}: plan errors must never leak config secrets`);
+      assert.equal(text.includes("SYNTHETIC_BROKEN_JSON_SECRET"), false, `${label}: plan errors must never echo malformed local config contents`);
+    };
+
+    writeJsonAt(localCfgPath, { rcloneConfigPath: "cfg/missing.conf" });
+    assertPlanError(runSyncCaptured(planOpts()), /rcloneConfigPath in \.agent-harness\.local\.json does not exist or is not a file/, "missing local config path");
+
+    fs.writeFileSync(localCfgPath, "{broken SYNTHETIC_BROKEN_JSON_SECRET", "utf8");
+    assertPlanError(runSyncCaptured(planOpts()), /is malformed JSON/, "malformed local config");
+
+    writeJsonAt(localCfgPath, { rcloneConfigPath: 42 });
+    assertPlanError(runSyncCaptured(planOpts()), /must be a non-empty string/, "invalid local config type");
+
+    const multiHome = path.join(dir, "home-multi");
+    writeFile(multiHome, ".config/rclone/rclone.conf", "[one]\ntype = drive\nsecret = SYNTHETIC_MULTI_SECRET_ONE\n");
+    writeFile(multiHome, ".rclone.conf", "[two]\ntype = drive\nsecret = SYNTHETIC_MULTI_SECRET_TWO\n");
+    writeJsonAt(localCfgPath, {});
+    const ambiguous = runSyncCaptured(planOpts(multiHome));
+    assertPlanError(ambiguous, /Multiple rclone configs found/, "ambiguous auto-discovery");
+    const ambiguousText = `${ambiguous.out.join("\n")}\n${ambiguous.err.join("\n")}`;
+    assert.equal(ambiguousText.includes("SYNTHETIC_MULTI_SECRET_ONE"), false);
+    assert.equal(ambiguousText.includes("SYNTHETIC_MULTI_SECRET_TWO"), false);
+
+    writeJsonAt(localCfgPath, { rcloneConfigPath: "cfg/local-rclone.conf" });
+    runGit(repo, ["add", ".agent-harness.local.json"]);
+    assert.equal(resolveRcloneConfig({ repo, env: {}, home: emptyHome, platform: "linux" }), null, "tracked .agent-harness.local.json must fail closed");
+    assertPlanError(runSyncCaptured(planOpts()), /is tracked by git/, "tracked local config");
+
+    const nonGit = path.join(dir, "plain-non-git");
+    writeFile(nonGit, "cfg/local-rclone.conf", "[local]\ntype = drive\n");
+    writeJsonAt(path.join(nonGit, ".agent-harness.local.json"), { rcloneConfigPath: "cfg/local-rclone.conf" });
+    assert.equal(
+      resolveRcloneConfig({ repo: nonGit, env: {}, home: emptyHome, platform: "linux" }),
+      path.resolve(nonGit, "cfg", "local-rclone.conf"),
+      "non-git temp directories keep resolving untracked local configs",
+    );
   });
 });
 
@@ -1419,6 +1479,135 @@ test("v1.3.10 web-custom-instructions: workflow/CLI byte parity, five standing s
   assert.equal(payload.prompt, block, "overwatch.mjs prompt --kind web-instructions must be byte-for-byte identical");
 });
 
+test("v1.3.10 R2: web-instructions and web-schedule pointers name all five skills, scope lock, midwave lag, and routing/cadence within caps", () => {
+  const fiveSkills = [
+    "pc-dev-workspace",
+    "t3-code-agent",
+    "project-drive-sync",
+    "supervisor-workflows",
+    "web-session-handoff",
+  ];
+  const pointerTokens = [
+    ...fiveSkills,
+    "single-project scope lock",
+    "DRIVE_CODE_MIDWAVE_LAG",
+    "cron",
+    "delegate_task",
+    "1x/hour",
+    "delta-only",
+  ];
+  const longRef = `.cache/briefs/${"r".repeat(75 - ".cache/briefs/".length - ".md".length)}.md`;
+  assert.equal(longRef.length, 75);
+  for (const [kind, cap] of [["web-instructions", 500], ["web-schedule", 1500]]) {
+    const pointer = buildPromptPointer(kind, `.cache/briefs/${kind}.md`);
+    assert.equal(pointer.length < cap, true, `${kind} default pointer must stay under ${cap} chars (got ${pointer.length})`);
+    const longPointer = buildPromptPointer(kind, longRef);
+    assert.equal(longPointer.length < cap, true, `${kind} 75-char-ref pointer must stay under ${cap} chars (got ${longPointer.length})`);
+    assert.equal(longPointer.includes(longRef), true, `${kind} pointer must carry the brief path`);
+    for (const token of pointerTokens) {
+      assert.equal(pointer.includes(token), true, `${kind} pointer missing "${token}"`);
+      assert.equal(longPointer.includes(token), true, `${kind} long pointer missing "${token}"`);
+    }
+  }
+
+  const ws = generatePrompt("web-schedule");
+  for (const token of [
+    ...pointerTokens,
+    "web-session-handoff",
+    "single-plane T3 telemetry",
+    "brand-new chat",
+    "12-15 wakeups via web-handoff",
+    "DRIVE_CODE_STALE_HEAD",
+    "DRIVE_CODE_RECEIPT_STALE",
+    "session-record --queued-stale 0",
+    "STALE_QUEUE_CALLBACKS",
+    "queuedStaleCount",
+    "_handoff/HANDOFF.md",
+  ]) {
+    assert.equal(ws.includes(token), true, `web-schedule full prompt missing "${token}"`);
+  }
+  assert.equal(ws.includes("models --repo"), false);
+  assert.equal(/v1\.\d+\.\d+/.test(ws), false, "generated prompts must stay version-neutral");
+});
+
+test("v1.3.10 R2: --brief-out --pointer CLI returns current pointer content for web-instructions and web-schedule", () => {
+  withTemp("v1310-r2-pointer-cli-", (dir) => {
+    const repo = tempGitRepo(dir, "repo");
+    const fiveSkills = [
+      "pc-dev-workspace",
+      "t3-code-agent",
+      "project-drive-sync",
+      "supervisor-workflows",
+      "web-session-handoff",
+    ];
+    for (const [kind, cap] of [["web-instructions", 500], ["web-schedule", 1500]]) {
+      const rel = `.cache/briefs/${kind}.md`;
+      const res = runNode([
+        OVERWATCH_BIN,
+        "prompt",
+        "--kind",
+        kind,
+        "--repo",
+        repo,
+        "--brief-out",
+        rel,
+        "--pointer",
+        "--json",
+      ]);
+      assert.equal(res.status, 0, `${kind} --brief-out --pointer failed: ${res.stderr || res.stdout}`);
+      const payload = JSON.parse(res.stdout);
+      assert.equal(payload.kind, kind);
+      assert.equal(payload.prompt, buildPromptPointer(kind, rel), `${kind} CLI pointer must match buildPromptPointer`);
+      assert.equal(payload.prompt.length < cap, true, `${kind} CLI pointer must stay under ${cap} chars`);
+      assert.equal(payload.privacyClean, true);
+      assert.equal(fs.readFileSync(path.join(repo, ...rel.split("/")), "utf8"), generatePrompt(kind));
+      for (const token of [...fiveSkills, "single-project scope lock", "DRIVE_CODE_MIDWAVE_LAG", "cron", "delegate_task", "1x/hour", "delta-only"]) {
+        assert.equal(payload.prompt.includes(token), true, `${kind} CLI pointer missing "${token}"`);
+      }
+    }
+  });
+});
+
+test("v1.3.10 R2: five-skill contract is synced across schedule and CLI docs", () => {
+  const schedule = readRepoFile("docs/how-to/web-supervision-schedule.md");
+  const cliOverwatch = readRepoFile("docs/reference/cli/overwatch-and-models.md");
+  const cliLifecycle = readRepoFile("docs/reference/cli/installer-and-lifecycle.md");
+  const upgrade = readRepoFile("docs/how-to/upgrade-prompts.md");
+  for (const [label, text] of [
+    ["docs/how-to/web-supervision-schedule.md", schedule],
+    ["docs/reference/cli/overwatch-and-models.md", cliOverwatch],
+    ["docs/reference/cli/installer-and-lifecycle.md", cliLifecycle],
+  ]) {
+    for (const token of [
+      "pc-dev-workspace",
+      "t3-code-agent",
+      "project-drive-sync",
+      "supervisor-workflows",
+      "web-session-handoff",
+      "DRIVE_CODE_MIDWAVE_LAG",
+      "cron",
+      "delegate_task",
+      "1x/hour",
+      "delta-only",
+    ]) {
+      assert.equal(text.includes(token), true, `${label} missing five-skill/v1.3.10 token "${token}"`);
+    }
+  }
+  for (const rel of [
+    "docs/how-to/web-supervision-schedule.md",
+    "docs/reference/cli/overwatch-and-models.md",
+    "docs/reference/cli/installer-and-lifecycle.md",
+    "docs/how-to/upgrade-prompts.md",
+  ]) {
+    const text = readRepoFile(rel);
+    assert.equal(text.includes("all three standing"), false, `${rel} must not retain stale three-skill wording`);
+    assert.equal(text.includes("three standing Skills"), false, `${rel} must not retain stale three-skill wording`);
+    assert.equal(/[^\x00-\x7F]/.test(text), false, `${rel} must stay pure 7-bit ASCII`);
+  }
+  assert.equal(upgrade.includes("five standing"), true, "upgrade-prompts must document the five-skill contract");
+  assert.equal(schedule.includes("all five standing skills"), true, "schedule guide must verify all five standing skills");
+});
+
 test("v1.3.10 operator prompting guide: indexed, Diataxis-pure, privacy/encoding clean, research-backed, and cross-linked to the catalog", () => {
   const rel = "docs/how-to/operator-prompting-guide.md";
   const full = path.join(REPO_ROOT, ...rel.split("/"));
@@ -1651,6 +1840,8 @@ test("v1.3.10 operator-words: P24/P25/P26 verbatim under 15360 B with zero priva
       "",
       "the user should just be calling the skill with minimal words,",
       "since you audited the sessions i given you earlier in gdrive based on that make Many Prompt example with the `at` skills and they have to be mean",
+      "",
+      "good you pasted the prompts here, put the examples inside agent-overwatch and git commit for 1.3.10 release",
     ].join("\n"),
     P26: [
       "good you pasted the prompts here, put the examples inside agent-overwatch and git commit for 1.3.10 release",

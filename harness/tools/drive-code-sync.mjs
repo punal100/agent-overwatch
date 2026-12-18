@@ -1645,6 +1645,20 @@ function isUsableConfigFile(candidate) {
   }
 }
 
+function isLocalConfigTrackedByGit(repoRoot, localConfigPath) {
+  const root = path.resolve(repoRoot);
+  const rel = path.relative(root, path.resolve(localConfigPath));
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return false;
+  const relPosix = rel.split(path.sep).join("/");
+  const result = safeRunGitSync(["ls-files", "--error-unmatch", "--", relPosix], {
+    cwd: root,
+    env: safeCleanGitEnv(),
+    encoding: "utf8",
+    maxBuffer: RCLONE_PROBE_MAX_BUFFER,
+  });
+  return Boolean(result && !result.error && result.status === 0);
+}
+
 function readLocalRcloneConfigPath(repoRoot, opts = {}) {
   const localConfigPath = opts && typeof opts.localConfig === "string" && opts.localConfig.trim()
     ? path.resolve(opts.localConfig)
@@ -1657,6 +1671,9 @@ function readLocalRcloneConfigPath(repoRoot, opts = {}) {
   }
   if (stat.isSymbolicLink() || !stat.isFile()) {
     return { present: true, configPath: null, error: `${LOCAL_CONFIG_OVERRIDE_FILENAME} must be a regular untracked file to read rcloneConfigPath.` };
+  }
+  if (isLocalConfigTrackedByGit(repoRoot, localConfigPath)) {
+    return { present: true, configPath: null, error: `${LOCAL_CONFIG_OVERRIDE_FILENAME} is tracked by git; remove it from the index and keep rcloneConfigPath in an untracked local file.` };
   }
   let text;
   try {
@@ -2345,7 +2362,12 @@ export function runSync(opts) {
   }
   if (!opts.apply) {
     const planResolved = resolveConfigOrNull(opts);
-    const planConfigPath = planResolved.error ? (opts.config || null) : planResolved.configPath;
+    if (planResolved.error) {
+      if (opts.json) console.log(JSON.stringify({ status: "error", message: planResolved.error, ...base }, null, 2));
+      else console.error(`Error: ${planResolved.error}`);
+      return 4;
+    }
+    const planConfigPath = planResolved.configPath;
     const dirtyWarning = gitState.isDirty
       ? `Working tree has ${gitState.dirtyTrackedCount} dirty tracked file(s); --apply aborts with DIRTY_TREE_ABORT unless --allow-dirty is passed.`
       : null;

@@ -1330,7 +1330,7 @@ test("v1.3.6 P10: sanitized multi-project Web Skills carry every generic delta a
     "missing explicit `modelSelection` on bulk workers",
     ">= 25m",
     "skipped mandatory external research",
-    "stale Drive `INDEX` or stale `code/`",
+    "stale raw `.md` `INDEX.md`/`docs/` or stale `code/`",
     "empty `snapshots/` after major milestones",
     "dirty or unreceipted Drive syncs",
     "Drive integrity wakeup gate",

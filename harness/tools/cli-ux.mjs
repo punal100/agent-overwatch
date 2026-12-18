@@ -418,7 +418,7 @@ export const SUBCOMMAND_HELP = {
       { flag: "--min-free-gib <N>", description: "Free-disk headroom floor in GiB." },
       { flag: "--include-legacy", description: "Opt in to legacy non-T3 probes." },
       { flag: "--ag-home <dir>", description: "Explicit Antigravity home directory for read-only telemetry." },
-      { flag: "--index <file>", description: "Drive INDEX file path for freshness checks." },
+      { flag: "--index <file>", description: "Drive INDEX.md file path for freshness checks." },
     ],
     examples: [
       "agent-overwatch wakeup --repo . --json",

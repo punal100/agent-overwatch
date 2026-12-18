@@ -1,4 +1,4 @@
-# Skill Selection & Prompt Starter — Combined Non-T3 Set
+# Skill Selection & Prompt Starter - Combined Non-T3 Set
 
 ## Import These Skills
 

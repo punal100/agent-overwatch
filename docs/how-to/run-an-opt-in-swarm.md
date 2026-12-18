@@ -5,7 +5,7 @@ A practical operator guide for enabling the swarm overlay, planning a roster fro
 ## 1. Prerequisites
 
 - Node.js `>= 20` and a repository initialized with `agent-overwatch` (`scripts/agent/*.mjs`, `.agent-harness.json`, `_handoff/`).
-- T3 Code connected through its OAuth MCP endpoint (**Settings → Sharing & access**), or the host-local `t3` CLI when the MCP surface is unavailable. See [`t3-code-agent`](../../orchestrator/skills/t3-code-agent/SKILL.md).
+- T3 Code connected through its OAuth MCP endpoint (**Settings -> Sharing & access**), or the host-local `t3` CLI when the MCP surface is unavailable. See [`t3-code-agent`](../../orchestrator/skills/t3-code-agent/SKILL.md).
 - A clean `git status` on every branch you intend to fork from. T3 does not copy uncommitted edits into a new worktree.
 - OpenCode or another API-backed provider for every automated lane. Antigravity is interactive-only and is never a swarm worker.
 - A ready-made starting point: [`examples/theo-t3-recommended/`](../../examples/theo-t3-recommended/README.md) (T3 cockpit, no inbox loop), [`examples/single-harness-non-t3/`](../../examples/single-harness-non-t3/README.md), or [`examples/combined-harness-non-t3/`](../../examples/combined-harness-non-t3/README.md). Compare them in [`examples/README.md`](../../examples/README.md).

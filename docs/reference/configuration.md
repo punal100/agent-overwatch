@@ -29,7 +29,7 @@ Every field in `.agent-harness.json` is optional; tools fall back to portable de
 | `agentAgeWarnMin` | `150` | Session age (minutes) that triggers a proactive rotation warning |
 | `driveSyncMaxMiB` | `250` | Default payload cap for `drive-code-sync.mjs` (the empty-list guard is never bypassable) |
 | `driveSyncWaitSec` | `0` | Default queue wait for the machine-wide drive-sync lock |
-| `driveIndexMaxAgeHours` | `24` | Drive `INDEX` staleness threshold used by `overwatch.mjs wakeup` |
+| `driveIndexMaxAgeHours` | `24` | Raw `.md` Drive `INDEX.md` (with mandatory `docs/`) staleness threshold used by `overwatch.mjs wakeup` |
 | `drive` | `{ "midwaveLagWarnHours": 6 }` | Drive freshness policy object (deep-merged defaults). `drive.midwaveLagWarnHours` must be a positive finite number and gates the advisory `DRIVE_CODE_MIDWAVE_LAG` window for clean receipts whose head trails local `HEAD` |
 | `docScanDirs` | `["docs"]` | Directories walked by `audit-guard.mjs` for Markdown link, leak, and encoding checks |
 | `extraSpecDocs` | `[]` | Additional Rank-3 specification Markdown files indexed by `query-reqs.mjs` |

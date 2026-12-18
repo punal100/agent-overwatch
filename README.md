@@ -109,7 +109,7 @@ v1.3.10 adds prompt-hygiene linter (`auditPromptHygiene`, 1800-char card cap), `
 
 ## Living Docs & Anti-Bloat
 
-Keep `_handoff/HANDOFF.md`, `TODO.md`, `GOAL.md`, and Drive `INDEX` a strict `<=1-page pointer map` (no narrative logs), routing history to `docs/releases/`, `docs/decisions/`, `research/<topic>/`, or `results/YYYY-MM-DD-<label>/`. Guards `audit.maxLivingDocBytes` and `audit.livingDocs` (advisory `WARN`, `FAIL` under `--strict`) flag over-limit docs. See [Context Architecture & Skills](docs/explanation/context-architecture-and-skills.md) for research behind slim templates, single-hop progressive-disclosure skills, and deterministic tier resolution.
+Keep `_handoff/HANDOFF.md`, `TODO.md`, `GOAL.md`, and the raw `.md` Drive `INDEX.md` (with mandatory `docs/`) a strict `<=1-page pointer map` (no narrative logs), routing history to `docs/releases/`, `docs/decisions/`, `research/<topic>/`, or `results/YYYY-MM-DD-<label>/`. Guards `audit.maxLivingDocBytes` and `audit.livingDocs` (advisory `WARN`, `FAIL` under `--strict`) flag over-limit docs. See [Context Architecture & Skills](docs/explanation/context-architecture-and-skills.md) for research behind slim templates, single-hop progressive-disclosure skills, and deterministic tier resolution.
 
 ## Install
 
@@ -130,10 +130,10 @@ node scripts/agent/overwatch.mjs audit --repo /path/to/repo --stage all
 Full index: [`docs/README.md`](docs/README.md).
 
 - **Tutorial:** [Quickstart - Onboard a Repository](docs/tutorials/quickstart.md)
-- **How-To:** [T3 MCP & Skills](docs/how-to/unified-t3-mcp-and-skills.md) · [Operator Prompting Guide](docs/how-to/operator-prompting-guide.md) · [Web Supervisor Prompts](docs/how-to/web-supervisor-prompts.md) · [Web Supervision Schedule](docs/how-to/web-supervision-schedule.md) · [T3 Cron Supervisor & Rotation](docs/how-to/t3-self-rotation-and-cron.md) · [Auto-Upgrade Prompts](docs/how-to/upgrade-prompts.md) · [Supervise from a Web AI](docs/how-to/supervise-from-web-ai.md) · [Rotate Sessions Safely](docs/how-to/rotate-sessions-safely.md) · [Opt-In Swarm](docs/how-to/run-an-opt-in-swarm.md)
-- **Reference:** [CLI Tools Index](docs/reference/cli-tools.md) · [Configuration](docs/reference/configuration.md)
-- **Explanation:** [Why Dedicated Cron Threads & Rotation](docs/explanation/why-dedicated-cron-and-rotation.md) · [Context Engineering](docs/explanation/context-engineering.md) · [Context Architecture & Skills](docs/explanation/context-architecture-and-skills.md) · [Recovery Taxonomy](docs/explanation/recovery-taxonomy.md) · [Multi-Stage Audits & Invariants](docs/explanation/multi-stage-audit-and-invariants.md)
-- **Example sets:** [Choose Your Cockpit](examples/README.md) · [Theo T3 Code Recommended](examples/theo-t3-recommended/README.md)
+- **How-To:** [T3 MCP & Skills](docs/how-to/unified-t3-mcp-and-skills.md) | [Operator Prompting Guide](docs/how-to/operator-prompting-guide.md) | [Web Supervisor Prompts](docs/how-to/web-supervisor-prompts.md) | [Web Supervision Schedule](docs/how-to/web-supervision-schedule.md) | [T3 Cron Supervisor & Rotation](docs/how-to/t3-self-rotation-and-cron.md) | [Auto-Upgrade Prompts](docs/how-to/upgrade-prompts.md) | [Supervise from a Web AI](docs/how-to/supervise-from-web-ai.md) | [Rotate Sessions Safely](docs/how-to/rotate-sessions-safely.md) | [Opt-In Swarm](docs/how-to/run-an-opt-in-swarm.md)
+- **Reference:** [CLI Tools Index](docs/reference/cli-tools.md) | [Configuration](docs/reference/configuration.md)
+- **Explanation:** [Why Dedicated Cron Threads & Rotation](docs/explanation/why-dedicated-cron-and-rotation.md) | [Context Engineering](docs/explanation/context-engineering.md) | [Context Architecture & Skills](docs/explanation/context-architecture-and-skills.md) | [Recovery Taxonomy](docs/explanation/recovery-taxonomy.md) | [Multi-Stage Audits & Invariants](docs/explanation/multi-stage-audit-and-invariants.md)
+- **Example sets:** [Choose Your Cockpit](examples/README.md) | [Theo T3 Code Recommended](examples/theo-t3-recommended/README.md)
 
 ## Tests
 

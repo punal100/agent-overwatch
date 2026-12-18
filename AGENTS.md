@@ -1,4 +1,4 @@
-# AGENTS.md — Agent Overwatch
+# AGENTS.md - Agent Overwatch
 
 Standing instructions for coding agents working on `agent-overwatch`.
 
