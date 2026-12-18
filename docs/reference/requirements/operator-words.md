@@ -220,6 +220,8 @@ most importantly prompt engineering best practices are being followed or broken
 
 the user should just be calling the skill with minimal words,
 since you audited the sessions i given you earlier in gdrive based on that make Many Prompt example with the `at` skills and they have to be mean
+
+good you pasted the prompts here, put the examples inside agent-overwatch and git commit for 1.3.10 release
 ```
 
 ### P26 (2026-12-16 15:47 UTC) — v1.3.10 P26 embed lean @skill prompt examples in agent-overwatch for release

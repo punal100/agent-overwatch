@@ -1,4 +1,4 @@
-# Skill Selection & Prompt Starter — T3 Code Set
+# Skill Selection & Prompt Starter - T3 Code Set
 
 ## Import These Skills
 

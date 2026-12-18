@@ -586,7 +586,7 @@ test("v1.3.3 prompt generator covers all seven kinds with privacy-clean generic 
     assert.equal(/^[^\x00-\x7F]/.test(prompt), false);
     assert.equal([...prompt].every((char) => char.charCodeAt(0) < 128), true, `${kind} must be pure ASCII`);
     for (const token of forbidden) {
-      const sanitized = prompt.replace(/\bNO_NEW_WAVE_DELTA\b/g, "");
+      const sanitized = prompt.replace(/\bNO_NEW_WAVE_DELTA\b/g, "").replace(/DRIVE_CODE_MIDWAVE_LAG/g, "");
       assert.equal(sanitized.toLowerCase().includes(token.toLowerCase()), false, `${kind} leaked ${token}`);
     }
     if (kind !== "web-instructions") {

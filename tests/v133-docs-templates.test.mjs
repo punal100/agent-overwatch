@@ -252,7 +252,7 @@ test("v1.3.3 CLI reference documents prompt --kind, session-record, sessionHealt
   assert.match(cliDoc, /requirementBlockAudit/);
   assert.match(cliDoc, /do not read `\.agent-harness\.json` and exit `0` on success or `1`/);
   assert.match(cliDoc, /HarnessConfigError/);
-  assert.match(cliDoc, /`2` — invalid or fail-closed configuration/);
+  assert.match(cliDoc, /`2` - invalid or fail-closed configuration/);
   for (const kind of ["web-schedule", "cron-supervisor", "orchestrator-goal", "worker-slice", "adversarial-verifier"]) {
     assert.equal(cliDoc.includes(kind), true, `cli reference must document prompt kind ${kind}`);
   }

@@ -2761,7 +2761,7 @@ test("v1.3.8 P16: active operational prompts and docs use Skills terminology and
   assert.equal(scheduleHowto.includes("# Web Supervision Schedule (generic project)"), true, "schedule how-to must document the generated title");
   assert.equal(scheduleHowto.includes("Web Supervisor <project-id> (scheduled/fast tier)"), true, "schedule how-to must verify the generated Web Supervisor line");
   assert.equal(scheduleHowto.includes("## Required Skills - load on EVERY tick"), false, "schedule how-to must not require a heading the generator does not emit");
-  assert.equal(v138ReadRepoFile("orchestrator/workflows/scheduled-wakeup.md").includes("Standing Skills - load all three on EVERY run"), true);
+  assert.equal(v138ReadRepoFile("orchestrator/workflows/scheduled-wakeup.md").includes("Standing Skills - load all five on EVERY run"), true);
 });
 
 test("v1.3.8 P17: every skill bundle stays lean, ASCII/LF, and fully cross-linked without orphan references", () => {

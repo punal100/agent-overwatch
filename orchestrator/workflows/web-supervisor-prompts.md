@@ -33,7 +33,7 @@ Replace only the angle-bracket placeholders inside your live chat or schedule UI
 **Cold-start takeover (brand-new chat only):**
 
 ```text
-@supervisor-workflows @pc-dev-workspace @t3-code-agent @project-drive-sync Take over <PROJECT> ONLY. Cold-start verify live T3, Drive INDEX.md/receipt, operator-words.md, TODO.md. Report ground truth + VIOLATIONs (<=15 lines) and STOP.
+@supervisor-workflows @pc-dev-workspace @t3-code-agent @project-drive-sync Take over <PROJECT> ONLY. Cold-start verify live T3, raw `.md` Drive INDEX.md/receipt, operator-words.md, TODO.md. Report ground truth + VIOLATIONs (<=15 lines) and STOP.
 ```
 
 **Standard supervision check (replaces repeated copy-paste check blocks):**

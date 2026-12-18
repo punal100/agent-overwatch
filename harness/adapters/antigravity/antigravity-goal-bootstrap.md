@@ -3,7 +3,7 @@
 Use `[/goal](slashCommand;goal) <Instructions>` (not plain `/goal <Instructions>`) when handing off or spawning a successor session via `CreateConversation` so Antigravity registers `/goal` as an active slash command instead of literal text. Always invoke `.agents/antigravity-self-rotate.ps1` (or `.sh`) rather than raw `CreateConversation` calls: both helpers auto-normalize a leading `/goal` **and** auto-prepend `[/goal](slashCommand;goal) ` when omitted (pass `-NoGoal` / `--no-goal` only when intentionally opting out).
 
 ```text
-[/goal](slashCommand;goal) Complete the active milestone in `docs/progress/GOAL.md` and `docs/progress/TODO.md` (using `_handoff/HANDOFF.md` for orientation only — always reload authoritative rules verbatim from `AGENTS.md` and `docs/reference/requirements/operator-words.md`).
+[/goal](slashCommand;goal) Complete the active milestone in `docs/progress/GOAL.md` and `docs/progress/TODO.md` (using `_handoff/HANDOFF.md` for orientation only - always reload authoritative rules verbatim from `AGENTS.md` and `docs/reference/requirements/operator-words.md`).
 
 Hard Constraints:
 1. Thin-Coordinator mode: keep this main conversation lean. Use `scripts/agent/*.mjs` helpers for lookups, and delegate all multi-file scouting (>2 files), code edits, noisy build/test loops, and adversarial diff checks to `invoke_subagent` (2-4 parallel read-only scouts/verifiers; strictly 1 writer subagent at a time).

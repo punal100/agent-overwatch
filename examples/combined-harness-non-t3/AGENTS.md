@@ -1,4 +1,4 @@
-# AGENTS.md — Combined Non-T3 Harnesses
+# AGENTS.md - Combined Non-T3 Harnesses
 
 Standing instructions for a repository driven by OpenCode plus Antigravity (or another non-T3 harness pair). The inbox is the cross-harness bridge and is required because no native thread messaging or scheduling is available.
 

@@ -1,4 +1,4 @@
-# Skill Selection & Prompt Starter — Standalone Set
+# Skill Selection & Prompt Starter - Standalone Set
 
 ## Pick One Harness Skill
 

@@ -1,4 +1,4 @@
-# AGENTS.md — Single Harness Without T3
+# AGENTS.md - Single Harness Without T3
 
 Standing instructions for a repository driven by one local coding harness without T3 Code. The inbox boilerplate in this file is required because no native thread messaging or scheduling is available.
 

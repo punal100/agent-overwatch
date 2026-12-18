@@ -31,7 +31,7 @@ Documentation follows the four-quadrant layout: **tutorials** walk through setup
 
 ## Tutorials
 
-- [Quickstart — Onboard a New or Existing Repository](tutorials/quickstart.md)
+- [Quickstart - Onboard a New or Existing Repository](tutorials/quickstart.md)
 
 ## Example Sets
 
