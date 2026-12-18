@@ -57,6 +57,7 @@ import {
   redactModelResult,
   checkLocalConfigPrivacy,
   parseModelSpec,
+  lockModelTier,
 } from "./model-resolver.mjs";
 import { SKILLS_HELP } from "./skills-sync.mjs";
 import { ARCHIVE_HELP, archiveLivingDoc } from "./living-doc-archive.mjs";
@@ -192,6 +193,9 @@ const OVERWATCH_KNOWN_FLAGS = Object.freeze([
   "--tier",
   "--all",
   "--project-id",
+  "--lock-tier",
+  "--provider-override",
+  "--unlock",
   "--local-config",
   "--global-config",
   "--t3-settings",
@@ -1995,10 +1999,18 @@ export const MODELS_HELP = [
   "Usage: node scripts/agent/overwatch.mjs models --repo . --tier <orchestrator|bulk|cron|verifier-high|verifier-bulk> [--json] [--project-id <id>] [--local-config <path>] [--global-config <path>] [--t3-settings <path>] [--redact] [--redact-paths]",
   "       node scripts/agent/overwatch.mjs models --repo . --all [--json] [--project-id <id>] [--local-config <path>] [--global-config <path>] [--t3-settings <path>] [--redact] [--redact-paths]",
   "       node scripts/agent/overwatch.mjs models --repo . --verify --tier <tier> --actual <instanceId>/<model>[#<option>] [--json]",
+  "       node scripts/agent/overwatch.mjs models --repo . --lock-tier <tier> [--provider-override <spec>] [--dry-run] [--json]",
+  "       node scripts/agent/overwatch.mjs models --repo . --provider-override <spec> [--dry-run] [--json]",
+  "       node scripts/agent/overwatch.mjs models --repo . --unlock [--dry-run] [--json]",
   "",
-  "Resolve model tiers deterministically from untracked local sources and verify dispatched model drift.",
+  "Resolve model tiers deterministically from untracked local sources, manage a repo-local quota lock, and verify dispatched model drift.",
   "",
   "Resolution precedence (fail-closed, never guesses from a model catalog):",
+  "  LOCK. <repo>/.agent-harness.local.json lock keys: providerOverride (<instanceId>/<model>[#<option>]) wins, or",
+  "        lockedTier resolves that single tier via the normal path below; every requested tier returns the locked",
+  "        selection (source=repo-local-lock). When active, the lock overrides repo-local tiers for other tiers,",
+  "        global-local tiers, OVERWATCH_MODEL_CRON, and T3 settings so no stray default leaks. Allow/deny policy",
+  "        still applies (MODEL_TIER_BLOCKED on deny); invalid lock keys fail closed with MODEL_TIER_UNRESOLVED.",
   "  0. OVERWATCH_MODEL_CRON (explicit env override for the cron tier only; <instanceId>/<model>[#<option>])",
   "  1. <repo>/.agent-harness.local.json (gitignored per-repo tiers map, allowlist/denylist; optional projectId)",
   "  2. ~/.config/agent-overwatch/local.json (or $XDG_CONFIG_HOME / %APPDATA%; projects[projectId].tiers[tier] then tiers[tier])",
@@ -2011,6 +2023,10 @@ export const MODELS_HELP = [
   "  --verify                 Compare --actual against the resolved --tier model",
   "  --actual <spec>          Actual model spec <instanceId>/<model>[#<option>]",
   "  --project-id <id>        Project key for global projects[projectId] and T3 projectSettingsOverrides",
+  "  --lock-tier <tier>       Lock every tier to <tier>; resolves it now and writes lockedTier + normalized providerOverride",
+  "  --provider-override <spec>  Lock every tier to <instanceId>/<model>[#<option>] (alone, or with --lock-tier)",
+  "  --unlock                 Remove only lockedTier and providerOverride from the repo-local config",
+  "  --dry-run                Compute and print the lock/unlock result without writing the repo-local config",
   "  --local-config <path>    Explicit repo-local config path",
   "  --global-config <path>   Explicit machine-global local config path",
   "  --t3-settings <path>     Explicit T3 settings.json path",
@@ -2018,14 +2034,25 @@ export const MODELS_HELP = [
   "  --redact-paths           Redact local paths as <repo> / <home>",
   "  --json                   Emit machine-readable JSON",
   "",
+  "Lock behavior:",
+  "  - Lock/unlock flags are mutually exclusive with --tier, --all, and --verify; --unlock is exclusive with lock flags.",
+  "  - The writer only edits the untracked, gitignored repo-local config, preserves every sibling key, writes pretty",
+  "    JSON atomically (mode 0600), and never touches global config or T3 settings. Tracked local config fails closed",
+  "    with LOCAL_CONFIG_TRACKED; unignored local config fails closed with LOCAL_CONFIG_UNIGNORED; symlink, non-regular,",
+  "    or malformed local config fails closed without writing.",
+  "  - MODEL_TIER_LOCKED / MODEL_TIER_UNLOCKED report dryRun, changed, lockedTier, modelSelection, source=repo-local-lock,",
+  "    and localConfigPath; --redact / --redact-paths hide model selections and local paths.",
+  "",
   "Exit codes:",
-  "  0  MODEL_TIER_RESOLVED / MODEL_TIER_MATCH (or all tiers resolved with --all)",
-  "  1  MODEL_TIER_UNRESOLVED, MODEL_TIER_BLOCKED, MODEL_TIER_MISMATCH, or invalid arguments",
+  "  0  MODEL_TIER_RESOLVED / MODEL_TIER_MATCH / MODEL_TIER_LOCKED / MODEL_TIER_UNLOCKED (or all tiers resolved with --all)",
+  "  1  MODEL_TIER_UNRESOLVED, MODEL_TIER_BLOCKED, MODEL_TIER_MISMATCH, lock safety errors, or invalid arguments",
   "",
   "Examples:",
   "  node scripts/agent/overwatch.mjs models --repo . --tier orchestrator --json",
   "  node scripts/agent/overwatch.mjs models --repo . --all --redact --json",
   "  node scripts/agent/overwatch.mjs models --repo . --verify --tier bulk --actual <instanceId>/<model>#max --json",
+  "  node scripts/agent/overwatch.mjs models --repo . --lock-tier bulk --json",
+  "  node scripts/agent/overwatch.mjs models --repo . --unlock --dry-run --json",
 ].join("\n");
 
 function formatModelSelectionText(selection) {
@@ -2053,23 +2080,36 @@ function formatModelsResult(result) {
     return lines.join("\n");
   }
   const lines = [];
-  if (Object.prototype.hasOwnProperty.call(result, "expected") || Object.prototype.hasOwnProperty.call(result, "actual")) {
+  if (result.code === MODEL_CODES.LOCKED || result.code === MODEL_CODES.UNLOCKED) {
+    lines.push(`Model lock: ${result.code}${result.dryRun ? " (dry-run)" : ""}`);
+    lines.push(`Changed: ${result.changed ? "yes" : "no"}`);
+    if (result.lockedTier) lines.push(`Locked tier: ${result.lockedTier}`);
+    if (result.modelSelection) lines.push(`Selection: ${formatModelSelectionText(result.modelSelection)}`);
+    if (result.source) lines.push(`Source: ${result.source}${result.sourcePath ? ` (${result.sourcePath})` : ""}`);
+    if (result.localConfigPath) lines.push(`Local config: ${result.localConfigPath}`);
+  } else if (Object.prototype.hasOwnProperty.call(result, "expected") || Object.prototype.hasOwnProperty.call(result, "actual")) {
     lines.push(`Model verify: tier=${result.tier || "?"}`);
     lines.push(`Code: ${result.code || "?"}`);
     lines.push(`Expected: ${formatModelSelectionText(result.expected)}`);
     lines.push(`Actual: ${formatModelSelectionText(result.actual)}`);
     if (result.source) lines.push(`Source: ${result.source}${result.sourcePath ? ` (${result.sourcePath})` : ""}`);
     if (Array.isArray(result.reasons) && result.reasons.length > 0) lines.push(`Reasons: ${result.reasons.join(", ")}`);
-  } else {
-    lines.push(`Model tier: ${result.tier || "?"}`);
+  } else if (result.tier) {
+    lines.push(`Model tier: ${result.tier}`);
     lines.push(`Code: ${result.code || "?"}`);
     if (result.ok) {
       lines.push(`Selection: ${formatModelSelectionText(result.modelSelection)}`);
       if (result.source) lines.push(`Source: ${result.source}${result.sourcePath ? ` (${result.sourcePath})` : ""}`);
     }
+  } else {
+    lines.push(`Code: ${result.code || "?"}`);
+    if (result.ok && result.modelSelection) {
+      lines.push(`Selection: ${formatModelSelectionText(result.modelSelection)}`);
+      if (result.source) lines.push(`Source: ${result.source}${result.sourcePath ? ` (${result.sourcePath})` : ""}`);
+    }
   }
   if (!result.ok) {
-    if (result.error) lines.push(`Error: ${result.error}`);
+    if (result.error || result.message) lines.push(`Error: ${result.error || result.message}`);
     if (result.remediation) lines.push(`Remediation: ${result.remediation}`);
   }
   return lines.join("\n");
@@ -2113,6 +2153,29 @@ export function runModelsCli(opts = {}, io = {}) {
     else out(formatModelsResult(visible));
     return visible.ok ? 0 : 1;
   };
+  const lockTier = opts.lockTier === null || opts.lockTier === undefined ? null : String(opts.lockTier).trim();
+  const providerOverride = opts.providerOverride === null || opts.providerOverride === undefined ? null : opts.providerOverride;
+  const unlock = opts.unlock === true;
+  const lockRequested = lockTier !== null || providerOverride !== null;
+  if (unlock && (lockRequested || opts.tier || opts.verify || opts.all)) {
+    return emitInvalidArgs("Cannot combine --unlock with --lock-tier, --provider-override, --tier, --verify, or --all.");
+  }
+  if (lockRequested && (opts.tier || opts.verify || opts.all)) {
+    return emitInvalidArgs("Cannot combine --lock-tier/--provider-override with --tier, --verify, or --all.");
+  }
+  if (lockTier !== null && !VALID_MODEL_TIERS.includes(lockTier)) {
+    return emitInvalidArgs(`Invalid --lock-tier "${lockTier}". Expected one of: ${VALID_MODEL_TIERS.join(", ")}.`);
+  }
+  if (unlock || lockRequested) {
+    const locked = lockModelTier({
+      ...resolverOpts,
+      lockTier,
+      providerOverride,
+      unlock,
+      dryRun: opts.dryRun === true,
+    });
+    return emit(locked);
+  }
   if (opts.all && opts.verify) return emitInvalidArgs("Cannot combine --all and --verify.");
   if (opts.all && opts.tier) return emitInvalidArgs("Cannot combine --all and --tier.");
   if (opts.verify) {
@@ -4593,7 +4656,7 @@ function parseArgs(argv) {
     includeLegacy: false,
     cockpit: null,
     harness: null,
-    dryRun: undefined,
+    dryRun: false,
     apply: false,
     force: false,
     withDocs: true,
@@ -4614,6 +4677,9 @@ function parseArgs(argv) {
     tier: null,
     all: false,
     projectId: null,
+    lockTier: null,
+    providerOverride: null,
+    unlock: false,
     localConfigPath: null,
     globalConfigPath: null,
     t3SettingsPath: null,
@@ -4781,6 +4847,16 @@ function parseArgs(argv) {
       opts.session.modelTier = val;
     } else if (a === "--all") opts.all = true;
     else if (a === "--project-id") opts.projectId = requireVal(argv, i++, "--project-id").trim();
+    else if (a === "--lock-tier") {
+      const val = requireVal(argv, i++, "--lock-tier").trim();
+      if (!VALID_MODEL_TIERS.includes(val)) {
+        const err = new Error(`Invalid --lock-tier "${val}". Expected one of: ${VALID_MODEL_TIERS.join(", ")}.`);
+        err.code = "MODELS_INVALID_ARGS";
+        throw err;
+      }
+      opts.lockTier = val;
+    } else if (a === "--provider-override") opts.providerOverride = requireVal(argv, i++, "--provider-override");
+    else if (a === "--unlock") opts.unlock = true;
     else if (a === "--local-config") opts.localConfigPath = path.resolve(requireVal(argv, i++, "--local-config"));
     else if (a === "--global-config") opts.globalConfigPath = path.resolve(requireVal(argv, i++, "--global-config"));
     else if (a === "--t3-settings") opts.t3SettingsPath = path.resolve(requireVal(argv, i++, "--t3-settings"));
@@ -4842,8 +4918,9 @@ export const HELP = [
   "  wakeup   Full status sweep (T3 MCP-first, disk, git, worktrees, audit, Drive; legacy probes opt-in)",
   "  session-record  Merge session health into .cache/overwatch-session.json (rotation & MAST thrash gates)",
   "  prompt   Print a privacy-clean supervision prompt (--kind web-schedule|web-instructions|web-handoff|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier; --brief-out <path> for pointer mode)",
-  "  models   Deterministic local model-tier resolver and dispatch drift guard (fail-closed; --tier, --all, --verify --actual; --redact/--redact-paths)",
+  "  models   Deterministic local model-tier resolver, quota lock, and dispatch drift guard (fail-closed; --tier, --all, --verify --actual, --lock-tier/--provider-override/--unlock/--dry-run; --redact/--redact-paths)",
   "           Example: node scripts/agent/overwatch.mjs models --repo . --tier orchestrator --json",
+  "           Lock:    node scripts/agent/overwatch.mjs models --repo . --lock-tier bulk --json (clear with --unlock)",
   "           Verify:  node scripts/agent/overwatch.mjs models --repo . --verify --tier <tier> --actual <instanceId>/<model>[#<option>] --json",
   "  skills   Opt-in sync/list for the five canonical global overwatch-* T3 role skills (dry-run default; --apply, --dir, --force, --redact-paths)",
   "           Example: node scripts/agent/overwatch.mjs skills sync --dir <path> --json",
@@ -4858,6 +4935,7 @@ export const HELP = [
   "Common Flags:",
   "  --repo | --target <path> --cockpit | --harness <t3|opencode|antigravity|claude-code|kilo|codex|generic|all>",
   "  --dry-run --apply --force --yes --json --no-color --stage <all|privacy|invariants|hardcodes|diataxis>",
+  "  --lock-tier <tier> --provider-override <spec> --unlock   Manage the repo-local quota lock (models command)",
   "  --strict --staged --strict-diff --skip-hooks --skip-verify --include-legacy",
   "  --with-docs --no-docs --with-tests --no-tests --source <dir> --redact-paths --help",
   "  --ag-home <dir> --index <file> --index-max-age-h <n> --yellow <n> --red <n>",
@@ -5145,7 +5223,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
           withTests: opts.withTests,
           includeLegacy: opts.includeLegacy,
           apply: opts.apply,
-          dryRun: opts.dryRun,
+          dryRun: opts.dryRun === true ? true : undefined,
           force: opts.force,
           sourceDir: opts.source,
         });
@@ -5156,7 +5234,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
           harness: opts.harness,
           includeLegacy: opts.includeLegacy,
           apply: opts.apply,
-          dryRun: opts.dryRun,
+          dryRun: opts.dryRun === true ? true : undefined,
           force: opts.force,
           sourceDir: opts.source,
         });

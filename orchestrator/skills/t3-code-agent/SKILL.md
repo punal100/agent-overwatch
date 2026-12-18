@@ -22,7 +22,7 @@ Use with standing Skills; see [`references/surface-and-mcp.md`](references/surfa
 
 ## Five-Tier Model Resolution
 
-- **Five model tiers:** resolve `node scripts/agent/overwatch.mjs models --repo . --tier <orchestrator|bulk|verifier-high|verifier-bulk|cron> --json` and pass `modelSelection` verbatim; local overrides in `.agent-harness.local.json`. Reserve `cron` for 20m sweeps at root and high-reasoning/`xhigh` for escalations, visual/UI, Diataxis, and release audits.
+- **Five model tiers:** resolve `node scripts/agent/overwatch.mjs models --repo . --tier <orchestrator|bulk|verifier-high|verifier-bulk|cron> --json` and pass `modelSelection` verbatim; local overrides in `.agent-harness.local.json`. Quota-lock: `models --repo . --lock-tier bulk` / `--unlock`, never disable providers. Reserve `cron` for 20m sweeps at root and high-reasoning/`xhigh` for escalations, visual/UI, Diataxis, and release audits.
 
 ## Gates
 

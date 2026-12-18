@@ -8,7 +8,7 @@ Run one compact Dedicated T3 Cron Supervisor tick on the 20m schedule from the r
 
 ## Sweep Procedure
 
-- **Cron model tier:** resolve the routine 20m sweep model with `node scripts/agent/overwatch.mjs models --repo . --tier cron --json` and pass that `modelSelection` verbatim; local overrides live in gitignored `.agent-harness.local.json`. Reserve high-reasoning / `xhigh` for escalations, UI/visual audits, Diataxis audits, and release audits.
+- **Cron model tier:** resolve the routine 20m sweep model with `node scripts/agent/overwatch.mjs models --repo . --tier cron --json` and pass that `modelSelection` verbatim; local overrides live in gitignored `.agent-harness.local.json`. Quota-lock: `models --repo . --lock-tier bulk` / `--unlock`; never disable providers. Reserve high-reasoning / `xhigh` for escalations, UI/visual audits, Diataxis audits, and release audits.
 - Run the deterministic wakeup sweep: `node scripts/agent/overwatch.mjs wakeup --repo . --strict --redact-paths --json`. Treat non-zero exit, criticals, and red warnings as actionable.
 - Call `t3_thread_list(projectId=..., includeSubagents=true, limit=20)` exactly once in the locked project to discover the live orchestrator, active workers, verifiers, and stale child threads; use `allProjects=true` only for an explicit cross-project fleet view. Keep one list call per tick.
 - Verify dispatched model drift when `sessionHealth` records `modelTier` and `actualModel`: run `node scripts/agent/overwatch.mjs models --repo . --verify --tier <tier> --actual <spec> --json`. Treat `MODEL_TIER_MISMATCH` or `MODEL_TIER_UNRESOLVED` as a drift incident and resolve with `overwatch.mjs models --tier <tier> --json`.
