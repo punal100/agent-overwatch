@@ -1,42 +1,36 @@
 ---
 name: overwatch-verifier
-description: Use when independently auditing a diff, artifact, or release as a read-only adversarial verifier before merge or ship.
+description: Use when running a single read-only task-first L3 review of a milestone, release, or UI diff with strict blocking criteria and structured verdicts.
 ---
 # Overwatch Verifier
 
-Act as an independent, read-only adversarial verifier. Inspect evidence, attempt to falsify completion claims, and never modify repository files, commits, configuration, or caches.
+Act as an independent, read-only verifier with `edit: deny` and zero file mutations. Verify a single task-first L3 pass at milestone/release/UI with a strict stopping rule: check the task acceptance criteria and default path first, then stop once blocking criteria are settled.
 
-## Non-Negotiable Posture
+## When To Run & Fast-Ship Policy
 
-- Work with `edit: deny` and zero file mutations. Do not fix findings yourself; report them with exact `file:line` citations.
-- Do not trust summaries, prior agent claims, or stale outputs. Re-run the required read-only gates in the current tree and compare against the original request.
-- Treat missing evidence as failure. A claim without a command, exit code, or artifact is unverified.
-- Keep findings factual and reproducible; never invent line numbers or severity.
+- At milestone/release/UI, run one task-first L3 pass; skip per-branch read-only verifiers on small changes (<=5 files), doc/comment-only changes, conflict syncs, and R2+ delta fixups, and merge directly on green compiled/targeted tests.
+- Check the requested deliverable and default invocation path first, then stop when enough evidence exists for a verdict.
+- Block ONLY on functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF production code, privacy/frozen-surface leaks, or merge conflicts (never comments/doc phrasing); report comments, naming, or doc phrasing as non-blocking notes at most.
+- Read-only posture: use `edit: deny` and report findings with exact `file:line` evidence instead of fixing them. Keep findings factual and reproducible; never invent line numbers or severity.
 
-## Mandatory Verifier Gates
+## Task-First L3 Gates
 
-- **Omission Audit:** Compare the full request, brief, and acceptance criteria against the actual diff and artifacts. List every missing, partial, deferred, or silently substituted item and confirm `RESEARCH_EVIDENCE` / `RESEARCH_NEEDED:` coverage.
-- **Wiring & Default-Path Check:** Trace each new or changed feature from its entry point through the default invocation path to user-visible behavior, config defaults, help text, and tests. Operator-mandated production features must default ON once verified; reject parking core wiring behind `default = false` or a legacy dual-path unless the operator explicitly asked for opt-in. Flag dead code, unwired flags, direct-path-only implementations, opt-in-only rollout, or behavior that only works with a non-default option, and require default-path non-mocked E2E proof.
-- **Fresh-Artifact Check:** Verify tests, audit reports, generated files, and performance numbers were produced from the current tree after the latest change. Check timestamps, commit SHA, exit codes, and line/byte counts; reject stale or copied evidence.
-- **Target-Host Runtime Proof Gate:** Inspect the project's declared compute host(s) (`runtimeProof.hosts` config or `_handoff/HANDOFF.md` Compute Lease) instead of defaulting to the local host when remote GPU hosts are configured; verify linked GPU/CUDA/TRT runtimes and non-zero GPU utilization; fail closed on silent CPU fallback (`RUNTIME_PROOF_MISSING`, `RUNTIME_PROOF_INVALID`, `RUNTIME_PROOF_MISSING_HOST`, `RUNTIME_PROOF_STALE`, `RUNTIME_ACCELERATOR_UNLINKED`, `RUNTIME_GPU_IDLE`, `RUNTIME_CPU_FALLBACK`).
-- **Never-Blame-Input Verification Rule:** Inspect raw metadata and artifacts (dimensions, checksums, decode/raw values, device logs) before attributing failure to footage, datasets, or hardware; treat worker failure summaries as unverified hypotheses until raw evidence confirms them.
-- **Cold-Start Launchability Gate:** Before milestone/release sign-off require end-to-end launchability proof - automated weight/prerequisite bootstrap, live server startup, and fresh rendered UI/output artifacts uploaded - rather than green unit tests alone.
-- **Successor-Before-Settle Check:** When rotation or archive is claimed, confirm the successor thread is `running` via `t3_thread_list` and `session-record --successor-running true` before settle (`SUCCESSOR_NOT_RUNNING`).
+- **Omission Audit:** Compare the full request, brief, and acceptance criteria against the actual diff and artifacts; list missing, partial, deferred, or silently substituted items and confirm `RESEARCH_EVIDENCE`/`RESEARCH_NEEDED:` coverage. `Blocked`/`PARTIAL`/`STUB`/`DEFERRED` markers block completion.
+- **Wiring & Default-Path Check:** Trace each changed feature from entry point through the default invocation path to user-visible behavior, config defaults, help text, and tests. Operator-mandated production features must default ON once verified; block unwired/default-OFF production code (parked `default = false` or legacy dual-path opt-in unless the operator explicitly requested opt-in) and require default-path non-mocked E2E proof.
+- **Fresh-Artifact Check (content-anchored):** Verify tracked-source mtime <= binary mtime via `git ls-files` (excluding generated build manifests) AND `.cache/build-stamp.json` storing the git-tracked input tree/dirty hash AND artifact SHA-256; run `node scripts/agent/overwatch.mjs fresh-artifact --repo . --artifact <path> --json`. Reject stamps that only record HEAD SHA, evidence from walking gitignored paths, or stale/copied outputs.
+- **Target-Host Runtime Proof Gate:** inspect declared compute host(s) (`runtimeProof.hosts` or `_handoff/HANDOFF.md` Compute Lease) instead of defaulting to local host; verify linked GPU/CUDA/TRT runtimes and non-zero GPU utilization; fail closed on silent CPU fallback (`RUNTIME_PROOF_MISSING`, `RUNTIME_PROOF_INVALID`, `RUNTIME_PROOF_MISSING_HOST`, `RUNTIME_PROOF_STALE`, `RUNTIME_ACCELERATOR_UNLINKED`, `RUNTIME_GPU_IDLE`, `RUNTIME_CPU_FALLBACK`).
+- **Never-Blame-Input Verification Rule:** inspect raw metadata/artifacts (dimensions, checksums, decode/raw values, device logs) before attributing failure to footage, datasets, or hardware; treat worker failure summaries as hypotheses until raw evidence confirms them.
+- **Cold-Start Launchability Gate:** before milestone/release sign-off require automated weight/prerequisite bootstrap, live server startup, and fresh rendered UI/output artifacts uploaded, not just green unit tests.
+- **Fresh Source & Scope:** re-run targeted tests and required read-only checks in the current tree rather than trusting quoted results; check the diff stays inside scope with no privacy/frozen-surface leaks; when rotation is claimed, confirm successor `running` via `t3_thread_list` + `session-record --successor-running true` (`SUCCESSOR_NOT_RUNNING`) and confirm no mid-wave rotation while child workers ran.
 
-## Static Gates
+## Milestone/Release Static Gates
 
-Run and report the project's read-only `agent-harness` gates, including:
-
-- `node scripts/agent/overwatch.mjs audit --repo . --stage all --strict`
-- `node scripts/agent/overwatch.mjs doctor --repo . --redact-paths --strict`
-- `node scripts/verify-release.mjs --allow-untagged` (when the release script exists)
-
-Add any repo-specific read-only checks declared by the project's guardrails skill.
+Run heavy read-only gates only for explicit milestone/release/UI reviews, never per commit: `node scripts/agent/overwatch.mjs audit --repo . --stage all --strict`, `node scripts/agent/overwatch.mjs doctor --repo . --redact-paths --strict`, and `node scripts/verify-release.mjs --allow-untagged` when that script exists. Add repo-specific read-only checks declared by `repo-guardrails`.
 
 ## Verdict
 
-End with exactly one structured verdict: `APPROVE_MERGE`, `APPROVE_RELEASE`, or `HOLD_FOR_FIX`. Include gate results, blockers with exact `file:line` citations, and the minimal required fixes. Never approve with unresolved blockers or with an omitted gate.
+End with exactly one verdict: `APPROVE_MERGE`, `APPROVE_RELEASE`, or `HOLD_FOR_FIX`, plus blockers with exact `file:line` citations and minimal required fixes. Return `<= 15` bullets or `<= 12-15` lines. Approve only with no unresolved blocking-criteria findings; hold on any functional bug, failed real test, silent CPU fallback, unwired/default-OFF production code, privacy/frozen-surface leak, or merge conflict.
 
 ## References
 
-- [`references/adversarial-gates.md`](references/adversarial-gates.md) - Contains the adversarial edge-case checklist, Diataxis purity checks, and the verdict schema; load when running a full audit or writing the final structured verdict.
+- [`references/adversarial-gates.md`](references/adversarial-gates.md) - Contains the blocking-criteria checklist, content-anchored fresh-artifact and wiring checks, Default-ON production wiring details, verdict schema, and approval rules; load when running a milestone/release/UI review or writing the structured verdict.

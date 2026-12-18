@@ -1,6 +1,6 @@
 # Drive Error Classification
 
-Load this reference when a Drive sync fails, a receipt or dedupe check needs interpretation, or lock contention must be resolved.
+Load this reference when a Drive sync fails, a receipt or dedupe check needs interpretation, or lock contention must be resolved. Drive closeout is milestone/release-only; never invoke it in the per-commit inner loop.
 
 ## 3-Way Error Decision Matrix
 
@@ -13,6 +13,7 @@ Load this reference when a Drive sync fails, a receipt or dedupe check needs int
 - Never merge classes: a quota or auth error is not a network retry, and a network retry must not loop through a rate limit.
 - A 403 `userRateLimitExceeded` is back-pressure, not data corruption; do not force or prune to work around it.
 - Keep the raw classification fields (`errorKind`, `retryable`, `advice`) in the failure report without printing credentials.
+- Report the outcome as a concise delta report (`<= 12-15` lines): head, file count, receipt action, classified error, and remaining warnings.
 
 ## Sync Receipt Schema
 
@@ -44,7 +45,7 @@ Receipt checks:
 
 ## Workspace Hygiene Audit Interpretation
 
-`drive-code-sync.mjs --audit-workspace --remote <remote>:<project> [--max-doc-bytes 51200] [--max-dir-files 25] [--strict] [--json] [--fixture <json>]` is strictly read-only (`rclone lsjson --recursive` only) and runs the pure `auditDriveWorkspace(snapshot, opts)` helper. Findings are advisory by default and exit non-zero only under `--strict`:
+`drive-code-sync.mjs --audit-workspace --remote <remote>:<project> [--max-doc-bytes 51200] [--max-dir-files 25] [--strict] [--json] [--fixture <json>]` is strictly read-only (`rclone lsjson --recursive` only) and runs the pure `auditDriveWorkspace(snapshot, opts)` helper. Findings are advisory by default and exit non-zero only under `--strict`; run it at milestone/release closeout only:
 
 - `DRIVE_MISSING_INDEX_MD`: upload a raw UTF-8 `INDEX.md` root pointer map; convert any `INDEX` native Google Doc or `.doc`/`.docx` instead of keeping it.
 - `DRIVE_MISSING_DOCS_FOLDER`: create the mandatory top-level `docs/` folder with `docs/releases/*.md` and `docs/decisions/*.md`.
@@ -52,4 +53,4 @@ Receipt checks:
 - `DRIVE_DUPLICATE_STEM_FORMATS`: convert to raw `.md` and delete the Google Doc / `.docx` duplicate; never keep same-stem `.md` and Google Doc / `.docx` siblings in one folder or a root/archive split.
 - `DRIVE_DOC_MONOLITH_OR_CATCHALL`: split `.md` docs above `maxDocBytes` (`51200` B) and `research/` directories above `maxDirFiles` (`25`) files into focused topic docs.
 - `DRIVE_MISSING_COMPLETE_MARKER`: write `_COMPLETE.json` strictly last with `--write-complete <dir>` on every non-archive bundle under `results/` or `snapshots/`. Archive bundles (`archive/` or `ARCHIVED-*`) are exempt.
-- **Cold-start launchability sign-off:** before milestone/release closure require automated weight/prerequisite bootstrap, live server startup, and fresh rendered UI/output artifacts uploaded to Drive; green unit tests alone do not close the milestone. Verify target-host runtime proof (`runtimeProof.hosts`, GPU/CUDA/TRT utilization) and never-blame-input raw artifact inspection; keep replies `<= 12-15` lines with `Always allow` Turn 1 and `<= 20`-line handoffs.
+- **Cold-start launchability sign-off:** before milestone/release closure require automated weight/prerequisite bootstrap, live server startup, and fresh rendered UI/output artifacts uploaded to Drive; green unit tests alone do not close the milestone. Verify target-host runtime proof (`runtimeProof.hosts`, GPU/CUDA/TRT utilization) and never-blame-input raw artifact inspection; keep replies `<= 12-15` lines with `Always allow` Turn 1 and `<= 20`-line handoffs. Integration closeout also confirms `<=3` disjoint worktrees, single-owner hotspot config files, dependency-ordered sequential merges, separate frontend/backend remote build locks, and clean `.cache/briefs/`.

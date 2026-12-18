@@ -1,39 +1,34 @@
 <!-- overwatch:managed:start version="1.3.11" -->
 # Repository Instructions for Coding Agents
 
-T3 Code cockpit (`cockpit: "t3"`, `t3.mode: "mcp"`); project rules untouched.
+T3 Code cockpit (`cockpit: "t3"`, `t3.mode: "mcp"`); project rules untouched. Static rules first; stable prompt prefixes, no volatile dates/counters.
 
-## Entry
+## Entry & Models
 
-1. Precedence: `operator-words.md` > project `AGENTS.md` & `<repo>/.agents/skills/` > global `~/.agents/skills/` > generic defaults.
-2. Read `operator-words.md`; record directives verbatim (`record-prompt.mjs`) and commit `docs(requirements): record P<NN> verbatim operator directive` before edits. Human-only `< 15 KiB`; scaffold if missing; no magic numbers.
-3. Read `GOAL.md`/`TODO.md`/`_handoff/HANDOFF.md`; load owning skill.
-4. `agent-overwatch skills sync` (`--apply` writes) fills `~/.agents/skills/`; project skills only in `<repo>/.agents/skills/`. Never disable OpenCode providers; resolve models via tools.
+- Precedence: `operator-words.md` > project `AGENTS.md` & `<repo>/.agents/skills/` > global `~/.agents/skills/` > generic defaults. Read `operator-words.md`; record human directives verbatim via `record-prompt.mjs` and commit verbatim before edits; human-only `< 15 KiB`, no AI prose, scaffold if missing, no magic numbers.
+- Models: `overwatch.mjs models --repo . --tier <orchestrator|bulk|verifier-high|verifier-bulk|cron> --json` -> `modelSelection` (`MODEL_TIER_UNRESOLVED`; `OVERWATCH_MODEL_CRON` + `.agent-harness.local.json` override). Never guess models or commit model slugs; `orchestrator_capabilities` = reachability only; never disable OpenCode providers.
+- `overwatch.mjs prompt --kind <...> --brief-out .cache/briefs/<lane>.md`; clean `.cache/briefs/` after use.
 
-## Commands (`node scripts/agent/overwatch.mjs`)
+## Lean Fast-Ship Rules
 
-- `models --repo . --tier <orchestrator|bulk|verifier-high|verifier-bulk|cron> --json` -> `modelSelection` (fail `MODEL_TIER_UNRESOLVED`; `models --verify` -> `MODEL_TIER_MISMATCH`; `OVERWATCH_MODEL_CRON` + untracked `.agent-harness.local.json` override; never commit model slugs). Never guess models; `orchestrator_capabilities` = reachability. Quota-lock: `models --lock-tier <bulk|...>`/`--provider-override <spec>`/`--unlock`.
-- `wakeup --strict`, `audit --stage all --strict`, `doctor --redact-paths --strict`, `session-record` (`--compacted <true|false>`, `--queued-stale <n>`, `--successor-running <true|false>`, `--violation <code>`), `verify`.
-- `overwatch.mjs prompt --kind <web-schedule|web-instructions|web-handoff|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier> --brief-out .cache/briefs/<lane>.md`; launch via pointer.
-
-## Operating Invariants
-
-- **Thin-Coordinator:** delegate slices; `1` writer/worktree (`<= 1`), `2-4` read-only scouts, `edit: deny` verifiers; briefs `< 1,500` chars (`<= 500` `/goal`), `1-2` T3 MCP calls/step. Return `RESEARCH_EVIDENCE`/`RESEARCH_NEEDED:`; verifiers run Omission Audit, Wiring & Default-Path Check, Fresh-Artifact Check, Target-Host Runtime Proof, Never-Blame-Input raw artifacts, Cold-Start Launchability; `Blocked`/`PARTIAL`/`STUB`/`DEFERRED` block done.
-- **Provider-Blip Hysteresis:** verify `orchestrator_capabilities` + 1 clean retry before failing `bulk tier` to `high-reasoning tier`; never log unverified outages in `_handoff/HANDOFF.md`.
-- **Steering & queue:** `t3-code-agent` owns `t3_thread_send` `mode: "steer"` on active timer-loop thread(s), never on initial worker launches; `queue`/`restart` intentional only. Before `settle`, inspect `t3_queue` (`targetRunId`), cancel verified handled-callback/stale/duplicate only (never blind-cancel), promote live work, drain `STALE_QUEUE_CALLBACKS`/`queuedStaleCount`, clear `session-record --queued-stale 0` after drain.
-- **Rotation & recovery:** at `>= 150` min, `>= 800` items, `>= 30` runs, `~200K` tokens, or `SESSION_COMPACTED` (fails `wakeup --strict`): commit, write `<= 40`-line `_handoff/HANDOFF.md`, `t3_thread_launch` successor `modelSelection`, confirm `running` via `t3_thread_list` + `session-record --successor-running true` before settle (`SUCCESSOR_NOT_RUNNING`); escalate repeated `VIOLATION` 2 turns (`session-record --violation <code>`, `VIOLATION_ESCALATION_REQUIRED`) to cleanup worker. Dedicated T3 Cron Supervisor (`everyMs: 1200000`, `freshSession: true`), never Main Orchestrator; 11-scenario recovery, `25 min` watchdog.
-- **Gates, privacy & docs:** privacy-clean, atomic commits; `agent-harness` gates (verify/audit/doctor `--strict`, tests); broken GPU binary -> halt queued runs, pre-stage next; replies `<= 12-15` lines, `Always allow` Turn 1, `<= 20`-line handoffs. `_handoff/HANDOFF.md`, raw `.md` Drive `INDEX.md` `<=1-page pointer map` + `docs/` (no narrative logs); archive to `docs/releases/`, `docs/decisions/`, `research/<topic>/`, `results/YYYY-MM-DD-<label>/`; ban native Google Docs; honor `audit.maxLivingDocBytes`/`livingDocs`.
+- **Inner loop (<5s) per commit/merge:** `git diff --check`, privacy scan, targeted tests of touched modules, verbatim `operator-words.md` check. Heavy `audit --strict`, `doctor --strict`, Diataxis, Drive workspace scans run ONLY at explicit milestone/release.
+- **Fast-ship verifiers (`swarmRequireVerifier: false`):** skip per-branch verifiers on <=5 files, doc/comment-only, conflict syncs, R2+ fixups; merge on green compiled/targeted tests. Single task-first L3 review at milestone/release/UI (`edit: deny`) blocks ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF production code, privacy/frozen-surface leaks, merge conflicts - never comments/doc phrasing.
+- **Fresh artifacts:** tracked-source mtime <= binary mtime via `git ls-files` (excluding generated build manifests) AND `.cache/build-stamp.json` storing git-tracked input tree/dirty hash AND artifact SHA-256; never walk gitignored paths, never stamp only HEAD SHA.
+- **Worktrees & safety:** Thin-Coordinator; <=3 disjoint vertical slices (never file-level micro-splits); single-owner hotspot config files (`package.json`, `CMakeLists.txt`, schemas); dependency-ordered sequential merges; separate frontend/backend remote build locks; 1 writer/worktree. Return `RESEARCH_EVIDENCE`/`RESEARCH_NEEDED:`; `Blocked`/`PARTIAL`/`STUB`/`DEFERRED` block done.
+- **Provider-Blip Hysteresis:** `orchestrator_capabilities` + 1 clean retry before `bulk tier` -> `high-reasoning tier`.
+- **Cron, rotation & anti-polling:** Dedicated T3 Cron Supervisor (own thread, 20m, `everyMs: 1200000`, `freshSession: true`) is OFF by default; opt-in unattended/overnight only, never auto-schedule. No mid-wave rotation while child workers run: drain active wave first, write `<= 40`-line `_handoff/HANDOFF.md`, launch successor with `modelSelection`, confirm it `running` via `t3_thread_list` + `session-record --successor-running true` (`SUCCESSOR_NOT_RUNNING`) before settle. Zero `Start-Sleep`/`t3_thread_wait` polling loops.
+- **Hygiene:** privacy-clean atomic commits; replies `<= 12-15` lines, `Always allow` Turn 1, `<= 20`-line handoffs; raw `.md` Drive `INDEX.md` `<=1-page pointer map` + `docs/` (ban native Google Docs).
 
 ## Annotated 1-Hop Skill Pointers
 
 | Skill | Contains | Load when |
 | --- | --- | --- |
-| `overwatch-orchestrator` | Loop, models, queue | Coordinate/rotate |
-| `overwatch-worker` | Worktree slice | Implement |
-| `overwatch-verifier` | Read-only gates | Verify |
-| `overwatch-cron-sweep` | 20m sweep | Cron tick |
-| `overwatch-drive-ship` | Drive sync | Closeout |
-| `repo-guardrails` | Frozen files/guards | Task start |
+| `overwatch-orchestrator` | Worktrees, verifier policy | Coordinate/rotate |
+| `overwatch-worker` | Inner loop, fresh artifacts | Implement |
+| `overwatch-verifier` | Task-first L3 verdict | Milestone/release/UI |
+| `overwatch-cron-sweep` | Opt-in 20m sweep | Cron tick |
+| `overwatch-drive-ship` | Raw .md Drive sync | Closeout |
+| `repo-guardrails` | Frozen files, guards | Task start |
 | `repo-ui-audit` (optional) | Visual/a11y | UI verify |
 <!-- overwatch:managed:end -->
 

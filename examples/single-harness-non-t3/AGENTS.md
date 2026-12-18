@@ -6,7 +6,7 @@ Standing instructions for a repository driven by one local coding harness withou
 
 1. Read `AGENTS.md`, `docs/reference/requirements/operator-words.md`, `_handoff/HANDOFF.md`, and any active `GOAL.md`/`TODO.md` before planning.
 2. Check `_handoff/inbox/` with `node scripts/agent/inbox-watchdog.mjs --check`; never assume an empty directory means idle.
-3. Keep one implementation writer per working tree. Use read-only scouts and an `edit: deny` verifier.
+3. Keep one implementation writer per working tree and cap parallel feature worktrees at `<=3` disjoint vertical slices. Use read-only scouts; reserve single task-first L3 `edit: deny` review for milestone/release/UI.
 4. Record each genuine human directive verbatim before edits:
    `node scripts/agent/record-prompt.mjs --kind operator`.
 5. Keep the main session thin: delegate multi-file exploration, long builds, and adversarial review; collect `<= 15` verified bullets.
@@ -32,9 +32,10 @@ If a native messaging path (for example T3 Code) becomes available, stop the wat
 
 ## Writer Discipline
 
-- One writer per worktree. Parallel work runs in isolated `git worktree` checkouts; read-only scouts may run in parallel anywhere.
-- Pin the model and verify it at launch. Never let a harness silently fall back to a catalog default.
-- A read-only scout that writes files invalidates its findings; discard them and re-audit with the verifier.
+- One writer per worktree. Parallel work runs in isolated `git worktree` checkouts (`<=3` disjoint vertical slices, never file-level micro-splits); read-only scouts may run in parallel anywhere.
+- Enforce single-owner hotspot config files (`package.json`, `CMakeLists.txt`, schemas), dependency-ordered sequential merges, separate frontend/backend remote build locks, and `.cache/briefs/` cleanup after use.
+- Pin the model and verify it at launch. Never let a harness silently fall back to a catalog default; never commit model slugs.
+- A read-only scout that writes files invalidates its findings; discard them and re-audit with the task-first L3 verifier.
 
 ## Harness Specifics
 
@@ -44,10 +45,11 @@ If a native messaging path (for example T3 Code) becomes available, stop the wat
 
 ## Wakeups, Rotation & Gates
 
-- A scheduled wakeup spends at most one batched read-only `run_command`, preferably `node scripts/agent/overwatch.mjs wakeup --repo . --json`. Dispatch a long run once and keep its `job_id`/log path; do not immediately re-check or poll it.
-- Rotate at a clean commit boundary or when the context pressure band turns `RED`: write `_handoff/HANDOFF.md`, start a fresh harness session (or the harness's own rotation), and hand off the packet state. PID hunting is a last resort, never a rotation mechanism.
-- **Privacy:** never commit real paths, usernames, hostnames, Drive IDs, environment IDs, or private model/router flags. Use `<REPO_PATH>`, `<provider-id>`, `<model-slug>`, and `provider/model#variant` placeholders.
-- **Verification:** `npm test`, `npm run audit:docs`, `node scripts/agent/privacy-scan.mjs --repo .`, and `npm run pack:check`; add `npm run release:check` for a release.
+- Scheduled wakeups are opt-in only; keep any 20m recurring sweep OFF by default (unattended/overnight opt-in only) and never auto-schedule it. One wakeup spends at most one batched read-only `run_command`, preferably `node scripts/agent/overwatch.mjs wakeup --repo . --json`. Dispatch a long run once and keep its `job_id`/log path; do not immediately re-check or poll it; zero `Start-Sleep` polling loops.
+- Rotate at a clean commit boundary when the context pressure band turns `RED`: drain the active wave first (no mid-wave rotation while child workers run), write `_handoff/HANDOFF.md` (`<= 40` lines), start a fresh harness session (or the harness's own rotation), confirm the successor is running before settle, and hand off the packet state. PID hunting is a last resort, never a rotation mechanism.
+- **Privacy:** never commit real paths, usernames, hostnames, Drive IDs, environment IDs, or private model/router flags. Use `<REPO_PATH>`, `<provider-id>`, `<model-slug>`, and `provider/model#variant` placeholders; keep tracked files privacy-clean.
+- **Verification:** each commit/merge runs the `<5s` inner loop: `git diff --check`, privacy scan (`node scripts/agent/privacy-scan.mjs --repo .`), targeted tests for touched modules, and the verbatim `operator-words.md` check. Heavy `npm test`, `npm run audit:docs`, `npm run pack:check`, and `npm run release:check` (releases) run only at explicit milestone/release, never per-commit ceremony. Skip per-branch read-only verifiers on <=5 files, doc/comment-only, conflict syncs, and R2+ fixups; merge on green compiled/targeted tests. Single task-first L3 review at milestone/release/UI blocks ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF production code, privacy/frozen-surface leaks, or merge conflicts (never comments/doc phrasing).
+- **Fresh artifacts:** track content-anchored proof - tracked-source mtime <= binary mtime via `git ls-files` (excluding generated build manifests) plus `.cache/build-stamp.json` input tree/dirty hash and artifact SHA-256; never walk gitignored paths or stamp only HEAD SHA.
 - **Fidelity:** placeholders, mocked services, trimmed datasets, and synthetic fixtures are `PARTIAL`, not `DONE`, until the operator signs off.
 
 ## Helper Commands
