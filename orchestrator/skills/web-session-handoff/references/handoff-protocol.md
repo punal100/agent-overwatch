@@ -1,6 +1,6 @@
 # Handoff Protocol & Never Rules
 
-Owned by `web-session-handoff`. Load the `Skills` (`pc-dev-workspace`, `t3-code-agent`, `project-drive-sync`) alongside it and verify with `agent-harness` gates before declaring the successor oriented.
+Owned by `web-session-handoff`. Load the standing `Skills` (`pc-dev-workspace`, `t3-code-agent`, `project-drive-sync`, `supervisor-workflows`, `web-session-handoff`) alongside it and verify with `agent-harness` gates before declaring the successor oriented.
 
 - **Brand-new session requirement:** every handoff opens a brand-new session; use a fresh session instead of pasting a cold-start handoff into an existing long session.
 - **Model tiers:** the successor resolves `modelSelection` with `node scripts/agent/overwatch.mjs models --repo . --tier <tier> --json` from deterministic local config.

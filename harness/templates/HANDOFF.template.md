@@ -35,6 +35,6 @@
 - Every session still runs its own per-session `subagent swarm`: `2-4` parallel read-only explorers/verifiers plus `<= 1` scoped writer per worktree.
 
 ## Drive Sync Status
-- `INDEX` refreshed `<YYYY-MM-DD HH:MM UTC>` against local `HEAD` `<short-sha>`.
+- Raw `.md` Drive `INDEX.md` + mandatory `docs/` refreshed `<YYYY-MM-DD HH:MM UTC>` against local `HEAD` `<short-sha>`.
 - Live `code/` synced one-way PC -> Drive via `rclone sync` (primary; `gws` CLI fallback only when `rclone` or the remote is unavailable/unconfigured); local git remains the single source of truth.
 - Latest immutable `snapshots/YYYY-MM-DD-<milestone>` and newest `results/` bundle: `<links or none>`.

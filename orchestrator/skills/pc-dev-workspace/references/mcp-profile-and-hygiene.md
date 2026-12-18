@@ -1,6 +1,6 @@
 # Remote MCP Profile & Operational Hygiene
 
-Owned by `pc-dev-workspace`. Load the standing `Skills` (`pc-dev-workspace`, `t3-code-agent`, `project-drive-sync`) before applying these guardrails.
+Owned by `pc-dev-workspace`. Load the standing `Skills` (`pc-dev-workspace`, `t3-code-agent`, `project-drive-sync`, `supervisor-workflows`, `web-session-handoff`) before applying these guardrails.
 
 ## Ultra-Minimal 3-Tool Profile
 

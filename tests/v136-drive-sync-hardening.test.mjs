@@ -1219,7 +1219,7 @@ test("v1.3.6 P10: sanitized multi-project Web Skills carry every generic delta a
   const drive = readSkillBundle("orchestrator/skills/project-drive-sync/SKILL.md");
   assertContainsAll("project-drive-sync bundle", drive, [
     "Expanded Zero-Parrot Gate",
-    "stale `INDEX` or stale `code/`",
+    "stale raw `.md` `INDEX.md`/`docs/` or stale `code/`",
     "`snapshots/` left empty after major milestones",
     "dirty or unreceipted Drive sync",
     "VIOLATION",

@@ -4,7 +4,7 @@ description: Use when supervising, steering, rotating, or debugging non-T3 legac
 ---
 # OpenCode Agent (Web Orchestrator Skill)
 
-**OpenCode Desktop** instructions; combine with `pc-dev-workspace`, `t3-code-agent`, and `project-drive-sync`; load [`references/control-surface.md`](references/control-surface.md) and [`references/subagents-and-research.md`](references/subagents-and-research.md).
+**OpenCode Desktop**: combine the five standing Skills (`pc-dev-workspace`, `t3-code-agent`, `project-drive-sync`, `supervisor-workflows`, `web-session-handoff`); load [`references/control-surface.md`](references/control-surface.md) and [`references/subagents-and-research.md`](references/subagents-and-research.md).
 
 ## T3-Managed Threads vs. Legacy Direct Local Daemon
 
@@ -14,7 +14,7 @@ description: Use when supervising, steering, rotating, or debugging non-T3 legac
 
 ## Legacy Non-T3 Dispatch, Rotation & `/goal`
 
-- **CLI and auth:** prefer `opencode` on `PATH`, else the bundled Desktop CLI sidecar; check providers read-only via `auth list` and let the operator connect them in Desktop **Settings -> Providers**; pass PowerShell prompts single-quoted.
+- **CLI and auth:** prefer `opencode` on `PATH`, else the bundled CLI sidecar; check providers read-only via `auth list` and let operator connect them in Desktop **Settings -> Providers**; pass PowerShell prompts single-quoted.
 - **Launch and rotate:** `"" | & $cli run -m '<PROVIDER/MODEL#VARIANT>' --auto --title '<STEP-ID>: <goal>' $prompt`; steer in place (`-s <id>`) for nudges or transient drops; rotate at `>= 150 min (2.5h)` or `~200K` tokens via `_handoff/HANDOFF.md` and fresh `--title`.
 - **No native `/goal` expansion in `run`:** `opencode run` posts to `/api/session/{sessionID}/prompt` and ignores slash commands; open every session with a structured `Session /goal` block (Objective, Scope, Constraints, Evidence-Backed Completion Conditions), never mark complete before verification exits `0`, and invoke `.opencode/commands/` via `opencode api session.command`.
 

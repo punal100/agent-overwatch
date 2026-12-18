@@ -1,6 +1,6 @@
 # Wakeup Preconditions, Research Cadence & Rotation
 
-Owned by `project-drive-sync`. Apply with the standing `Skills` (`pc-dev-workspace`, `t3-code-agent`, `project-drive-sync`) loaded.
+Owned by `project-drive-sync`. Apply with the standing `Skills` (`pc-dev-workspace`, `t3-code-agent`, `project-drive-sync`, `supervisor-workflows`, `web-session-handoff`) loaded.
 
 ## Wakeup Preconditions
 

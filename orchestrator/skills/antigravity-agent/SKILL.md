@@ -4,7 +4,7 @@ description: Use when checking Antigravity Desktop liveness, supervising interac
 ---
 # Antigravity Agent (Web Orchestrator Skill)
 
-Tool-specific instructions for **Antigravity Desktop** (plus read-only `agy` discovery checks). Combine with `pc-dev-workspace`, `t3-code-agent`, and `project-drive-sync`.
+Tool-specific instructions for **Antigravity Desktop** (plus read-only `agy` discovery checks). Combine with all five standing Skills (`pc-dev-workspace`, `t3-code-agent`, `project-drive-sync`, `supervisor-workflows`, `web-session-handoff`).
 
 ## Hard ToS Routing Rule: Interactive / Single-User Only
 

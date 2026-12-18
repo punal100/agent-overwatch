@@ -1,6 +1,6 @@
 # T3 Surface, MCP & Access Control
 
-Owned by `t3-code-agent`. Load the standing `Skills` (`pc-dev-workspace`, `t3-code-agent`, `project-drive-sync`) before using this surface.
+Owned by `t3-code-agent`. Load the standing `Skills` (`pc-dev-workspace`, `t3-code-agent`, `project-drive-sync`, `supervisor-workflows`, `web-session-handoff`) before using this surface.
 
 ## OAuth MCP Setup
 
@@ -34,6 +34,7 @@ Launching, messaging, and stopping require **Supervised or above**. Workflow sta
 ## Wait, Read, Steer & Queue (Sole Owner)
 
 - **Event-driven `delegate_task`:** inside a T3 thread prefer `delegate_task` with linked `parentThreadId` and automatic completion callbacks (`notifyOnCompletion: true`) over disconnected top-level `t3_thread_launch` plus `sleep`/timer polling (`360s` timers). Use `delegate_task` for in-thread child work and keep one writer per worktree; wait once and follow `next` instead of spinning.
+- **Zero-approval delegation:** omit `runtimeMode` on `delegate_task` and `t3_thread_launch` successors so children inherit full-access with no approval popups; use `role: "review"` + `interactionMode: "plan"` + prompt-level `edit: deny` for read-only verifiers instead of approval prompts; never pass `runtimeMode: "approval-required"` on delegated tasks (use full-access inheritance instead).
 1. **Launch, then wait once:** `t3_thread_wait` with no `runId` waits on the latest run; `timeoutMs` defaults to `30000` and caps at `45000`. Use `untilDelegatedWorkSettled` when child work must finish, and `untilOutput` for structured output.
 2. **Follow `next`, never spin:** on timeout with `next`, end the turn and follow it on the next wakeup. Without `next`, call `t3_thread_wait` again only when the current turn genuinely needs the result; never poll back-to-back and never run fixed sleep loops. Launch helpers with `notifyOnCompletion: true` (and `outputSchema` when needed) so completion wakes the caller reactively.
 3. **Read incrementally:** `t3_thread_read` returns newest-first `messages` (or `activity`). Page with `beforePosition`, `afterPosition: -1` + `nextPosition`, and `itemId` + `textOffset`; cap payloads with `limit` and `maxCharsPerItem`.
