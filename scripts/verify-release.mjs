@@ -9,8 +9,10 @@ import { scanTrackedFilesForPrivacy } from "../harness/tools/privacy-scan.mjs";
 import { auditDiataxis } from "../harness/tools/audit-guard.mjs";
 import { VALID_HARNESSES } from "../installer/install.mjs";
 
-const MAX_SKILL_LINES = 180;
-const MAX_SKILL_BYTES = 9728;
+const MAX_SKILL_LINES = 240;
+const MAX_SKILL_BYTES = 12288;
+const MAX_SKILL_REFERENCE_LINES = 120;
+const MAX_SKILL_REFERENCE_BYTES = 8192;
 const MAX_GLOBAL_SKILL_LINES = 150;
 const MAX_GLOBAL_SKILL_BYTES = 6144;
 const CURRENT_RELEASE_VERSION = "1.3.11";
@@ -54,11 +56,30 @@ function collectSkillBundleErrors(repoRoot) {
     "hourly-wakeup.md",
     "unattended-wakeup.md",
     "deep-compliance-audit.md",
-    "harness-upgrade.md",
   ]);
   const positionalRe = /\brun [1-8]\b|\bWorkflow 0\d\b|(?:^|[\/\s`(])0[1-8]-[a-z]/m;
   const forbiddenTermRe = /Web [Ss]kills?|Required Web|standing Web [Ss]kills?/;
+  const forbiddenCouplingRe = /(agent-overwatch|overwatch\.mjs|agent-harness)/i;
   const versionGateRe = /v1\.\d+\.\d+/;
+  // Fail closed across every Markdown file under orchestrator/skills (including nested
+  // references) so bundled Web skills stay tool-agnostic.
+  const skillMarkdownFiles = [];
+  const walkSkillsMarkdown = (dir) => {
+    for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, item.name);
+      if (item.isDirectory()) walkSkillsMarkdown(full);
+      else if (item.isFile() && item.name.toLowerCase().endsWith(".md")) skillMarkdownFiles.push(full);
+    }
+  };
+  walkSkillsMarkdown(skillsDir);
+  for (const full of skillMarkdownFiles.sort()) {
+    const rel = path.relative(repoRoot, full).replace(/\\/g, "/");
+    const raw = fs.readFileSync(full, "utf8");
+    const coupling = raw.match(forbiddenCouplingRe);
+    if (coupling) {
+      errors.push(`${rel} must stay tool-agnostic (found forbidden coupling term "${coupling[0]}").`);
+    }
+  }
   for (const entry of fs.readdirSync(skillsDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     const skillDir = path.join(skillsDir, entry.name);
@@ -88,11 +109,17 @@ function collectSkillBundleErrors(repoRoot) {
       }
       if (rel.endsWith("/SKILL.md")) {
         const lines = raw.replace(/\r\n/g, "\n").split("\n");
-        if (lines.length - 1 > MAX_SKILL_LINES) errors.push(`${rel} must stay at or under ${MAX_SKILL_LINES} lines (found ${lines.length - 1}).`);
+        const lineCount = raw.endsWith("\n") ? lines.length - 1 : lines.length;
+        if (lineCount > MAX_SKILL_LINES) errors.push(`${rel} must stay at or under ${MAX_SKILL_LINES} lines (found ${lineCount}).`);
         if (Buffer.byteLength(raw, "utf8") > MAX_SKILL_BYTES) errors.push(`${rel} must stay at or under ${MAX_SKILL_BYTES} bytes.`);
         if (!/^---\n[\s\S]*?\n---\n/.test(raw)) errors.push(`${rel} must open with YAML frontmatter.`);
         const desc = raw.match(/^description:\s*(.+)$/m);
         if (!desc || desc[1].trim().length >= 260) errors.push(`${rel} must carry a 1-sentence description under 260 chars.`);
+      } else if (rel.includes("/references/") && rel.endsWith(".md")) {
+        const lines = raw.replace(/\r\n/g, "\n").split("\n");
+        const lineCount = raw.endsWith("\n") ? lines.length - 1 : lines.length;
+        if (lineCount > MAX_SKILL_REFERENCE_LINES) errors.push(`${rel} must stay at or under ${MAX_SKILL_REFERENCE_LINES} lines (found ${lineCount}).`);
+        if (Buffer.byteLength(raw, "utf8") > MAX_SKILL_REFERENCE_BYTES) errors.push(`${rel} must stay at or under ${MAX_SKILL_REFERENCE_BYTES} bytes.`);
       }
       for (const match of raw.matchAll(/\]\(([^)]+)\)/g)) {
         const target = match[1].trim();

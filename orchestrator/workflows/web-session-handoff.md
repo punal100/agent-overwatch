@@ -6,35 +6,15 @@ The prompt is mode-neutral, carries no local paths or real identifiers, and keep
 
 ```text
 # Web Session Handoff (generic project)
-
-You are closing a Web orchestrator session for <project-id>. Produce a handoff a
-stranger can execute, not a narrative. Open the continuation in a brand-new chat:
-use a fresh chat instead of pasting into an existing long chat.
-
-## Step 1 - Flush durable state first
-Before drafting, write every unsaved decision, rejected dead end, and
-verified research finding into durable artifacts: docs/, research/, and the raw
-.md Drive INDEX.md (mandatory docs/ folder). Never seed AI prose into
-docs/reference/requirements/operator-words.md; that file is human-only Rank-1
-verbatim authority.
-
-## Step 2 - Emit a pointer-only handoff prompt (<= 20 lines)
-- Pointers only: <project-id>, repository paths, the raw .md INDEX.md path, docs/
-  locations, and active docs. No pasted logs, no code dumps, no cached status.
-- <= 5 standing constraints or rejected dead ends, each with an explicit WHY.
-- One KNOWN GAP: line per unverified, blocked, or open item.
-- Stranger Test: a fresh session with zero prior memory must orient from these
-  pointers and live tools alone, without trusting stale claims.
-
-## Step 3 - Incoming session protocol
-Open a brand-new chat; verify live state directly:
-t3_thread_list(includeSubagents=true), the raw .md Drive INDEX.md, docs/,
-docs/reference/requirements/operator-words.md, TODO.md, and active roadmaps.
-Resolve any model tier via `node scripts/agent/overwatch.mjs models` before
-launching work. Open the first reply with a 1-line `Verified against: ...` header,
-then STOP so the operator decides the next prompt: never auto-dispatch, never
-auto-launch a worker, never act unasked, and act only on the operator's next
-prompt.
-
-Generate this prompt with: node scripts/agent/overwatch.mjs prompt --kind web-handoff
+Close Web session <project-id>: executable handoff, not narrative; continue in brand-new chat (fresh chat).
+## Step 1 - Flush durable state
+Save decisions, dead ends, verified research to docs/, research/, raw
+.md Drive INDEX.md (docs/ folder). operator-words.md is human-only Rank-1 verbatim; never seed AI prose. Fast-ship inner loop: git diff --check, privacy scan, targeted tests, verbatim operator-words; heavy audits only milestone/release; clean .cache/briefs/.
+## Step 2 - Pointer-only handoff (<= 20 lines)
+- Pointers only: <project-id>, raw .md INDEX.md, docs/, active docs; no logs/code/status.
+- <= 5 constraints/dead ends with WHY; one KNOWN GAP: per item.
+- Stranger Test: fresh session orients from pointers + live tools.
+## Step 3 - Incoming protocol
+Open brand-new chat; verify t3_thread_list(includeSubagents=true), INDEX.md, docs/, docs/reference/requirements/operator-words.md, TODO.md, active roadmaps; resolve tiers via `node scripts/agent/overwatch.mjs models`. Open with `Verified against: ...`; then STOP: never auto-dispatch, never auto-launch, never act unasked; act only on next prompt.
+Generate: node scripts/agent/overwatch.mjs prompt --kind web-handoff
 ```

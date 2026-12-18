@@ -26,7 +26,8 @@ Finish Step 1 before drafting any handoff prompt: flush unsaved decisions first,
 - **Rejected dead ends:** record what was attempted, why it failed, and the smallest reproducer so the successor avoids repeating it.
 - **Verified research:** record each cited finding with source, version, and confidence in a `research/` note or the owning `docs/` page.
 - **Live pointers:** keep the raw `.md` `INDEX.md`, mandatory `docs/` folder, and active roadmap current (replacing the legacy Drive `INDEX`), so each pointer resolves instead of aging.
-- **Model tiers:** point the successor at `node scripts/agent/overwatch.mjs models --repo . --tier <tier> --json` so it resolves `modelSelection` from deterministic local config.
+- **Model tiers:** point the successor at live `orchestrator_capabilities` or local gitignored model-tier config so it resolves `modelSelection` without guessing models and keeps providers enabled.
+- **Lean hygiene:** clean `.cache/briefs/` after use and keep routine commits on the inner loop <5s (`git diff --check`, privacy scan, targeted tests, verbatim `operator-words.md` check) while heavy `audit --strict`, `doctor --strict`, Diataxis, and Drive workspace scans stay reserved for explicit milestone/release gates.
 
 Rules:
 
@@ -63,9 +64,9 @@ Then:
 2. Report any disagreement between handoff pointers and live state as `VIOLATION` or an explicit `KNOWN GAP:`, never silently.
 3. **STOP.** The operator decides the next prompt. Never auto-dispatch, never auto-launch a worker, and never act unasked.
 
-## Generate the Prompt
+## Template & Reference
 
-`node scripts/agent/overwatch.mjs prompt --kind web-handoff` prints the canonical prompt. Template in [`web-session-handoff.md`](../../workflows/web-session-handoff.md); details and the Never table in [`references/handoff-protocol.md`](references/handoff-protocol.md).
+Use the vendor-neutral one-block template in [`web-session-handoff.md`](../../workflows/web-session-handoff.md); details and the Never table live in [`references/handoff-protocol.md`](references/handoff-protocol.md).
 
 ## Reference Index
 
