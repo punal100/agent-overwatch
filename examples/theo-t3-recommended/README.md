@@ -6,7 +6,7 @@ Use T3 Code as the cockpit and `agent-overwatch` as the governance layer. Pure T
 
 | File | Purpose |
 | --- | --- |
-| [`AGENTS.md`](AGENTS.md) | Lean standing instructions: T3 thread/worktree workflow, governance helpers, verification gates |
+| [`AGENTS.md`](AGENTS.md) | Lean Fast-Ship standing instructions: inner loop, verifier policy, worktree budget, cron opt-in, governance helpers |
 | [`.agent-harness.json`](.agent-harness.json) | T3 auto-detect, demand-driven swarm overlay, ToS guard |
 | [`SKILLS.md`](SKILLS.md) | Which orchestrator skills to import and a copy-paste prompt starter |
 
@@ -22,11 +22,12 @@ Use T3 Code as the cockpit and `agent-overwatch` as the governance layer. Pure T
 
 - **Launch:** `t3_thread_launch` with a pinned `modelSelection` from `orchestrator_capabilities`, `workspaceStrategy: { type: "worktree", baseRef, branch, startFromOrigin: true }`, and `clientRequestId`.
 - **Communicate:** `t3_thread_send` (`auto|queue|steer|restart`), incremental `t3_thread_read`, completion callbacks with `notifyOnCompletion`/`outputSchema`, and `t3_thread_wait(untilDelegatedWorkSettled, untilOutput)`.
-- **Schedule:** run supervision from a **Dedicated T3 Cron Supervisor** thread - never call `schedule_task` with `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator. Each cron tick rediscovers the orchestrator via `t3_thread_list`, rereads `_handoff/HANDOFF.md` and `operator-words.md`, runs one-shot `overwatch.mjs wakeup --json`, and stops.
-- **Rotate mechanically:** at `>= 150` minutes, `>= 800` items, `>= 30` runs, or `~200K` tokens, commit, write a `<= 40`-line handoff, and `t3_thread_launch` a successor with an explicit `modelSelection`.
-- **Watch the lanes:** `2-4` disjoint worktrees (`<= 1` writer each), a `25 min` stall watchdog that inspects/steers/relaunches silent workers, and an independent read-only adversarial verifier (`edit: deny`) before every merge.
-- **Isolate:** one writer per worktree; read-only scouts; verifier last.
-- **Govern:** `record-prompt.mjs` for verbatim operator words, `privacy-scan.mjs` plus `audit-guard.mjs` for tracked-tree hygiene, `swarm-plan.mjs` for a demand-driven roster, `drive-code-sync.mjs` only when the project uses Drive.
+- **Schedule:** the dedicated 20m cron is OFF by default; enable it only on explicit unattended/overnight opt-in from a **Dedicated T3 Cron Supervisor** thread - never call `schedule_task` with `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator. Each cron tick rediscovers the orchestrator via `t3_thread_list`, rereads `_handoff/HANDOFF.md` and `operator-words.md`, runs one-shot `overwatch.mjs wakeup --json`, and stops.
+- **Rotate safely:** at `>= 150` minutes, `>= 800` items, `>= 30` runs, `~200K` tokens, or `SESSION_COMPACTED`, drain the active wave first (no mid-wave rotation while child workers run), commit, write a `<= 40`-line handoff, and `t3_thread_launch` a successor with an explicit `modelSelection`; confirm it is `running` before settle (`--successor-running true`). Zero `Start-Sleep`/`t3_thread_wait` polling loops.
+- **Watch the lanes:** cap parallel feature worktrees at `<=3` disjoint vertical slices with one writer per worktree, single-owner hotspot config files (`package.json`, `CMakeLists.txt`, schemas), dependency-ordered sequential merges, separate frontend/backend remote build locks, and clean `.cache/briefs/`.
+- **Fast-ship verification:** each commit/merge runs the `<5s` inner loop (`git diff --check`, privacy scan, targeted tests for touched modules, verbatim `operator-words.md` check); skip per-branch verifiers on <=5 files, doc/comment-only, conflict syncs, R2+ fixups and merge on green compiled/targeted tests. Single task-first L3 review (`edit: deny`) at milestone/release/UI blocks ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF production code, privacy/frozen-surface leaks, or merge conflicts (never comments/doc phrasing). Heavy `audit --strict`, `doctor --strict`, Diataxis, and Drive workspace scans run only at explicit milestone/release.
+- **Isolate:** one writer per worktree; read-only scouts; fresh-artifact proof is content-anchored (`git ls-files` tracked mtime <= binary mtime plus `.cache/build-stamp.json` input tree/dirty hash and artifact SHA-256; never walk gitignored paths or stamp only HEAD SHA).
+- **Govern:** `record-prompt.mjs` for verbatim human-only operator words (`< 15 KiB`, no AI prose), `privacy-scan.mjs` plus `audit-guard.mjs` for tracked-tree hygiene, `swarm-plan.mjs` for a demand-driven roster, `drive-code-sync.mjs` only at milestone/release closeout when the project uses Drive.
 
 ## When Not to Use This Set
 

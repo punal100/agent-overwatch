@@ -4,12 +4,12 @@ description: Use when a UI worker or visual verifier captures screenshots and ch
 ---
 # Repository UI Audit
 
-Optional project template loaded only by UI workers and visual verifiers. Replace `<placeholder>` values with repository-specific commands, keep the procedure deterministic, and keep this file lean (`<= 90` lines and `<= 4 KB`).
+Optional project template loaded only by UI workers and visual verifiers at UI milestone/release sign-off. Replace `<placeholder>` values with repository-specific commands, keep the procedure deterministic, and keep this file lean (`<= 90` lines and `<= 4 KB`).
 
 ## When to Load
 
-- Load for visual, layout, responsive, copy, or accessibility changes and for visual verification gates.
-- Skip for pure backend, CLI, build, or documentation changes with no user-visible surface.
+- Load at explicit UI milestone/release sign-off or for visual, layout, responsive, copy, or accessibility changes; skip pure backend, CLI, build, or documentation changes with no user-visible surface.
+- Keep routine per-commit/merge work in the `< 5s` inner loop (`git diff --check`, privacy scan, targeted tests, verbatim `operator-words.md`); heavy workspace audits and full UI passes run at milestone/release/UI only.
 - Pair with `repo-guardrails` for frozen files, forbidden copy, and repository guard commands.
 
 ## Launch & Preview
@@ -47,7 +47,8 @@ Capture deterministic screenshots for every changed surface and store them under
 
 ## Evidence & Verdict
 
+- Run one task-first L3 read-only review (`edit: deny`) at milestone/release/UI; block ONLY on functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF production code, privacy/frozen-surface leaks, or merge conflicts (never comments or doc phrasing).
 - Attach screenshot paths, viewport sizes, commands run, and exit codes to the handback or verifier report.
-- Report each issue with exact `file:line`, affected viewport or state, and expected versus observed behavior.
-- Mark the UI gate PASS only when required screenshots are fresh from the current tree and all checklist items pass.
-- Mark the UI gate PARTIAL or FAIL when a state, viewport, or accessibility check is missing or substituted.
+- Report each blocking issue with exact `file:line`, affected viewport or state, and expected versus observed behavior; report pure copy or comment phrasing as non-blocking notes.
+- Mark the UI gate PASS only when required screenshots are fresh from the current tree (content-anchored: tracked-source mtime <= binary mtime via `git ls-files` excluding generated build manifests plus `.cache/build-stamp.json` input tree/dirty hash and artifact SHA-256; never walk gitignored paths or stamp only HEAD SHA) and every blocking criterion passes.
+- Mark the UI gate PARTIAL or FAIL when a state, viewport, accessibility check, or artifact is missing, stale, or substituted.

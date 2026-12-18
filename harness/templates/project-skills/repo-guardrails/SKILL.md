@@ -36,14 +36,21 @@ List wording, placeholder text, brand strings, or claims that must never ship in
 
 ## Repo-Specific Guard Commands
 
-Record the deterministic commands every worker and verifier runs before claiming completion. Keep commands copy-pasteable and argv-only where possible.
+Keep the routine inner-loop gate fast (`< 5s` per commit/merge) and move heavy gates to explicit milestone/release runs.
 
 - Install or sync dependencies: `<command>`
-- Targeted tests: `<command>`
-- Full test suite: `<command>`
-- Lint, typecheck, or build: `<command>`
-- Repository guard gate: `node scripts/agent/overwatch.mjs verify --repo .`
-- Security or privacy scan: `<command>`
+- Inner-loop targeted tests (touched modules only): `<command>`
+- Privacy scan: `<command>`
+- Fresh-artifact check (content-anchored): `node scripts/agent/overwatch.mjs fresh-artifact --repo . --artifact <path> --json`
+- Lint, typecheck, or build when touched: `<command>`
+- Fast-ship verifier note: per-branch read-only verifiers are skipped on <=5 files, doc/comment-only, conflict syncs, and R2+ fixups; merge on green compiled/targeted tests. A single task-first L3 review runs only at milestone/release/UI and blocks only on functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF production code, privacy/frozen-surface leaks, or merge conflicts.
+- Milestone/release only (never per-commit blockers): full test suite `<command>`, repository guard gate `node scripts/agent/overwatch.mjs verify --repo .`, `audit --strict`, `doctor --redact-paths --strict`, `<extra heavy check>`.
+
+## Integration & Artifact Hygiene
+
+- Cap parallel feature worktrees at `<=3` disjoint vertical slices; assign single-owner hotspot config files (`package.json`, `CMakeLists.txt`, schemas) to one slice.
+- Land dependency-ordered sequential merges and keep frontend/backend remote build locks separate. Clean `.cache/briefs/` after use.
+- Prove fresh artifacts with tracked-source mtime <= binary mtime via `git ls-files` (excluding generated build manifests) AND `.cache/build-stamp.json` storing the git-tracked input tree/dirty hash AND artifact SHA-256; never walk gitignored paths or stamp only HEAD SHA.
 
 ## Maintenance
 
