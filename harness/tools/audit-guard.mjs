@@ -1227,6 +1227,7 @@ function normalizeGuardOptions(repoRoot, input) {
       || Object.prototype.hasOwnProperty.call(input, "livingDocs")
       || Object.prototype.hasOwnProperty.call(input, "customChecks")
       || Object.prototype.hasOwnProperty.call(input, "promptHygiene")
+      || Object.prototype.hasOwnProperty.call(input, "defaultOnWiring")
     ) {
       const { strict: strictInput, ...auditInput } = input;
       cfg = { cockpit: "t3", audit: auditInput };
@@ -1247,6 +1248,14 @@ function normalizeGuardOptions(repoRoot, input) {
       }
       if (raw !== undefined) return raw;
       return structuredClone(DEFAULT_HARNESS_CONFIG.audit.promptHygiene);
+    })(),
+    defaultOnWiring: (() => {
+      const raw = auditCfg.defaultOnWiring;
+      if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+        return { ...structuredClone(DEFAULT_HARNESS_CONFIG.audit.defaultOnWiring), ...raw };
+      }
+      if (raw !== undefined) return raw;
+      return structuredClone(DEFAULT_HARNESS_CONFIG.audit.defaultOnWiring);
     })(),
   };
   return { cfg, strict, mergedAudit };
@@ -2089,6 +2098,340 @@ export function auditPromptHygiene(repoRoot = REPO_ROOT, configOrOptions = {}) {
     strict,
     filesScanned: files.length,
     cardsScanned,
+    findings,
+    durationMs: Date.now() - started,
+  };
+}
+
+const DEFAULT_ON_WIRING_ALLOW_RE = /(?<![A-Za-z0-9_-])default-on-allow(?![A-Za-z0-9_-])[ \t]*:[ \t]*\S/i;
+const DEFAULT_ON_WIRING_UPPER_GATE_RE = /^[A-Z][A-Z0-9_]*_(?:ENABLED|ENFORCE|ON|OPT_IN|LEGACY_PATH|DUAL_PATH)$/;
+const DEFAULT_ON_WIRING_CAMEL_GATE_RE = /^[A-Za-z_$][A-Za-z0-9_$]*(?:Enabled|Enforce|Gate|Wiring|On)$/;
+const DEFAULT_ON_WIRING_OPT_IN_TOKEN_RE = /(?:opt[_-]?in|legacy|dual[_-]?path|feature[_-]?enabled)/i;
+const DEFAULT_ON_WIRING_PROPERTY_FALSE_RE = /([A-Za-z_$][A-Za-z0-9_$]*)[ \t]*(:(?!:)|=(?!=|>))[ \t]*false\b/g;
+const DEFAULT_ON_WIRING_ASSIGN_FALSE_RE = /([A-Za-z_$][A-Za-z0-9_$]*)[ \t]*=(?!=|>)[ \t]*false\b/g;
+const DEFAULT_ON_WIRING_CONFIG_KEY_RE = /(?:Enforce|Enabled|Strict|DefaultOn)$/;
+
+// Blank out string, template, and regex literal contents while preserving code structure and
+// offsets so default-false rules never match prose or synthetic waiver text inside literals.
+function maskSourceLiteralText(codeLine, { jsLike = false } = {}) {
+  const out = [];
+  let i = 0;
+  while (i < codeLine.length) {
+    const ch = codeLine[i];
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const quote = ch;
+      out.push(" ");
+      i++;
+      while (i < codeLine.length) {
+        const c = codeLine[i];
+        if (c === "\\") {
+          out.push(" ");
+          if (i + 1 < codeLine.length) out.push(" ");
+          i += 2;
+          continue;
+        }
+        out.push(" ");
+        i++;
+        if (c === quote) break;
+      }
+      continue;
+    }
+    if (jsLike && ch === "/" && codeLine[i + 1] !== "/" && codeLine[i + 1] !== "*" && canStartRegexLiteral(out.join(""))) {
+      let j = i + 1;
+      let inClass = false;
+      let closed = false;
+      while (j < codeLine.length) {
+        const rc = codeLine[j];
+        if (rc === "\\" && j + 1 < codeLine.length) {
+          j += 2;
+          continue;
+        }
+        if (rc === "[") inClass = true;
+        else if (rc === "]" && inClass) inClass = false;
+        else if (rc === "/" && !inClass) {
+          closed = true;
+          j++;
+          while (j < codeLine.length && /[a-z]/i.test(codeLine[j])) j++;
+          break;
+        }
+        j++;
+      }
+      if (closed) {
+        out.push(" ".repeat(j - i));
+        i = j;
+        continue;
+      }
+    }
+    out.push(ch);
+    i++;
+  }
+  return out.join("");
+}
+
+export function auditDefaultOnWiring(repoRoot = REPO_ROOT, configOrOptions = {}) {
+  const started = Date.now();
+  const root = path.resolve(repoRoot);
+  const { strict, mergedAudit } = normalizeGuardOptions(root, configOrOptions);
+  const raw = mergedAudit.defaultOnWiring;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new HarnessConfigError("INVALID_HARNESS_CONFIG", "audit.defaultOnWiring must be a JSON object.");
+  }
+  const settings = { ...structuredClone(DEFAULT_HARNESS_CONFIG.audit.defaultOnWiring), ...raw };
+  if (typeof settings.enabled !== "boolean") {
+    throw new HarnessConfigError("INVALID_HARNESS_CONFIG", "audit.defaultOnWiring.enabled must be a boolean.");
+  }
+  for (const key of ["include", "exclude", "allowPatterns"]) {
+    if (!Array.isArray(settings[key])) {
+      throw new HarnessConfigError("INVALID_HARNESS_CONFIG", `audit.defaultOnWiring.${key} must be an array of strings.`);
+    }
+    for (const [index, value] of settings[key].entries()) {
+      if (typeof value !== "string" || value.trim().length === 0) {
+        throw new HarnessConfigError("INVALID_HARNESS_CONFIG", `audit.defaultOnWiring.${key}[${index}] must be a non-empty string.`);
+      }
+    }
+  }
+  let allowRes;
+  try {
+    allowRes = settings.allowPatterns.map((pattern) => new RegExp(pattern, "i"));
+  } catch (err) {
+    throw new HarnessConfigError("INVALID_HARNESS_CONFIG", `audit.defaultOnWiring.allowPatterns has an invalid regex: ${err.message}`);
+  }
+  if (!settings.enabled) {
+    return {
+      enabled: false,
+      ok: true,
+      strict,
+      filesScanned: 0,
+      findings: [],
+      durationMs: Date.now() - started,
+    };
+  }
+
+  let rootReal = root;
+  try {
+    rootReal = fs.realpathSync(root);
+  } catch {}
+  const findings = [];
+  const seen = new Set();
+  const remediation = "Default verified production wiring to ON; remove the false default or annotate the deliberate opt-in line with \"// default-on-allow: <reason>\" (or add an audit.defaultOnWiring.allowPatterns entry).";
+  const addFinding = ({ file, line, kind, token, message, customRemediation = remediation }) => {
+    const key = `${file}\u0000${line}\u0000${token}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    findings.push({
+      code: "DEFAULT_ON_WIRING_VIOLATION",
+      file,
+      line,
+      kind,
+      token,
+      message: `DEFAULT_ON_WIRING_VIOLATION: ${file}:${line} ${message}`,
+      remediation: customRemediation,
+    });
+  };
+
+  const includePrefixes = compileIncludePrefixes(settings.include);
+  const excludeRes = settings.exclude.map((glob) => globToRegExp(glob));
+  const allFiles = listTrackedFiles(root) || walkRepoFiles(root);
+  let filesScanned = 0;
+
+  for (const relRaw of allFiles) {
+    const rel = String(relRaw).replace(/\\/g, "/");
+    const ext = path.extname(rel).toLowerCase();
+    if (!HARDCODE_SOURCE_EXTS.has(ext)) continue;
+    if (includePrefixes.length > 0 && !matchesIncludePrefix(rel, includePrefixes)) continue;
+    if (excludeRes.some((re) => re.test(rel))) continue;
+    const full = path.join(root, ...rel.split("/"));
+    let buf;
+    try {
+      const st = fs.lstatSync(full);
+      if (!st.isFile() || st.isSymbolicLink() || st.size > MAX_HARDCODE_FILE_BYTES) continue;
+      const real = fs.realpathSync(full);
+      if (!isPathInsideDir(rootReal, real)) continue;
+      buf = fs.readFileSync(full);
+    } catch {
+      continue;
+    }
+    if (buf.subarray(0, Math.min(buf.length, BINARY_PROBE_BYTES)).includes(0)) continue;
+    filesScanned += 1;
+    const text = buf.toString("utf8");
+    const lines = text.split(/\r?\n/);
+    let scanState = createSourceScanState();
+    const jsLike = JS_LIKE_EXTS.has(ext);
+    let braceDepth = 0;
+    let returnObjectDepths = [];
+    let carryReturnNextLine = false;
+    for (let i = 0; i < lines.length; i++) {
+      const rawLine = lines[i];
+      const stripped = stripSourceCommentsFromLine(rawLine, { ext, state: scanState });
+      scanState = stripped.state;
+      if (!stripped.code.trim()) continue;
+      const waiveLine = DEFAULT_ON_WIRING_ALLOW_RE.test(stripped.comments)
+        || allowRes.some((re) => { re.lastIndex = 0; return re.test(rawLine); });
+      const codeLine = maskSourceLiteralText(stripped.code, { jsLike });
+
+      // R1: default-false feature gates and UPPER_SNAKE feature switches. Bare
+      // `enabled: false` counts only in config/default declarations, never inside
+      // audit result return objects (`return { enabled: false, ... }`).
+      const r1Matches = [];
+      const returnBracePositions = new Set();
+      if (carryReturnNextLine) {
+        let j = 0;
+        while (j < codeLine.length && (codeLine[j] === " " || codeLine[j] === "\t")) j++;
+        if (codeLine[j] === "{") returnBracePositions.add(j);
+        carryReturnNextLine = false;
+      }
+      DEFAULT_ON_WIRING_PROPERTY_FALSE_RE.lastIndex = 0;
+      let match;
+      while ((match = DEFAULT_ON_WIRING_PROPERTY_FALSE_RE.exec(codeLine)) !== null) {
+        r1Matches.push({ index: match.index, token: match[1], separator: match[2] });
+      }
+      const returnWordRe = /\breturn\b/g;
+      let returnWord;
+      while ((returnWord = returnWordRe.exec(codeLine)) !== null) {
+        let j = returnWord.index + returnWord[0].length;
+        while (j < codeLine.length && (codeLine[j] === " " || codeLine[j] === "\t")) j++;
+        if (codeLine[j] === "{") returnBracePositions.add(j);
+        else if (j >= codeLine.length) carryReturnNextLine = true;
+      }
+      const r1ByIndex = new Map(r1Matches.map((entry) => [entry.index, entry]));
+      const eventPositions = new Set(r1ByIndex.keys());
+      for (let pos = 0; pos < codeLine.length; pos++) {
+        const ch = codeLine[pos];
+        if (ch === "{" || ch === "}") eventPositions.add(pos);
+      }
+      for (const pos of [...eventPositions].sort((a, b) => a - b)) {
+        const ch = codeLine[pos];
+        if (ch === "{") {
+          braceDepth += 1;
+          if (returnBracePositions.has(pos)) returnObjectDepths.push(braceDepth);
+          continue;
+        }
+        if (ch === "}") {
+          braceDepth -= 1;
+          while (returnObjectDepths.length > 0 && braceDepth < returnObjectDepths[returnObjectDepths.length - 1]) {
+            returnObjectDepths.pop();
+          }
+          continue;
+        }
+        const entry = r1ByIndex.get(pos);
+        if (!entry) continue;
+        if (waiveLine) continue;
+        const token = entry.token;
+        const isUpperGate = DEFAULT_ON_WIRING_UPPER_GATE_RE.test(token);
+        const isCamelGate = DEFAULT_ON_WIRING_CAMEL_GATE_RE.test(token);
+        const isBareEnabledGate = token === "enabled" && entry.separator === ":" && returnObjectDepths.length === 0;
+        if (!isUpperGate && !isCamelGate && !isBareEnabledGate) continue;
+        addFinding({
+          file: rel,
+          line: i + 1,
+          kind: "default-false-gate",
+          token,
+          message: `feature gate "${token}" is defaulted false; operator-mandated production features must default ON once verified`,
+        });
+      }
+
+      // R2: destructured/parameter/const opt-in, legacy, dual-path, and feature defaults.
+      if (waiveLine) continue;
+      DEFAULT_ON_WIRING_ASSIGN_FALSE_RE.lastIndex = 0;
+      while ((match = DEFAULT_ON_WIRING_ASSIGN_FALSE_RE.exec(codeLine)) !== null) {
+        const token = match[1];
+        if (!DEFAULT_ON_WIRING_OPT_IN_TOKEN_RE.test(token)) continue;
+        addFinding({
+          file: rel,
+          line: i + 1,
+          kind: "default-false-parameter",
+          token,
+          message: `opt-in/legacy/dual-path default "${token}" is false; verified production behavior must stay on the default path`,
+        });
+      }
+    }
+  }
+
+  // R3: tracked root .agent-harness.json booleans that disable enforcement/default-ON wiring.
+  // The example template is intentionally never scanned (only the root config is inspected).
+  const configRel = ".agent-harness.json";
+  const configAbs = path.join(root, configRel);
+  let configText = null;
+  try {
+    const st = fs.lstatSync(configAbs);
+    if (st.isFile() && !st.isSymbolicLink() && st.size <= MAX_HARDCODE_FILE_BYTES) {
+      const real = fs.realpathSync(configAbs);
+      if (isPathInsideDir(rootReal, real)) {
+        const buf = fs.readFileSync(configAbs);
+        if (!buf.subarray(0, Math.min(buf.length, BINARY_PROBE_BYTES)).includes(0)) {
+          configText = buf.toString("utf8").replace(/^\uFEFF/, "");
+        }
+      }
+    }
+  } catch {}
+  if (configText !== null) {
+    filesScanned += 1;
+    const normalizedConfig = configText.replace(/\r\n/g, "\n").replace(/\r/g, "");
+    const configLines = normalizedConfig.split("\n");
+    let parsed = null;
+    try {
+      parsed = JSON.parse(normalizedConfig);
+    } catch {
+      parsed = null;
+    }
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const visit = (value, keyPath) => {
+        if (!value || typeof value !== "object") return;
+        if (Array.isArray(value)) {
+          for (let index = 0; index < value.length; index++) visit(value[index], `${keyPath}[${index}]`);
+          return;
+        }
+        for (const [key, child] of Object.entries(value)) {
+          const childPath = keyPath ? `${keyPath}.${key}` : key;
+          if (typeof child === "boolean") {
+            if (child === false && DEFAULT_ON_WIRING_CONFIG_KEY_RE.test(key)) {
+              const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+              const keyRe = new RegExp(`"${escapedKey}"[ \\t]*:[ \\t]*false\\b`);
+              let lineNo = 0;
+              let rawLine = "";
+              for (let index = 0; index < configLines.length; index++) {
+                if (keyRe.test(configLines[index])) {
+                  lineNo = index + 1;
+                  rawLine = configLines[index];
+                  break;
+                }
+              }
+              if (allowRes.some((re) => { re.lastIndex = 0; return re.test(rawLine); })) continue;
+              addFinding({
+                file: configRel,
+                line: lineNo,
+                kind: "config-default-false",
+                token: key,
+                message: `tracked config key "${childPath}" is false; verified production enforcement must default ON`,
+                customRemediation: `Set "${childPath}" to true, or add an audit.defaultOnWiring.allowPatterns regex matching its JSON line if the false value is a deliberate opt-in.`,
+              });
+            }
+          } else if (child && typeof child === "object") {
+            visit(child, childPath);
+          }
+        }
+      };
+      visit(parsed, "");
+    }
+  }
+
+  findings.sort((left, right) => {
+    if (left.file !== right.file) return left.file < right.file ? -1 : 1;
+    const leftLine = Number.isInteger(left.line) ? left.line : 0;
+    const rightLine = Number.isInteger(right.line) ? right.line : 0;
+    if (leftLine !== rightLine) return leftLine - rightLine;
+    if (left.code !== right.code) return left.code < right.code ? -1 : 1;
+    const leftToken = String(left.token || "");
+    const rightToken = String(right.token || "");
+    if (leftToken !== rightToken) return leftToken < rightToken ? -1 : 1;
+    return String(left.kind || "") < String(right.kind || "") ? -1 : (String(left.kind || "") > String(right.kind || "") ? 1 : 0);
+  });
+
+  return {
+    enabled: true,
+    ok: findings.length === 0 || !strict,
+    strict,
+    filesScanned,
     findings,
     durationMs: Date.now() - started,
   };

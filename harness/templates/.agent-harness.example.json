@@ -27,6 +27,19 @@
       "maxNegativeConstraintRatio": 0.35,
       "maxNegativeLines": 12,
       "maxInlinePromptChars": 1800
+    },
+    "defaultOnWiring": {
+      "enabled": true,
+      "include": [
+        "harness/tools",
+        "installer",
+        "bin",
+        "scripts"
+      ],
+      "exclude": [
+        "**/*.test.mjs"
+      ],
+      "allowPatterns": []
     }
   },
   "forbiddenHarnessTerms": [],

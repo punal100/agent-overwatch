@@ -607,7 +607,7 @@ test("CLI verify/audit exit code 2 + refusal diagnostics and failing check outpu
   const auditFailingRepo = makeRepo("overwatch-v133-cli-audit-");
   try {
     writeFile(auditFailingRepo, "docs/reference/broken.md", "# Broken\n\n[x](missing.md)\n");
-    writeConfig(auditFailingRepo, { cockpit: "generic", diataxisEnforce: false, docScanDirs: ["docs"] });
+    writeConfig(auditFailingRepo, { cockpit: "generic", docScanDirs: ["docs"] });
     const auditFailing = runCliCapture(["audit", "--repo", auditFailingRepo]);
     assert.equal(auditFailing.code, 1, "a failing audit stage must exit 1, not 2");
     assert.match(auditFailing.text, /\[FAIL\] privacy/);
@@ -797,7 +797,6 @@ test("v1.3.3 audit Stage 4 wires requirementBlockAudit advisory WARN, strict/fai
     writeFile(repo, "docs/progress/TODO.md", markerDoc);
     writeConfig(repo, {
       cockpit: "generic",
-      diataxisEnforce: false,
       requirementBlockAudit: { enabled: true, failOnFindings: false, scanPaths: ["docs/progress/TODO.md"], markers },
     });
 
@@ -847,7 +846,6 @@ test("v1.3.3 audit Stage 4 wires requirementBlockAudit advisory WARN, strict/fai
 
     writeConfig(repo, {
       cockpit: "generic",
-      diataxisEnforce: false,
       requirementBlockAudit: { enabled: true, failOnFindings: true, scanPaths: ["docs/progress/TODO.md"], markers },
     });
     const cfgFail = await runAudit({ repo, stage: "all" });
@@ -867,7 +865,6 @@ test("v1.3.3 audit Stage 4 wires requirementBlockAudit advisory WARN, strict/fai
 
     writeConfig(repo, {
       cockpit: "generic",
-      diataxisEnforce: false,
       requirementBlockAudit: { enabled: true, failOnFindings: false, scanPaths: ["docs/progress/TODO.md"], markers },
     });
     writeFile(repo, "docs/progress/TODO.md", "# TODO\n\nAll requirements verified with zero blockers.\n");

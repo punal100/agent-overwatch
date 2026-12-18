@@ -472,6 +472,10 @@ function renderAgentsTemplate(cockpit, harnessRoot = HARNESS_ROOT) {
 function buildConfigObject({ cockpit, harnessRoot = HARNESS_ROOT }) {
   const base = JSON.parse(readTemplateText(".agent-harness.example.json", harnessRoot));
   base.cockpit = cockpit;
+  // Deliberate opt-in/default-false switch values stay implicit defaults in fresh scaffolds so
+  // auditDefaultOnWiring() flags only parked explicit false keys, never generated scaffolds.
+  delete base.diataxisEnforce;
+  delete base.swarmEnabled;
   if (cockpit === "t3") {
     base.t3 = { mode: "mcp" };
   } else if (cockpit === "all") {
@@ -722,7 +726,7 @@ function executeLifecyclePlan({
   harness = null,
   withDocs = true,
   withTests = true,
-  includeLegacy = false,
+  includeLegacy = false, // default-on-allow: legacy non-T3 tools require explicit --include-legacy opt-in
   dryRun = false,
   force = false,
   sourceDir = null,
@@ -1103,7 +1107,7 @@ export function initRepo({
   harness = null,
   withDocs = true,
   withTests = true,
-  includeLegacy = false,
+  includeLegacy = false, // default-on-allow: legacy non-T3 tools require explicit --include-legacy opt-in
   dryRun = false,
   force = false,
   sourceDir = null,
@@ -1128,7 +1132,7 @@ export function adoptRepo({
   harness = null,
   withDocs = true,
   withTests = true,
-  includeLegacy = false,
+  includeLegacy = false, // default-on-allow: legacy non-T3 tools require explicit --include-legacy opt-in
   apply = false,
   dryRun = undefined,
   force = false,
@@ -1156,7 +1160,7 @@ export function upgradeRepo({
   targetDir = process.cwd(),
   cockpit = null,
   harness = null,
-  includeLegacy = false,
+  includeLegacy = false, // default-on-allow: legacy non-T3 tools require explicit --include-legacy opt-in
   apply = false,
   dryRun = undefined,
   force = false,
@@ -1253,7 +1257,7 @@ export function installOverwatch({
   harness = null,
   withDocs = false,
   withTests = false,
-  includeLegacy = false,
+  includeLegacy = false, // default-on-allow: legacy non-T3 tools require explicit --include-legacy opt-in
   dryRun = false,
   force = false,
   sourceDir = null,
