@@ -234,9 +234,9 @@ good you pasted the prompts here, put the examples inside agent-overwatch and gi
 
 ```text
 check status,
-your entire agent-overwatch is boilerplate ceremonial bottleneck
+your entire agent-overwatch is a boilerplate ceremonial bottleneck
 https://drive.google.com/drive/folders/<REDACTED_DRIVE_FOLDER_ID>
 Aduit it
-Complete 1.3.11 and move on lean 1.4.0 next
+Complete 1.3.11 and move on to lean 1.4.0 next
 only imporatnt stuff needs there, no ceremonial stuff
 ```
