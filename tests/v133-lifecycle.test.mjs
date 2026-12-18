@@ -134,6 +134,9 @@ test("v1.3.3 session health reports the documented absent-state shape with safe 
     cronRotation: null,
     successorRunning: false,
     successorGap: false,
+    violationCode: null,
+    violationStreak: 0,
+    violationEscalationRequired: false,
     warnings: [],
   });
   assert.deepEqual(sessionHealthThresholds(DEFAULT_HARNESS_CONFIG), { ...DEFAULT_SESSION_THRESHOLDS });

@@ -103,6 +103,8 @@ const DEFAULT_DRIVE_INDEX_MAX_AGE_HOURS = 24;
 const DEFAULT_DRIVE_MIDWAVE_LAG_WARN_HOURS = 6;
 const RUNTIME_PROOF_FUTURE_TOLERANCE_MS = 5 * 60 * 1000;
 const SUCCESSOR_NOT_RUNNING_MESSAGE = "SUCCESSOR_NOT_RUNNING: confirm successor thread status is running via t3_thread_list before settle.";
+const MAX_VIOLATION_CODE_LENGTH = 120;
+const VIOLATION_ESCALATION_HINT = "dispatch a bounded cleanup worker (e.g. DRIVE_NON_MARKDOWN_DOC, CRON_ROTATION_DUE, stale research/).";
 const MIN_QUIET_WINDOW_MIN = 30;
 const MS_PER_MINUTE = 60000;
 const MS_PER_HOUR = 3600000;
@@ -180,6 +182,7 @@ const OVERWATCH_KNOWN_FLAGS = Object.freeze([
   "--compacted",
   "--queued-stale",
   "--successor-running",
+  "--violation",
   "--last-research-at",
   "--last-rotation-at",
   "--cron-role",
@@ -1198,6 +1201,9 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
       cronRotation: null,
       successorRunning: false,
       successorGap: false,
+      violationCode: null,
+      violationStreak: 0,
+      violationEscalationRequired: false,
       warnings: [],
     };
     if (parseError) {
@@ -1260,6 +1266,11 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
   const rotationDue = rotationRequired;
   const successorRunning = state.successorRunning === true;
   const successorGap = (rotationRequired || rotationDue || compacted) && !successorRunning;
+  const violationCode = typeof state.violationCode === "string" && state.violationCode.trim()
+    ? state.violationCode.trim()
+    : null;
+  const violationStreak = sessionNumber(state.violationStreak);
+  const violationEscalationRequired = violationStreak >= 2;
 
   const hasThrashFields = SESSION_THRASH_KEYS.some((key) => Object.prototype.hasOwnProperty.call(state, key));
   const thrash = hasThrashFields
@@ -1295,6 +1306,9 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
     cronRotation,
     successorRunning,
     successorGap,
+    violationCode,
+    violationStreak,
+    violationEscalationRequired,
     warnings: [],
   };
   if (hasThrashFields) health.thrash = thrash;
@@ -1314,6 +1328,16 @@ export function evaluateSessionHealth(state, { cfg = {}, nowMs = Date.now(), par
       message: SUCCESSOR_NOT_RUNNING_MESSAGE,
     };
     health.warnings.push("SUCCESSOR_NOT_RUNNING");
+  }
+  if (violationEscalationRequired) {
+    const label = violationCode ? ` (${violationCode})` : "";
+    health.violation = {
+      code: "VIOLATION_ESCALATION_REQUIRED",
+      violationCode,
+      streak: violationStreak,
+      message: `VIOLATION_ESCALATION_REQUIRED: same VIOLATION${label} repeated across ${violationStreak} consecutive turns; ${VIOLATION_ESCALATION_HINT}`,
+    };
+    health.warnings.push("VIOLATION_ESCALATION_REQUIRED");
   }
   for (const code of thrash.warningCodes) {
     if (!health.warnings.includes(code)) health.warnings.push(code);
@@ -1454,6 +1478,16 @@ function buildSessionFields(session = {}) {
     }
     fields.successorRunning = session.successorRunning === "true";
   }
+  if (session.violation !== null && session.violation !== undefined) {
+    if (typeof session.violation !== "string") {
+      throw new SessionRecordError("SESSION_INVALID_ARGS", `Invalid --violation "${String(session.violation)}". Expected a non-empty string.`);
+    }
+    const code = session.violation.trim();
+    if (!code || code.includes("\0") || code.length > MAX_VIOLATION_CODE_LENGTH) {
+      throw new SessionRecordError("SESSION_INVALID_ARGS", `Invalid --violation "${session.violation}". Expected a non-empty string up to ${MAX_VIOLATION_CODE_LENGTH} chars.`);
+    }
+    fields.violationCode = code;
+  }
   if (session.lastResearchAt !== null && session.lastResearchAt !== undefined) fields.lastResearchAt = parseSessionIso(session.lastResearchAt, "--last-research-at");
   if (session.lastRotationAt !== null && session.lastRotationAt !== undefined) fields.lastRotationAt = parseSessionIso(session.lastRotationAt, "--last-rotation-at");
   if (session.cronRole !== null && session.cronRole !== undefined) {
@@ -1545,6 +1579,8 @@ export function recordSessionState({ repo = process.cwd(), reset = false, sessio
     lastResearchAt: sessionIso(base.lastResearchAt),
     lastRotationAt: sessionIso(base.lastRotationAt),
     cronThreadRole: typeof base.cronThreadRole === "string" && CRON_THREAD_ROLES.includes(base.cronThreadRole) ? base.cronThreadRole : null,
+    violationCode: typeof base.violationCode === "string" && base.violationCode.trim() ? base.violationCode.trim() : null,
+    violationStreak: sessionNumber(base.violationStreak),
   };
   if (typeof base.modelTier === "string" && VALID_MODEL_TIERS.includes(base.modelTier)) next.modelTier = base.modelTier;
   if (typeof base.actualModel === "string" && base.actualModel.trim()) next.actualModel = base.actualModel.trim();
@@ -1552,6 +1588,15 @@ export function recordSessionState({ repo = process.cwd(), reset = false, sessio
   for (const [key, value] of Object.entries(fields)) {
     if (key === "workerIdleMin") Object.assign(next.workerIdleMin, value);
     else next[key] = value;
+  }
+  if (Object.prototype.hasOwnProperty.call(fields, "violationCode")) {
+    const incomingCode = fields.violationCode;
+    const previousCode = typeof base.violationCode === "string" && base.violationCode.trim()
+      ? base.violationCode.trim().toLowerCase()
+      : null;
+    const sameViolation = previousCode !== null && previousCode === incomingCode.toLowerCase();
+    next.violationCode = incomingCode;
+    next.violationStreak = sameViolation ? sessionNumber(base.violationStreak) + 1 : 1;
   }
   const hasPrevThrash = SESSION_THRASH_KEYS.some((key) => Object.prototype.hasOwnProperty.call(base, key));
   const hasThrashUpdate = Object.keys(thrashUpdate).length > 0;
@@ -1956,6 +2001,7 @@ export const SESSION_RECORD_HELP = [
   "  --compacted <true|false>        Whether early auto-compaction was observed",
   "  --queued-stale <n>              Stale t3_queue callback count",
   "  --successor-running <true|false>  Whether the successor thread is confirmed running before settle",
+  "  --violation <code>              VIOLATION code for this turn (same code streak >= 2 warns VIOLATION_ESCALATION_REQUIRED)",
   "  --last-research-at <iso>        Last external research timestamp",
   "  --last-rotation-at <iso>        Last orchestrator rotation timestamp",
   "  --cron-role <role>              dedicated-supervisor | main-orchestrator | none",
@@ -2810,6 +2856,7 @@ export async function collectWakeup(opts = {}, { nowMs = Date.now() } = {}) {
   if (modelWarning && opts.strict === true && !critical.includes(modelWarning)) critical.push(modelWarning);
   if (sessionHealth.cronRotationDue === true && opts.strict === true && !critical.includes("CRON_ROTATION_DUE")) critical.push("CRON_ROTATION_DUE");
   if (sessionHealth.successorGap === true && opts.strict === true && !critical.includes("SUCCESSOR_NOT_RUNNING")) critical.push("SUCCESSOR_NOT_RUNNING");
+  if (sessionHealth.violationEscalationRequired === true && opts.strict === true && !critical.includes("VIOLATION_ESCALATION_REQUIRED")) critical.push("VIOLATION_ESCALATION_REQUIRED");
   report.critical = critical;
   report.ok = critical.length === 0;
   return report;
@@ -2855,6 +2902,13 @@ function formatSessionHealthLine(health) {
   }
   if (health.successorGap === true) {
     bits.push("SUCCESSOR_NOT_RUNNING(confirm successor thread status is running via t3_thread_list before settle)");
+  }
+  if (health.violationCode) {
+    bits.push(`violation=${health.violationCode} violationStreak=${health.violationStreak ?? 0}`);
+  }
+  if (health.violationEscalationRequired === true) {
+    const code = health.violationCode || "VIOLATION";
+    bits.push(`VIOLATION_ESCALATION_REQUIRED(${code} streak=${health.violationStreak ?? 2}; dispatch a bounded cleanup worker)`);
   }
   if (Array.isArray(health.warnings)) {
     for (const code of ["THRASH_TWO_STRIKE", "CHECKPOINT_SHA_UNRESOLVED", "STATE_OSCILLATION_LOOP"]) {
@@ -4984,6 +5038,7 @@ function parseArgs(argv) {
       compacted: null,
       queuedStale: null,
       successorRunning: null,
+      violation: null,
       lastResearchAt: null,
       lastRotationAt: null,
       cronRole: null,
@@ -5118,6 +5173,14 @@ function parseArgs(argv) {
       }
       i += 1;
       opts.session.successorRunning = val;
+    }
+    else if (a === "--violation") {
+      const val = argv[i + 1];
+      if (val === undefined || val.startsWith("-")) {
+        throw new SessionRecordError("SESSION_INVALID_ARGS", `Invalid --violation "${val ?? ""}". Expected a non-empty string.`);
+      }
+      i += 1;
+      opts.session.violation = val;
     }
     else if (a === "--last-research-at") opts.session.lastResearchAt = requireVal(argv, i++, "--last-research-at");
     else if (a === "--last-rotation-at") opts.session.lastRotationAt = requireVal(argv, i++, "--last-rotation-at");
@@ -5339,7 +5402,8 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
       } else {
         const state = visible.state;
         const successorText = typeof state.successorRunning === "boolean" ? ` successorRunning=${state.successorRunning}` : "";
-  out(`Session record: ${visible.stateFile} updatedAt=${state.updatedAt} runs=${state.runCount} items=${state.itemCount} cronRuns=${state.cronRuns} cronItems=${state.cronItems} workers=${state.activeWorkers} verifiers=${state.activeVerifiers} compacted=${state.compacted} queuedStale=${state.queuedStaleCount}${successorText}`);
+        const violationText = state.violationCode ? ` violation=${state.violationCode} violationStreak=${state.violationStreak}` : "";
+  out(`Session record: ${visible.stateFile} updatedAt=${state.updatedAt} runs=${state.runCount} items=${state.itemCount} cronRuns=${state.cronRuns} cronItems=${state.cronItems} workers=${state.activeWorkers} verifiers=${state.activeVerifiers} compacted=${state.compacted} queuedStale=${state.queuedStaleCount}${successorText}${violationText}`);
       }
       return 0;
     } catch (nextErr) {

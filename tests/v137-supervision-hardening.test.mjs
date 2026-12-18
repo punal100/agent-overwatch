@@ -1417,15 +1417,15 @@ test("v1.3.7 malformed hand-edited session numbers fall back to 0 in health eval
 
 test("v1.3.7 agent-overwatch --help and HELP_TEXT document session-record compacted and queued-stale parity", () => {
   const expectedLine =
-    "agent-overwatch session-record [--repo|--target <dir>] [--started-at <iso>] [--run-count <n>] [--item-count <n>] [--cron-role <role>] [--compacted <true|false>] [--queued-stale <n>] [--successor-running <true|false>] [--reset] [--json]";
+    "agent-overwatch session-record [--repo|--target <dir>] [--started-at <iso>] [--run-count <n>] [--item-count <n>] [--cron-role <role>] [--compacted <true|false>] [--queued-stale <n>] [--successor-running <true|false>] [--violation <code>] [--reset] [--json]";
   assert.equal(HELP_TEXT.includes(expectedLine), true, "HELP_TEXT must document session-record --compacted and --queued-stale");
-  for (const token of ["--compacted <true|false>", "--queued-stale <n>", "--successor-running <true|false>"]) {
+  for (const token of ["--compacted <true|false>", "--queued-stale <n>", "--successor-running <true|false>", "--violation <code>"]) {
     assert.equal(HELP_TEXT.includes(token), true, `HELP_TEXT missing ${token}`);
   }
   const res = spawnSync(process.execPath, [BIN_PATH, "--help"], { encoding: "utf8", windowsHide: true });
   assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
   assert.equal(res.stdout.includes(expectedLine), true, "agent-overwatch --help must include the session-record telemetry flags");
-  for (const token of ["--compacted <true|false>", "--queued-stale <n>", "--successor-running <true|false>"]) {
+  for (const token of ["--compacted <true|false>", "--queued-stale <n>", "--successor-running <true|false>", "--violation <code>"]) {
     assert.equal(res.stdout.includes(token), true, `agent-overwatch --help missing ${token}`);
   }
 });
