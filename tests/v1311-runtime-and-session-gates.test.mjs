@@ -716,3 +716,215 @@ test("v1.3.11 runtimeProof and successor docs cover config, proof schema, codes,
     assert.equal(cliDoc.includes(token), true, `CLI reference must document ${token}`);
   }
 });
+
+test("v1.3.11 evaluateSessionHealth: violation escalation fields and VIOLATION_ESCALATION_REQUIRED at streak >= 2", () => {
+  const cfg = structuredClone(DEFAULT_HARNESS_CONFIG);
+  const fresh = evaluateSessionHealth(sessionFixture(), { cfg, nowMs: NOW_MS });
+  assert.equal(fresh.violationCode, null);
+  assert.equal(fresh.violationStreak, 0);
+  assert.equal(fresh.violationEscalationRequired, false);
+  assert.equal(fresh.warnings.includes("VIOLATION_ESCALATION_REQUIRED"), false);
+
+  const legacy = evaluateSessionHealth(sessionFixture({ violationStreak: "bad", violationCode: 7 }), { cfg, nowMs: NOW_MS });
+  assert.equal(legacy.violationCode, null);
+  assert.equal(legacy.violationStreak, 0);
+  assert.equal(legacy.violationEscalationRequired, false);
+
+  const once = evaluateSessionHealth(
+    sessionFixture({ violationCode: "DRIVE_NON_MARKDOWN_DOC", violationStreak: 1 }),
+    { cfg, nowMs: NOW_MS },
+  );
+  assert.equal(once.violationCode, "DRIVE_NON_MARKDOWN_DOC");
+  assert.equal(once.violationStreak, 1);
+  assert.equal(once.violationEscalationRequired, false);
+  assert.equal(once.warnings.includes("VIOLATION_ESCALATION_REQUIRED"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(once, "violation"), false);
+
+  const twice = evaluateSessionHealth(
+    sessionFixture({ violationCode: " DRIVE_NON_MARKDOWN_DOC ", violationStreak: 2 }),
+    { cfg, nowMs: NOW_MS },
+  );
+  assert.equal(twice.violationCode, "DRIVE_NON_MARKDOWN_DOC");
+  assert.equal(twice.violationStreak, 2);
+  assert.equal(twice.violationEscalationRequired, true);
+  assert.equal(twice.warnings.filter((code) => code === "VIOLATION_ESCALATION_REQUIRED").length, 1);
+  assert.equal(twice.violation.code, "VIOLATION_ESCALATION_REQUIRED");
+  assert.equal(twice.violation.violationCode, "DRIVE_NON_MARKDOWN_DOC");
+  assert.equal(twice.violation.streak, 2);
+  assert.match(twice.violation.message, /VIOLATION_ESCALATION_REQUIRED/);
+  assert.match(twice.violation.message, /DRIVE_NON_MARKDOWN_DOC/);
+  assert.match(twice.violation.message, /bounded cleanup worker/);
+  assert.match(twice.violation.message, /CRON_ROTATION_DUE/);
+  assert.match(twice.violation.message, /stale research\//);
+});
+
+test("v1.3.11 session-record --violation: validation, persistence, increment, reset, preserve, CLI, and help", async () => {
+  await withTemp("v1311-violation-record-", async (dir) => {
+    const repo = tempGitRepo(dir, "repo");
+    const recorded = recordSessionState({ repo, session: { violation: "DRIVE_NON_MARKDOWN_DOC", runCount: "1" } });
+    assert.equal(recorded.state.violationCode, "DRIVE_NON_MARKDOWN_DOC");
+    assert.equal(recorded.state.violationStreak, 1);
+    assert.equal(readSessionState(repo).state.violationStreak, 1);
+
+    const preserved = recordSessionState({ repo, session: { runCount: "2" } });
+    assert.equal(preserved.state.violationCode, "DRIVE_NON_MARKDOWN_DOC");
+    assert.equal(preserved.state.violationStreak, 1);
+    assert.equal(preserved.state.runCount, 2);
+
+    const repeatedNormalized = recordSessionState({ repo, session: { violation: "  drive_non_markdown_doc  " } });
+    assert.equal(repeatedNormalized.state.violationCode, "drive_non_markdown_doc");
+    assert.equal(repeatedNormalized.state.violationStreak, 2);
+
+    const changed = recordSessionState({ repo, session: { violation: "CRON_ROTATION_DUE" } });
+    assert.equal(changed.state.violationCode, "CRON_ROTATION_DUE");
+    assert.equal(changed.state.violationStreak, 1);
+    const changedTwice = recordSessionState({ repo, session: { violation: "CRON_ROTATION_DUE" } });
+    assert.equal(changedTwice.state.violationStreak, 2);
+    assert.equal(readSessionState(repo).state.violationStreak, 2);
+
+    const reset = recordSessionState({ repo, reset: true, session: { runCount: "0" } });
+    assert.equal(reset.state.violationCode, null);
+    assert.equal(reset.state.violationStreak, 0);
+    const resetWithFlag = recordSessionState({ repo, reset: true, session: { violation: "STALE_RESEARCH" } });
+    assert.equal(resetWithFlag.state.violationCode, "STALE_RESEARCH");
+    assert.equal(resetWithFlag.state.violationStreak, 1);
+
+    writeJson(repo, ".cache/overwatch-session.json", {
+      startedAt: new Date(NOW_MS - 60000).toISOString(),
+      updatedAt: new Date(NOW_MS - 30000).toISOString(),
+      runCount: 3,
+    });
+    const legacy = recordSessionState({ repo, session: { itemCount: "9" } });
+    assert.equal(legacy.state.violationCode, null);
+    assert.equal(legacy.state.violationStreak, 0);
+    assert.equal(legacy.state.runCount, 3);
+
+    for (const bad of ["", "   ", "bad\0code", "X".repeat(121), true, false, 123, [], {}]) {
+      assert.throws(
+        () => recordSessionState({ repo, session: { violation: bad } }),
+        (err) => err && err.code === "SESSION_INVALID_ARGS" && /--violation/.test(err.message),
+        JSON.stringify(bad),
+      );
+    }
+
+    const cliOk = runNode([OVERWATCH_BIN, "session-record", "--repo", repo, "--violation", "DRIVE_NON_MARKDOWN_DOC", "--json"]);
+    assert.equal(cliOk.status, 0, cliOk.stderr || cliOk.stdout);
+    const cliPayload = JSON.parse(cliOk.stdout);
+    assert.equal(cliPayload.state.violationCode, "DRIVE_NON_MARKDOWN_DOC");
+    assert.equal(cliPayload.state.violationStreak, 1);
+    const cliRepeat = runNode([OVERWATCH_BIN, "session-record", "--repo", repo, "--violation", "drive_non_markdown_doc", "--json"]);
+    assert.equal(cliRepeat.status, 0, cliRepeat.stderr || cliRepeat.stdout);
+    const repeatPayload = JSON.parse(cliRepeat.stdout);
+    assert.equal(repeatPayload.state.violationCode, "drive_non_markdown_doc");
+    assert.equal(repeatPayload.state.violationStreak, 2);
+    const persisted = JSON.parse(fs.readFileSync(path.join(repo, ".cache", "overwatch-session.json"), "utf8"));
+    assert.equal(persisted.violationCode, "drive_non_markdown_doc");
+    assert.equal(persisted.violationStreak, 2);
+
+    const cliBad = runNode([OVERWATCH_BIN, "session-record", "--repo", repo, "--violation", "   ", "--json"]);
+    assert.notEqual(cliBad.status, 0);
+    const badPayload = parseCliJson(cliBad);
+    assert.ok(badPayload);
+    assert.equal(badPayload.code, "SESSION_INVALID_ARGS");
+    assert.match(badPayload.message, /--violation/);
+
+    const cliMissing = runNode([OVERWATCH_BIN, "session-record", "--repo", repo, "--violation", "--json"]);
+    assert.notEqual(cliMissing.status, 0);
+    const missingPayload = parseCliJson(cliMissing);
+    assert.ok(missingPayload);
+    assert.equal(missingPayload.code, "SESSION_INVALID_ARGS");
+    assert.match(missingPayload.message, /--violation/);
+
+    const cliTooLong = runNode([OVERWATCH_BIN, "session-record", "--repo", repo, "--violation", "Y".repeat(121), "--json"]);
+    assert.notEqual(cliTooLong.status, 0);
+    const tooLongPayload = parseCliJson(cliTooLong);
+    assert.ok(tooLongPayload);
+    assert.equal(tooLongPayload.code, "SESSION_INVALID_ARGS");
+    assert.match(tooLongPayload.message, /--violation/);
+
+    const help = runNode([OVERWATCH_BIN, "session-record", "--help"]);
+    assert.equal(help.status, 0, help.stderr);
+    assert.match(help.stdout, /--violation <code>/);
+    assert.match(SESSION_RECORD_HELP, /--violation <code>/);
+    const entry = SUBCOMMAND_HELP["session-record"];
+    assert.ok(entry);
+    assert.equal(entry.usage.includes("--violation <code>"), true);
+    assert.equal(entry.options.some((opt) => opt.flag === "--violation <code>"), true);
+  });
+});
+
+test("v1.3.11 wakeup VIOLATION_ESCALATION_REQUIRED: advisory without --strict, critical with --strict, and format output", async () => {
+  await withTemp("v1311-violation-wakeup-", async (dir) => {
+    const repo = tempGitRepo(dir, "repo");
+    writeJson(repo, ".agent-harness.json", {
+      cockpit: "t3",
+      t3: { mode: "mcp" },
+      minSystemFreeGiB: 0.001,
+    });
+    runGit(repo, ["add", "-A"]);
+    runGit(repo, ["commit", "-q", "-m", "chore: config"]);
+    recordSessionState({
+      repo,
+      reset: true,
+      session: {
+        startedAt: new Date(Date.now() - 10 * 60000).toISOString(),
+        runCount: "1",
+        itemCount: "10",
+        violation: "DRIVE_NON_MARKDOWN_DOC",
+      },
+    });
+
+    const once = await collectWakeup({ repo, minSystemFreeGiB: 0.001 });
+    assert.equal(once.sessionHealth.violationCode, "DRIVE_NON_MARKDOWN_DOC");
+    assert.equal(once.sessionHealth.violationStreak, 1);
+    assert.equal(once.sessionHealth.violationEscalationRequired, false);
+    assert.equal(once.sessionHealth.warnings.includes("VIOLATION_ESCALATION_REQUIRED"), false);
+    assert.equal(once.warnings.includes("VIOLATION_ESCALATION_REQUIRED"), false);
+    assert.equal(formatWakeup(once).includes("VIOLATION_ESCALATION_REQUIRED"), false);
+
+    recordSessionState({ repo, session: { violation: "drive_non_markdown_doc", runCount: "2" } });
+    const advisory = await collectWakeup({ repo, minSystemFreeGiB: 0.001 });
+    assert.equal(advisory.sessionHealth.violationCode, "drive_non_markdown_doc");
+    assert.equal(advisory.sessionHealth.violationStreak, 2);
+    assert.equal(advisory.sessionHealth.violationEscalationRequired, true);
+    assert.equal(advisory.sessionHealth.warnings.includes("VIOLATION_ESCALATION_REQUIRED"), true);
+    assert.equal(advisory.warnings.includes("VIOLATION_ESCALATION_REQUIRED"), true);
+    assert.equal(advisory.critical.includes("VIOLATION_ESCALATION_REQUIRED"), false);
+    assert.equal(advisory.ok, true);
+    const formatted = formatWakeup(advisory);
+    assert.match(formatted, /violation=drive_non_markdown_doc violationStreak=2/);
+    assert.match(formatted, /VIOLATION_ESCALATION_REQUIRED\(drive_non_markdown_doc streak=2; dispatch a bounded cleanup worker\)/);
+
+    const strict = await collectWakeup({ repo, minSystemFreeGiB: 0.001, strict: true });
+    assert.equal(strict.warnings.includes("VIOLATION_ESCALATION_REQUIRED"), true);
+    assert.equal(strict.critical.includes("VIOLATION_ESCALATION_REQUIRED"), true);
+    assert.equal(strict.ok, false);
+
+    recordSessionState({ repo, session: { violation: "CRON_ROTATION_DUE" } });
+    const changed = await collectWakeup({ repo, minSystemFreeGiB: 0.001, strict: true });
+    assert.equal(changed.sessionHealth.violationCode, "CRON_ROTATION_DUE");
+    assert.equal(changed.sessionHealth.violationStreak, 1);
+    assert.equal(changed.sessionHealth.violationEscalationRequired, false);
+    assert.equal(changed.warnings.includes("VIOLATION_ESCALATION_REQUIRED"), false);
+    assert.equal(changed.critical.includes("VIOLATION_ESCALATION_REQUIRED"), false);
+    assert.equal(changed.ok, true);
+
+    recordSessionState({ repo, session: { runCount: "5" } });
+    const preserved = await collectWakeup({ repo, minSystemFreeGiB: 0.001 });
+    assert.equal(preserved.sessionHealth.violationCode, "CRON_ROTATION_DUE");
+    assert.equal(preserved.sessionHealth.violationStreak, 1);
+  });
+});
+
+test("v1.3.11 violation escalation docs cover config, CLI reference, and installer lifecycle", () => {
+  for (const rel of [
+    "docs/reference/configuration.md",
+    "docs/reference/cli/overwatch-and-models.md",
+    "docs/reference/cli/installer-and-lifecycle.md",
+  ]) {
+    const text = readRepoFile(rel);
+    for (const token of ["--violation <code>", "VIOLATION_ESCALATION_REQUIRED", "violationStreak"]) {
+      assert.equal(text.includes(token), true, `${rel} must document ${token}`);
+    }
+  }
+});

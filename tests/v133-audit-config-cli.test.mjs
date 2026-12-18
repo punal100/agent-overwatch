@@ -747,7 +747,7 @@ test("v1.3.3 CLI HELP_TEXT accurately documents prompt --kind, session-record fl
   assert.match(HELP_TEXT, /agent-overwatch audit \[--repo\|--target <dir>\] .*\[--strict\] \[--json\]/);
   assert.match(HELP_TEXT, /agent-overwatch prompt --kind <role> \[--repo\|--target <dir>\] \[--brief-out <path>\] \[--pointer\] \[--json\]/);
   assert.match(HELP_TEXT, /Generate canonical skill-anchored prompts \(web-schedule, web-instructions, web-handoff, cron-supervisor, orchestrator-goal, worker-slice, adversarial-verifier\)/);
-  assert.match(HELP_TEXT, /agent-overwatch session-record \[--repo\|--target <dir>\] \[--started-at <iso>\] \[--run-count <n>\] \[--item-count <n>\] \[--cron-role <role>\] \[--compacted <true\|false>\] \[--queued-stale <n>\] \[--successor-running <true\|false>\] \[--reset\] \[--json\]/);
+  assert.match(HELP_TEXT, /agent-overwatch session-record \[--repo\|--target <dir>\] \[--started-at <iso>\] \[--run-count <n>\] \[--item-count <n>\] \[--cron-role <role>\] \[--compacted <true\|false>\] \[--queued-stale <n>\] \[--successor-running <true\|false>\] \[--violation <code>\] \[--reset\] \[--json\]/);
   assert.match(HELP_TEXT, /Merge session health telemetry into \.cache\/overwatch-session\.json for wakeup rotation cutoffs/);
   assert.match(HELP_TEXT, /Example: agent-overwatch prompt --kind web-schedule --repo \. --json/);
   assert.match(HELP_TEXT, /Example: agent-overwatch session-record --repo \. --run-count 1 --item-count 50 --json/);
