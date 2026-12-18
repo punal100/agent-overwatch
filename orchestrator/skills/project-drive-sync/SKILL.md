@@ -26,7 +26,7 @@ Use raw `.md` only for agent-consumed docs (`INDEX.md`, `docs/`, `research/`, `r
 - Run `node scripts/agent/drive-code-sync.mjs --audit-workspace --remote <remote>:<project> --strict` (advisory default, `--json`, offline `--fixture <json>`; `rclone lsjson` read-only). Findings: `DRIVE_MISSING_INDEX_MD`, `DRIVE_MISSING_DOCS_FOLDER`, `DRIVE_NON_MARKDOWN_DOC`, `DRIVE_DUPLICATE_STEM_FORMATS`, `DRIVE_DOC_MONOLITH_OR_CATCHALL`, `DRIVE_MISSING_COMPLETE_MARKER`.
 - Compare Drive `code/` and `INDEX.md` with local `HEAD <sha>`; refresh one-way on mismatch. Treat `INDEX.md` as stale when older than `24h`, behind `HEAD`, or pointing at a settled or pre-rotation Main Orchestrator thread.
 - Verify `code/_DRIVE_SYNC_RECEIPT.json` SHA (`head`) against local `git rev-parse HEAD`; surface `DRIVE_CODE_STALE_HEAD`, `DRIVE_CODE_RECEIPT_STALE`, and `DRIVE_CODE_DIRTY_SYNC` from `wakeup --json` `report.drive.receipt` (`agent-harness` gate). Treat `DRIVE_CODE_MIDWAVE_LAG` as advisory when clean `< 6h`, escalating to `DRIVE_CODE_STALE_HEAD` at `>= 6h` and `DRIVE_CODE_RECEIPT_STALE` at `>= 24h`.
-- **Expanded Zero-Parrot Gate:** flag stale `INDEX` or stale `code/`, `snapshots/` left empty after major milestones, dirty or unreceipted Drive sync, receipt SHA mismatch, and any `--audit-workspace --strict` finding as `VIOLATION`; fail closed when refresh cannot complete.
+- **Expanded Zero-Parrot Gate:** flag stale raw `.md` `INDEX.md`/`docs/` or stale `code/`, `snapshots/` left empty after major milestones, dirty or unreceipted Drive sync, receipt SHA mismatch, and any `--audit-workspace --strict` finding as `VIOLATION`; fail closed when refresh cannot complete.
 
 ## Transport, Wakeup & Rotation
 

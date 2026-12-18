@@ -28,7 +28,7 @@ Because both the supervisor wakeup and the local harness inspect that lease befo
 
 ## Why wakeup visibility matters
 
-The unified `scripts/agent/overwatch.mjs wakeup` gathers git, worktree, disk, inbox, OpenCode, Antigravity, rclone lock, and Drive `INDEX` telemetry in one pass. Placing the compute lease beside those signals keeps resource ownership visible during routine supervision rather than buried in conversational history.
+The unified `scripts/agent/overwatch.mjs wakeup` gathers git, worktree, disk, inbox, OpenCode, Antigravity, rclone lock, and raw `.md` Drive `INDEX.md` (with mandatory `docs/`) telemetry in one pass. Placing the compute lease beside those signals keeps resource ownership visible during routine supervision rather than buried in conversational history.
 
 ## Fidelity is part of the same lease
 

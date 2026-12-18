@@ -1,6 +1,6 @@
 # Research, Verification & Audit Gates
 
-Owned by `pc-dev-workspace`. Load the standing `Skills` (`pc-dev-workspace`, `t3-code-agent`, `project-drive-sync`) before applying these gates.
+Owned by `pc-dev-workspace`. Load the standing `Skills` (`pc-dev-workspace`, `t3-code-agent`, `project-drive-sync`, `supervisor-workflows`, `web-session-handoff`) before applying these gates.
 
 ## External Research, Context7 & Verification Discipline
 

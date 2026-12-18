@@ -1,6 +1,6 @@
 # Supervision, Scheduling & Mechanical Rotation
 
-Owned by `pc-dev-workspace`. Load the standing `Skills` (`pc-dev-workspace`, `t3-code-agent`, `project-drive-sync`) on every scheduled wakeup.
+Owned by `pc-dev-workspace`. Load the standing `Skills` (`pc-dev-workspace`, `t3-code-agent`, `project-drive-sync`, `supervisor-workflows`, `web-session-handoff`) on every scheduled wakeup.
 
 ## Scheduling Watchdogs (Platform-Aware)
 

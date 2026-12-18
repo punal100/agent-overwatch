@@ -1,6 +1,6 @@
 # T3 Payload, Rotation & Verifier Gates
 
-Owned by `t3-code-agent`. Load the standing `Skills` (`pc-dev-workspace`, `t3-code-agent`, `project-drive-sync`) before applying these gates.
+Owned by `t3-code-agent`. Load the standing `Skills` (`pc-dev-workspace`, `t3-code-agent`, `project-drive-sync`, `supervisor-workflows`, `web-session-handoff`) before applying these gates.
 
 ## Mechanical Self-Rotation
 
@@ -45,6 +45,7 @@ Owned by `t3-code-agent`. Load the standing `Skills` (`pc-dev-workspace`, `t3-co
 - **Anti-Substitution Fidelity Gate:** a procedural render, placeholder model, mocked service, trimmed dataset, synthetic fixture, or upscaled image is `PARTIAL`, never `DONE`; name the exact substitution and block completion until operator sign-off.
 - **Zero-Silent-Block Gate:** every `Blocked`, `PARTIAL`, `STUB`, or `DEFERRED` marker from requirement rows, `TODO.md`, or `_handoff/HANDOFF.md` surfaces through `requirementBlockAudit` and blocks completion; hiding a marker is a hard `BLOCK`.
 - **Three verifier gates:** independent read-only verifiers (`edit: deny`) apply the Omission Audit (cross-check changed areas against `operator-words.md` and pinned version/prerequisite manifests for missing items, not just diff lines), the Wiring & Default-Path Check (live production wiring with no unmounted or tree-shaken dead code, plus at least one non-mocked E2E enablement test for opt-in default-OFF guards), and the Fresh-Artifact Check (tested binaries/artifacts built after the latest patch commit).
+- **Read-only verifier launch:** use `role: "review"`, `interactionMode: "plan"`, and prompt-level `edit: deny` for read-only verifiers instead of approval prompts; omit `runtimeMode` on `delegate_task` and `t3_thread_launch` successors so children inherit full-access with no approval popups, using full-access inheritance instead of `runtimeMode: "approval-required"` on delegated tasks.
 - **4-Stage Adversarial Audit:** `overwatch.mjs audit --repo .` covers privacy/hygiene/manifest integrity, `hardcodes`, strict Diataxis, and `invariants`; pair with deterministic property-based tests.
 - **3-Stage Performance & Hardware Utilization:** measured baseline profiling, removal of algorithmic/parallelization/I/O/GPU bottlenecks, and empirical before/after proof with zero guardrail regression.
 - **UI/UX & Diataxis:** first-time-user clarity with actionable errors, empirical walkthroughs against `clig.dev`/WCAG/community feedback, and strict quadrant indexing in `docs/README.md`.

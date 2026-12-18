@@ -6,6 +6,7 @@ Load this reference when a tier must fail over, a queue callback is stale, a sco
 
 - **Hard single-project scope lock:** pin explicit `projectId` on every `t3_thread_list(projectId=..., includeSubagents=true)` and launch/query inside a single-project chat, including short recovery messages (`"check again"`, `"they stopped"`). Use `allProjects=true` only when the operator explicitly requests a cross-project fleet view.
 - **Event-driven `delegate_task`:** prefer in-thread `delegate_task` with linked `parentThreadId` and automatic completion callbacks (`notifyOnCompletion: true`) instead of disconnected top-level `t3_thread_launch` plus `sleep`/timer polling (`360s` timers). Keep one writer per worktree and follow `next` on wakeup instead of polling loops.
+- **Zero-approval delegation:** omit `runtimeMode` on `delegate_task` and `t3_thread_launch` successors so children inherit full-access with no approval popups; use `role: "review"` + `interactionMode: "plan"` + prompt-level `edit: deny` for read-only verifiers instead of approval prompts; never pass `runtimeMode: "approval-required"` on delegated tasks (use full-access inheritance instead).
 
 ## Model Tiers & Provider-Blip Hysteresis
 

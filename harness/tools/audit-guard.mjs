@@ -2078,7 +2078,7 @@ export function auditPromptHygiene(repoRoot = REPO_ROOT, configOrOptions = {}) {
   findings.sort((left, right) => {
     if (left.file !== right.file) return left.file.localeCompare(right.file);
     const leftLine = Number.isInteger(left.line) ? left.line : 0;
-    const rightLine = Number.isInteger(right.line) ? right.line : 520;
+    const rightLine = Number.isInteger(right.line) ? right.line : 0;
     if (leftLine !== rightLine) return leftLine - rightLine;
     return String(left.code).localeCompare(String(right.code));
   });
