@@ -10,5 +10,5 @@
   "swarmMinConcurrentSessions": null,
   "swarmMaxConcurrentSessions": null,
   "swarmInteractiveOnlyProviders": ["antigravity"],
-  "swarmRequireVerifier": true
+  "swarmRequireVerifier": false
 }

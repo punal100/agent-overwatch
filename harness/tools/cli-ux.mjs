@@ -218,6 +218,12 @@ export const AGENT_OVERWATCH_REVERSE_INDEX = [
     command: "agent-overwatch archive --repo . --file TODO.md --apply",
     description: "Archive completed TODO.md/GOAL.md history into docs/progress/archive/.",
   },
+  {
+    task: "Check artifact freshness",
+    intent: "Check artifact freshness",
+    command: "node scripts/agent/overwatch.mjs fresh-artifact --repo . --artifact <path> [--stamp <path>] [--write] [--exclude <glob>] --json",
+    description: "Content-anchored build freshness check using .cache/build-stamp.json (--write refreshes the stamp).",
+  },
 ];
 
 export const OVERWATCH_REVERSE_INDEX = [
@@ -256,6 +262,12 @@ export const OVERWATCH_REVERSE_INDEX = [
     intent: "Archive living docs",
     command: "node scripts/agent/overwatch.mjs archive --repo . --file TODO.md --apply",
     description: "Archive completed TODO.md/GOAL.md history into docs/progress/archive/.",
+  },
+  {
+    task: "Check artifact freshness",
+    intent: "Check artifact freshness",
+    command: "node scripts/agent/overwatch.mjs fresh-artifact --repo . --artifact <path> [--stamp <path>] [--write] [--exclude <glob>] --json",
+    description: "Content-anchored build freshness check using .cache/build-stamp.json (--write refreshes the stamp).",
   },
 ];
 
@@ -748,6 +760,27 @@ export const SUBCOMMAND_HELP = {
     exitCodes: [
       { code: "0", meaning: "Outline or token check succeeded." },
       { code: "1", meaning: "Invalid arguments, missing file, or strict budget failure." },
+    ],
+  },
+  "fresh-artifact": {
+    commandPrefix: "node scripts/agent/overwatch.mjs",
+    purpose: "Content-anchored build artifact freshness check: tracked input tree hash + artifact SHA-256 + tracked-source mtime (never walks gitignored paths; never trusts HEAD alone).",
+    usage: "--repo <dir> --artifact <path> [--stamp <path>] [--write] [--exclude <glob>]... [--json] [--redact-paths]",
+    options: [
+      ...GLOBAL_OPTIONS,
+      { flag: "--artifact <path>", description: "Build artifact to verify or stamp (repo-relative or absolute inside repo; regular files only)." },
+      { flag: "--stamp <path>", description: "Build stamp JSON path (default: .cache/build-stamp.json, repo-relative)." },
+      { flag: "--write", description: "Create or update the build stamp for --artifact instead of verifying freshness." },
+      { flag: "--exclude <glob>", description: "Additional tracked-input exclude glob; repeatable (generated manifests are excluded by default)." },
+      { flag: "--redact-paths", description: "Redact local paths and identities from output." },
+    ],
+    examples: [
+      "node scripts/agent/overwatch.mjs fresh-artifact --repo . --artifact <path> --write --json",
+      "node scripts/agent/overwatch.mjs fresh-artifact --repo . --artifact <path> --stamp .cache/build-stamp.json --json",
+    ],
+    exitCodes: [
+      { code: "0", meaning: "Fresh artifact verified (FRESH_ARTIFACT_OK) or stamp written." },
+      { code: "1", meaning: "Stale/invalid build stamp, missing artifact, unsafe path, or invalid arguments." },
     ],
   },
   record: {

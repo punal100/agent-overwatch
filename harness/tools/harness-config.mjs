@@ -720,7 +720,7 @@ export const DEFAULT_HARNESS_CONFIG = {
     { id: "verifier", kind: "verifier", maxConcurrent: null, readOnly: true },
   ],
   swarmInteractiveOnlyProviders: ["antigravity"],
-  swarmRequireVerifier: true,
+  swarmRequireVerifier: false, // default-on-allow: fast-ship skips per-branch verifier lanes; opt in with true
   sessionRotationMaxItems: 800,
   sessionRotationMaxRuns: 30,
   sessionHealth: {

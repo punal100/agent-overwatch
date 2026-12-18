@@ -3,7 +3,7 @@
 //
 // Roster size follows actual work demand: one coordinator for coherence, one implementer per
 // independent task, read-only scouts per workstream (or an explicit --scouts count), and one
-// verifier gate. There is no artificial concurrent-session floor or ceiling: numeric bounds
+// optional verifier gate when swarmRequireVerifier is true. There is no artificial concurrent-session floor or ceiling: numeric bounds
 // are enforced only when the operator configures them or passes --max-sessions. Host pressure
 // can hold (elevated) or pause (severe) new lanes without changing the deterministic roster.
 import path from "node:path";

@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 export const DEFAULT_GIT_MAX_BUFFER = 16 * 1024 * 1024;
 export const DEFAULT_GIT_LOCK_RETRIES = 4;
@@ -682,6 +682,571 @@ function collectAheadReasons(wt) {
   }
   if (wt.hasUnpushedCommits === true || wt.hasUnpushed === true) reasons.push("unpushed-commits");
   return reasons;
+}
+
+export const BUILD_STAMP_REL = ".cache/build-stamp.json";
+export const BUILD_STAMP_SCHEMA_VERSION = 1;
+export const DEFAULT_BUILD_EXCLUDE_PATTERNS = Object.freeze([
+  "compile_commands.json",
+  "CMakeCache.txt",
+  "build.ninja",
+  "CMakeFiles/**",
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "yarn.lock",
+  "dist/**",
+  "build/**",
+  "out/**",
+  ".cache/**",
+]);
+export const BUILD_STAMP_EXCLUDE_PATTERNS = DEFAULT_BUILD_EXCLUDE_PATTERNS;
+
+function buildStampError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+function normalizeGitText(value) {
+  if (typeof value === "string") return value;
+  if (Buffer.isBuffer(value)) return value.toString("utf8");
+  return value === undefined || value === null ? "" : String(value);
+}
+
+function runStampGit(args, cwd, options = {}) {
+  const runOpts = {
+    cwd,
+    env: cleanGitEnv(),
+    maxBuffer: options.maxBuffer ?? DEFAULT_GIT_MAX_BUFFER,
+    encoding: options.encoding || "utf8",
+  };
+  if (typeof options.gitRunner === "function") {
+    let result;
+    try {
+      result = options.gitRunner(args, runOpts);
+    } catch (error) {
+      return { status: null, stdout: "", stderr: "", error };
+    }
+    if (result && typeof result === "object") {
+      return {
+        status: result.status,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        error: result.error || null,
+      };
+    }
+    if (typeof result === "string") return { status: 0, stdout: result, stderr: "", error: null };
+    if (Buffer.isBuffer(result)) return { status: 0, stdout: result.toString("utf8"), stderr: "", error: null };
+    return { status: 1, stdout: "", stderr: "", error: new Error("gitRunner returned no result") };
+  }
+  return runGitSync(args, runOpts);
+}
+
+function globSegmentToRegExp(segment) {
+  let out = "^";
+  for (const ch of segment) {
+    if (ch === "*") out += ".*";
+    else if (ch === "?") out += ".";
+    else out += ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  out += "$";
+  return new RegExp(out);
+}
+
+function matchGlobParts(patternParts, pathParts, pi = 0, si = 0) {
+  if (pi === patternParts.length) return si === pathParts.length;
+  const part = patternParts[pi];
+  if (part === "**") {
+    for (let next = si; next <= pathParts.length; next++) {
+      if (matchGlobParts(patternParts, pathParts, pi + 1, next)) return true;
+    }
+    return false;
+  }
+  if (si >= pathParts.length) return false;
+  if (!globSegmentToRegExp(part).test(pathParts[si])) return false;
+  return matchGlobParts(patternParts, pathParts, pi + 1, si + 1);
+}
+
+function normalizeExcludePattern(pattern) {
+  return String(pattern || "").trim().replace(/\\/g, "/").replace(/^\.\//, "");
+}
+
+function matchesBuildExcludePattern(relPath, rawPattern) {
+  const pattern = normalizeExcludePattern(rawPattern);
+  if (!pattern) return false;
+  const normalizedRel = relPath.replace(/\\/g, "/");
+  if (!pattern.includes("/")) {
+    const segments = normalizedRel.split("/");
+    const base = segments[segments.length - 1];
+    return globSegmentToRegExp(pattern).test(base);
+  }
+  if (matchGlobParts(pattern.split("/"), normalizedRel.split("/"))) return true;
+  if (matchGlobParts(`**/${pattern}`.split("/"), normalizedRel.split("/"))) return true;
+  return false;
+}
+
+function resolveStampExcludePatterns(excludePatterns) {
+  const extra = Array.isArray(excludePatterns)
+    ? excludePatterns
+    : (typeof excludePatterns === "string" ? [excludePatterns] : []);
+  const merged = [];
+  const seen = new Set();
+  for (const raw of [...DEFAULT_BUILD_EXCLUDE_PATTERNS, ...extra]) {
+    const pattern = normalizeExcludePattern(raw);
+    if (!pattern || seen.has(pattern)) continue;
+    seen.add(pattern);
+    merged.push(pattern);
+  }
+  return merged;
+}
+
+export function listTrackedInputFiles(repoRoot, opts = {}) {
+  const options = opts && typeof opts === "object" ? opts : {};
+  const root = path.resolve(repoRoot || process.cwd());
+  const result = runStampGit(
+    ["-c", "core.quotepath=false", "ls-files", "-z"],
+    root,
+    options,
+  );
+  if (!result || result.error || result.status !== 0) {
+    const detail = result && result.error && result.error.message
+      ? result.error.message
+      : `git ls-files exited with status ${result && result.status}`;
+    throw buildStampError("GIT_LS_FILES_FAILED", `Unable to list tracked files: ${detail}`);
+  }
+  const raw = normalizeGitText(result.stdout);
+  const patterns = resolveStampExcludePatterns(options.excludePatterns);
+  const files = [];
+  const seen = new Set();
+  for (const entry of raw.split("\0")) {
+    if (!entry) continue;
+    const verdict = validateSafeRelativePath(entry);
+    if (!verdict.ok) {
+      throw buildStampError(
+        "UNSAFE_TRACKED_PATH",
+        `Refused unsafe tracked path (${verdict.reason}): ${JSON.stringify(entry.slice(0, 120))}`,
+      );
+    }
+    const rel = verdict.value;
+    if (rel === BUILD_STAMP_REL) continue;
+    if (patterns.some((pattern) => matchesBuildExcludePattern(rel, pattern))) continue;
+    if (seen.has(rel)) continue;
+    seen.add(rel);
+    files.push(rel);
+  }
+  files.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+  return files;
+}
+
+export function computeInputTreeHash(repoRoot, opts = {}) {
+  const options = opts && typeof opts === "object" ? opts : {};
+  const root = path.resolve(repoRoot || process.cwd());
+  const files = listTrackedInputFiles(root, options);
+  const hash = createHash("sha256");
+  for (const rel of files) {
+    const fullPath = path.join(root, ...rel.split("/"));
+    let kind = "missing";
+    let content = Buffer.alloc(0);
+    try {
+      const stat = fs.lstatSync(fullPath);
+      if (stat.isSymbolicLink()) {
+        kind = "symlink";
+        content = Buffer.from(fs.readlinkSync(fullPath), "utf8");
+      } else if (stat.isFile()) {
+        kind = "file";
+        content = fs.readFileSync(fullPath);
+      } else if (stat.isDirectory()) {
+        kind = "directory";
+      }
+    } catch (error) {
+      if (error && error.code === "ENOENT") {
+        kind = "missing";
+      } else {
+        throw buildStampError(
+          "INPUT_READ_FAILED",
+          `Unable to read tracked input "${rel}": ${error && error.code ? error.code : String(error)}`,
+        );
+      }
+    }
+    hash.update(Buffer.from(`ENTRY\0${rel}\0${kind}\0${content.length}\0`, "utf8"));
+    if (content.length > 0) {
+      hash.update(content);
+      hash.update(Buffer.from([0]));
+    }
+  }
+  const statusResult = runStampGit(
+    ["-c", "core.quotepath=false", "status", "--porcelain", "--untracked-files=no"],
+    root,
+    options,
+  );
+  if (!statusResult || statusResult.error || statusResult.status !== 0) {
+    const detail = statusResult && statusResult.error && statusResult.error.message
+      ? statusResult.error.message
+      : `git status exited with status ${statusResult && statusResult.status}`;
+    throw buildStampError("GIT_STATUS_FAILED", `Unable to read tracked working-tree status: ${detail}`);
+  }
+  const dirty = normalizeGitText(statusResult.stdout).trim().length > 0;
+  return {
+    inputTreeHash: hash.digest("hex"),
+    dirty,
+    fileCount: files.length,
+    files,
+  };
+}
+
+function resolveContainedFileTarget(repoRoot, targetPath, { label = "path", requireExisting = false } = {}) {
+  const fail = (code, message, extra = {}) => ({ ok: false, code, message, abs: null, rel: null, ...extra });
+  if (typeof targetPath !== "string" || !targetPath.trim()) {
+    return fail("INVALID_PATH", `${label} must be a non-empty path.`);
+  }
+  if (targetPath.includes("\0") || /[\x00-\x1f\x7f]/.test(targetPath)) {
+    return fail("INVALID_PATH", `${label} contains invalid control characters.`);
+  }
+  const root = path.resolve(repoRoot || process.cwd());
+  let rootReal;
+  try {
+    rootReal = fs.realpathSync(root);
+  } catch {
+    return fail("INVALID_REPO_ROOT", `Unable to resolve repository root for ${label}.`);
+  }
+  const abs = path.isAbsolute(targetPath) ? path.resolve(targetPath) : path.resolve(root, targetPath);
+  if (!isInsideRoot(abs, root)) {
+    return fail("OUTSIDE_REPO", `${label} must stay inside the repository.`, { abs });
+  }
+  if (abs === root) {
+    return fail("NOT_REGULAR_FILE", `${label} must point to a regular file inside the repository.`, { abs });
+  }
+  const relRaw = path.relative(root, abs);
+  const rel = relRaw.split(path.sep).join("/");
+  const segments = relRaw.split(path.sep).filter(Boolean);
+  let cursor = root;
+  let lastExistingDir = root;
+  let exists = false;
+  for (let index = 0; index < segments.length; index++) {
+    cursor = path.join(cursor, segments[index]);
+    let stat;
+    try {
+      stat = fs.lstatSync(cursor);
+    } catch (error) {
+      if (error && error.code === "ENOENT") {
+        if (requireExisting) {
+          return fail("NOT_FOUND", `${label} does not exist.`, { abs, rel });
+        }
+        break;
+      }
+      return fail(
+        "INSPECT_FAILED",
+        `${label} could not be inspected (${error && error.code ? error.code : "error"}).`,
+        { abs, rel },
+      );
+    }
+    if (stat.isSymbolicLink()) {
+      return fail("SYMLINK_REFUSED", `${label} refuses symbolic links.`, { abs, rel });
+    }
+    const isLast = index === segments.length - 1;
+    if (isLast) {
+      if (!stat.isFile()) {
+        return fail("NOT_REGULAR_FILE", `${label} must be a regular file.`, { abs, rel });
+      }
+      exists = true;
+    } else {
+      if (!stat.isDirectory()) {
+        return fail("NOT_DIRECTORY", `${label} has a non-directory ancestor.`, { abs, rel });
+      }
+      lastExistingDir = cursor;
+    }
+  }
+  if (requireExisting && !exists) {
+    return fail("NOT_FOUND", `${label} does not exist.`, { abs, rel });
+  }
+  try {
+    const ancestorReal = fs.realpathSync(lastExistingDir);
+    if (!isInsideRoot(ancestorReal, rootReal)) {
+      return fail("REALPATH_ESCAPE", `${label} escapes the repository root.`, { abs, rel });
+    }
+  } catch {
+    return fail("INSPECT_FAILED", `${label} ancestor could not be resolved.`, { abs, rel });
+  }
+  if (exists) {
+    try {
+      const real = fs.realpathSync(abs);
+      if (!isInsideRoot(real, rootReal)) {
+        return fail("REALPATH_ESCAPE", `${label} escapes the repository root.`, { abs, rel });
+      }
+    } catch {
+      return fail("INSPECT_FAILED", `${label} could not be resolved.`, { abs, rel });
+    }
+  }
+  return { ok: true, code: null, message: null, abs, rel, root, rootReal, exists };
+}
+
+function fileSha256(absPath) {
+  const stat = fs.lstatSync(absPath);
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    throw buildStampError("NOT_REGULAR_FILE", "Expected a regular file.");
+  }
+  const content = fs.readFileSync(absPath);
+  return {
+    sha256: createHash("sha256").update(content).digest("hex"),
+    size: stat.size,
+    mtimeMs: stat.mtimeMs,
+  };
+}
+
+export function writeBuildStamp({
+  repoRoot,
+  artifactPath,
+  stampPath = BUILD_STAMP_REL,
+  excludePatterns,
+} = {}) {
+  const root = path.resolve(repoRoot || process.cwd());
+  const artifact = resolveContainedFileTarget(root, artifactPath, { label: "artifact", requireExisting: true });
+  if (!artifact.ok) {
+    throw buildStampError(
+      artifact.code === "NOT_FOUND" ? "ARTIFACT_MISSING" : `ARTIFACT_${artifact.code || "INVALID"}`,
+      `Refused build stamp artifact: ${artifact.message}`,
+    );
+  }
+  const stamp = resolveContainedFileTarget(root, stampPath, { label: "stamp", requireExisting: false });
+  if (!stamp.ok) {
+    throw buildStampError(`STAMP_${stamp.code || "INVALID"}`, `Refused build stamp path: ${stamp.message}`);
+  }
+  if (samePath(artifact.abs, stamp.abs)) {
+    throw buildStampError("STAMP_CONFLICT", "Build stamp path must differ from the artifact path.");
+  }
+  const tree = computeInputTreeHash(root, { excludePatterns });
+  let info;
+  try {
+    info = fileSha256(artifact.abs);
+  } catch (error) {
+    throw buildStampError(
+      error && error.code ? error.code : "ARTIFACT_INVALID",
+      `Unable to hash artifact "${artifact.rel}": ${error && error.message ? error.message : String(error)}`,
+    );
+  }
+  const artifacts = {};
+  if (stamp.exists) {
+    try {
+      const existing = JSON.parse(fs.readFileSync(stamp.abs, "utf8").replace(/^\uFEFF/, ""));
+      if (
+        existing
+        && typeof existing === "object"
+        && !Array.isArray(existing)
+        && existing.schemaVersion === BUILD_STAMP_SCHEMA_VERSION
+        && existing.artifacts
+        && typeof existing.artifacts === "object"
+        && !Array.isArray(existing.artifacts)
+      ) {
+        for (const [key, value] of Object.entries(existing.artifacts)) {
+          if (typeof key === "string" && key && value && typeof value === "object" && !Array.isArray(value)) {
+            artifacts[key] = value;
+          }
+        }
+      }
+    } catch {}
+  }
+  const updatedAt = new Date().toISOString();
+  artifacts[artifact.rel] = {
+    path: artifact.rel,
+    sha256: info.sha256,
+    size: info.size,
+    mtimeMs: info.mtimeMs,
+  };
+  const stampObject = {
+    schemaVersion: BUILD_STAMP_SCHEMA_VERSION,
+    inputTreeHash: tree.inputTreeHash,
+    dirty: tree.dirty,
+    updatedAt,
+    artifacts,
+  };
+  writeFileAtomicSync(stamp.abs, `${JSON.stringify(stampObject, null, 2)}\n`, { encoding: "utf8" });
+  return {
+    ok: true,
+    status: "written",
+    artifactPath: artifact.rel,
+    stampPath: stamp.rel,
+    artifactSha256: info.sha256,
+    sha256: info.sha256,
+    inputTreeHash: tree.inputTreeHash,
+    dirty: tree.dirty,
+    size: info.size,
+    mtimeMs: info.mtimeMs,
+    updatedAt,
+    stamp: stampObject,
+  };
+}
+
+function validateBuildStampObject(parsed, artifactRel) {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { ok: false, reason: "stamp root must be a JSON object" };
+  }
+  if (parsed.schemaVersion !== BUILD_STAMP_SCHEMA_VERSION) {
+    return { ok: false, reason: `unsupported schemaVersion ${JSON.stringify(parsed.schemaVersion)} (expected ${BUILD_STAMP_SCHEMA_VERSION})` };
+  }
+  if (typeof parsed.inputTreeHash !== "string" || !/^[0-9a-f]{64}$/.test(parsed.inputTreeHash)) {
+    return { ok: false, reason: "stamp inputTreeHash must be a 64-character lowercase SHA-256 hex digest" };
+  }
+  if (typeof parsed.dirty !== "boolean") {
+    return { ok: false, reason: "stamp dirty must be a boolean" };
+  }
+  if (typeof parsed.updatedAt !== "string" || !parsed.updatedAt.trim() || !Number.isFinite(Date.parse(parsed.updatedAt))) {
+    return { ok: false, reason: "stamp updatedAt must be an ISO timestamp" };
+  }
+  if (!parsed.artifacts || typeof parsed.artifacts !== "object" || Array.isArray(parsed.artifacts)) {
+    return { ok: false, reason: "stamp artifacts must be an object map" };
+  }
+  const entry = parsed.artifacts[artifactRel];
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+    return { ok: false, reason: `stamp has no artifact entry for ${artifactRel}` };
+  }
+  if (typeof entry.path !== "string" || entry.path !== artifactRel) {
+    return { ok: false, reason: `stamp artifact path mismatch for ${artifactRel}` };
+  }
+  if (typeof entry.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(entry.sha256)) {
+    return { ok: false, reason: "stamp artifact sha256 must be a 64-character lowercase SHA-256 hex digest" };
+  }
+  if (!Number.isFinite(entry.size) || entry.size < 0) {
+    return { ok: false, reason: "stamp artifact size must be a non-negative number" };
+  }
+  if (!Number.isFinite(entry.mtimeMs) || entry.mtimeMs < 0) {
+    return { ok: false, reason: "stamp artifact mtimeMs must be a non-negative number" };
+  }
+  return { ok: true, reason: null, entry };
+}
+
+export function checkFreshArtifact({
+  repoRoot,
+  artifactPath,
+  stampPath = BUILD_STAMP_REL,
+  excludePatterns,
+  toleranceMs = 0,
+} = {}) {
+  const root = path.resolve(repoRoot || process.cwd());
+  const tolerance = Number.isFinite(Number(toleranceMs)) && Number(toleranceMs) >= 0 ? Number(toleranceMs) : 0;
+  const codes = [];
+  const rawArtifactLabel = typeof artifactPath === "string" ? artifactPath : "";
+  const result = {
+    ok: false,
+    fresh: false,
+    status: "stale",
+    codes,
+    artifactPath: rawArtifactLabel,
+    inputTreeHash: undefined,
+    recordedInputTreeHash: undefined,
+    artifactSha256: undefined,
+    recordedArtifactSha256: undefined,
+    newestSourceMtimeMs: null,
+    newestSourcePath: null,
+    artifactMtimeMs: null,
+    dirty: undefined,
+    message: "",
+  };
+
+  const artifact = resolveContainedFileTarget(root, artifactPath, { label: "artifact", requireExisting: true });
+  if (artifact.ok && artifact.rel) result.artifactPath = artifact.rel;
+  let artifactInfo = null;
+  let artifactDetail = "";
+  if (!artifact.ok) {
+    codes.push("ARTIFACT_MISSING");
+    artifactDetail = artifact.message;
+  } else if (!artifact.exists) {
+    codes.push("ARTIFACT_MISSING");
+    artifactDetail = "artifact does not exist";
+  } else {
+    try {
+      artifactInfo = fileSha256(artifact.abs);
+      result.artifactSha256 = artifactInfo.sha256;
+      result.artifactMtimeMs = artifactInfo.mtimeMs;
+    } catch (error) {
+      codes.push("ARTIFACT_MISSING");
+      artifactDetail = error && error.message ? error.message : "artifact is unreadable";
+    }
+  }
+
+  const stampResolved = resolveContainedFileTarget(root, stampPath, { label: "stamp", requireExisting: false });
+  let stamp = null;
+  let stampDetail = "";
+  if (!stampResolved.ok) {
+    codes.push("BUILD_STAMP_INVALID");
+    stampDetail = stampResolved.message;
+  } else if (!stampResolved.exists) {
+    codes.push("BUILD_STAMP_MISSING");
+    stampDetail = "build stamp does not exist";
+  } else {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(stampResolved.abs, "utf8").replace(/^\uFEFF/, ""));
+      const validation = validateBuildStampObject(parsed, result.artifactPath);
+      if (!validation.ok) {
+        codes.push("BUILD_STAMP_INVALID");
+        stampDetail = validation.reason;
+      } else {
+        stamp = parsed;
+        result.recordedInputTreeHash = parsed.inputTreeHash;
+        result.recordedArtifactSha256 = validation.entry.sha256;
+      }
+    } catch (error) {
+      codes.push("BUILD_STAMP_INVALID");
+      stampDetail = error && error.message ? `malformed JSON: ${error.message}` : "malformed JSON";
+    }
+  }
+
+  let tree = null;
+  try {
+    tree = computeInputTreeHash(root, { excludePatterns });
+    result.inputTreeHash = tree.inputTreeHash;
+    result.dirty = tree.dirty;
+    let newestMtime = null;
+    let newestPath = null;
+    for (const rel of tree.files || []) {
+      try {
+        const stat = fs.statSync(path.join(root, ...rel.split("/")));
+        if (newestMtime === null || stat.mtimeMs > newestMtime) {
+          newestMtime = stat.mtimeMs;
+          newestPath = rel;
+        }
+      } catch {}
+    }
+    result.newestSourceMtimeMs = newestMtime;
+    result.newestSourcePath = newestPath;
+  } catch (error) {
+    if (artifactInfo && stamp) {
+      codes.push("INPUT_TREE_CHANGED");
+      result.message = `Unable to compute input tree hash: ${error && error.message ? error.message : String(error)}`;
+    }
+  }
+
+  if (stamp && artifactInfo) {
+    if (result.recordedArtifactSha256 !== artifactInfo.sha256) codes.push("ARTIFACT_SHA_MISMATCH");
+    if (tree && stamp.inputTreeHash !== tree.inputTreeHash) codes.push("INPUT_TREE_CHANGED");
+    if (
+      result.newestSourceMtimeMs !== null
+      && result.newestSourceMtimeMs > artifactInfo.mtimeMs + tolerance
+    ) {
+      codes.push("SOURCE_NEWER_THAN_ARTIFACT");
+    }
+  }
+
+  const ok = codes.length === 0;
+  if (ok) codes.push("FRESH_ARTIFACT_OK");
+  result.ok = ok;
+  result.fresh = ok;
+  if (ok) {
+    result.status = "fresh";
+    result.message = `FRESH_ARTIFACT_OK: ${result.artifactPath} matches the recorded content hash and no tracked source is newer.`;
+  } else {
+    if (codes.includes("ARTIFACT_MISSING")) result.status = "missing-artifact";
+    else if (codes.includes("BUILD_STAMP_MISSING")) result.status = "missing-stamp";
+    else if (codes.includes("BUILD_STAMP_INVALID")) result.status = "invalid-stamp";
+    else result.status = "stale";
+    const details = [];
+    if (artifactDetail) details.push(artifactDetail);
+    if (stampDetail) details.push(stampDetail);
+    if (codes.includes("SOURCE_NEWER_THAN_ARTIFACT") && result.newestSourcePath) {
+      details.push(`newest tracked source ${result.newestSourcePath} is newer than the artifact`);
+    }
+    result.message = `Fresh-artifact verification failed (${codes.join(", ")})${details.length ? `: ${details.join("; ")}` : ""}.`;
+  }
+  return result;
 }
 
 export function classifyWorktreeSafety(wt) {

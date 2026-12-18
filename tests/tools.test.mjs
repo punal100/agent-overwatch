@@ -1273,7 +1273,8 @@ test("v1.3.0 shipped example sets validate against the runtime harness schema", 
   assert.equal(theo.swarmConcurrencyMode, "demand");
   assert.equal(theo.swarmMinConcurrentSessions, null);
   assert.equal(theo.swarmMaxConcurrentSessions, null);
-  assert.equal(theo.swarmRequireVerifier, true);
+  assert.equal(theo.swarmRequireVerifier, false);
+  assert.equal(DEFAULT_HARNESS_CONFIG.swarmRequireVerifier, false);
   assert.deepEqual(theo.swarmInteractiveOnlyProviders, ["antigravity"]);
 
   for (const name of ["single-harness-non-t3", "combined-harness-non-t3"]) {
@@ -1944,17 +1945,43 @@ test("v1.3.0 swarm-plan scales from demand, throttles by pressure, and enforces 
   assert.equal(plan.status, "planned");
   assert.equal(plan.demand.implementers, 12);
   assert.equal(plan.demand.scouts, 12);
-  assert.equal(plan.demand.totalSessions, 26);
+  assert.equal(plan.demand.verifiers, 0);
+  assert.equal(plan.demand.totalSessions, 25);
   assert.equal(plan.bounds.min, null);
   assert.equal(plan.bounds.max, null);
   assert.equal(plan.bounds.source, "demand");
   assert.equal(plan.demand.requestedScouts, 12);
   assert.equal(plan.lanes[0].kind, "coordinator");
-  assert.equal(plan.lanes.at(-1).kind, "verifier");
+  assert.equal(plan.lanes.at(-1).kind, "scout");
+  assert.equal(plan.lanes.some((lane) => lane.kind === "verifier"), false);
   assert.deepEqual(plan.lanes[1].workspaceStrategy, { type: "worktree", baseRef: "HEAD", startFromOrigin: true });
   assert.equal(plan.lanes.filter((lane) => lane.kind === "scout").every((lane) => lane.readOnly === true), true);
-  assert.equal(plan.lanes.at(-1).swarmRequireVerifier === undefined, true);
-  assert.equal(plan.swarmRequireVerifier, true);
+  assert.equal(plan.swarmRequireVerifier, false);
+
+  const explicitVerifier = planSwarm({
+    cfg: { ...demand, swarmRequireVerifier: true },
+    tasks: 12,
+    provider: "acme",
+    model: "acme/rocket",
+  });
+  assert.equal(explicitVerifier.demand.verifiers, 1);
+  assert.equal(explicitVerifier.demand.totalSessions, 26);
+  assert.equal(explicitVerifier.lanes.at(-1).kind, "verifier");
+  assert.equal(explicitVerifier.lanes.at(-1).swarmRequireVerifier === undefined, true);
+  assert.equal(explicitVerifier.swarmRequireVerifier, true);
+  assert.throws(
+    () => planSwarm({
+      cfg: {
+        ...demand,
+        swarmRequireVerifier: true,
+        swarmRoles: DEFAULT_HARNESS_CONFIG.swarmRoles.filter((role) => role.kind !== "verifier"),
+      },
+      tasks: 1,
+      provider: "acme",
+      model: "acme/rocket",
+    }),
+    (err) => err instanceof SwarmPlanError && err.code === "SWARM_VERIFIER_REQUIRED",
+  );
 
   const held = planSwarm({ cfg: demand, tasks: 3, pressure: "elevated", provider: "acme", model: "acme/rocket" });
   assert.equal(held.status, "held");
@@ -1971,7 +1998,7 @@ test("v1.3.0 swarm-plan scales from demand, throttles by pressure, and enforces 
   assert.equal(completion.demand.implementers, 0);
   assert.equal(completion.demand.requestedScouts, 5);
   assert.equal(completion.demand.scouts, 5);
-  assert.equal(completion.demand.totalSessions, 7);
+  assert.equal(completion.demand.totalSessions, 6);
   const explicitScouts = planSwarm({ cfg: demand, tasks: 1, scouts: 3, provider: "acme", model: "acme/rocket" });
   assert.equal(explicitScouts.demand.scouts, 3);
 
@@ -1983,7 +2010,7 @@ test("v1.3.0 swarm-plan scales from demand, throttles by pressure, and enforces 
   const withCliCap = planSwarm({ cfg: demand, tasks: 12, maxSessions: 30, provider: "acme", model: "acme/rocket" });
   assert.equal(withCliCap.bounds.max, 30);
   assert.equal(withCliCap.bounds.source, "cli");
-  assert.equal(withCliCap.demand.totalSessions, 26);
+  assert.equal(withCliCap.demand.totalSessions, 25);
   const configCapWins = planSwarm({ cfg: configWith({ ...demand, swarmMaxConcurrentSessions: 5 }), tasks: 1, maxSessions: 30, provider: "acme", model: "acme/rocket" });
   assert.equal(configCapWins.bounds.max, 5);
   assert.equal(configCapWins.bounds.source, "config", "a binding configured cap must report config, not cli");
@@ -2013,7 +2040,8 @@ test("v1.3.0 swarm-plan scales from demand, throttles by pressure, and enforces 
     err: (line) => errors.push(line),
   });
   assert.equal(code, 0, errors.join("\n"));
-  assert.equal(JSON.parse(out.at(-1)).demand.totalSessions, 26);
+  assert.equal(JSON.parse(out.at(-1)).demand.totalSessions, 25);
+  assert.equal(JSON.parse(out.at(-1)).swarmRequireVerifier, false);
   assert.equal(runSwarmCli(["--tasks", "1", "--provider", "antigravity", "--model", "acme/rocket"], { cfg: demand, out: () => {}, err: () => {} }), 2);
   assert.equal(runSwarmCli(["--tasks", "12", "--max-sessions", "5", "--provider", "acme", "--model", "acme/rocket"], { cfg: demand, out: () => {}, err: () => {} }), 2);
   assert.equal(runSwarmCli(["--tasks", "1", "--phase", "unknown", "--provider", "acme", "--model", "acme/rocket"], { cfg: demand, out: () => {}, err: () => {} }), 1);
