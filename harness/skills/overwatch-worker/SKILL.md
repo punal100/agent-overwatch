@@ -8,7 +8,7 @@ Execute exactly one delegated slice in an isolated worktree. Stay inside the sta
 
 ## Scope & Worktree Discipline
 
-- Read the owning brief in `.cache/briefs/<lane>.md` first; treat its objective, target files, hard constraints, and completion conditions as the contract, then clean `.cache/briefs/` after use.
+- Read the owning brief in `.cache/briefs/<lane>.md` first; treat its objective, target files, hard constraints, and completion conditions as the contract, then clean `.cache/briefs/` after use. T3 Code natively supports `/goal` on OpenCode, Codex, and Claude: launches prefix `/goal <pointer>` (<=500 chars, <4,000 max; Objective, Target Files, Constraints, Completion Conditions), while Antigravity rotations use `[/goal](slashCommand;goal) <Instructions>`; one run stays open across `/goal pause`, `/goal resume`, `/goal clear`.
 - Modify only target files or explicitly named directories; keep one writer per worktree and never spawn parallel writers, push, merge, tag, or rewrite history unless the brief explicitly requires it.
 - Respect the roster budget: `<=3` disjoint vertical slices may run in parallel, never file-level micro-splits. Honor single-owner hotspot config files (`package.json`, `CMakeLists.txt`, schemas); merges land dependency-ordered and sequential; frontend and backend use separate remote build locks.
 - Emit `RESEARCH_NEEDED:` for missing facts, and begin technical claims with `RESEARCH_EVIDENCE:` naming the primary source or local artifact, version, and exact result. Treat training memory as a stale hypothesis.
