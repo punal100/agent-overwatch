@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-19
+
+Full release notes: [`docs/releases/v1.4.0.md`](docs/releases/v1.4.0.md)
+
+### Added
+- **Content-Anchored Fresh-Artifact Tooling & CLI (`harness/tools/fs-git-safety.mjs`, `harness/tools/overwatch.mjs`, `harness/tools/cli-ux.mjs`):** Adds `listTrackedInputFiles()`, `computeInputTreeHash()`, `writeBuildStamp()`, and `checkFreshArtifact()` backing `overwatch.mjs fresh-artifact --repo <dir> --artifact <path> [--stamp <path>] [--write] [--exclude <glob>] [--json]`, `.cache/build-stamp.json` (`schemaVersion: 1`, `inputTreeHash`, `dirty`, artifact SHA-256, tracked-source mtime), generic generated-build exclusions, and codes `FRESH_ARTIFACT_OK`, `BUILD_STAMP_MISSING`, `BUILD_STAMP_INVALID`, `ARTIFACT_MISSING`, `ARTIFACT_SHA_MISMATCH`, `INPUT_TREE_CHANGED`, and `SOURCE_NEWER_THAN_ARTIFACT` (never walks gitignored paths; never stamps only HEAD SHA).
+- **Lean Fast-Ship Runtime & Templates (`harness/tools/harness-config.mjs`, `harness/tools/overwatch.mjs`, `harness/tools/swarm-plan.mjs`, `harness/templates/`, `harness/skills/`, `harness/agents/`, `harness/adapters/`, `examples/`):** Defaults `swarmRequireVerifier: false` with skip-per-branch fast-ship policy, sub-5s inner loop, minimal `AGENTS.md` templates (`<= 80` lines / `<= 4096` bytes, KV-cache-stable static prefix), native `/goal` parity on OpenCode/Codex/Claude plus `[/goal](slashCommand;goal)` Antigravity rotations, frozen telemetry suppression (`SESSION_ROTATION_REQUIRED`/`RESEARCH_STALE` only when `sessionActive`), Windows probe one bounded retry, and de-hardcoded stack-agnostic defaults (`runtimeProof.enabled: false`, generic declared hosts/runtime capabilities, `forbiddenArtifactExts: []`, primary `buildGateScripts` with deprecated `cmakeGateScripts` alias).
+- **Tool-Agnostic Bundled Web Skills (`orchestrator/skills/`, `orchestrator/workflows/`, `orchestrator/README.md`):** Removes `supervisor-workflows/references/harness-upgrade.md` (six semantic references remain), keeps zero `agent-overwatch`/`overwatch.mjs`/`agent-harness` coupling, applies relaxed caps (SKILL `240` lines / `12288` bytes; references `120` lines / `8192` bytes), and propagates Lean Fast-Ship, fresh-artifact, `/goal`, cron OFF-by-default, and anti-polling guidance.
+- **v1.4.0 Release Metadata, Docs & Tests (`package.json`, `docs/releases/v1.4.0.md`, `CHANGELOG.md`, `README.md`, `docs/README.md`, `docs/how-to/upgrade-prompts.md`, `docs/tutorials/quickstart.md`, `docs/reference/configuration.md`, `docs/reference/cli-tools.md`, `docs/reference/cli/*.md`, `.agent-harness.json`, `scripts/verify-release.mjs`, `tests/v140-*.test.mjs`):** Bumps to `1.4.0`, updates managed markers to `version="1.4.0"`, documents fresh-artifact/config/CLI tokens, validates v1.4.0 release metadata in verify-release, and adds `tests/v140-core.test.mjs`, `tests/v140-templates-skills.test.mjs`, `tests/v140-web-skills.test.mjs`, and `tests/v140-release.test.mjs`.
+
+### Changed
+- **De-Hardcoded Stack-Agnostic Defaults (`harness/tools/harness-config.mjs`, `harness/tools/audit-guard.mjs`, `harness/templates/.agent-harness.example.json`, active docs/templates/skills):** `runtimeProof` is opt-in (`enabled: false`, `requireAccelerator: false`, `requiredRuntimes: []`, `minGpuUtilizationPercent: 0`) with generic declared hosts/runtime capabilities and no GPU assumptions; `forbiddenArtifactExts` defaults to `[]`; `buildGateScripts` is primary with `cmakeGateScripts` accepted as a deprecated alias; generated-build exclusions and build-lock wording are conditional and stack-agnostic.
+- **Lean Fast-Ship Docs & Prompts (`docs/`, `harness/templates/`, `harness/skills/`, `orchestrator/`):** Active docs describe the sub-5s inner loop, fast-ship verifier policy, content-anchored fresh-artifact verification, 20m cron OFF by default opt-in, no mid-wave rotation, zero polling loops, <=3 vertical-slice worktree budget, and tool-agnostic Web skills; historical release notes and `P27` remain verbatim.
+
+### Tests
+- **`tests/v140-release.test.mjs`:** Verifies `1.4.0` package/version metadata, `scripts.test` wiring for each v140 suite once, release-note sections/date/tag/ASCII/LF/tokens/privacy, CHANGELOG headings and links, docs index and `standingPureDocs` ordering, upgrade notes ordering, managed markers, README `<= 15360` bytes and historical links, example config parity, config/CLI doc tokens, `verifyReleaseIntegrity({ allowUntagged: true })`, `P27` preservation, and native `/goal`/de-hardcode tokens across docs/templates/Web skills.
+- **`tests/v140-*.test.mjs`:** `tests/v140-core.test.mjs`, `tests/v140-templates-skills.test.mjs`, and `tests/v140-web-skills.test.mjs` cover Lean Fast-Ship runtime/fresh-artifact/frozen telemetry/Windows retry/de-hardcoded defaults, lean minimal templates and role skills, and tool-agnostic bundled Web skills respectively; historical release notes and prior suites remain intact.
+
 ## [1.3.11] - 2026-12-18
 
 Full release notes: [`docs/releases/v1.3.11.md`](docs/releases/v1.3.11.md)
@@ -411,7 +429,8 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.11...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.4.0
 [1.3.11]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.11
 [1.3.10]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.10
 [1.3.9]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.9
