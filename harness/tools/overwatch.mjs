@@ -26,7 +26,7 @@ import {
   tokenPressure,
   HarnessConfigError,
 } from "./harness-config.mjs";
-import { auditDocs, auditDocsAsync, auditDiff, auditHardcodedValues, auditDiataxis, auditLivingDocs, auditPromptHygiene, auditRequirementBlocks, auditDuplicateSkillDirs, auditAgentsMdHygiene, auditSkillSpecs, runCustomAuditChecks } from "./audit-guard.mjs";
+import { auditDocs, auditDocsAsync, auditDiff, auditHardcodedValues, auditDiataxis, auditLivingDocs, auditPromptHygiene, auditDefaultOnWiring, auditRequirementBlocks, auditDuplicateSkillDirs, auditAgentsMdHygiene, auditSkillSpecs, runCustomAuditChecks } from "./audit-guard.mjs";
 import {
   scanTrackedFilesForPrivacy,
   scanTrackedFilesForPrivacyAsync,
@@ -1655,7 +1655,7 @@ Use \`overwatch-verifier\` for <project-id>. Read-only (\`edit: deny\`): never m
 
 1. Inspect the real \`git diff\` including staged and untracked files.
 2. Run repository \`agent-harness\` gates and targeted tests; record commands and counts.
-3. Apply the three verifier gates: Omission Audit against \`docs/reference/requirements/operator-words.md\`, Wiring & Default-Path Check (live production wiring + non-mocked E2E for default OFF guards), and Fresh-Artifact Check (artifacts built after the latest patch commit).
+3. Apply the three verifier gates: Omission Audit against \`docs/reference/requirements/operator-words.md\`, Wiring & Default-Path Check (live production wiring, Default-ON production wiring for verified operator-mandated features, non-mocked E2E for default OFF guards, reject parked default=false/legacy dual paths unless the operator asked for opt-in), and Fresh-Artifact Check (artifacts built after the latest patch commit).
 4. Check edge cases, hardcodes, privacy leaks, Diataxis purity, and Split-by-Audit-Type routing.
 5. Return one verdict: \`APPROVE_MERGE\`, \`APPROVE_RELEASE\`, or \`HOLD_FOR_FIX\`, with \`file:line\` evidence.
 `,
@@ -1764,7 +1764,8 @@ Read the full slice brief at {{BRIEF}} before editing.
 Full brief: {{BRIEF}}
 
 - Inspect real git diff; run tests, invariants, Omission Audit, Wiring & Default-Path
-  Check (non-mocked E2E), Fresh-Artifact Check; apply Split-by-Audit-Type.
+  Check (Default-ON wiring, non-mocked E2E), Fresh-Artifact Check;
+  apply Split-by-Audit-Type.
 - Probe edge cases, hardcodes, privacy leaks, silent PARTIAL/STUB.
 - Check Diataxis purity; do not edit files.
 - Return APPROVE_MERGE, APPROVE_RELEASE, or HOLD_FOR_FIX.
@@ -3235,6 +3236,17 @@ export async function runDoctor(opts = {}) {
     Date.now() - promptHygieneStarted,
   );
 
+  const defaultOnWiringStarted = Date.now();
+  const defaultOnWiring = auditDefaultOnWiring(repoRoot, { cfg, strict: strictHardening });
+  add(
+    "default-on-wiring",
+    defaultOnWiring.findings.length === 0 ? "PASS" : strictHardening ? "FAIL" : "WARN",
+    defaultOnWiring.findings.length === 0
+      ? `${defaultOnWiring.filesScanned} governed file(s) clean`
+      : `${defaultOnWiring.findings.length} finding(s): ${defaultOnWiring.findings.map((f) => f.code).filter((v, i, a) => a.indexOf(v) === i).join(", ")}`,
+    Date.now() - defaultOnWiringStarted,
+  );
+
   const handoff = fs.existsSync(path.join(repoRoot, "_handoff", "inbox"));
   if (cockpit === "t3" && !handoff) {
     add("handoff-inbox", "PASS", "not required in t3 cockpit", 0);
@@ -4219,6 +4231,16 @@ function runInvariantStage(repoRoot, cfg, { strict = false, redactPaths = false,
     for (const line of promptHygieneFindings) failures.push(line);
   }
 
+  // 6a6. Default-ON production wiring gate (advisory WARN by default, hard FAIL under --strict).
+  const defaultOnWiringAudit = auditDefaultOnWiring(repoRoot, { cfg, strict });
+  const defaultOnWiringFindings = defaultOnWiringAudit.enabled && defaultOnWiringAudit.findings.length > 0
+    ? defaultOnWiringAudit.findings.map((f) => `default-on-wiring: ${f.message}`)
+    : [];
+  checks.push({ name: "default-on-wiring", ok: defaultOnWiringFindings.length === 0 });
+  if (defaultOnWiringFindings.length > 0 && !defaultOnWiringAudit.ok) {
+    for (const line of defaultOnWiringFindings) failures.push(line);
+  }
+
   // 6b. Declarative audit.customChecks[] hooks (argv-only, fail-closed).
   // Required failures are hard failures; optional failures are advisory WARN by default
   // and promoted to hard failures under --strict (handled inside runCustomAuditChecks).
@@ -4259,6 +4281,7 @@ function runInvariantStage(repoRoot, cfg, { strict = false, redactPaths = false,
     ...(agentsHygieneFindings.length > 0 && agentsHygieneAudit.ok ? agentsHygieneFindings : []),
     ...(skillSpecFindings.length > 0 && skillSpecAudit.ok ? skillSpecFindings : []),
     ...(promptHygieneFindings.length > 0 && promptHygieneAudit.ok ? promptHygieneFindings : []),
+    ...(defaultOnWiringFindings.length > 0 && defaultOnWiringAudit.ok ? defaultOnWiringFindings : []),
     ...customAdvisoryFindings,
     ...(unknownConfigFindings.length > 0 && !strict ? unknownConfigFindings : []),
   ];
@@ -4277,7 +4300,7 @@ function runInvariantStage(repoRoot, cfg, { strict = false, redactPaths = false,
     name: "Formal Invariants & Safety Checks",
     status,
     durationMs: Date.now() - started,
-    detail: `${detailBase}; requirementBlocks=${reqAudit.findings.length}; livingDocs=${livingFindings.length}; duplicateSkillDirs=${dupSkillFindings.length}; agentsMdHygiene=${agentsHygieneFindings.length}; skillSpecHygiene=${skillSpecFindings.length}; promptHygiene=${promptHygieneFindings.length}; customChecks=${customAudit.checks.length}; unknownConfigKeys=${unknownConfigFindings.length}`,
+    detail: `${detailBase}; requirementBlocks=${reqAudit.findings.length}; livingDocs=${livingFindings.length}; duplicateSkillDirs=${dupSkillFindings.length}; agentsMdHygiene=${agentsHygieneFindings.length}; skillSpecHygiene=${skillSpecFindings.length}; promptHygiene=${promptHygieneFindings.length}; default-on-wiring=${defaultOnWiringFindings.length}; customChecks=${customAudit.checks.length}; unknownConfigKeys=${unknownConfigFindings.length}`,
     metrics: {
       total: checks.length,
       passed: passedCount,
@@ -4293,6 +4316,8 @@ function runInvariantStage(repoRoot, cfg, { strict = false, redactPaths = false,
       promptHygiene: promptHygieneFindings.length,
       promptHygieneFiles: promptHygieneAudit.filesScanned,
       promptHygieneCards: promptHygieneAudit.cardsScanned,
+      defaultOnWiring: defaultOnWiringFindings.length,
+      defaultOnWiringFiles: defaultOnWiringAudit.filesScanned,
       customChecks: customAudit.checks.length,
       customCheckFailures,
       customCheckWarnings,
@@ -4304,6 +4329,7 @@ function runInvariantStage(repoRoot, cfg, { strict = false, redactPaths = false,
     agentsMdHygiene: agentsHygieneAudit,
     skillSpecHygiene: skillSpecAudit,
     promptHygiene: promptHygieneAudit,
+    defaultOnWiring: defaultOnWiringAudit,
     customChecks: customAudit,
     findings,
   };

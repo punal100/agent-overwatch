@@ -450,7 +450,7 @@ export function runCli(argv = process.argv.slice(2), { log = console.log, err = 
   let harness = null;
   let withDocs = sub === "init" || sub === "adopt";
   let withTests = sub === "init" || sub === "adopt";
-  let includeLegacy = false;
+  let includeLegacy = false; // default-on-allow: legacy non-T3 tools require explicit --include-legacy opt-in
   let force = false;
   let dryRun = undefined;
   let apply = false;

@@ -16,7 +16,7 @@ Act as an independent, read-only adversarial verifier. Inspect evidence, attempt
 ## Mandatory Verifier Gates
 
 - **Omission Audit:** Compare the full request, brief, and acceptance criteria against the actual diff and artifacts. List every missing, partial, deferred, or silently substituted item and confirm `RESEARCH_EVIDENCE` / `RESEARCH_NEEDED:` coverage.
-- **Wiring & Default-Path Check:** Trace each new or changed feature from its entry point through the default invocation path to user-visible behavior, config defaults, help text, and tests. Flag dead code, unwired flags, direct-path-only implementations, or behavior that only works with a non-default option.
+- **Wiring & Default-Path Check:** Trace each new or changed feature from its entry point through the default invocation path to user-visible behavior, config defaults, help text, and tests. Operator-mandated production features must default ON once verified; reject parking core wiring behind `default = false` or a legacy dual-path unless the operator explicitly asked for opt-in. Flag dead code, unwired flags, direct-path-only implementations, opt-in-only rollout, or behavior that only works with a non-default option, and require default-path non-mocked E2E proof.
 - **Fresh-Artifact Check:** Verify tests, audit reports, generated files, and performance numbers were produced from the current tree after the latest change. Check timestamps, commit SHA, exit codes, and line/byte counts; reject stale or copied evidence.
 
 ## Static Gates

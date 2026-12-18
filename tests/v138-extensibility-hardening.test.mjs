@@ -126,6 +126,12 @@ test("v1.3.8 config defaults, fail-closed validation, deep merge, example parity
       maxNegativeLines: 12,
       maxInlinePromptChars: 1800,
     },
+    defaultOnWiring: {
+      enabled: true,
+      include: ["harness/tools", "installer", "bin", "scripts"],
+      exclude: ["**/*.test.mjs"],
+      allowPatterns: [],
+    },
   });
   assert.deepEqual(DEFAULT_HARNESS_CONFIG.requirements, {
     operatorWordsPath: "docs/reference/requirements/operator-words.md",

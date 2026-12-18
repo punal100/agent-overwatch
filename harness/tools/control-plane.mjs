@@ -78,12 +78,17 @@ const NESTED_OBJECT_KEYS = Object.freeze({
   hardcodeAudit: Object.freeze(["enabled", "include", "exclude", "allowPatterns"]),
   requirementBlockAudit: Object.freeze(["enabled", "failOnFindings", "scanPaths", "markers"]),
   privacy: Object.freeze(["allowRules", "ignorePathRegexes"]),
-  audit: Object.freeze(["customChecks", "maxLivingDocBytes", "livingDocs", "maxAgentsMdBytes", "maxSkillLines", "maxSkillBytes", "promptHygiene"]),
+  audit: Object.freeze(["customChecks", "maxLivingDocBytes", "livingDocs", "maxAgentsMdBytes", "maxSkillLines", "maxSkillBytes", "promptHygiene", "defaultOnWiring"]),
   requirements: Object.freeze(["operatorWordsPath", "archiveDir", "requirementDir", "goalPromptsPath", "ignorePathRegexes"]),
   drive: Object.freeze(["midwaveLagWarnHours"]),
   sessionHealth: Object.freeze(["maxCronRuns", "maxCronItems", "protectedCronWorktreeBranches"]),
 });
 const PROMPT_HYGIENE_OBJECT_KEYS = Object.freeze(["enabled", "foreignProjectTerms", "maxNegativeConstraintRatio", "maxNegativeLines", "maxInlinePromptChars"]);
+const DEFAULT_ON_WIRING_OBJECT_KEYS = Object.freeze(["enabled", "include", "exclude", "allowPatterns"]);
+const AUDIT_NESTED_OBJECT_KEYS = Object.freeze({
+  promptHygiene: PROMPT_HYGIENE_OBJECT_KEYS,
+  defaultOnWiring: DEFAULT_ON_WIRING_OBJECT_KEYS,
+});
 const VERIFY_HOOK_KEYS = Object.freeze([
   "name",
   "command",
@@ -223,20 +228,19 @@ export function detectUnknownConfigKeys(rawConfig, defaultConfig = DEFAULT_HARNE
     const defaultNested = isPlainObject(baseConfig[nestedKey]) ? Object.keys(baseConfig[nestedKey]) : [];
     const allowedNested = new Set([...defaultNested, ...NESTED_OBJECT_KEYS[nestedKey]]);
     collectUnknownKeys(nestedValue, allowedNested, nestedKey, findings);
-    if (
-      nestedKey === "audit"
-      && isPlainObject(nestedValue.promptHygiene)
-      && allowedNested.has("promptHygiene")
-    ) {
-      const defaultPromptHygieneKeys = isPlainObject(baseConfig.audit) && isPlainObject(baseConfig.audit.promptHygiene)
-        ? Object.keys(baseConfig.audit.promptHygiene)
-        : [];
-      collectUnknownKeys(
-        nestedValue.promptHygiene,
-        new Set([...defaultPromptHygieneKeys, ...PROMPT_HYGIENE_OBJECT_KEYS]),
-        "audit.promptHygiene",
-        findings,
-      );
+    if (nestedKey === "audit") {
+      for (const [subKey, subKeys] of Object.entries(AUDIT_NESTED_OBJECT_KEYS)) {
+        if (!isPlainObject(nestedValue[subKey]) || !allowedNested.has(subKey)) continue;
+        const defaultSubKeys = isPlainObject(baseConfig.audit) && isPlainObject(baseConfig.audit[subKey])
+          ? Object.keys(baseConfig.audit[subKey])
+          : [];
+        collectUnknownKeys(
+          nestedValue[subKey],
+          new Set([...defaultSubKeys, ...subKeys]),
+          `audit.${subKey}`,
+          findings,
+        );
+      }
     }
     for (const [arrayKey, itemKeys] of Object.entries(ARRAY_ITEM_KEYS)) {
       if (!allowedNested.has(arrayKey) || !Array.isArray(nestedValue[arrayKey])) continue;

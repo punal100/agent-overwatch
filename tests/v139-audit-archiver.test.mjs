@@ -687,6 +687,12 @@ test("v1.3.10 Slice 2: auditPromptHygiene passes this repository cleanly and con
     maxNegativeLines: 12,
     maxInlinePromptChars: 1800,
   });
+  assert.deepEqual(DEFAULT_HARNESS_CONFIG.audit.defaultOnWiring, {
+    enabled: true,
+    include: ["harness/tools", "installer", "bin", "scripts"],
+    exclude: ["**/*.test.mjs"],
+    allowPatterns: [],
+  });
   assert.deepEqual(DEFAULT_HARNESS_CONFIG.sessionHealth, {
     maxCronRuns: 100,
     maxCronItems: 1500,
@@ -699,7 +705,7 @@ test("v1.3.10 Slice 2: auditPromptHygiene passes this repository cleanly and con
   assert.deepEqual(example.audit, DEFAULT_HARNESS_CONFIG.audit);
   assert.deepEqual(example.sessionHealth, DEFAULT_HARNESS_CONFIG.sessionHealth);
   const cfgDoc = fs.readFileSync(path.join(REPO_ROOT, "docs", "reference", "configuration.md"), "utf8");
-  for (const key of ["audit.promptHygiene", "sessionHealth", "maxCronRuns", "maxCronItems", "protectedCronWorktreeBranches", "maxNegativeConstraintRatio", "maxNegativeLines", "maxInlinePromptChars"]) {
+  for (const key of ["audit.promptHygiene", "audit.defaultOnWiring", "sessionHealth", "maxCronRuns", "maxCronItems", "protectedCronWorktreeBranches", "maxNegativeConstraintRatio", "maxNegativeLines", "maxInlinePromptChars"]) {
     assert.equal(cfgDoc.includes(key), true, `configuration reference must document ${key}`);
   }
 

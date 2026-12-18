@@ -6,7 +6,7 @@ Load this reference when running a full adversarial audit, checking documentatio
 
 - **Boundaries and inputs:** empty lists, missing files, huge inputs, duplicate names, null or malformed config, and values exactly at each threshold.
 - **Filesystem safety:** symlink escapes, path traversal, case collisions, Windows and POSIX path parity, read-only targets, and partial writes.
-- **Behavior and wiring:** default-path reachability, fail-closed behavior on invalid input, idempotent repeat runs, rollback or backup behavior, and clear exit codes.
+- **Behavior and wiring:** default-path reachability, Default-ON production wiring (operator-mandated features default ON once verified; parked `default = false` or legacy dual-path opt-in is a blocker unless the operator explicitly requested opt-in), default-path non-mocked E2E proof, fail-closed behavior on invalid input, idempotent repeat runs, rollback or backup behavior, and clear exit codes.
 - **Error handling:** error classification, retry bounds, secret and path redaction, no credential exposure, and no swallowed failures.
 - **Tests and claims:** tests actually assert the claimed behavior; old passing tests still cover the old contract; no skipped, mocked, or stale evidence is presented as complete.
 - **Scope:** unrelated files untouched, generated artifacts accounted for, and no private paths, hostnames, provider/model slugs, or credentials in tracked files.
@@ -27,7 +27,7 @@ Return exactly one top-level verdict token: `APPROVE_MERGE`, `APPROVE_RELEASE`, 
 - `scope`: commit SHA, diff range, or artifact identifier reviewed.
 - `gates`: list of each gate run, command, exit code, and PASS/FAIL/WARN result.
 - `omissionAudit`: missing, partial, deferred, or substituted items with citations.
-- `wiringCheck`: default-path trace result and any unwired or dead paths.
+- `wiringCheck`: default-path trace result, whether operator-mandated features default ON once verified (parked `default = false` or legacy dual-path opt-in flagged unless operator-requested), default-path E2E proof, and any unwired or dead paths.
 - `freshArtifacts`: artifact paths, timestamps, and whether they match the current tree.
 - `findings`: each finding includes severity, exact `file:line`, evidence, and impact.
 - `blockers`: findings that prevent approval; empty only for `APPROVE_MERGE` or `APPROVE_RELEASE`.

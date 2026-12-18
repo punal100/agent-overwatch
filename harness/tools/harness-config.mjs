@@ -179,7 +179,7 @@ export function isValidManifestRelPath(relKey) {
   return true;
 }
 
-export function resolveToolFilesForCockpit(cockpit = "t3", { includeLegacy = false } = {}) {
+export function resolveToolFilesForCockpit(cockpit = "t3", { includeLegacy = false } = {}) { // default-on-allow: legacy non-T3 tools require explicit --include-legacy opt-in
   if (cockpit === "t3" && !includeLegacy) return [...T3_CORE_TOOL_FILES];
   return [...TOOL_FILES];
 }
@@ -646,6 +646,12 @@ export const DEFAULT_HARNESS_CONFIG = {
       maxNegativeLines: 12,
       maxInlinePromptChars: 1800,
     },
+    defaultOnWiring: {
+      enabled: true,
+      include: ["harness/tools", "installer", "bin", "scripts"],
+      exclude: ["**/*.test.mjs"],
+      allowPatterns: [],
+    },
   },
   forbiddenHarnessTerms: [],
   hardcodeAudit: {
@@ -654,7 +660,7 @@ export const DEFAULT_HARNESS_CONFIG = {
     exclude: ["tests/**", "test/**", "**/*.test.*", "**/*.spec.*", "**/fixtures/**", "docs/**", "examples/**"],
     allowPatterns: [],
   },
-  diataxisEnforce: false,
+  diataxisEnforce: false, // default-on-allow: brownfield repos adopt strict Diataxis incrementally
   diataxisAllowedExtraDirs: ["releases", "progress"],
   maxOperatorWordsBytes: 15360,
   archiveHysteresisBytes: 15360,
@@ -703,7 +709,7 @@ export const DEFAULT_HARNESS_CONFIG = {
   openCodeTransport: "auto",
   openCodeProbeTimeoutMs: 1500,
   openCodeCliTimeoutMs: 60000,
-  swarmEnabled: false,
+  swarmEnabled: false, // default-on-allow: opt-in swarm requires explicit operator enable
   swarmConcurrencyMode: "demand",
   swarmMinConcurrentSessions: null,
   swarmMaxConcurrentSessions: null,
@@ -968,6 +974,33 @@ function validateAuditLivingDocs(auditCfg) {
       const value = promptHygiene[key];
       if (!Number.isInteger(value) || value < 1) {
         configError("INVALID_HARNESS_CONFIG", `audit.promptHygiene.${key} must be a positive integer.`);
+      }
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(auditCfg, "defaultOnWiring")) {
+    const rawDefaultOn = auditCfg.defaultOnWiring;
+    if (!rawDefaultOn || typeof rawDefaultOn !== "object" || Array.isArray(rawDefaultOn)) {
+      configError("INVALID_HARNESS_CONFIG", "audit.defaultOnWiring must be a JSON object.");
+    }
+    const defaultOnWiring = { ...DEFAULT_HARNESS_CONFIG.audit.defaultOnWiring, ...rawDefaultOn };
+    if (typeof defaultOnWiring.enabled !== "boolean") {
+      configError("INVALID_HARNESS_CONFIG", "audit.defaultOnWiring.enabled must be a boolean.");
+    }
+    for (const key of ["include", "exclude", "allowPatterns"]) {
+      if (!Array.isArray(defaultOnWiring[key])) {
+        configError("INVALID_HARNESS_CONFIG", `audit.defaultOnWiring.${key} must be an array of strings.`);
+      }
+      for (const [index, value] of defaultOnWiring[key].entries()) {
+        if (typeof value !== "string" || value.trim().length === 0) {
+          configError("INVALID_HARNESS_CONFIG", `audit.defaultOnWiring.${key}[${index}] must be a non-empty string.`);
+        }
+        if (key === "allowPatterns") {
+          try {
+            new RegExp(value, "i");
+          } catch (err) {
+            configError("INVALID_HARNESS_CONFIG", `audit.defaultOnWiring.allowPatterns[${index}] is an invalid regex: ${err.message}`);
+          }
+        }
       }
     }
   }
@@ -1414,16 +1447,20 @@ export function loadHarnessConfig(repoRoot) {
     return value;
   };
   const mergedAuditBase = mergeNestedDefaults("audit");
-  const mergedAudit = mergedAuditBase && typeof mergedAuditBase === "object" && !Array.isArray(mergedAuditBase)
-    && mergedAuditBase.promptHygiene && typeof mergedAuditBase.promptHygiene === "object" && !Array.isArray(mergedAuditBase.promptHygiene)
-    ? {
-      ...mergedAuditBase,
-      promptHygiene: {
-        ...structuredClone(defaults.audit.promptHygiene),
-        ...structuredClone(mergedAuditBase.promptHygiene),
-      },
+  let mergedAudit = mergedAuditBase;
+  if (mergedAuditBase && typeof mergedAuditBase === "object" && !Array.isArray(mergedAuditBase)) {
+    const mergedAuditNested = { ...mergedAuditBase };
+    for (const nestedKey of ["promptHygiene", "defaultOnWiring"]) {
+      const rawNested = mergedAuditBase[nestedKey];
+      if (rawNested && typeof rawNested === "object" && !Array.isArray(rawNested)) {
+        mergedAuditNested[nestedKey] = {
+          ...structuredClone(defaults.audit[nestedKey]),
+          ...structuredClone(rawNested),
+        };
+      }
     }
-    : mergedAuditBase;
+    mergedAudit = mergedAuditNested;
+  }
   const merged = {
     ...defaults,
     ...structuredClone(userCfg),
