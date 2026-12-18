@@ -1,12 +1,13 @@
 <!-- overwatch:managed:start version="1.3.11" -->
 # Repository Instructions for Coding Agents
 
-T3 Code cockpit (`cockpit: "t3"`, `t3.mode: "mcp"`); project rules untouched. Static rules first; stable prompt prefixes, no volatile dates/counters.
+T3 cockpit (`cockpit: "t3"`, `t3.mode: "mcp"`); project rules kept. Static rules first; stable prefix, no volatile dates/counts
 
 ## Entry & Models
 
-- Precedence: `operator-words.md` > project `AGENTS.md` & `<repo>/.agents/skills/` > global `~/.agents/skills/` > generic defaults. Read `operator-words.md`; record human directives verbatim via `record-prompt.mjs` and commit verbatim before edits; human-only `< 15 KiB`, no AI prose, scaffold if missing, no magic numbers.
-- Models: `overwatch.mjs models --repo . --tier <orchestrator|bulk|verifier-high|verifier-bulk|cron> --json` -> `modelSelection` (`MODEL_TIER_UNRESOLVED`; `OVERWATCH_MODEL_CRON` + `.agent-harness.local.json` override). Never guess models or commit model slugs; `orchestrator_capabilities` = reachability only; never disable OpenCode providers.
+- Precedence: `operator-words.md` > project `AGENTS.md` & `<repo>/.agents/skills/` > global `~/.agents/skills/` > generic defaults. Read `operator-words.md`; record directives verbatim via `record-prompt.mjs`, commit before edits; human-only `< 15 KiB`, no AI prose, scaffold if missing, no magic numbers.
+- Models: `overwatch.mjs models --repo . --tier <orchestrator|bulk|verifier-high|verifier-bulk|cron> --json` -> `modelSelection` (`MODEL_TIER_UNRESOLVED`; `OVERWATCH_MODEL_CRON` + `.agent-harness.local.json` override). Never guess models/commit model slugs; `orchestrator_capabilities` = reachability; never disable OpenCode providers.
+- `/goal`: native in T3 (OpenCode/Codex/Claude); `/goal <pointer>` <=500 chars, <4,000 max; `/goal pause|resume|clear`; Antigravity `[/goal](slashCommand;goal) <Instructions>`.
 - `overwatch.mjs prompt --kind <...> --brief-out .cache/briefs/<lane>.md`; clean `.cache/briefs/` after use.
 
 ## Lean Fast-Ship Rules

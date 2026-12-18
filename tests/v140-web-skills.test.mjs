@@ -305,3 +305,77 @@ test("v1.4.0 verify-release gate enforces tool-agnostic skills, relaxed caps, an
   assert.equal(/harness-upgrade\.md/i.test(readRel("orchestrator/README.md")), false, "orchestrator/README.md must not reference harness-upgrade.md");
   assert.equal(readRel("orchestrator/README.md").includes("six semantic references"), true, "orchestrator/README.md must document the six semantic supervisor references");
 });
+
+test("v1.4.0 /goal parity and high-signal lean fast-ship rules remain across Web skills, role skills, and cron how-to", () => {
+  const skillsDir = path.join(REPO_ROOT, "orchestrator", "skills");
+  const webSkillFiles = walkFiles(skillsDir).filter((f) => f.endsWith(".md"));
+  const webBundle = webSkillFiles.map((f) => fs.readFileSync(f, "utf8")).join("\n");
+  for (const stale of ["does not expand", "No native `/goal` expansion", "/goal` Limitation", "OpenCode uses a structured `Session /goal` block"]) {
+    assert.equal(webBundle.includes(stale), false, `Web skills must not retain stale OpenCode /goal claim "${stale}"`);
+  }
+  const roleSkillsDir = path.join(REPO_ROOT, "harness", "skills");
+  const roleBundle = walkFiles(roleSkillsDir).filter((f) => f.endsWith(".md")).map((f) => fs.readFileSync(f, "utf8")).join("\n");
+  const cronHowTo = readRel("docs/how-to/t3-self-rotation-and-cron.md");
+  for (const [label, text] of [["orchestrator/skills", webBundle], ["harness/skills", roleBundle], ["docs/how-to/t3-self-rotation-and-cron.md", cronHowTo]]) {
+    assertContainsAll(label, text, [
+      "T3 Code natively supports `/goal` on OpenCode, Codex, and Claude",
+      "/goal <pointer>",
+      "<=500",
+      "4,000",
+      "[/goal](slashCommand;goal)",
+      "/goal pause",
+      "/goal resume",
+      "/goal clear",
+      "Objective, Target",
+      "Constraints",
+      "Completion Conditions",
+    ]);
+  }
+  assertContainsAll("orchestrator/skills high-signal bundle", webBundle, [
+    "confirm successor running via `t3_thread_list` before settle",
+    "default = false",
+    "legacy dual-path",
+    "default-path",
+    "E2E",
+    "content-anchored",
+    "git ls-files",
+    ".cache/build-stamp.json",
+    "artifact SHA-256",
+    "remote GPU",
+    "local host",
+    "broken binary",
+    "halt queued GPU runs",
+    "pre-staged",
+    "2 consecutive turns",
+    "VIOLATION_ESCALATION_REQUIRED",
+    "bounded cleanup worker",
+    "Cold-Start Launchability",
+    "Anti-Substitution",
+    "PARTIAL",
+    "flatline",
+    "< 2%",
+    "> 10 min",
+    "< 2 min",
+    "fast-subset preflight",
+    "SCCACHE_DIR",
+    "RUSTC_WRAPPER",
+    "CMAKE_*_COMPILER_LAUNCHER",
+    "GRADLE_USER_HOME",
+    "CARGO_TARGET_DIR",
+    "GOCACHE",
+    "t3_mcp_servers_read",
+    "free-only",
+    "hotspot config files",
+    ".cache/briefs/",
+    "PYTHONUTF8",
+    "PYTHONIOENCODING",
+    "RESEARCH_EVIDENCE",
+    "RESEARCH_NEEDED",
+    "Pitfalls",
+    "EMPTY_LIST_ABORT",
+    "--min-files 10",
+    "--max-mib 250",
+    "--prune-remote",
+    "--max-delete-pct 5",
+  ]);
+});
