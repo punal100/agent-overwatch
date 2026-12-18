@@ -25,9 +25,9 @@ Follow the sole-owner `t3-code-agent` rules for `mode: "steer"` and `t3_queue` c
 ## Worktree Budget & Sequential Integration
 
 - Cap parallel feature worktrees at `<=3` disjoint vertical slices; avoid file-level micro-splits that force glue lanes and add integration overhead.
-- Assign single-owner hotspot config files (`package.json`, `CMakeLists.txt`, schemas, lockfiles) to one slice so merges stay conflict-free.
+- Assign single-owner hotspot config files (`package.json`, build configs, schemas, lockfiles) to one slice so merges stay conflict-free.
 - Merge dependency-ordered and sequentially: foundation slice first, then rebase and verify dependent slices against the updated base.
-- Keep frontend and backend remote build locks separate so parallel builds never contend on one remote lock.
+- When separate frontend/backend or multiple remote build queues exist, keep their remote build locks separate so parallel builds never contend on one remote lock.
 - Clean `.cache/briefs/` after each wave completes or is archived.
 
 ## Rotation, Cron & Anti-Polling Checklist
@@ -46,8 +46,8 @@ Follow the sole-owner `t3-code-agent` rules for `mode: "steer"` and `t3_queue` c
 
 - Keep prompts pointer-based: details stay in `.cache/briefs/<lane>.md`, while launch and steer messages stay `< 1,500` chars; clean `.cache/briefs/` after use.
 - Keep delta-only supervision replies `<= 12-15` lines, use `Always allow` on Turn 1, and keep handoffs `<= 20` lines to prevent `100+`-click approval churn and early context rot; `<= 40`-line `_handoff/HANDOFF.md`.
-- Inner-loop checks stay `< 5s`: `git diff --check`, privacy scan, targeted tests for touched modules, verbatim `operator-words.md` check. Heavy `audit --strict`, `doctor --strict`, Diataxis, and Drive workspace scans run only at explicit milestone/release; milestone/release also verifies target-host runtime proof (`runtimeProof.hosts`/Compute Lease, GPU/CUDA/TRT utilization, fail closed on `RUNTIME_CPU_FALLBACK`), Never-Blame-Input raw artifacts, and cold-start launchability (bootstrap, live server, fresh UI/output).
-- Keep `_handoff/HANDOFF.md` compact and link to durable artifacts instead of pasting logs; verify raw `.md` `INDEX.md` + mandatory `docs/` only at milestone/release.
-- Treat `DRIVE_CODE_MIDWAVE_LAG` as advisory when clean `< 6h`, escalating to `DRIVE_CODE_STALE_HEAD` at `>= 6h` and `DRIVE_CODE_RECEIPT_STALE` at `>= 24h`.
+- Inner-loop checks stay `< 5s`: `git diff --check`, privacy scan, targeted tests for touched modules, verbatim `operator-words.md` check. Heavy `audit --strict`, `doctor --strict`, Diataxis, and Drive workspace scans run only at explicit milestone/release; milestone/release also verifies target-host runtime proof (`runtimeProof.hosts`/Compute Lease, required runtime capability utilization when declared, fail closed on `RUNTIME_CPU_FALLBACK`), Never-Blame-Input raw artifacts, and cold-start launchability (real end-to-end startup/execution for the project type; fresh UI/output when UI exists).
+- Keep `_handoff/HANDOFF.md` compact and link to durable artifacts instead of pasting logs; when project uses Drive/rclone, verify raw `.md` `INDEX.md` + mandatory `docs/` only at milestone/release.
+- When project uses Drive/rclone, treat `DRIVE_CODE_MIDWAVE_LAG` as advisory when clean `< 6h`, escalating to `DRIVE_CODE_STALE_HEAD` at `>= 6h` and `DRIVE_CODE_RECEIPT_STALE` at `>= 24h`.
 - Sync the five `overwatch-*` role skills with `agent-overwatch skills sync`, resolve `duplicate-skill-dirs` findings, and run `overwatch.mjs archive` before living docs bloat.
 - Report only commands actually run, their exit codes, and artifact paths relative to the repository.

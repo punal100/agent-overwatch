@@ -27,7 +27,7 @@ Every project workspace uses seven parts under `Projects/<Project>/`:
 
 ## Read-Only Workspace Hygiene Audit
 
-Run the read-only workspace audit against `<remote>:<project>` with `--max-doc-bytes 51200 --max-dir-files 25 --strict --json`; it calls only `rclone lsjson --recursive` and never writes, moves, or deletes on Drive. Offline fixture mode feeds a `lsjson` snapshot to `auditDriveWorkspace(snapshot, opts)` for tests; keep this audit on milestone/release gates rather than per-commit ceremony (routine inner loop <5s stays `git diff --check`, privacy scan, targeted tests, verbatim `operator-words.md`).
+Run the read-only workspace audit against `<remote>:<project>` with `--max-doc-bytes 51200 --max-dir-files 25 --strict --json`; it calls only `rclone lsjson --recursive` and never writes, moves, or deletes on Drive. Offline fixture mode feeds a `lsjson` snapshot to `auditDriveWorkspace(snapshot, opts)`; keep this audit on milestone/release gates, not per-commit ceremony (routine inner loop <5s stays `git diff --check`, privacy scan, targeted tests, verbatim `operator-words.md`).
 
 Advisory default (exit `0`); strict exits non-zero on findings:
 
@@ -47,7 +47,7 @@ A clean-tree receipt is required before any rotation or handoff. `.cache/drive-s
 Legacy receipts without `schemaVersion` normalize to v1 on read (missing optional keys default safely), migrate atomically on the next successful sync, and wakeups warn instead of crashing on malformed or partially written receipts. A failed or truncated write preserves previous bytes and never leaves a half-written receipt.
 
 - `_DRIVE_SYNC_RECEIPT.json` is uploaded via `rclone copyto` only after the source copy completes; missing, stale, or mismatched receipt is a `DRIVE_RECEIPT` failure.
-- `--allow-dirty` annotates `dirty: true`; `--no-receipt` skips the write explicitly; `--skip-rclone-check` is for offline fixtures only. Dirty tracked files abort with `DIRTY_TREE_ABORT` even under `--force`; never claim `HEAD` parity from uncommitted edits labeled committed `HEAD`. Legacy receipts normalize to v1 while keeping `headSha`/`head` aliases readable.
+- `--allow-dirty` annotates `dirty: true`; `--no-receipt` skips the write explicitly; `--skip-rclone-check` is for offline fixtures only. Dirty tracked files abort with `DIRTY_TREE_ABORT` even under `--force`; never claim `HEAD` parity from uncommitted edits labeled committed `HEAD`.
 
 ## Atomic Bundle Markers
 
@@ -67,4 +67,4 @@ Legacy receipts without `schemaVersion` normalize to v1 on read (missing optiona
 - Every wakeup checks `INDEX.md` freshness (`24h` mtime or declared timestamp, live `HEAD <sha>`, active session topology), receipt `head` parity, and bundle completeness; heavy workspace scans wait for explicit milestone/release gates.
 - Flag stale `INDEX.md`/`code/`, empty `snapshots/` after a major milestone, dirty or unreceipted sync, and unreceipted uploads directly as `VIOLATION`; fail closed on mismatch by pausing dispatch/rotation, refreshing through the local harness, and re-running project gates before resuming.
 - Confirm `_COMPLETE.json` exists on the newest `results/` and `snapshots/` bundles; upload the marker last and never leave an empty milestone snapshot directory.
-- **Anti-drift escalation:** when the same `VIOLATION` repeats across 2 consecutive turns (for example `DRIVE_NON_MARKDOWN_DOC` or stale `research/`), record it (`VIOLATION_ESCALATION_REQUIRED` at streak `>= 2`) and dispatch a bounded cleanup worker instead of re-reporting. Before milestone/release sign-off require fresh rendered UI/output artifacts uploaded with automated bootstrap and live server proof (cold-start launchability), not just green unit tests; verify target-host runtime proof (`runtimeProof.hosts`, fail closed on `RUNTIME_CPU_FALLBACK`) and Never-Blame-Input raw artifact checks; keep `operator-words.md` human-only verbatim and privacy leaks/personal paths out of tracked files.
+- **Anti-drift escalation:** repeat a `VIOLATION` across 2 consecutive turns (e.g. `DRIVE_NON_MARKDOWN_DOC` or stale `research/`) with `VIOLATION_ESCALATION_REQUIRED` at streak `>= 2` and dispatch a bounded cleanup worker instead of re-reporting. Before milestone/release sign-off require fresh rendered UI/output artifacts when UI/visual output exists, with real end-to-end startup/execution proof (cold-start launchability), not just green unit tests; when hosts/capabilities are declared, verify every declared host on target without local/degraded fallback (`runtimeProof.hosts`, fail closed on `RUNTIME_CPU_FALLBACK`) and Never-Blame-Input raw inputs/artifacts/logs; keep `operator-words.md` human-only verbatim and privacy leaks/personal paths out of tracked files.

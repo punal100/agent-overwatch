@@ -140,11 +140,11 @@ function parseCliJson(res) {
 
 test("v1.3.11 runtimeProof config: locked defaults, template parity, fail-closed validation, deep merge, and unknown keys", () => {
   const expectedDefault = {
-    enabled: true,
+    enabled: false,
     hosts: [],
-    requireAccelerator: true,
-    requiredRuntimes: ["gpu", "cuda", "trt"],
-    minGpuUtilizationPercent: 1,
+    requireAccelerator: false,
+    requiredRuntimes: [],
+    minGpuUtilizationPercent: 0,
     proofPath: ".cache/overwatch-runtime-proof.json",
     maxProofAgeHours: 24,
   };
@@ -174,7 +174,6 @@ test("v1.3.11 runtimeProof config: locked defaults, template parity, fail-closed
     { hosts: [""] },
     { hosts: ["  padded  "] },
     { hosts: [42] },
-    { requiredRuntimes: [] },
     { requiredRuntimes: "gpu" },
     { requiredRuntimes: [""] },
     { requiredRuntimes: [1] },
@@ -246,7 +245,7 @@ test("v1.3.11 buildRuntimeProofReport: disabled or empty hosts are skipped clean
     fs.mkdirSync(repo, { recursive: true });
     const skipped = buildRuntimeProofReport(repo, { runtimeProof: proofConfig(), nowMs: NOW_MS });
     assert.deepEqual(skipped, {
-      enabled: true,
+      enabled: false,
       configured: false,
       declaredHosts: [],
       hosts: [],
@@ -255,6 +254,13 @@ test("v1.3.11 buildRuntimeProofReport: disabled or empty hosts are skipped clean
       warnings: [],
       checks: [],
     });
+    const defaulted = buildRuntimeProofReport(repo, { nowMs: NOW_MS });
+    assert.equal(defaulted.enabled, false);
+    assert.equal(defaulted.configured, false);
+    assert.equal(defaulted.status, "not-configured");
+    assert.equal(defaulted.ok, true);
+    assert.deepEqual(defaulted.warnings, []);
+    assert.deepEqual(defaulted.checks, []);
     const disabled = buildRuntimeProofReport(repo, {
       runtimeProof: proofConfig({ enabled: false, hosts: ["compute-a"] }),
       nowMs: NOW_MS,
@@ -280,7 +286,7 @@ test("v1.3.11 buildRuntimeProofReport: good proof across declared hosts passes, 
       "compute-a": proofEntry(),
       "compute-b": proofEntry({ checkedAt: new Date(NOW_MS - 23 * 3600000).toISOString() }),
     });
-    const cfg = proofConfig({ hosts: ["compute-a", "compute-b"] });
+    const cfg = proofConfig({ enabled: true, hosts: ["compute-a", "compute-b"] });
     const report = buildRuntimeProofReport(repo, { runtimeProof: cfg, nowMs: NOW_MS });
     assert.equal(report.enabled, true);
     assert.equal(report.configured, true);
@@ -295,7 +301,7 @@ test("v1.3.11 buildRuntimeProofReport: good proof across declared hosts passes, 
     ]);
 
     const tolerance = buildRuntimeProofReport(repo, {
-      runtimeProof: proofConfig({ hosts: ["compute-a"] }),
+      runtimeProof: proofConfig({ enabled: true, hosts: ["compute-a"] }),
       nowMs: NOW_MS - 5 * 60000 - 6 * 60000,
     });
     assert.equal(tolerance.ok, false);
@@ -305,7 +311,7 @@ test("v1.3.11 buildRuntimeProofReport: good proof across declared hosts passes, 
       "compute-a": proofEntry({ checkedAt: new Date(NOW_MS + 2 * 60000).toISOString() }),
     });
     const nearFuture = buildRuntimeProofReport(repo, {
-      runtimeProof: proofConfig({ hosts: ["compute-a"] }),
+      runtimeProof: proofConfig({ enabled: true, hosts: ["compute-a"] }),
       nowMs: NOW_MS,
     });
     assert.equal(nearFuture.ok, true);
@@ -316,7 +322,13 @@ test("v1.3.11 buildRuntimeProofReport: missing, invalid, missing-host, local-onl
   withTemp("v1311-runtime-fail-", (dir) => {
     const repo = path.join(dir, "repo");
     fs.mkdirSync(repo, { recursive: true });
-    const cfg = proofConfig({ hosts: ["compute-a"] });
+    const cfg = proofConfig({
+      enabled: true,
+      hosts: ["compute-a"],
+      requireAccelerator: true,
+      requiredRuntimes: ["gpu", "cuda", "trt"],
+      minGpuUtilizationPercent: 1,
+    });
 
     const missing = buildRuntimeProofReport(repo, { runtimeProof: cfg, nowMs: NOW_MS });
     assert.equal(missing.status, "fail");
@@ -351,13 +363,13 @@ test("v1.3.11 buildRuntimeProofReport: missing, invalid, missing-host, local-onl
     fs.rmSync(path.join(repo, PROOF_REL), { recursive: true, force: true });
 
     const escapedPath = buildRuntimeProofReport(repo, {
-      runtimeProof: proofConfig({ hosts: ["compute-a"], proofPath: "../outside-proof.json" }),
+      runtimeProof: proofConfig({ enabled: true, hosts: ["compute-a"], proofPath: "../outside-proof.json" }),
       nowMs: NOW_MS,
     });
     assert.equal(escapedPath.ok, false);
     assert.deepEqual(escapedPath.warnings, ["RUNTIME_PROOF_INVALID"]);
 
-    const twoHostsCfg = proofConfig({ hosts: ["compute-a", "compute-b"] });
+    const twoHostsCfg = proofConfig({ enabled: true, hosts: ["compute-a", "compute-b"] });
     writeProof(repo, { local: proofEntry() });
     const localOnly = buildRuntimeProofReport(repo, { runtimeProof: twoHostsCfg, nowMs: NOW_MS });
     assert.equal(localOnly.ok, false);
@@ -393,7 +405,13 @@ test("v1.3.11 buildRuntimeProofReport: missing, invalid, missing-host, local-onl
 
     writeProof(repo, { "compute-a": proofEntry({ gpuUtilizationPercent: 4 }) });
     const minIdle = buildRuntimeProofReport(repo, {
-      runtimeProof: proofConfig({ hosts: ["compute-a"], minGpuUtilizationPercent: 5 }),
+      runtimeProof: proofConfig({
+        enabled: true,
+        hosts: ["compute-a"],
+        requireAccelerator: true,
+        requiredRuntimes: ["gpu", "cuda", "trt"],
+        minGpuUtilizationPercent: 5,
+      }),
       nowMs: NOW_MS,
     });
     assert.equal(minIdle.ok, false);
@@ -430,6 +448,63 @@ test("v1.3.11 buildRuntimeProofReport: missing, invalid, missing-host, local-onl
   });
 });
 
+test("v1.4.0 runtimeProof enforces generic declared capabilities and requires accelerator checks only when declared", () => {
+  withTemp("v1311-runtime-generic-", (dir) => {
+    const repo = path.join(dir, "repo");
+    fs.mkdirSync(repo, { recursive: true });
+    const checkedAt = new Date(NOW_MS - 5 * 60000).toISOString();
+    writeJson(repo, PROOF_REL, {
+      schemaVersion: 1,
+      hosts: {
+        "node-host": {
+          checkedAt,
+          runtimes: { node: true, docker: true },
+        },
+      },
+    });
+    const cfg = proofConfig({ enabled: true, hosts: ["node-host"], requiredRuntimes: ["node", "docker"] });
+    const passed = buildRuntimeProofReport(repo, { runtimeProof: cfg, nowMs: NOW_MS });
+    assert.equal(passed.status, "pass");
+    assert.equal(passed.ok, true);
+    assert.deepEqual(passed.warnings, []);
+    assert.deepEqual(passed.checks.map((check) => [check.host, check.ok, check.problems]), [["node-host", true, []]]);
+
+    writeJson(repo, PROOF_REL, {
+      schemaVersion: 1,
+      hosts: {
+        "node-host": {
+          checkedAt,
+          runtimes: { node: true, docker: false },
+        },
+      },
+    });
+    const missing = buildRuntimeProofReport(repo, { runtimeProof: cfg, nowMs: NOW_MS });
+    assert.equal(missing.ok, false);
+    assert.deepEqual(missing.warnings, ["RUNTIME_ACCELERATOR_UNLINKED"]);
+    assert.match(missing.checks[0].problems[0].message, /docker/);
+
+    // declared "gpu" capability triggers accelerator checks even when requireAccelerator is false
+    writeJson(repo, PROOF_REL, {
+      schemaVersion: 1,
+      hosts: {
+        "node-host": {
+          checkedAt,
+          device: "Synthetic Device 1",
+          runtimes: { gpu: true },
+          gpuUtilizationPercent: 0,
+          cpuFallback: true,
+        },
+      },
+    });
+    const gpu = buildRuntimeProofReport(repo, {
+      runtimeProof: proofConfig({ enabled: true, hosts: ["node-host"], requiredRuntimes: ["gpu"] }),
+      nowMs: NOW_MS,
+    });
+    assert.equal(gpu.ok, false);
+    assert.deepEqual([...new Set(gpu.warnings)].sort(), ["RUNTIME_CPU_FALLBACK", "RUNTIME_GPU_IDLE"]);
+  });
+});
+
 test("v1.3.11 wakeup runtimeProof wiring: skipped clean, good pass, and fail-closed critical even without --strict", async () => {
   await withTemp("v1311-runtime-wakeup-", async (dir) => {
     const repo = tempGitRepo(dir, "repo");
@@ -455,7 +530,7 @@ test("v1.3.11 wakeup runtimeProof wiring: skipped clean, good pass, and fail-clo
       cockpit: "t3",
       t3: { mode: "mcp" },
       minSystemFreeGiB: 0.001,
-      runtimeProof: { hosts: ["compute-a"] },
+      runtimeProof: { enabled: true, hosts: ["compute-a"], requireAccelerator: true },
     });
     writeJson(repo, PROOF_REL, {
       schemaVersion: 1,

@@ -33,7 +33,7 @@ If a native messaging path (for example T3 Code) becomes available, stop the wat
 ## Writer Discipline
 
 - One writer per worktree. Parallel work runs in isolated `git worktree` checkouts (`<=3` disjoint vertical slices, never file-level micro-splits); read-only scouts may run in parallel anywhere.
-- Enforce single-owner hotspot config files (`package.json`, `CMakeLists.txt`, schemas), dependency-ordered sequential merges, separate frontend/backend remote build locks, and `.cache/briefs/` cleanup after use.
+- Enforce single-owner hotspot config files (`package.json`, build configs, schemas), dependency-ordered sequential merges, separate frontend/backend remote build locks when separate frontend/backend or multiple remote build queues exist, and `.cache/briefs/` cleanup after use.
 - Pin the model and verify it at launch. Never let a harness silently fall back to a catalog default; never commit model slugs.
 - A read-only scout that writes files invalidates its findings; discard them and re-audit with the task-first L3 verifier.
 
@@ -50,7 +50,7 @@ If a native messaging path (for example T3 Code) becomes available, stop the wat
 - **Privacy:** never commit real paths, usernames, hostnames, Drive IDs, environment IDs, or private model/router flags. Use `<REPO_PATH>`, `<provider-id>`, `<model-slug>`, and `provider/model#variant` placeholders; keep tracked files privacy-clean.
 - **Verification:** each commit/merge runs the `<5s` inner loop: `git diff --check`, privacy scan (`node scripts/agent/privacy-scan.mjs --repo .`), targeted tests for touched modules, and the verbatim `operator-words.md` check. Heavy `npm test`, `npm run audit:docs`, `npm run pack:check`, and `npm run release:check` (releases) run only at explicit milestone/release, never per-commit ceremony. Skip per-branch read-only verifiers on <=5 files, doc/comment-only, conflict syncs, and R2+ fixups; merge on green compiled/targeted tests. Single task-first L3 review at milestone/release/UI blocks ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF production code, privacy/frozen-surface leaks, or merge conflicts (never comments/doc phrasing).
 - **Fresh artifacts:** track content-anchored proof - tracked-source mtime <= binary mtime via `git ls-files` (excluding generated build manifests) plus `.cache/build-stamp.json` input tree/dirty hash and artifact SHA-256; never walk gitignored paths or stamp only HEAD SHA.
-- **Fidelity:** placeholders, mocked services, trimmed datasets, and synthetic fixtures are `PARTIAL`, not `DONE`, until the operator signs off.
+- **Fidelity:** placeholders, mocked services, trimmed or synthetic datas, and synthetic fixtures are `PARTIAL`, not `DONE`, until the operator signs off.
 
 ## Helper Commands
 

@@ -237,6 +237,7 @@ test("P12 Lane B unknown config keys detect top-level, nested, and array-item ty
         maxConcurrant: 2,
       },
     ],
+    buildGateScripts: [{ command: "node", args: ["-v"], withSourceDirr: true }],
     cmakeGateScripts: [{ script: "gate.cmake", withSourceDir: true, withSourceDirr: false }],
     privacyAllow: [
       { file: "tests/a.mjs", pattern: "synthetic", kinds: ["github-token"], reason: "fixture", patern: "typo" },
@@ -254,12 +255,15 @@ test("P12 Lane B unknown config keys detect top-level, nested, and array-item ty
   assert.ok(byPath["hardcodeAudit.enabeld"]);
   assert.ok(byPath["requirementBlockAudit.markres"]);
   assert.ok(byPath["swarmRoles[0].maxConcurrant"]);
+  assert.ok(byPath["buildGateScripts[0].withSourceDirr"]);
   assert.ok(byPath["cmakeGateScripts[0].withSourceDirr"]);
   assert.ok(byPath["privacyAllow[0].patern"]);
   assert.equal(result.unknownKeys.some((entry) => entry.path.startsWith("verifyHooks[1]")), false);
   assert.equal(result.unknownKeys.some((entry) => entry.path === "swarmRoles[0].providerID"), false);
 
   assert.deepEqual(detectUnknownConfigKeys(DEFAULT_HARNESS_CONFIG), { ok: true, unknownKeys: [] });
+  assert.deepEqual(detectUnknownConfigKeys({ buildGateScripts: [{ command: "node", args: ["-v"], withSourceDir: true }] }), { ok: true, unknownKeys: [] });
+  assert.deepEqual(detectUnknownConfigKeys({ cmakeGateScripts: [{ script: "legacy.cmake", withSourceDir: false }] }), { ok: true, unknownKeys: [] });
   const actualRaw = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, ".agent-harness.json"), "utf8"));
   assert.deepEqual(detectUnknownConfigKeys(actualRaw), { ok: true, unknownKeys: [] });
   assert.equal(detectUnknownConfigKeys(null).ok, true);

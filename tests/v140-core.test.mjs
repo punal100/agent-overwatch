@@ -162,9 +162,9 @@ test("v1.4.0 fresh-artifact: content-anchored stamp, gitignored immunity, mtime/
     initRepo(repo, {
       "src/a.txt": "alpha\n",
       "src/generated/gen.txt": "generated\n",
-      "CMakeCache.txt": "cache-v1\n",
+      "build/manifest.json": "manifest-v1\n",
       "package-lock.json": "{}\n",
-      "CMakeFiles/obj.cpp": "int x;\n",
+      "generated/out.json": "generated-v1\n",
     });
     const stampRel = BUILD_STAMP_REL;
     const artifactRel = "dist/app.bin";
@@ -175,9 +175,9 @@ test("v1.4.0 fresh-artifact: content-anchored stamp, gitignored immunity, mtime/
     const sourceBaseMtime = 1_700_000_005_000;
     setMtime(sourcePath, sourceBaseMtime);
     setMtime(path.join(repo, "src", "generated", "gen.txt"), 1_700_000_001_000);
-    setMtime(path.join(repo, "CMakeCache.txt"), 1_700_000_001_000);
+    setMtime(path.join(repo, "build", "manifest.json"), 1_700_000_001_000);
     setMtime(path.join(repo, "package-lock.json"), 1_700_000_001_000);
-    setMtime(path.join(repo, "CMakeFiles", "obj.cpp"), 1_700_000_001_000);
+    setMtime(path.join(repo, "generated", "out.json"), 1_700_000_001_000);
     setMtime(path.join(repo, "README.md"), 1_700_000_001_000);
     setMtime(path.join(repo, ".gitignore"), 1_700_000_001_000);
     const artifactMtime = 1_700_000_010_000;
@@ -186,14 +186,17 @@ test("v1.4.0 fresh-artifact: content-anchored stamp, gitignored immunity, mtime/
     const tracked = listTrackedInputFiles(repo);
     assert.equal(tracked.includes("src/a.txt"), true);
     assert.equal(tracked.includes("README.md"), true);
-    assert.equal(tracked.includes("CMakeCache.txt"), false);
+    assert.equal(tracked.includes("build/manifest.json"), false);
     assert.equal(tracked.includes("package-lock.json"), false);
-    assert.equal(tracked.includes("CMakeFiles/obj.cpp"), false);
+    assert.equal(tracked.includes("generated/out.json"), false);
     assert.equal(tracked.includes(stampRel), false);
     assert.equal(tracked.includes("dist/app.bin"), false);
     assert.deepEqual(tracked, [...tracked].sort());
-    for (const pattern of ["compile_commands.json", "package-lock.json", "dist/**", ".cache/**"]) {
+    for (const pattern of ["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "*.tsbuildinfo", "dist/**", "build/**", "out/**", "target/**", ".cache/**", "node_modules/**", "coverage/**", "generated/**"]) {
       assert.equal(DEFAULT_BUILD_EXCLUDE_PATTERNS.includes(pattern), true);
+    }
+    for (const removed of ["compile_commands.json", "CMakeCache.txt", "build.ninja", "CMakeFiles/**"]) {
+      assert.equal(DEFAULT_BUILD_EXCLUDE_PATTERNS.includes(removed), false);
     }
 
     const treeBefore = computeInputTreeHash(repo);
@@ -242,8 +245,9 @@ test("v1.4.0 fresh-artifact: content-anchored stamp, gitignored immunity, mtime/
     assert.equal(fresh.dirty, false);
 
     // Newest gitignored/untracked files and excluded generated manifests never make it stale.
-    setMtime(path.join(repo, "CMakeCache.txt"), artifactMtime + 9000);
+    setMtime(path.join(repo, "build", "manifest.json"), artifactMtime + 9000);
     setMtime(path.join(repo, "package-lock.json"), artifactMtime + 9000);
+    setMtime(path.join(repo, "generated", "out.json"), artifactMtime + 9000);
     const stillFresh = checkFreshArtifact({ repoRoot: repo, artifactPath: artifactRel });
     assert.equal(stillFresh.ok, true, JSON.stringify(stillFresh));
     assert.equal(stillFresh.newestSourcePath, "src/a.txt");
@@ -790,10 +794,11 @@ test("v1.4.0 Lean Fast-Ship prompts preserve caps, ASCII/LF hygiene, privacy, an
     "<=3 disjoint",
     "single-owner hotspot config files",
     "package.json",
-    "CMakeLists.txt",
+    "build configs",
     "schemas",
     "dependency-ordered sequential merges",
     "frontend/backend remote build locks",
+    "when multiple queues exist",
     "clean .cache/briefs/",
   ]) {
     assert.equal(all.includes(token), true, `generated prompt pack missing Lean Fast-Ship token "${token}"`);
@@ -833,15 +838,18 @@ test("v1.4.0 Lean Fast-Ship prompts preserve caps, ASCII/LF hygiene, privacy, an
     "polling loops",
     "single-owner hotspot config files",
     "package.json",
-    "CMakeLists.txt",
+    "build configs",
     "schemas",
     "dependency-ordered sequential merges",
     "frontend/backend remote build locks",
+    "when multiple queues exist",
     "clean .cache/briefs/",
     "cold-start launchability",
     "runtimeProof.hosts",
-    "GPU/CUDA/TRT",
+    "required runtime capabilities",
     "Never-Blame-Input",
+    "real end-to-end startup and execution appropriate to the project type",
+    "fresh rendered UI/output artifacts when UI/visual output exists",
   ]) {
     assert.equal(ws.includes(token), true, `web-schedule full prompt missing ${token}`);
   }
@@ -861,4 +869,71 @@ test("v1.4.0 Lean Fast-Ship prompts preserve caps, ASCII/LF hygiene, privacy, an
   // Mode-neutral / schedule-neutral handoff contract preserved.
   assert.equal(/\btasks?\b|\bchat\s+mode\b/i.test(generatePrompt("web-handoff")), false);
   assert.equal(/\b(wakeup|wake-up|wake up|schedule[ds]?|cron)\b/i.test(generatePrompt("web-handoff")), false);
+});
+
+test("v1.4.0 de-hardcoded defaults: runtimeProof opt-in, forbidden artifact policy opt-in, and generic build gates", async () => {
+  const example = JSON.parse(readRepoFile("harness/templates/.agent-harness.example.json"));
+  assert.deepEqual(DEFAULT_HARNESS_CONFIG.runtimeProof, {
+    enabled: false,
+    hosts: [],
+    requireAccelerator: false,
+    requiredRuntimes: [],
+    minGpuUtilizationPercent: 0,
+    proofPath: ".cache/overwatch-runtime-proof.json",
+    maxProofAgeHours: 24,
+  });
+  assert.deepEqual(example.runtimeProof, DEFAULT_HARNESS_CONFIG.runtimeProof);
+  assert.deepEqual(DEFAULT_HARNESS_CONFIG.forbiddenArtifactExts, []);
+  assert.deepEqual(example.forbiddenArtifactExts, []);
+  assert.deepEqual(DEFAULT_HARNESS_CONFIG.buildGateScripts, []);
+  assert.equal(Object.prototype.hasOwnProperty.call(DEFAULT_HARNESS_CONFIG, "cmakeGateScripts"), false);
+  assert.deepEqual(example.buildGateScripts, []);
+  assert.equal(Object.prototype.hasOwnProperty.call(example, "cmakeGateScripts"), false);
+
+  const { validateHarnessConfig, normalizeBuildGateScripts } = await import("../harness/tools/harness-config.mjs");
+  const { runBuildGates, runCmakeGates, auditDiff } = await import("../harness/tools/audit-guard.mjs");
+  assert.equal(runCmakeGates, runBuildGates, "runCmakeGates must remain a backward-compatible alias of runBuildGates");
+
+  const cfg = structuredClone(DEFAULT_HARNESS_CONFIG);
+  cfg.buildGateScripts = [{ command: process.execPath, args: ["-e", "process.exit(0)"] }];
+  cfg.cmakeGateScripts = [{ script: "legacy-gate.cmake", withSourceDir: true }];
+  validateHarnessConfig(cfg);
+  const normalized = normalizeBuildGateScripts(cfg);
+  assert.equal(normalized.length, 2);
+  assert.equal(normalized[0].command, process.execPath);
+  assert.equal(normalized[1].script, "legacy-gate.cmake");
+  assert.equal(normalized[1].withSourceDir, true);
+  assert.equal(normalized[1].legacyAlias, true);
+
+  const invalid = structuredClone(DEFAULT_HARNESS_CONFIG);
+  invalid.buildGateScripts = [{ withSourceDir: true }];
+  assert.throws(
+    () => validateHarnessConfig(invalid),
+    (err) => err && err.code === "INVALID_HARNESS_CONFIG" && /buildGateScripts\[0\]/.test(err.message),
+  );
+
+  withTemp("v140-build-gates-", (root) => {
+    const repo = path.join(root, "repo");
+    initRepo(repo, {
+      ".agent-harness.json": JSON.stringify({
+        buildGateScripts: [
+          { command: process.execPath, args: ["-e", "require('node:fs').writeFileSync('gate-ran.txt','ok')"] },
+        ],
+      }),
+    });
+    const passed = runBuildGates(repo);
+    assert.equal(passed.length, 1);
+    assert.equal(fs.readFileSync(path.join(repo, "gate-ran.txt"), "utf8"), "ok");
+  });
+
+  withTemp("v140-artifact-policy-", (root) => {
+    const repo = path.join(root, "repo");
+    initRepo(repo, { "weights.onnx": "v1\n", "src/a.txt": "alpha\n" });
+    fs.writeFileSync(path.join(repo, "weights.onnx"), "v2\n", "utf8");
+    const defaultDiff = auditDiff({ repoRoot: repo });
+    assert.deepEqual(defaultDiff.forbiddenArtifacts, [], "default forbiddenArtifactExts policy must be empty");
+    writeFile(repo, ".agent-harness.json", JSON.stringify({ forbiddenArtifactExts: [".onnx"] }));
+    const configuredDiff = auditDiff({ repoRoot: repo });
+    assert.deepEqual(configuredDiff.forbiddenArtifacts, ["weights.onnx"]);
+  });
 });

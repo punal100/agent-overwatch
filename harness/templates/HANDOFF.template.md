@@ -17,7 +17,7 @@
 ## Milestone/Release Evidence (only when applicable)
 - Fast-ship verifier: skip per-branch read-only verifiers on <=5 files, doc/comment-only, conflict syncs, R2+ fixups; merge on green compiled/targeted tests.
 - Single task-first L3 review (`edit: deny`) blocks ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF production code, privacy/frozen-surface leaks, merge conflicts (never comments/doc phrasing).
-- Heavy gates at explicit milestone/release only: `audit --stage all --strict`, `doctor --redact-paths --strict`, Diataxis, Drive workspace scans; Target-Host Runtime Proof (`runtimeProof.hosts`, GPU/CUDA/TRT, fail on `RUNTIME_CPU_FALLBACK`), Never-Blame-Input raw artifacts, Cold-Start Launchability (bootstrap, live server, fresh UI/output), coupled metrics -> `<result or n/a>`.
+- Heavy gates at explicit milestone/release only: `audit --stage all --strict`, `doctor --redact-paths --strict`, Diataxis, Drive workspace scans (when project uses Drive/rclone); Target-Host Runtime Proof (when `runtimeProof.hosts`/required runtime capabilities are declared: every declared host on target, no local/degraded fallback, fail on `RUNTIME_CPU_FALLBACK`), Never-Blame-Input raw inputs/artifacts/logs, Cold-Start Launchability (real end-to-end startup/execution for the project type; fresh rendered UI/output when UI/visual output exists), coupled metrics -> `<result or n/a>`.
 
 ## Key Findings & Ruled-Out Paths
 - `<concise verified fact or dead end with file:line>`
@@ -36,9 +36,9 @@
 | --- | --- | --- | --- | --- |
 | `<session>` | `Main Coordinator Session` | `<harness>` | `<branch>` | `<active / handing off>` |
 | `<companion>` | `<explorer / verifier / writer>` | `<harness>` | `<git worktree>` | `<read-only / single-writer>` |
-- `<=3` disjoint worktrees; single-owner hotspot config files (`package.json`, `CMakeLists.txt`, schemas); dependency-ordered sequential merges; separate frontend/backend remote build locks; clean `.cache/briefs/`.
+- `<=3` disjoint worktrees; single-owner hotspot config files (`package.json`, build configs, schemas); dependency-ordered sequential merges; separate frontend/backend remote build locks when multiple queues exist; clean `.cache/briefs/`.
 
-## Drive Sync Status (milestone/release closeout only; never inner-loop)
+## Drive Sync Status (when project uses Drive/rclone; milestone/release closeout only; never inner-loop)
 - Raw `.md` Drive `INDEX.md` + mandatory `docs/` refreshed `<YYYY-MM-DD HH:MM UTC>` against `HEAD` `<short-sha>`; receipts fresh.
 - Live `code/` synced one-way PC -> Drive via `rclone sync` (primary; `gws` CLI fallback only when `rclone` or remote is unavailable); local git remains the single source of truth.
 - Latest immutable `snapshots/YYYY-MM-DD-<milestone>` and newest `results/` bundle: `<links or none>`.

@@ -14,6 +14,7 @@ import {
 } from "./fs-git-safety.mjs";
 
 export { GIT_INHERITED_ENV_KEYS, cleanGitEnv };
+export { DEFAULT_BUILD_EXCLUDE_PATTERNS } from "./fs-git-safety.mjs";
 
 const GENERIC_NAMES = new Set(["user", "admin", "administrator", "root", "runner", "ubuntu", "git", "dev", "test"]);
 
@@ -690,14 +691,14 @@ export const DEFAULT_HARNESS_CONFIG = {
     "docs/reference/requirements/README.md",
   ],
   autoIncludeRequirementDocsAsStanding: true,
-  forbiddenArtifactExts: [".onnx", ".pt", ".safetensors", ".db", ".sqlite", ".log", ".mp4", ".mkv", ".avi"],
+  forbiddenArtifactExts: [],
   forbiddenPathRegexes: [],
   allowedArtifactExceptions: [],
   uiTokensFile: null,
   uiScanDirs: [],
   uiCssDiffRegex: null,
   minUiFontPx: 12,
-  cmakeGateScripts: [],
+  buildGateScripts: [], // primary generic build gate hooks; legacy alias cmakeGateScripts is accepted when supplied
   extraLeakRegexes: [],
   t3AutoDetect: true,
   t3Bin: null,
@@ -732,11 +733,11 @@ export const DEFAULT_HARNESS_CONFIG = {
     ],
   },
   runtimeProof: {
-    enabled: true,
+    enabled: false, // default-on-allow: opt-in gate; disabled/unconfigured returns not-configured with zero warnings
     hosts: [],
-    requireAccelerator: true,
-    requiredRuntimes: ["gpu", "cuda", "trt"],
-    minGpuUtilizationPercent: 1,
+    requireAccelerator: false,
+    requiredRuntimes: [],
+    minGpuUtilizationPercent: 0,
     proofPath: ".cache/overwatch-runtime-proof.json",
     maxProofAgeHours: 24,
   },
@@ -1058,8 +1059,8 @@ function validateRuntimeProofObject(runtimeProofCfg) {
       configError("INVALID_HARNESS_CONFIG", `runtimeProof.hosts[${index}] must be a non-empty trimmed string.`);
     }
   }
-  if (!Array.isArray(rp.requiredRuntimes) || rp.requiredRuntimes.length === 0) {
-    configError("INVALID_HARNESS_CONFIG", "runtimeProof.requiredRuntimes must be a non-empty array of runtime names.");
+  if (!Array.isArray(rp.requiredRuntimes)) {
+    configError("INVALID_HARNESS_CONFIG", "runtimeProof.requiredRuntimes must be an array of runtime names.");
   }
   for (const [index, runtime] of rp.requiredRuntimes.entries()) {
     if (typeof runtime !== "string" || runtime.trim().length === 0 || runtime !== runtime.trim()) {
@@ -1095,6 +1096,53 @@ function validateRuntimeProofObject(runtimeProofCfg) {
   if (!verdict.ok) {
     configError("INVALID_HARNESS_CONFIG", `runtimeProof.proofPath must be a safe repo-relative path (${verdict.reason}).`);
   }
+}
+
+function validateBuildGateScripts(cfg, key) {
+  const gates = cfg[key];
+  if (!Array.isArray(gates)) {
+    configError("INVALID_HARNESS_CONFIG", `${key} must be an array.`);
+  }
+  for (const [index, gate] of gates.entries()) {
+    if (!gate || typeof gate !== "object" || Array.isArray(gate)) {
+      configError("INVALID_HARNESS_CONFIG", `${key}[${index}] must be an object.`);
+    }
+    const hasScript = typeof gate.script === "string" && gate.script.trim().length > 0;
+    const hasCommand = typeof gate.command === "string" && gate.command.trim().length > 0;
+    if (gate.script !== undefined && !hasScript) {
+      configError("INVALID_HARNESS_CONFIG", `${key}[${index}].script must be a non-empty string.`);
+    }
+    if (gate.command !== undefined && !hasCommand) {
+      configError("INVALID_HARNESS_CONFIG", `${key}[${index}].command must be a non-empty string.`);
+    }
+    if (!hasScript && !hasCommand) {
+      configError("INVALID_HARNESS_CONFIG", `${key}[${index}] must declare a non-empty script or command.`);
+    }
+    if (gate.args !== undefined && (!Array.isArray(gate.args) || !gate.args.every((arg) => typeof arg === "string"))) {
+      configError("INVALID_HARNESS_CONFIG", `${key}[${index}].args must be an array of strings.`);
+    }
+    if (gate.withSourceDir !== undefined && typeof gate.withSourceDir !== "boolean") {
+      configError("INVALID_HARNESS_CONFIG", `${key}[${index}].withSourceDir must be a boolean.`);
+    }
+  }
+}
+
+export function normalizeBuildGateScripts(cfg) {
+  const out = [];
+  for (const key of ["buildGateScripts", "cmakeGateScripts"]) {
+    const gates = cfg && Array.isArray(cfg[key]) ? cfg[key] : [];
+    for (const gate of gates) {
+      if (!gate || typeof gate !== "object" || Array.isArray(gate)) continue;
+      out.push({
+        script: typeof gate.script === "string" && gate.script.trim() ? gate.script : null,
+        command: typeof gate.command === "string" && gate.command.trim() ? gate.command : null,
+        args: Array.isArray(gate.args) ? gate.args.map((arg) => String(arg)) : [],
+        withSourceDir: gate.withSourceDir === true,
+        legacyAlias: key === "cmakeGateScripts",
+      });
+    }
+  }
+  return out;
 }
 
 function validatePrivacyAllowEntries(entries, label) {
@@ -1293,19 +1341,9 @@ export function validateHarnessConfig(config) {
     }
   }
   requireNumber(cfg, "minUiFontPx", { min: 1 });
-  if (!Array.isArray(cfg.cmakeGateScripts)) {
-    configError("INVALID_HARNESS_CONFIG", "cmakeGateScripts must be an array.");
-  }
-  for (const [index, gate] of cfg.cmakeGateScripts.entries()) {
-    if (!gate || typeof gate !== "object" || Array.isArray(gate)) {
-      configError("INVALID_HARNESS_CONFIG", `cmakeGateScripts[${index}] must be an object.`);
-    }
-    if (typeof gate.script !== "string" || gate.script.trim().length === 0) {
-      configError("INVALID_HARNESS_CONFIG", `cmakeGateScripts[${index}].script must be a non-empty string.`);
-    }
-    if (gate.withSourceDir !== undefined && typeof gate.withSourceDir !== "boolean") {
-      configError("INVALID_HARNESS_CONFIG", `cmakeGateScripts[${index}].withSourceDir must be a boolean.`);
-    }
+  validateBuildGateScripts(cfg, "buildGateScripts");
+  if (Object.prototype.hasOwnProperty.call(cfg, "cmakeGateScripts")) {
+    validateBuildGateScripts(cfg, "cmakeGateScripts");
   }
   requireRegexArray(cfg, "extraLeakRegexes");
 

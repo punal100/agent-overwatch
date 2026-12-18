@@ -687,17 +687,25 @@ function collectAheadReasons(wt) {
 export const BUILD_STAMP_REL = ".cache/build-stamp.json";
 export const BUILD_STAMP_SCHEMA_VERSION = 1;
 export const DEFAULT_BUILD_EXCLUDE_PATTERNS = Object.freeze([
-  "compile_commands.json",
-  "CMakeCache.txt",
-  "build.ninja",
-  "CMakeFiles/**",
   "package-lock.json",
   "pnpm-lock.yaml",
   "yarn.lock",
+  "bun.lock",
+  "bun.lockb",
+  "Cargo.lock",
+  "composer.lock",
+  "poetry.lock",
+  "Gemfile.lock",
+  "go.sum",
+  "*.tsbuildinfo",
   "dist/**",
   "build/**",
   "out/**",
+  "target/**",
   ".cache/**",
+  "node_modules/**",
+  "coverage/**",
+  "generated/**",
 ]);
 export const BUILD_STAMP_EXCLUDE_PATTERNS = DEFAULT_BUILD_EXCLUDE_PATTERNS;
 

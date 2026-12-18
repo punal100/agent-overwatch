@@ -100,17 +100,7 @@
     "docs/reference/requirements/README.md"
   ],
   "autoIncludeRequirementDocsAsStanding": true,
-  "forbiddenArtifactExts": [
-    ".onnx",
-    ".pt",
-    ".safetensors",
-    ".db",
-    ".sqlite",
-    ".log",
-    ".mp4",
-    ".mkv",
-    ".avi"
-  ],
+  "forbiddenArtifactExts": [],
   "forbiddenPathRegexes": [],
   "allowedArtifactExceptions": [],
   "uiTokensFile": null,
@@ -118,7 +108,7 @@
   "uiCssDiffRegex": null,
   "minUiFontPx": 12,
   "extraLeakRegexes": [],
-  "cmakeGateScripts": [],
+  "buildGateScripts": [],
   "t3AutoDetect": true,
   "t3Bin": null,
   "t3CliTimeoutMs": 5000,
@@ -174,15 +164,11 @@
     ]
   },
   "runtimeProof": {
-    "enabled": true,
+    "enabled": false,
     "hosts": [],
-    "requireAccelerator": true,
-    "requiredRuntimes": [
-      "gpu",
-      "cuda",
-      "trt"
-    ],
-    "minGpuUtilizationPercent": 1,
+    "requireAccelerator": false,
+    "requiredRuntimes": [],
+    "minGpuUtilizationPercent": 0,
     "proofPath": ".cache/overwatch-runtime-proof.json",
     "maxProofAgeHours": 24
   },

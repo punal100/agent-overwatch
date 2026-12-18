@@ -110,16 +110,19 @@ const SWARM_ROLE_KEYS = Object.freeze([
   "providerInstance",
   "providerInstanceId",
 ]);
-const CMAKE_GATE_KEYS = Object.freeze(["script", "withSourceDir"]);
+const BUILD_GATE_KEYS = Object.freeze(["script", "command", "args", "withSourceDir"]);
 const PRIVACY_ALLOW_ITEM_KEYS = Object.freeze(["file", "pattern", "kinds", "reason"]);
 const ARRAY_ITEM_KEYS = Object.freeze({
   verifyHooks: VERIFY_HOOK_KEYS,
   swarmRoles: SWARM_ROLE_KEYS,
-  cmakeGateScripts: CMAKE_GATE_KEYS,
+  buildGateScripts: BUILD_GATE_KEYS,
+  cmakeGateScripts: BUILD_GATE_KEYS,
   privacyAllow: PRIVACY_ALLOW_ITEM_KEYS,
   allowRules: PRIVACY_ALLOW_ITEM_KEYS,
   customChecks: VERIFY_HOOK_KEYS,
 });
+// Deprecated top-level alias keys accepted for backward compatibility even if absent from a custom defaults object.
+const ALIAS_TOP_LEVEL_KEYS = Object.freeze(["cmakeGateScripts"]);
 
 const EXECUTED_CHECK_STATUSES = new Set(["PASS", "FAIL", "WARN"]);
 const SKIPPED_CHECK_STATUSES = new Set(["SKIP", "SKIPPED"]);
@@ -218,7 +221,7 @@ export function detectUnknownConfigKeys(rawConfig, defaultConfig = DEFAULT_HARNE
     return { ok: false, unknownKeys: [] };
   }
   const baseConfig = isPlainObject(defaultConfig) ? defaultConfig : DEFAULT_HARNESS_CONFIG;
-  const allowedTopLevel = new Set(Object.keys(baseConfig));
+  const allowedTopLevel = new Set([...Object.keys(baseConfig), ...ALIAS_TOP_LEVEL_KEYS]);
   const findings = [];
 
   collectUnknownKeys(rawConfig, allowedTopLevel, "", findings);
