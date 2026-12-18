@@ -257,7 +257,7 @@ test("v1.3.11 operator-words: P27 verbatim recorded under 15360 B with zero priv
       "https://drive.google.com/drive/folders/<REDACTED_DRIVE_FOLDER_ID>",
       "Aduit it",
       "Complete 1.3.11 and move on to lean 1.4.0 next",
-      "only imporatnt stuff needs there, no ceremonial stuff",
+      "only imporatnt stuff needs to be there, no ceremonial stuff",
     ].join("\n"),
     `${rel} must preserve the full verbatim P27 directive body`,
   );
