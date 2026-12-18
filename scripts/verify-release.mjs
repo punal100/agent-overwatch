@@ -13,10 +13,13 @@ const MAX_SKILL_LINES = 180;
 const MAX_SKILL_BYTES = 9728;
 const MAX_GLOBAL_SKILL_LINES = 150;
 const MAX_GLOBAL_SKILL_BYTES = 6144;
-const CURRENT_RELEASE_VERSION = "1.3.10";
+const CURRENT_RELEASE_VERSION = "1.3.11";
 const V1310_RELEASE_DOC_REL = "docs/releases/v1.3.10.md";
 const V1310_PROMPT_GUIDE_REL = "docs/how-to/operator-prompting-guide.md";
 const V1310_TEST_SUITE_REL = "tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs";
+const V1311_RELEASE_DOC_REL = "docs/releases/v1.3.11.md";
+const V1311_PROMPT_GUIDE_REL = "docs/how-to/operator-prompting-guide.md";
+const V1311_TEST_SUITE_REL = "tests/v1311-release.test.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
@@ -329,7 +332,7 @@ export function verifyReleaseIntegrity({
     }
   }
 
-  if (version === CURRENT_RELEASE_VERSION) {
+  if (version === "1.3.10") {
     for (const [rel, label] of [
       [V1310_RELEASE_DOC_REL, "v1.3.10 curated release notes"],
       [V1310_PROMPT_GUIDE_REL, "operator prompting guide"],
@@ -374,6 +377,90 @@ export function verifyReleaseIntegrity({
     }
   }
 
+  if (version === CURRENT_RELEASE_VERSION) {
+    for (const [rel, label] of [
+      [V1311_RELEASE_DOC_REL, "v1.3.11 curated release notes"],
+      [V1311_PROMPT_GUIDE_REL, "operator prompting guide"],
+      [V1311_TEST_SUITE_REL, "v1.3.11 release test suite"],
+    ]) {
+      if (!fs.existsSync(path.join(repoRoot, rel))) {
+        errors.push(`Missing ${label} at "${rel}".`);
+      }
+    }
+    const v1311ReleasePath = path.join(repoRoot, V1311_RELEASE_DOC_REL);
+    if (fs.existsSync(v1311ReleasePath)) {
+      const notes = fs.readFileSync(v1311ReleasePath, "utf8");
+      for (const requiredSection of [
+        "## Release Highlights",
+        "## Install & Quickstart",
+        "## Architecture & Subsystem Notes",
+        "## Safety, Governance & Invariants",
+        "## Compatibility & Verification Matrix",
+      ]) {
+        if (!notes.includes(requiredSection)) {
+          errors.push(`${V1311_RELEASE_DOC_REL} missing required section "${requiredSection}".`);
+        }
+      }
+      for (const token of [
+        "P27",
+        "Default-ON",
+        "auditDefaultOnWiring",
+        "audit.defaultOnWiring",
+        "DEFAULT_ON_WIRING_VIOLATION",
+        "default-on-allow",
+        "runtimeProof",
+        "hosts",
+        "requireAccelerator",
+        "requiredRuntimes",
+        "minGpuUtilizationPercent",
+        "proofPath",
+        "maxProofAgeHours",
+        "RUNTIME_PROOF_MISSING",
+        "RUNTIME_PROOF_INVALID",
+        "RUNTIME_PROOF_MISSING_HOST",
+        "RUNTIME_PROOF_STALE",
+        "RUNTIME_ACCELERATOR_UNLINKED",
+        "RUNTIME_GPU_IDLE",
+        "RUNTIME_CPU_FALLBACK",
+        "Never-Blame-Input",
+        "Cold-Start Launchability",
+        "--successor-running",
+        "SUCCESSOR_NOT_RUNNING",
+        "--violation",
+        "VIOLATION_ESCALATION_REQUIRED",
+        "violationStreak",
+        "violationCode",
+        "--lock-tier",
+        "--provider-override",
+        "--unlock",
+        "--dry-run",
+        "lockedTier",
+        "providerOverride",
+        "repo-local-lock",
+        "MODEL_TIER_LOCKED",
+        "MODEL_TIER_UNLOCKED",
+        "<= 12-15",
+        "Always allow",
+        "<= 20",
+        "100+",
+        "v1.3.10 R3 P3",
+        "runtimeMode",
+        "five standing Skills",
+        "tests/v1311-release.test.mjs",
+      ]) {
+        if (!notes.includes(token)) errors.push(`${V1311_RELEASE_DOC_REL} missing required token "${token}".`);
+      }
+    }
+    const v1311TestPath = path.join(repoRoot, V1311_TEST_SUITE_REL);
+    if (fs.existsSync(v1311TestPath)) {
+      const suite = fs.readFileSync(v1311TestPath, "utf8");
+      if (!suite.includes('from "node:test"')) errors.push(`${V1311_TEST_SUITE_REL} must be a node:test suite.`);
+    }
+    if (!pkg.scripts || typeof pkg.scripts.test !== "string" || !pkg.scripts.test.includes(V1311_TEST_SUITE_REL)) {
+      errors.push(`package.json scripts.test must include "${V1311_TEST_SUITE_REL}".`);
+    }
+  }
+
   // Documentation coverage invariant: every config key, CLI verb/flag, and harness adapter must be documented.
   const cfgDocPath = path.join(repoRoot, "docs", "reference", "configuration.md");
   if (!fs.existsSync(cfgDocPath)) {
@@ -385,7 +472,7 @@ export function verifyReleaseIntegrity({
         errors.push(`Undocumented DEFAULT_HARNESS_CONFIG key "${key}" in docs/reference/configuration.md.`);
       }
     }
-    for (const key of ["maxAgentsMdBytes", "maxLivingDocBytes", "livingDocs", "maxSkillLines", "maxSkillBytes", "customChecks", "allowRules", "ignorePathRegexes", "operatorWordsPath", "archiveDir", "requirementDir", "goalPromptsPath"]) {
+    for (const key of ["maxAgentsMdBytes", "maxLivingDocBytes", "livingDocs", "maxSkillLines", "maxSkillBytes", "customChecks", "allowRules", "ignorePathRegexes", "operatorWordsPath", "archiveDir", "requirementDir", "goalPromptsPath", "defaultOnWiring", "include", "exclude", "allowPatterns", "DEFAULT_ON_WIRING_VIOLATION", "default-on-allow", "runtimeProof", "hosts", "requireAccelerator", "requiredRuntimes", "minGpuUtilizationPercent", "proofPath", "maxProofAgeHours", "RUNTIME_PROOF_MISSING", "RUNTIME_PROOF_INVALID", "RUNTIME_PROOF_MISSING_HOST", "RUNTIME_PROOF_STALE", "RUNTIME_ACCELERATOR_UNLINKED", "RUNTIME_GPU_IDLE", "RUNTIME_CPU_FALLBACK", "lockedTier", "providerOverride", "repo-local-lock", "MODEL_TIER_LOCKED", "MODEL_TIER_UNLOCKED", "SUCCESSOR_NOT_RUNNING", "VIOLATION_ESCALATION_REQUIRED", "violationStreak", "violationCode"]) {
       if (!cfgDoc.includes(key)) {
         errors.push(`Undocumented nested config key "${key}" in docs/reference/configuration.md.`);
       }
@@ -594,6 +681,42 @@ export function verifyReleaseIntegrity({
       "maxInlinePromptChars",
       "foreignProjectTerms",
       "operator-prompting-guide.md",
+      "--lock-tier",
+      "--provider-override",
+      "--unlock",
+      "lock-tier",
+      "provider-override",
+      "lockedTier",
+      "providerOverride",
+      "repo-local-lock",
+      "MODEL_TIER_LOCKED",
+      "MODEL_TIER_UNLOCKED",
+      "defaultOnWiring",
+      "auditDefaultOnWiring",
+      "audit.defaultOnWiring",
+      "DEFAULT_ON_WIRING_VIOLATION",
+      "default-on-wiring",
+      "default-on-allow",
+      "runtimeProof",
+      "hosts",
+      "requireAccelerator",
+      "requiredRuntimes",
+      "minGpuUtilizationPercent",
+      "proofPath",
+      "maxProofAgeHours",
+      "RUNTIME_PROOF_MISSING",
+      "RUNTIME_PROOF_INVALID",
+      "RUNTIME_PROOF_MISSING_HOST",
+      "RUNTIME_PROOF_STALE",
+      "RUNTIME_ACCELERATOR_UNLINKED",
+      "RUNTIME_GPU_IDLE",
+      "RUNTIME_CPU_FALLBACK",
+      "--successor-running",
+      "--violation",
+      "SUCCESSOR_NOT_RUNNING",
+      "VIOLATION_ESCALATION_REQUIRED",
+      "violationStreak",
+      "violationCode",
     ]) {
       if (!cliDoc.includes(token)) {
         errors.push(`Undocumented CLI surface "${token}" in docs/reference/cli-tools.md.`);

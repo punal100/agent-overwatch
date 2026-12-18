@@ -585,7 +585,7 @@ test("v1.3.11 prompt pointers, caps, parity, skill spec hygiene, and prompt hygi
     assertAsciiLfClean(rel, text);
     assert.equal(Buffer.byteLength(text, "utf8") <= 4608, true, `${rel} must stay <= 4608 bytes (got ${Buffer.byteLength(text, "utf8")})`);
     assert.equal(countLines(text) <= 100, true, `${rel} must stay <= 100 lines`);
-    assert.equal(text.split("\n")[0], '<!-- overwatch:managed:start version="1.3.10" -->', `${rel} must keep current managed marker`);
+    assert.equal(text.split("\n")[0], '<!-- overwatch:managed:start version="1.3.11" -->', `${rel} must keep current managed marker`);
   }
   const handoff = read("harness/templates/HANDOFF.template.md");
   assertAsciiLfClean("harness/templates/HANDOFF.template.md", handoff);

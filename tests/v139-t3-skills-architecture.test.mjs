@@ -1469,8 +1469,8 @@ test("v1.3.9 architecture seeded property: randomized living-doc archives preser
 
 test("v1.3.9 architecture: release metadata, docs, changelog, operator words, templates, and verify-release stay in parity", () => {
   const pkg = JSON.parse(readRepoFile("package.json"));
-  assert.equal(pkg.version, "1.3.10");
-  assert.equal(PACKAGE_VERSION, "1.3.10");
+  assert.equal(pkg.version, "1.3.11");
+  assert.equal(PACKAGE_VERSION, "1.3.11");
   for (const rel of [
     "tests/v139-skills-sync.test.mjs",
     "tests/v139-audit-archiver.test.mjs",
@@ -1484,7 +1484,7 @@ test("v1.3.9 architecture: release metadata, docs, changelog, operator words, te
     "harness/templates/AGENTS.t3.md",
     "examples/theo-t3-recommended/AGENTS.md",
   ]) {
-    assert.equal(readRepoFile(rel).split("\n")[0], '<!-- overwatch:managed:start version="1.3.10" -->', `${rel} must carry the v1.3.10 managed marker`);
+    assert.equal(readRepoFile(rel).split("\n")[0], '<!-- overwatch:managed:start version="1.3.11" -->', `${rel} must carry the v1.3.11 managed marker`);
   }
 
   const harnessCfg = JSON.parse(readRepoFile(".agent-harness.json"));
@@ -1500,17 +1500,17 @@ test("v1.3.9 architecture: release metadata, docs, changelog, operator words, te
   const changelog = readRepoFile("CHANGELOG.md");
   assert.equal(changelog.includes("## [1.3.9] - 2026-12-15"), true);
   assert.equal(changelog.includes("docs/releases/v1.3.9.md"), true);
-  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.10...HEAD"), true);
+  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.11...HEAD"), true);
   assert.equal(changelog.includes("[1.3.9]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.9"), true);
   assert.equal(changelog.indexOf("## [1.3.9] - 2026-12-15") < changelog.indexOf("## [1.3.8] - 2026-12-15"), true);
 
   const readme = readRepoFile("README.md");
   assert.equal(Buffer.byteLength(readme, "utf8") <= 15360, true);
   for (const token of [
-    "releases/tag/v1.3.10",
-    "Release v1.3.10",
-    "git clone --branch v1.3.10 ",
-    "verify-release.mjs --tag v1.3.10",
+    "releases/tag/v1.3.11",
+    "Release v1.3.11",
+    "git clone --branch v1.3.11 ",
+    "verify-release.mjs --tag v1.3.11",
     "docs/releases/v1.3.9.md",
     "docs/releases/v1.3.8.md",
   ]) {
@@ -1608,15 +1608,15 @@ test("v1.3.9 architecture: release metadata, docs, changelog, operator words, te
 
   const integrity = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, allowUntagged: true });
   assert.equal(integrity.ok, true, `verify-release failed: ${integrity.errors.join("; ")}`);
-  assert.equal(integrity.version, "1.3.10");
-  assert.equal(integrity.releaseNoteRel, "docs/releases/v1.3.10.md");
+  assert.equal(integrity.version, "1.3.11");
+  assert.equal(integrity.releaseNoteRel, "docs/releases/v1.3.11.md");
   assert.equal(integrity.privacy.findings.length, 0);
   assert.equal(integrity.privacy.truncated, false);
   assert.equal(integrity.diataxis && integrity.diataxis.ok, true);
 
   const verifyCli = runNode([VERIFY_RELEASE_BIN, "--allow-untagged"]);
   assert.equal(verifyCli.status, 0, verifyCli.stderr || verifyCli.stdout);
-  assert.match(verifyCli.stdout, /v1\.3\.10/);
+  assert.match(verifyCli.stdout, /v1\.3\.11/);
   assert.match(verifyCli.stdout, /coverage=100%/);
   assert.match(verifyCli.stdout, /deps=0/);
   assert.match(verifyCli.stdout, /ascii-mjs=true/);

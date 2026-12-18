@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.3.11] - 2026-12-18
+
+Full release notes: [`docs/releases/v1.3.11.md`](docs/releases/v1.3.11.md)
+
+### Added
+- **Default-ON Production Wiring Gate (`harness/tools/audit-guard.mjs`, `harness/tools/harness-config.mjs`, `harness/tools/control-plane.mjs`, `harness/tools/overwatch.mjs`):** Adds fail-closed `audit.defaultOnWiring` (`enabled: true`, `include`, `exclude`, `allowPatterns`) and `auditDefaultOnWiring()` wired into `audit` Stage 4 (`default-on-wiring`) and `doctor`, emitting `DEFAULT_ON_WIRING_VIOLATION` with inline `default-on-allow: <reason>` and regex waivers (`WARN` advisory by default, `FAIL` under `--strict`).
+- **Target-Host & Runtime-Accelerator Proof (`harness/tools/harness-config.mjs`, `harness/tools/overwatch.mjs`):** Adds `runtimeProof` (`enabled`, `hosts`, `requireAccelerator`, `requiredRuntimes`, `minGpuUtilizationPercent`, `proofPath`, `maxProofAgeHours`) evaluated by `wakeup` (`Runtime Proof:` line and `runtimeProof` block). Declared hosts require matching proof entries with no local-host fallback; fails closed with `RUNTIME_PROOF_MISSING`, `RUNTIME_PROOF_INVALID`, `RUNTIME_PROOF_MISSING_HOST`, `RUNTIME_PROOF_STALE`, `RUNTIME_ACCELERATOR_UNLINKED`, `RUNTIME_GPU_IDLE`, and `RUNTIME_CPU_FALLBACK` as critical even without `--strict`.
+- **Successor-Before-Settle & Violation Telemetry (`harness/tools/overwatch.mjs`, `harness/tools/cli-ux.mjs`):** Adds `session-record --successor-running <true|false>` (`successorRunning`/`successorGap`, `SUCCESSOR_NOT_RUNNING` when rotation is due or compacted without a running successor) and `session-record --violation <code>` (`violationCode`/`violationStreak`, `VIOLATION_ESCALATION_REQUIRED` at streak `>= 2` with bounded cleanup worker guidance), advisory normally and critical under `wakeup --strict`.
+- **Quota-Lock Override Helper (`harness/tools/model-resolver.mjs`, `harness/tools/overwatch.mjs`):** Adds `models --lock-tier <tier>`, `--provider-override <spec>`, `--unlock`, and `--dry-run` writing normalized `lockedTier`/`providerOverride` into untracked `.agent-harness.local.json` (`MODEL_TIER_LOCKED`/`MODEL_TIER_UNLOCKED`, `source: "repo-local-lock"`, sibling-preserving atomic mode `0600`) while keeping providers enabled.
+- **Anti-Drift & Reply-Cap Guidance (`harness/skills/`, `orchestrator/skills/`, `orchestrator/workflows/`, `harness/templates/`, `docs/`):** Propagates Never-Blame-Input raw metadata/artifact verification, First-Run Cold-Start Launchability (bootstrap, live server, fresh rendered UI/output artifacts), GPU queue hygiene (halt queued GPU runs on a broken binary; pre-stage the next GPU job), 2-turn violation escalation, delta-only replies `<= 12-15` lines, `Always allow` Turn 1, and `<= 20`-line handoffs to prevent `100+`-click approval churn and early context rot.
+
+### Changed
+- **v1.3.10 R3 P3 Cleanups:** Restores five standing Skills wording and the 7 `supervisor-workflows` reference preambles, standardizes raw `.md` Drive `INDEX.md` plus mandatory `docs/` wording in active docs/templates, fixes the `audit-guard.mjs` sort fallback (`520` -> `0`), and adds the `delegate_task` `runtimeMode` rule (`approval-required`; omit on ordinary same-provider delegation).
+- **Release Metadata & Docs (`package.json`, `installer/version.mjs`, `.agent-harness.json`, `README.md`, `docs/README.md`, `CHANGELOG.md`, `docs/releases/v1.3.11.md`, `docs/how-to/upgrade-prompts.md`, `docs/reference/cli/*.md`, `harness/templates/AGENTS*.md`, `examples/theo-t3-recommended/AGENTS.md`, `scripts/verify-release.mjs`):** Bumps `1.3.10` to `1.3.11`, updates managed-block markers to `1.3.11`, indexes `docs/releases/v1.3.11.md` above v1.3.10, adds `## v1.3.11 Upgrade Notes`, documents all new config keys/flags/codes, updates release links (`v1.3.11...HEAD`, `releases/tag/v1.3.11`), and extends `verify-release.mjs` to validate `docs/releases/v1.3.11.md`, `tests/v1311-release.test.mjs`, nested config tokens, and every new CLI documentation token.
+
+### Tests
+- **`tests/v1311-*.test.mjs`:** Adds `tests/v1311-default-on-wiring.test.mjs`, `tests/v1311-model-lock.test.mjs`, `tests/v1311-runtime-and-session-gates.test.mjs`, `tests/v1311-skills-guidance.test.mjs`, and `tests/v1311-release.test.mjs` covering all seven deliverables, R3 P3 cleanups, and v1.3.11 release metadata/docs parity.
+
 ## [1.3.10] - 2026-12-16
 
 Full release notes: [`docs/releases/v1.3.10.md`](docs/releases/v1.3.10.md)
@@ -393,7 +411,8 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.10...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.11...HEAD
+[1.3.11]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.11
 [1.3.10]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.10
 [1.3.9]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.9
 [1.3.8]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.8
