@@ -168,6 +168,13 @@ test("v1.4.0 AGENTS templates are lean minimal non-inferable instructions (<= 80
       "privacy-clean",
       "overwatch.mjs prompt --kind",
       ".cache/briefs/<lane>.md",
+      "column-0 `/goal `",
+      "delegate_task",
+      "role: \"general\"",
+      "non-general",
+      "interactionMode: \"plan\"",
+      "Objective, Target Files, Constraints, Completion Conditions",
+      "VIOLATION",
     ]);
 
     // Inner loop (<5s) and heavy commands only at explicit milestone/release.
@@ -392,6 +399,10 @@ test("v1.4.0 harness role skills stay lean, linked, and enforce Lean Fast-Ship",
 
     assert.equal(/web\s+skills?/i.test(text), false, `${skillRel} must not use Web Skills phrasing`);
     assert.equal(/v1\.\d+\.\d+/i.test(text), false, `${skillRel} must not carry hardcoded version gate tags`);
+    for (const token of ["delegate_task", "role", "general", "interactionMode: \"plan\"", "Objective, Target Files, Constraints, Completion Conditions", "VIOLATION"]) {
+      assert.equal(text.includes(token), true, `${skillRel} missing P29 spawn mandatory token "${token}"`);
+    }
+    assert.equal(/column[- ]0[^\n]*\/goal|column 0[^\n]*\/goal|\/goal [^\n]*column 0/i.test(text), true, `${skillRel} must mandate leading column-0 /goal`);
 
     const refsDir = path.join(REPO_ROOT, "harness", "skills", dir, "references");
     const refFiles = fs.existsSync(refsDir) ? fs.readdirSync(refsDir).filter((name) => name.endsWith(".md")) : [];

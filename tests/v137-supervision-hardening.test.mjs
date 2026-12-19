@@ -317,10 +317,10 @@ const SYNCED_V137_FILES = {
     "Always allow",
     "<= 20",
     "Blocked`/`PARTIAL`/`STUB`/`DEFERRED`",
-    "Dedicated T3 Cron Supervisor",
-    "OFF by default",
-    "session-record --successor-running true",
-    "SUCCESSOR_NOT_RUNNING",
+    "Always-ON 15m Single T3-Side",
+    "ALL_MILESTONES_VERIFIED_IDLE",
+    "confirm successor `running`",
+    "before settle",
     "Start-Sleep",
     "t3_thread_wait",
     "polling loops",
@@ -333,8 +333,7 @@ const SYNCED_V137_FILES = {
     "orchestrator_capabilities",
     "MODEL_TIER_UNRESOLVED",
     "Never guess models",
-    "_handoff/HANDOFF.md",
-    "everyMs: 1200000",
+    "everyMs: 900000",
     "freshSession: true",
     "t3_thread_list",
     "agent-harness",
@@ -351,10 +350,10 @@ const SYNCED_V137_FILES = {
     "Always allow",
     "<= 20",
     "Blocked`/`PARTIAL`/`STUB`/`DEFERRED`",
-    "Dedicated T3 Cron Supervisor",
-    "OFF by default",
-    "session-record --successor-running true",
-    "SUCCESSOR_NOT_RUNNING",
+    "Always-ON 15m Single T3-Side",
+    "ALL_MILESTONES_VERIFIED_IDLE",
+    "confirm successor `running`",
+    "before settle",
     "Start-Sleep",
     "t3_thread_wait",
     "polling loops",
@@ -367,8 +366,7 @@ const SYNCED_V137_FILES = {
     "orchestrator_capabilities",
     "MODEL_TIER_UNRESOLVED",
     "Never guess models",
-    "_handoff/HANDOFF.md",
-    "everyMs: 1200000",
+    "everyMs: 900000",
     "freshSession: true",
     "t3_thread_list",
     "agent-harness",
@@ -385,10 +383,9 @@ const SYNCED_V137_FILES = {
     "Always allow",
     "<= 20",
     "Blocked`/`PARTIAL`/`STUB`/`DEFERRED`",
-    "Dedicated T3 Cron Supervisor",
-    "OFF by default",
-    "session-record --successor-running true",
-    "SUCCESSOR_NOT_RUNNING",
+    "Always-ON 15m Single T3-Side",
+    "ALL_MILESTONES_VERIFIED_IDLE",
+    "before settle",
     "Start-Sleep",
     "t3_thread_wait",
     "polling loops",
@@ -402,7 +399,7 @@ const SYNCED_V137_FILES = {
     "MODEL_TIER_UNRESOLVED",
     "MODEL_TIER_MISMATCH",
     "_handoff/HANDOFF.md",
-    "everyMs: 1200000",
+    "everyMs: 900000",
     "freshSession: true",
     "t3_thread_list",
     "agent-harness",
@@ -554,7 +551,6 @@ const SYNCED_V137_FILES = {
   ],
   "docs/reference/cli-tools.md": [
     ...TELEMETRY_TOKENS,
-    "--tag v1.3.7",
   ],
   "docs/explanation/why-dedicated-cron-and-rotation.md": [
     ...CHECKLIST_TOKENS,
@@ -1220,26 +1216,22 @@ test("v1.3.7 web-schedule and cron-supervisor prompts enforce checklist, telemet
 
   const cron = generatePrompt("cron-supervisor");
   for (const token of [
-    "t3_queue",
-    "SESSION_COMPACTED",
-    "STALE_QUEUE_CALLBACKS",
-    "drive.receipt",
-    "DRIVE_CODE_STALE_HEAD",
-    "DRIVE_CODE_RECEIPT_STALE",
-    "compacted",
-    "queuedStaleCount",
+    "Always-ON Single T3-Side Skeptical Supervisor",
+    "everyMs: 900000",
+    "t3_thread_list(projectId=..., includeSubagents=true)",
+    "bindToCurrentThread: true",
+    "freshSession: true",
+    "ALL_MILESTONES_VERIFIED_IDLE",
   ]) {
     assert.equal(cron.includes(token), true, `cron-supervisor full prompt missing ${token}`);
   }
   for (const token of [
-    "overwatch-cron-sweep",
-    "wakeup --repo . --strict --redact-paths --json",
-    "t3_thread_list(includeSubagents=true)",
-    "models --verify",
-    "session-record",
-    "< 500",
-    'mode: "steer"',
-    "never Main Orchestrator",
+    "overwatch.mjs",
+    "mode: \"steer\"",
+    "never freshSession: true on Main Orchestrator",
+    "ALL_MILESTONES_VERIFIED_IDLE",
+    "Start-Sleep",
+    "t3_thread_wait",
   ]) {
     assert.equal(cron.includes(token), true, `cron-supervisor full prompt missing ${token}`);
   }
@@ -1252,7 +1244,6 @@ test("v1.3.7 web-schedule and cron-supervisor prompts enforce checklist, telemet
     "drive.receipt",
     "DRIVE_CODE_STALE_HEAD",
     "DRIVE_CODE_RECEIPT_STALE",
-    "compacted",
     "queuedStaleCount",
   ]) {
     assert.equal(cronPointer.includes(token), true, `cron-supervisor pointer missing ${token}`);
@@ -1264,15 +1255,14 @@ test("v1.3.7 worker-slice prompt enforces /goal safety, research evidence, and p
   const ref = briefRefOfLength(75, "worker-slice");
   const full = generatePrompt("worker-slice");
   const pointer = buildPromptPointer("worker-slice", ref);
-  assert.equal(full.startsWith("## Session /goal\n"), true);
-  assert.equal(full.startsWith("/goal"), false);
-  assert.equal(/^\/goal\b/m.test(full), false);
+  assert.equal(full.startsWith("/goal "), true);
+  assert.equal(/^[ \t\r\n]+/.test(full), false);
   assert.equal(full.includes("RESEARCH_EVIDENCE"), true);
   assert.equal(full.includes("RESEARCH_NEEDED:"), true);
   for (const token of ["overwatch-worker", "single writer", "disjoint", "skeptical", "before/after", "targeted tests", "commit atomically", "Blocked", "PARTIAL", "STUB"]) {
     assert.equal(full.includes(token), true, `worker-slice missing ${token}`);
   }
-  assert.equal(pointer.startsWith("## Session /goal\n"), true);
+  assert.equal(pointer.startsWith("/goal "), true);
   assert.equal(pointer.length < 500, true, `worker-slice pointer too long: ${pointer.length}`);
   assert.equal(pointer.includes(ref), true);
   assert.equal(pointer.includes("RESEARCH_EVIDENCE"), true);
@@ -1552,10 +1542,10 @@ test("v1.3.7 release metadata, managed templates, docs index, CHANGELOG, and P14
   assert.equal(operatorWords.includes("T = task(formally spark), C = Chat."), true, "P14 directive body must stay verbatim");
 });
 
-test("v1.3.10 Slice 3B: web supervisor workflow embeds 21 lean @skill prompts, 4-part formula, and slim fallback cards under 1800 chars", () => {
+test("v1.3.10 Slice 3B: web supervisor workflow embeds 20 lean @skill prompts, 4-part formula, and slim fallback cards under 1800 chars", () => {
   const text = readRepoFile(WEB_PROMPT_WORKFLOW_REL);
   const lines = text.split("\n");
-  assert.equal(lines[0], "# Lean Web AI Supervisor Prompts (21 @skill Catalog + Fallback Cards)");
+  assert.equal(lines[0], "# Lean Web AI Supervisor Prompts (20 @skill Catalog + Fallback Cards)");
   assert.equal(text.includes("\r"), false, `${WEB_PROMPT_WORKFLOW_REL} must use LF line endings only`);
   assert.equal(/[ \t]+\n/.test(text), false, `${WEB_PROMPT_WORKFLOW_REL} must not carry trailing whitespace`);
   assert.equal(text.endsWith("\n"), true, `${WEB_PROMPT_WORKFLOW_REL} must end with a newline`);
@@ -1565,7 +1555,7 @@ test("v1.3.10 Slice 3B: web supervisor workflow embeds 21 lean @skill prompts, 4
   assert.equal(/^\|\s*#\s*\|/m.test(text), false, "workflow must not use a # numbered picker column");
 
   const blocks = [...text.matchAll(/```text\n([\s\S]*?)```/g)].map((match) => match[1]);
-  assert.equal(blocks.length === 30, true, `workflow must expose 30 text blocks (formula + 21 prompts + 8 fallback cards), got ${blocks.length}`);
+  assert.equal(blocks.length === 28, true, `workflow must expose 28 text blocks (formula + 20 prompts + 7 fallback cards), got ${blocks.length}`);
   for (const block of blocks) {
     assert.equal(block.trim().length < 1800, true, `every fenced card must stay under 1800 chars, got ${block.trim().length}`);
   }
@@ -1576,7 +1566,7 @@ test("v1.3.10 Slice 3B: web supervisor workflow embeds 21 lean @skill prompts, 4
     "<PROJECT> ONLY",
     "<output cap & gate>",
     "4-Part Formula",
-    "## 21 Lean & Mean `@skill` Prompt Examples",
+    "## 20 Lean & Mean `@skill` Prompt Examples",
     "### Start, Status & Pulse Checks",
     "### Research, Features & Pre-Live Hardening",
     "### Debugging, Failures & Recovery",
@@ -1604,10 +1594,10 @@ test("v1.3.10 Slice 3B: web supervisor workflow embeds 21 lean @skill prompts, 4
 
 test("v1.3.10 Slice 3B: lean @skill catalog covers all five categories with minimal-word prompts and placeholders", () => {
   const text = readRepoFile(WEB_PROMPT_WORKFLOW_REL);
-  const catalog = text.slice(text.indexOf("## 21 Lean & Mean"), text.indexOf("## Capability Notes"));
+  const catalog = text.slice(text.indexOf("## 20 Lean & Mean"), text.indexOf("## Capability Notes"));
   assert.equal((catalog.match(/^### /gm) || []).length, 5, "catalog must contain five category headings");
   const prompts = [...catalog.matchAll(/```text\n([\s\S]*?)```/g)].map((match) => match[1].trim());
-  assert.equal(prompts.length, 21, "catalog must embed exactly 21 lean @skill prompt examples");
+  assert.equal(prompts.length, 20, "catalog must embed exactly 20 lean @skill prompt examples");
   for (const prompt of prompts) {
     assert.equal(prompt.startsWith("@"), true, `every lean prompt must open with its @skill mention: ${prompt.slice(0, 60)}`);
     assert.equal(prompt.includes("<PROJECT> ONLY"), true, `every lean prompt must pin <PROJECT> ONLY: ${prompt.slice(0, 60)}`);
@@ -1633,10 +1623,9 @@ test("v1.3.10 Slice 3B: lean @skill catalog covers all five categories with mini
     "Run `hourly-wakeup` for <PROJECT> ONLY",
     "Run `unattended-wakeup` for <PROJECT> ONLY",
     "deep-compliance-audit for <PROJECT> ONLY",
-    "harness-upgrade for <PROJECT> ONLY",
     "Close <PROJECT> ONLY: flush unsaved decisions/research",
   ]) {
-    assert.equal(catalog.includes(token), true, `21-prompt catalog missing canonical token "${token}"`);
+    assert.equal(catalog.includes(token), true, `20-prompt catalog missing canonical token "${token}"`);
   }
 });
 
@@ -1651,7 +1640,6 @@ test("v1.3.10 Slice 3B: semantic fallback cards cover all playbooks with 5-field
     "hourly-wakeup",
     "unattended-wakeup",
     "deep-compliance-audit",
-    "harness-upgrade",
     "web-session-handoff",
   ];
   assert.deepEqual(cards.map((card) => card.slug), expectedSlugs, "fallback cards must use semantic slugs only");
@@ -1681,12 +1669,12 @@ test("v1.3.10 Slice 3B: semantic fallback cards cover all playbooks with 5-field
     "DRIVE_CODE_MIDWAVE_LAG",
     "DRIVE_CODE_RECEIPT_STALE",
     "_handoff/HANDOFF.md",
-    "1x/hour Web cadence when a 20m T3 cron is active",
+    "1x/hour Web cadence beside 15m supervisor",
   ]) {
     assert.equal(bySlug["hourly-wakeup"].includes(token), true, `hourly-wakeup card missing "${token}"`);
   }
   for (const token of [
-    "operator is away",
+    "Autonomous decision rule",
     "Autonomous decision rule",
     "safest reversible",
     "operator-words.md",
@@ -1732,31 +1720,15 @@ test("v1.3.10 Slice 3B: deep-compliance-audit fallback card keeps omission, rese
   ]);
 });
 
-test("v1.3.10 Slice 3B: harness-upgrade fallback card keeps zero-interference upgrade guardrails", () => {
+test("v1.3.10 Slice 3B: stale harness-upgrade fallback card is removed from the active workflow", () => {
   const text = readRepoFile(WEB_PROMPT_WORKFLOW_REL);
   const fallback = text.slice(text.indexOf("## Fallback Cards"));
-  const match = fallback.match(/^### harness-upgrade\n\n```text\n([\s\S]*?)```/m);
-  assert.ok(match, "harness-upgrade fallback card must exist");
-  const flat = squash(match[1]);
-  assertContainsAll("harness-upgrade", flat, [
-    "t3_thread_list(includeSubagents=true)",
-    "active workloads are never disrupted",
-    "Do not spawn a colliding duplicate",
-    "chore/overwatch-v<ver>",
-    "agent-overwatch upgrade --repo .",
-    "preserving `.agent-harness.json`",
-    "node scripts/agent/overwatch.mjs verify --repo . --skip-hooks",
-    "node scripts/agent/overwatch.mjs audit --repo . --stage all --strict",
-    "node scripts/agent/overwatch.mjs doctor --repo . --redact-paths --strict",
-    "git worktree remove",
-    "git worktree prune",
-    "single-flight `drive-code-sync.mjs --check-dedupe --apply`",
-    "never stack a second sync on the same folder",
-    "Verified against:",
-  ]);
+  assert.equal(/^### harness-upgrade$/m.test(fallback), false, "stale harness-upgrade fallback card must be removed");
+  assert.equal(fallback.includes("harness-upgrade for <PROJECT> ONLY"), false, "stale harness-upgrade fallback reference must be removed");
+  assert.equal(text.includes("21 @skill Catalog"), false, "workflow title must reflect 20-prompt catalog");
 });
 
-test("v1.3.10 Slice 3B: web-supervisor-prompts how-to mirrors the 21-prompt catalog and cross-links operator guide", () => {
+test("v1.3.10 Slice 3B: web-supervisor-prompts how-to mirrors the 20-prompt catalog and cross-links operator guide", () => {
   const text = readRepoFile(WEB_PROMPT_HOWTO_REL);
   assert.equal(text.split("\n")[0], "# Use Lean Web AI Supervisor Prompts");
   assert.equal(text.includes("\r"), false, `${WEB_PROMPT_HOWTO_REL} must use LF line endings only`);
@@ -1773,7 +1745,7 @@ test("v1.3.10 Slice 3B: web-supervisor-prompts how-to mirrors the 21-prompt cata
     "## Related Guides",
     "orchestrator/workflows/web-supervisor-prompts.md",
     "operator-prompting-guide.md",
-    "21-prompt lean `@skill` catalog",
+    "20-prompt lean `@skill` catalog",
     "4-part formula",
     "supervisor-workflows",
     "web-session-handoff",
@@ -1797,29 +1769,29 @@ test("v1.3.10 Slice 3B: web-supervisor-prompts how-to mirrors the 21-prompt cata
   assertNoStalePromptCounts(WEB_PROMPT_HOWTO_REL, text);
 });
 
-test("v1.3.7 P15 historical 8-prompt references stay in release notes while current docs advertise the 21-prompt catalog", () => {
+test("v1.3.7 P15 historical 8-prompt references stay in release notes while current docs advertise the 20-prompt catalog", () => {
   const expectedCurrentTokens = {
     "orchestrator/workflows/web-supervisor-prompts.md": [
-      "# Lean Web AI Supervisor Prompts (21 @skill Catalog + Fallback Cards)",
-      "21 Lean & Mean `@skill` Prompt Examples",
+      "# Lean Web AI Supervisor Prompts (20 @skill Catalog + Fallback Cards)",
+      "20 Lean & Mean `@skill` Prompt Examples",
     ],
     "docs/how-to/web-supervisor-prompts.md": [
       "# Use Lean Web AI Supervisor Prompts",
-      "21-prompt lean `@skill` catalog",
+      "20-prompt lean `@skill` catalog",
     ],
     "docs/README.md": [
-      "- [Use Lean Web AI Supervisor Prompts (21-Prompt @skill Catalog + Fallback Cards)](how-to/web-supervisor-prompts.md)",
+      "- [Use Lean Web AI Supervisor Prompts (20-Prompt @skill Catalog + Fallback Cards)](how-to/web-supervisor-prompts.md)",
       "- [Operator Prompting Guide (Formula, Scorecard, and Library)](how-to/operator-prompting-guide.md)",
     ],
     "README.md": [
-      "21 lean `@skill` prompts plus fallback cards",
+      "20 lean `@skill` prompts + cards",
       "docs/how-to/operator-prompting-guide.md",
     ],
     "orchestrator/README.md": [
-      "21-prompt lean `@skill` catalog",
+      "20-prompt lean `@skill` catalog",
     ],
     "examples/theo-t3-recommended/SKILLS.md": [
-      "21-prompt lean `@skill` catalog",
+      "20-prompt lean `@skill` catalog",
     ],
   };
   for (const [rel, tokens] of Object.entries(expectedCurrentTokens)) {

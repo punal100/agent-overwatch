@@ -686,6 +686,8 @@ function collectAheadReasons(wt) {
 
 export const BUILD_STAMP_REL = ".cache/build-stamp.json";
 export const BUILD_STAMP_SCHEMA_VERSION = 1;
+export const BUILD_HASH_STREAM_THRESHOLD_BYTES = 4 * 1024 * 1024;
+export const BUILD_HASH_STREAM_CHUNK_BYTES = 1024 * 1024;
 export const DEFAULT_BUILD_EXCLUDE_PATTERNS = Object.freeze([
   "package-lock.json",
   "pnpm-lock.yaml",
@@ -846,23 +848,85 @@ export function listTrackedInputFiles(repoRoot, opts = {}) {
   return files;
 }
 
+function listTrackedGitlinkOids(repoRoot, options = {}) {
+  const result = runStampGit(
+    ["-c", "core.quotepath=false", "ls-files", "--stage", "-z"],
+    repoRoot,
+    options,
+  );
+  if (!result || result.error || result.status !== 0) {
+    const detail = result && result.error && result.error.message
+      ? result.error.message
+      : `git ls-files --stage exited with status ${result && result.status}`;
+    throw buildStampError("GIT_LS_FILES_FAILED", `Unable to list tracked gitlinks: ${detail}`);
+  }
+  const gitlinks = new Map();
+  for (const entry of normalizeGitText(result.stdout).split("\0")) {
+    if (!entry) continue;
+    const tabIndex = entry.indexOf("\t");
+    if (tabIndex === -1) continue;
+    const meta = entry.slice(0, tabIndex).trim().split(/\s+/);
+    if (meta.length < 2 || meta[0] !== "160000") continue;
+    const verdict = validateSafeRelativePath(entry.slice(tabIndex + 1));
+    if (!verdict.ok) continue;
+    gitlinks.set(verdict.value, meta[1]);
+  }
+  return gitlinks;
+}
+
+function hashFileContentInto(hasher, absPath, chunkBytes = BUILD_HASH_STREAM_CHUNK_BYTES) {
+  const fd = fs.openSync(absPath, "r");
+  try {
+    const chunkSize = Number.isFinite(chunkBytes) && chunkBytes > 0 ? Math.floor(chunkBytes) : BUILD_HASH_STREAM_CHUNK_BYTES;
+    const buffer = Buffer.allocUnsafe(chunkSize);
+    let totalBytes = 0;
+    while (true) {
+      const bytesRead = fs.readSync(fd, buffer, 0, buffer.length, null);
+      if (bytesRead <= 0) break;
+      hasher.update(buffer.subarray(0, bytesRead));
+      totalBytes += bytesRead;
+    }
+    return totalBytes;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 export function computeInputTreeHash(repoRoot, opts = {}) {
   const options = opts && typeof opts === "object" ? opts : {};
   const root = path.resolve(repoRoot || process.cwd());
   const files = listTrackedInputFiles(root, options);
+  const gitlinkOids = listTrackedGitlinkOids(root, options);
   const hash = createHash("sha256");
   for (const rel of files) {
     const fullPath = path.join(root, ...rel.split("/"));
+    const gitlinkOid = gitlinkOids.get(rel);
+    if (gitlinkOid) {
+      const oidContent = Buffer.from(gitlinkOid, "utf8");
+      hash.update(Buffer.from(`ENTRY\0${rel}\0gitlink\0${oidContent.length}\0`, "utf8"));
+      hash.update(oidContent);
+      hash.update(Buffer.from([0]));
+      continue;
+    }
     let kind = "missing";
     let content = Buffer.alloc(0);
+    let streamHash = false;
+    let contentLength = 0;
     try {
       const stat = fs.lstatSync(fullPath);
       if (stat.isSymbolicLink()) {
         kind = "symlink";
         content = Buffer.from(fs.readlinkSync(fullPath), "utf8");
+        contentLength = content.length;
       } else if (stat.isFile()) {
         kind = "file";
-        content = fs.readFileSync(fullPath);
+        contentLength = stat.size;
+        if (stat.size > BUILD_HASH_STREAM_THRESHOLD_BYTES) {
+          streamHash = true;
+        } else {
+          content = fs.readFileSync(fullPath);
+          contentLength = content.length;
+        }
       } else if (stat.isDirectory()) {
         kind = "directory";
       }
@@ -876,8 +940,30 @@ export function computeInputTreeHash(repoRoot, opts = {}) {
         );
       }
     }
-    hash.update(Buffer.from(`ENTRY\0${rel}\0${kind}\0${content.length}\0`, "utf8"));
-    if (content.length > 0) {
+    hash.update(Buffer.from(`ENTRY\0${rel}\0${kind}\0${contentLength}\0`, "utf8"));
+    if (streamHash) {
+      try {
+        let bytesRead = 0;
+        const fd = fs.openSync(fullPath, "r");
+        try {
+          const buffer = Buffer.allocUnsafe(BUILD_HASH_STREAM_CHUNK_BYTES);
+          while (true) {
+            const count = fs.readSync(fd, buffer, 0, buffer.length, null);
+            if (count <= 0) break;
+            hash.update(buffer.subarray(0, count));
+            bytesRead += count;
+          }
+        } finally {
+          fs.closeSync(fd);
+        }
+        if (bytesRead > 0) hash.update(Buffer.from([0]));
+      } catch (error) {
+        throw buildStampError(
+          "INPUT_READ_FAILED",
+          `Unable to read tracked input "${rel}": ${error && error.code ? error.code : String(error)}`,
+        );
+      }
+    } else if (content.length > 0) {
       hash.update(content);
       hash.update(Buffer.from([0]));
     }
@@ -993,9 +1079,14 @@ function fileSha256(absPath) {
   if (stat.isSymbolicLink() || !stat.isFile()) {
     throw buildStampError("NOT_REGULAR_FILE", "Expected a regular file.");
   }
-  const content = fs.readFileSync(absPath);
+  const hasher = createHash("sha256");
+  if (stat.size > BUILD_HASH_STREAM_THRESHOLD_BYTES) {
+    hashFileContentInto(hasher, absPath);
+  } else {
+    hasher.update(fs.readFileSync(absPath));
+  }
   return {
-    sha256: createHash("sha256").update(content).digest("hex"),
+    sha256: hasher.digest("hex"),
     size: stat.size,
     mtimeMs: stat.mtimeMs,
   };
@@ -1128,9 +1219,11 @@ export function checkFreshArtifact({
   stampPath = BUILD_STAMP_REL,
   excludePatterns,
   toleranceMs = 0,
+  strictMtime = false,
 } = {}) {
   const root = path.resolve(repoRoot || process.cwd());
   const tolerance = Number.isFinite(Number(toleranceMs)) && Number(toleranceMs) >= 0 ? Number(toleranceMs) : 0;
+  const enforceStrictMtime = strictMtime === true;
   const codes = [];
   const rawArtifactLabel = typeof artifactPath === "string" ? artifactPath : "";
   const result = {
@@ -1147,6 +1240,9 @@ export function checkFreshArtifact({
     newestSourcePath: null,
     artifactMtimeMs: null,
     dirty: undefined,
+    mtimeDriftOnly: false,
+    strictMtime: enforceStrictMtime,
+    advisory: null,
     message: "",
   };
 
@@ -1207,7 +1303,7 @@ export function checkFreshArtifact({
     let newestPath = null;
     for (const rel of tree.files || []) {
       try {
-        const stat = fs.statSync(path.join(root, ...rel.split("/")));
+        const stat = fs.lstatSync(path.join(root, ...rel.split("/")));
         if (newestMtime === null || stat.mtimeMs > newestMtime) {
           newestMtime = stat.mtimeMs;
           newestPath = rel;
@@ -1223,15 +1319,25 @@ export function checkFreshArtifact({
     }
   }
 
+  let mtimeDriftOnly = false;
   if (stamp && artifactInfo) {
-    if (result.recordedArtifactSha256 !== artifactInfo.sha256) codes.push("ARTIFACT_SHA_MISMATCH");
+    const artifactShaMatch = result.recordedArtifactSha256 === artifactInfo.sha256;
+    const inputTreeMatch = Boolean(tree) && stamp.inputTreeHash === tree.inputTreeHash;
+    if (!artifactShaMatch) codes.push("ARTIFACT_SHA_MISMATCH");
     if (tree && stamp.inputTreeHash !== tree.inputTreeHash) codes.push("INPUT_TREE_CHANGED");
-    if (
-      result.newestSourceMtimeMs !== null
-      && result.newestSourceMtimeMs > artifactInfo.mtimeMs + tolerance
-    ) {
-      codes.push("SOURCE_NEWER_THAN_ARTIFACT");
+    const sourceNewer = result.newestSourceMtimeMs !== null
+      && result.newestSourceMtimeMs > artifactInfo.mtimeMs + tolerance;
+    if (sourceNewer) {
+      if (artifactShaMatch && inputTreeMatch && !enforceStrictMtime) {
+        mtimeDriftOnly = true;
+      } else {
+        codes.push("SOURCE_NEWER_THAN_ARTIFACT");
+      }
     }
+  }
+  result.mtimeDriftOnly = mtimeDriftOnly;
+  if (mtimeDriftOnly) {
+    result.advisory = "MTIME_DRIFT_ONLY: tracked source mtime is newer than the artifact, but inputTreeHash and artifact SHA-256 match exactly; treating as fresh (pass strictMtime: true / --strict-mtime to fail closed).";
   }
 
   const ok = codes.length === 0;
@@ -1240,7 +1346,9 @@ export function checkFreshArtifact({
   result.fresh = ok;
   if (ok) {
     result.status = "fresh";
-    result.message = `FRESH_ARTIFACT_OK: ${result.artifactPath} matches the recorded content hash and no tracked source is newer.`;
+    result.message = mtimeDriftOnly
+      ? `FRESH_ARTIFACT_OK: ${result.artifactPath} matches the recorded inputTreeHash and artifact SHA-256 exactly; mtime-only drift advisory (checkout/rebase mtime reset): newest tracked source ${result.newestSourcePath || "(unknown)"} is newer than the artifact mtime.`
+      : `FRESH_ARTIFACT_OK: ${result.artifactPath} matches the recorded content hash and no tracked source is newer.`;
   } else {
     if (codes.includes("ARTIFACT_MISSING")) result.status = "missing-artifact";
     else if (codes.includes("BUILD_STAMP_MISSING")) result.status = "missing-stamp";

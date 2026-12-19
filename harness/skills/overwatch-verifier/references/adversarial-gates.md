@@ -50,3 +50,6 @@ Return exactly one top-level verdict token: `APPROVE_MERGE`, `APPROVE_RELEASE`, 
 - Use `APPROVE_MERGE` only after green compiled/targeted tests and all task-first criteria pass for the current tree.
 - Use `APPROVE_RELEASE` only when merge criteria pass and milestone/release checks, notes, and packaging checks are freshly verified (including Target-Host Runtime Proof, Never-Blame-Input, and Cold-Start Launchability).
 - Never mutate files to make a gate pass during verification; report the fix instead.
+
+## Column-0 /goal Spawn Contract
+- EVERY spawned session (t3_thread_launch, delegate_task, rotations) starts column-0 `/goal ` (zero attachments/leading whitespace/BOM; pointer <=500 chars, <4,000 max) naming Objective, Target Files, Constraints, Completion Conditions; `delegate_task` omit role or pass role: "general" (non-general prepends `Act as ...` and breaks ^/goal), put read-only role rules (edit: deny) inside /goal, keep `interactionMode: "plan"` for read-only reviewers; spawn without column-0 /goal = VIOLATION.

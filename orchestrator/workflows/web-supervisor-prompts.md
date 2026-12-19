@@ -1,6 +1,6 @@
-# Lean Web AI Supervisor Prompts (21 @skill Catalog + Fallback Cards)
+# Lean Web AI Supervisor Prompts (20 @skill Catalog + Fallback Cards)
 
-Lean, vendor-neutral operator prompts for supervising local coding sessions from a Web AI (**Gemini Web**, **Claude Web**, **ChatGPT Web**) when your standing `@skills` are loaded. **Primary path:** invoke semantic `@skill` triggers such as `@supervisor-workflows`, `@t3-code-agent`, `@pc-dev-workspace`, `@project-drive-sync`, and `@web-session-handoff`; let the loaded skill bundles carry the rules so chat context stays small and does not rot. The 21-prompt catalog below is the canonical minimal-word library; the semantic-slug fallback cards near the bottom cover runtimes without skill loading. CLI-generated contracts remain available from `node scripts/agent/overwatch.mjs prompt --kind <web-schedule|web-instructions|web-handoff|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier>`.
+Lean, vendor-neutral operator prompts for supervising local coding sessions from a Web AI (**Gemini Web**, **Claude Web**, **ChatGPT Web**) when your standing `@skills` are loaded. **Primary path:** invoke semantic `@skill` triggers such as `@supervisor-workflows`, `@t3-code-agent`, `@pc-dev-workspace`, `@project-drive-sync`, and `@web-session-handoff`; let the loaded skill bundles carry the rules so chat context stays small and does not rot. The 20-prompt catalog below is the canonical minimal-word library; the semantic-slug fallback cards near the bottom cover runtimes without skill loading. CLI-generated contracts remain available from `node scripts/agent/overwatch.mjs prompt --kind <web-schedule|web-instructions|web-handoff|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier>`.
 
 ## The 4-Part Formula
 
@@ -34,7 +34,7 @@ Replace only the angle-bracket placeholders inside your live chat or schedule UI
 | `@<T3_CONNECTOR>` | Mention for your connected T3 Code MCP connector |
 | `@<REMOTE_MCP_BRIDGE>` | Mention for your connected host-level Remote MCP bridge |
 
-## 21 Lean & Mean `@skill` Prompt Examples
+## 20 Lean & Mean `@skill` Prompt Examples
 
 ### Start, Status & Pulse Checks
 
@@ -160,11 +160,6 @@ Replace only the angle-bracket placeholders inside your live chat or schedule UI
 @supervisor-workflows deep-compliance-audit for <PROJECT> ONLY. Audit omissions vs operator-words.md, live wiring, fresh artifacts, and Drive receipt. File:line gaps only.
 ```
 
-**Zero-interference harness upgrade:**
-
-```text
-@supervisor-workflows harness-upgrade for <PROJECT> ONLY to `agent-overwatch` latest in an isolated temp worktree. Zero disruption to running jobs; pass verify/audit/doctor --strict and prune worktree.
-```
 
 **Clean session rollover (open brand-new chat after):**
 
@@ -197,7 +192,6 @@ Use these semantic-slug cards only when a runtime cannot load `@skills`. Each ca
 | `hourly-wakeup` | Recurring Web schedule / fast tier | Operator-gated 1x/hour wakeup with forced 5 fields |
 | `unattended-wakeup` | Continuous always-ON schedule / fast tier | Autonomous reversible choices with T3 peer review |
 | `deep-compliance-audit` | Interactive / high-reasoning tier | Omission, wiring, artifact, and Drive integrity audit |
-| `harness-upgrade` | Maintenance / interactive | Zero-interference upgrade plus Always-ON 15m supervisor init via `init-t3-supervisor` |
 | `web-session-handoff` | Rollover / interactive | Flush durable docs and emit pointer-only handoff |
 
 ### supervision-check
@@ -236,11 +230,6 @@ Use these semantic-slug cards only when a runtime cannot load `@skills`. Each ca
 @supervisor-workflows @<T3_CONNECTOR> @<REMOTE_MCP_BRIDGE> deep-compliance-audit for <PROJECT> ONLY. High-reasoning deep compliance audit companion to hourly-wakeup/unattended-wakeup. Verify live state first; report `Verified against:` + concrete file:line gaps, then steer active T3 main session with zero duplicate spawns. Always-ON 15m Single T3-Side Supervisor (everyMs: 900000, root-bound, projectId-pinned, /goal wakeup, freshSession: true supervisor-only, never on Main Orchestrator, 1 wakeup = 1 turn / ALL_MILESTONES_VERIFIED_IDLE), no mid-wave rotation with child workers (drain active wave first, confirm successor running). 1) Omission Audit vs docs/reference/requirements/operator-words.md and pinned manifests, not just diff lines. 2) Research evidence: audit logs for RESEARCH_EVIDENCE or RESEARCH_NEEDED: plus before/after performance measurements on runtime/compute changes. 3) Wiring & fresh artifacts: live production wiring, non-mocked E2E enablement test for default OFF guards, content-anchored Fresh-Artifact Check (tracked-source mtime <= binary mtime via git ls-files excluding generated build manifests + .cache/build-stamp.json hash and artifact SHA-256; never walk gitignored paths; tested binaries and artifacts built after the latest patch commit). 4) Drive integrity (when project uses Drive/rclone): code/_DRIVE_SYNC_RECEIPT.json SHA vs HEAD, --check-dedupe (`rclone dedupe --dedupe-mode list`), atomic _COMPLETE.json markers, immutable snapshots/, raw INDEX.md + docs/ + drive-code-sync.mjs --audit-workspace. 5) Single-project scope lock; follow t3-code-agent steer and safe t3_queue drain rules. Confirm Omission Audit, Wiring & Default-Path Check, Fresh-Artifact Check.
 ```
 
-### harness-upgrade
-
-```text
-@supervisor-workflows @<T3_CONNECTOR> @<REMOTE_MCP_BRIDGE> harness-upgrade for <PROJECT> ONLY to `agent-overwatch` latest in an isolated temporary worktree `chore/overwatch-v<ver>` branched from the active base. Inspect t3_thread_list(includeSubagents=true) first to map live sessions so active workloads are never disrupted. Do not spawn a colliding duplicate; steer the active T3 main session instead. Run `agent-overwatch upgrade --repo .` dry-run then `--apply`, preserving `.agent-harness.json`, the managed AGENTS.md block, and project-owned rules. Pass `node scripts/agent/overwatch.mjs verify --repo . --skip-hooks`, `node scripts/agent/overwatch.mjs audit --repo . --stage all --strict`, and `node scripts/agent/overwatch.mjs doctor --repo . --redact-paths --strict`. Land clean commits, prune via git worktree remove + git worktree prune, and when project uses Drive/rclone, refresh Drive via single-flight `drive-code-sync.mjs --check-dedupe --apply`; never stack a second sync on the same folder. Single-project scope lock; follow t3-code-agent steer and safe t3_queue drain rules. Report `Verified against:` + results.
-```
 
 ### web-session-handoff
 
@@ -268,5 +257,5 @@ The Always-ON 15m Single T3-Side Skeptical Supervisor and `unattended-wakeup` pl
 - [`web-session-handoff.md`](web-session-handoff.md) - Canonical `overwatch.mjs prompt --kind web-handoff` pointer-only handoff template
 - [`web-custom-instructions.md`](web-custom-instructions.md) - Drop-in 3-rule vendor-neutral Web AI custom instructions (`overwatch.mjs prompt --kind web-instructions`)
 - [`recovery-playbooks.md`](recovery-playbooks.md) - 11-scenario failure, drift, and missed-rotation recovery playbooks
-- [`docs/how-to/web-supervisor-prompts.md`](../../docs/how-to/web-supervisor-prompts.md) - How-to guide for selecting and running the 21-prompt catalog and fallback cards
+- [`docs/how-to/web-supervisor-prompts.md`](../../docs/how-to/web-supervisor-prompts.md) - How-to guide for selecting and running the 20-prompt catalog and fallback cards
 - [`docs/how-to/operator-prompting-guide.md`](../../docs/how-to/operator-prompting-guide.md) - Lean prompt formula, research scorecard, and prompt library

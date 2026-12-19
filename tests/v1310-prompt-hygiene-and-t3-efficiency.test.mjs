@@ -1156,7 +1156,7 @@ test("v1.3.10 cron hygiene: CRON_ROTATION_DUE at >=100 runs or >=1500 items, ses
   assert.equal(runsDue.cronRotation.maxCronItems, 1500);
   assert.deepEqual(runsDue.cronRotation.reasons, ["cronRuns"]);
   assert.match(runsDue.cronRotation.message, /cronRuns=100 \(max 100\)/);
-  assert.match(runsDue.cronRotation.message, /rotate the cron thread and run read-only sweeps from repo root/);
+  assert.match(runsDue.cronRotation.message, /rotate the single T3-side supervisor thread and run read-only sweeps from repo root/);
 
   const itemsDue = evaluateSessionHealth(stateFixture({ cronRuns: 0, cronItems: 1500 }), { cfg, nowMs: NOW_MS });
   assert.equal(itemsDue.cronRotationDue, true);
@@ -1220,7 +1220,7 @@ test("v1.3.10 cron hygiene: CRON_ROTATION_DUE at >=100 runs or >=1500 items, ses
     assert.equal(itemsWake.warnings.includes("CRON_ROTATION_DUE"), true);
     assert.equal(itemsWake.critical.includes("CRON_ROTATION_DUE"), false);
     const formatted = formatWakeup(itemsWake);
-    assert.match(formatted, /CRON_ROTATION_DUE\(runs=0\/100,items=1500\/1500; rotate the cron thread and run read-only sweeps from repo root\)/);
+    assert.match(formatted, /CRON_ROTATION_DUE\(runs=0\/100,items=1500\/1500; rotate the single T3-side supervisor thread and run read-only sweeps from repo root\)/);
   });
 });
 
@@ -1386,10 +1386,10 @@ test("v1.3.10 workflows: web-supervisor-prompts embeds the 21-prompt lean @skill
   }
   assert.equal(allBlocks[0], "@<skill> + <PROJECT> ONLY + <exact action / file pointer> + <output cap & gate>");
 
-  const catalog = text.slice(text.indexOf("## 21 Lean & Mean"), text.indexOf("## Capability Notes"));
+  const catalog = text.slice(text.indexOf("## 20 Lean & Mean"), text.indexOf("## Capability Notes"));
   assert.equal((catalog.match(/^### /gm) || []).length, 5, "catalog must contain five category headings");
   const prompts = [...catalog.matchAll(/```text\n([\s\S]*?)```/g)].map((match) => match[1].trim());
-  assert.equal(prompts.length, 21, "catalog must embed exactly 21 lean @skill prompt examples");
+  assert.equal(prompts.length, 20, "catalog must embed exactly 20 lean @skill prompt examples");
   for (const prompt of prompts) {
     assert.equal(prompt.startsWith("@"), true, `every lean prompt must open with @skill: ${prompt.slice(0, 60)}`);
     assert.equal(prompt.includes("<PROJECT> ONLY"), true, `every lean prompt must pin <PROJECT> ONLY: ${prompt.slice(0, 60)}`);
@@ -1425,7 +1425,7 @@ test("v1.3.10 workflows: web-supervisor-prompts embeds the 21-prompt lean @skill
     assert.equal(text.includes(token), true, `${rel} missing capability token "${token}"`);
   }
   for (const skill of ["@supervisor-workflows", "@pc-dev-workspace", "@t3-code-agent", "@project-drive-sync", "@web-session-handoff"]) {
-    assert.equal(catalog.includes(skill), true, `21-prompt catalog must use ${skill}`);
+    assert.equal(catalog.includes(skill), true, `20-prompt catalog must use ${skill}`);
   }
 
   const fallback = text.slice(text.indexOf("## Fallback Cards"));
@@ -1437,7 +1437,6 @@ test("v1.3.10 workflows: web-supervisor-prompts embeds the 21-prompt lean @skill
     "hourly-wakeup",
     "unattended-wakeup",
     "deep-compliance-audit",
-    "harness-upgrade",
     "web-session-handoff",
   ]);
 
@@ -1737,7 +1736,8 @@ test("v1.3.10 single-owner skills: t3-code-agent owns steer/t3_queue, supervisor
   }
   const refDir = path.join(REPO_ROOT, "orchestrator", "skills", "supervisor-workflows", "references");
   const refFiles = fs.readdirSync(refDir).filter((name) => name.endsWith(".md")).sort();
-  assert.equal(refFiles.length, 6, "supervisor-workflows must keep exactly six semantic references");
+  assert.equal(refFiles.length, 7, "supervisor-workflows must keep exactly seven semantic references");
+  assert.equal(refFiles.includes("init-t3-supervisor.md"), true, "supervisor-workflows must keep init-t3-supervisor reference");
   assert.equal(refFiles.includes("harness-upgrade.md"), false, "supervisor-workflows must not restore the retired harness-upgrade reference");
   for (const name of refFiles) {
     const rel = `orchestrator/skills/supervisor-workflows/references/${name}`;

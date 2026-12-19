@@ -289,7 +289,7 @@ test("v1.4.0 workflow prompt byte parity and lean workflow alignment", () => {
   }
   const promptWorkflow = readRel("orchestrator/workflows/web-supervisor-prompts.md");
   const blocks = [...promptWorkflow.matchAll(/```text\n([\s\S]*?)```/g)].map((m) => m[1]);
-  assert.equal(blocks.length, 30, "web-supervisor-prompts.md must keep formula + 21 prompts + 8 fallback cards");
+  assert.equal(blocks.length, 28, "web-supervisor-prompts.md must keep formula + 20 prompts + 7 fallback cards");
   for (const block of blocks) {
     assert.equal(block.trim().length < 1800, true, `fenced card must stay under 1800 chars (got ${block.trim().length})`);
   }
@@ -386,6 +386,32 @@ test("v1.4.0 /goal parity and high-signal lean fast-ship rules remain across Web
       "Completion Conditions",
     ]);
   }
+  assertContainsAll("orchestrator/skills P29/P30 and recovery bundle", webBundle, [
+    "`/goal` on EVERY spawned session",
+    "EVERY spawn",
+    "delegate_task` omit `role` or pass `role: \"general\"`",
+    "non-general prepends `Act as ...`",
+    "Objective, Target Files, Constraints, Completion Conditions",
+    "VIOLATION",
+    "2-tool",
+    "run_command",
+    "write_file",
+    "read_image` is disabled/unreliable",
+    "exact image filename(s)/Drive path(s)",
+    "paste into chat",
+    "never base64-stream binaries over MCP stdout",
+    "local T3/coding agents inspect full-resolution visual artifacts locally",
+    "summary.md",
+    "HTTP 530",
+    "Error 1033",
+    "cloudflared",
+    "30-60s",
+    "mtimeDriftOnly",
+    "strictMtime",
+    "Gitlinks/submodules",
+    "lstat",
+    "stream-hash",
+  ]);
   assertContainsAll("orchestrator/skills high-signal bundle", webBundle, [
     "confirm successor running via `t3_thread_list` before settle",
     "default = false",

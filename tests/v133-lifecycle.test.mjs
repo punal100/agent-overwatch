@@ -605,8 +605,8 @@ test("v1.3.3 prompt generator covers all seven kinds with privacy-clean generic 
   }
 
   const worker = generatePrompt("worker-slice");
-  assert.equal(worker.startsWith("## Session /goal\n"), true, "worker-slice must open with a plain Markdown heading");
-  assert.equal(worker.startsWith("/goal"), false, "worker-slice must never start with the /goal command");
+  assert.equal(worker.startsWith("/goal "), true, "worker-slice must open with column-0 /goal ");
+  assert.equal(/^[ \t\r\n]+/.test(worker), false, "worker-slice must have zero leading whitespace before /goal");
   for (const token of ["overwatch-worker", "single writer", "disjoint", "skeptical", "commit atomically", "RESEARCH_EVIDENCE", "RESEARCH_NEEDED:", "before/after", "PARTIAL", "STUB"]) {
     assert.equal(worker.includes(token), true, `worker-slice missing ${token}`);
   }
@@ -647,18 +647,18 @@ test("v1.3.3 prompt generator covers all seven kinds with privacy-clean generic 
   assert.equal(/\b(chat|tasks?)\b/i.test(instructions), false, "web-instructions must omit platform-specific mode names");
 
   const web = generatePrompt("web-schedule");
-  for (const token of ["supervisor-workflows", "hourly-wakeup", "supervision-check", "pc-dev-workspace", "t3-code-agent", "project-drive-sync", "wakeup --repo . --json", "NO_NEW_WAVE_DELTA", "hourly", "150m", "800", "30", "2-4", "modelSelection", "25m", "Dedicated T3 Cron Supervisor", "NEVER run", "Anti-Substitution", "PARTIAL", "STUB", "INDEX", "QUEUE_CLEANUP", "DRIVE_RECEIPT", "ORCHESTRATOR_GATE", "STALL_&_PARALLEL", "EXTERNAL_SEARCH", "1,500", "1-2", "#51506", "#53720", "4,000", "auto-compaction", "400"]) {
+  for (const token of ["supervisor-workflows", "pc-dev-workspace", "t3-code-agent", "project-drive-sync", "wakeup --repo . --json", "NO_NEW_WAVE_DELTA", "150m", "800", "30", "2-4", "modelSelection", "25m", "Always-ON 15m Single T3-Side Supervisor", "Anti-Substitution", "PARTIAL", "STUB", "INDEX", "QUEUE_CLEANUP", "DRIVE_RECEIPT", "ORCHESTRATOR_GATE", "STALL_&_PARALLEL", "EXTERNAL_SEARCH", "1,500", "1-2", "#51506", "#53720", "4,000", "auto-compaction", "400"]) {
     assert.equal(web.includes(token), true, `web-schedule missing ${token}`);
   }
-  for (const token of ["Dedicated T3 Cron Supervisor", "1x/hour Web", "wakeup --repo . --json", "session-record --queued-stale 0", "STALE_QUEUE_CALLBACKS"]) {
+  for (const token of ["Always-ON 15m Single T3-Side Supervisor", "1x/hour Web", "wakeup --repo . --json", "session-record --queued-stale 0", "STALE_QUEUE_CALLBACKS"]) {
     assert.equal(web.includes(token), true, `web-schedule missing telemetry/control token ${token}`);
   }
 
   const cron = generatePrompt("cron-supervisor");
-  for (const token of ["overwatch-cron-sweep", "overwatch.mjs", "wakeup --repo . --strict --redact-paths --json", "t3_thread_list(includeSubagents=true)", "models --verify", "session-record", "< 500", 'mode: "steer"', "t3_queue", "handled-callback", "targetRunId", "STALE_QUEUE_CALLBACKS", "queuedStaleCount", "SESSION_COMPACTED", "drive.receipt", "DRIVE_CODE_STALE_HEAD", "DRIVE_CODE_RECEIPT_STALE", "_handoff/HANDOFF.md", "never blind-cancel", "1200000", "freshSession: true", "1,500", "1-2", "#51506", "#53720", "4,000", "auto-compaction", "400"]) {
+  for (const token of ["Always-ON Single T3-Side Skeptical Supervisor", "15m", "everyMs: 900000", "overwatch.mjs", 'mode: "steer"', "t3_thread_list(projectId=..., includeSubagents=true)", "includeSubagents=true", "projectId", "Main Orchestrator", "bindToCurrentThread: true", "freshSession: true", "ALL_MILESTONES_VERIFIED_IDLE", "Start-Sleep", "t3_thread_wait", "PARTIAL", "DONE", "operator-words.md", "git push", "merge main", "paid APIs", "Verified against:", "1,500", "1-2", "#51506", "#53720", "4,000", "auto-compaction", "400"]) {
     assert.equal(cron.includes(token), true, `cron-supervisor missing ${token}`);
   }
-  for (const token of ["never Main Orchestrator", "rotate before auto-compaction", "20m cron OFF by default"]) {
+  for (const token of ["never freshSession: true on Main Orchestrator", "never disable/delete/settle schedule autonomously", "ALL_MILESTONES_VERIFIED_IDLE", "doubt every PASS"]) {
     assert.equal(cron.includes(token), true, `cron-supervisor must protect active orchestrator context and default-off cron (${token})`);
   }
 
@@ -744,7 +744,7 @@ test("v1.3.3 prompt --brief-out writes full briefs and emits strictly capped poi
         assert.equal(payload.prompt.includes(token), false, `${kind} pointer leaked ${token}`);
       }
       if (kind === "worker-slice") {
-        assert.equal(payload.prompt.startsWith("## Session /goal\n"), true);
+        assert.equal(payload.prompt.startsWith("/goal "), true);
       }
       if (kind === "cron-supervisor") {
         assert.equal(fullBrief.includes("overwatch.mjs"), true);
@@ -782,7 +782,7 @@ test("v1.3.3 prompt --brief-out writes full briefs and emits strictly capped poi
 
     const plain = captureCli();
     assert.equal(await runCli(["prompt", "--kind", "worker-slice", "--repo", repo, "--brief-out", ".cache/briefs/plain.md"], plain.io), 0);
-    assert.equal(plain.out.at(-1).startsWith("## Session /goal\n"), true);
+    assert.equal(plain.out.at(-1).startsWith("/goal "), true);
     assert.equal(fs.existsSync(path.join(repo, ".cache", "briefs", "plain.md")), true);
   } finally {
     cleanup(repo);
@@ -986,9 +986,9 @@ test("v1.3.3 swarm-plan rejects non-numeric counts and reports cron supervisor g
   cfg.swarmMinConcurrentSessions = null;
   cfg.swarmMaxConcurrentSessions = null;
   const plan = planSwarm({ cfg, tasks: 3, provider: "acme", model: "acme/rocket" });
-  assert.equal(plan.cronSupervisor.recommendation, "dedicated-thread-only");
+  assert.equal(plan.cronSupervisor.recommendation, "single-always-on-root-bound-supervisor");
   assert.equal(plan.cronSupervisor.boundToMainOrchestrator, false);
-  assert.match(plan.cronSupervisor.note, /dedicated thread/i);
+  assert.match(plan.cronSupervisor.note, /own thread/i);
   assert.match(plan.cronSupervisor.note, /Main Orchestrator/);
 
   const out = [];
@@ -1011,7 +1011,7 @@ test("v1.3.3 swarm-plan rejects non-numeric counts and reports cron supervisor g
     out: (line) => okOut.push(line),
     err: () => {},
   }), 0);
-  assert.equal(JSON.parse(okOut.at(-1)).cronSupervisor.recommendation, "dedicated-thread-only");
+  assert.equal(JSON.parse(okOut.at(-1)).cronSupervisor.recommendation, "single-always-on-root-bound-supervisor");
 });
 
 test("v1.3.3 disk checks cover system and repo drives without duplication on one volume", () => {
@@ -1318,7 +1318,7 @@ test("v1.3.10 Slice 2: sessionHealth cron thresholds and session-record --cron-r
     assert.equal(runsDue.cronRotation.code, "CRON_ROTATION_DUE");
     assert.deepEqual(runsDue.cronRotation.reasons, ["cronRuns"]);
     assert.match(runsDue.cronRotation.message, /cronRuns=3 \(max 3\)/);
-    assert.match(runsDue.cronRotation.message, /rotate the cron thread and run read-only sweeps from repo root/);
+    assert.match(runsDue.cronRotation.message, /rotate the single T3-side supervisor thread and run read-only sweeps from repo root/);
 
     const itemsDue = evaluateSessionHealth(stateFixture({ cronRuns: 0, cronItems: 5 }), { cfg, nowMs: NOW_MS });
     assert.equal(itemsDue.cronRotationDue, true);
@@ -1386,7 +1386,7 @@ test("v1.3.10 Slice 2: sessionHealth cron thresholds and session-record --cron-r
     assert.equal(dueWake.warnings.includes("CRON_ROTATION_DUE"), true);
     assert.equal(dueWake.critical.includes("CRON_ROTATION_DUE"), false);
     const formatted = formatWakeup(dueWake);
-    assert.match(formatted, /CRON_ROTATION_DUE\(runs=100\/100,items=0\/1500; rotate the cron thread and run read-only sweeps from repo root\)/);
+    assert.match(formatted, /CRON_ROTATION_DUE\(runs=100\/100,items=0\/1500; rotate the single T3-side supervisor thread and run read-only sweeps from repo root\)/);
     const strictWake = await collectWakeup({ repo, minSystemFreeGiB: 0.001, strict: true });
     assert.equal(strictWake.critical.includes("CRON_ROTATION_DUE"), true);
     assert.equal(strictWake.ok, false);

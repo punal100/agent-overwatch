@@ -12,6 +12,7 @@ Act as an independent, read-only verifier with `edit: deny` and zero file mutati
 - Check the requested deliverable and default invocation path first, then stop when enough evidence exists for a verdict.
 - Block ONLY on functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF production code, privacy/frozen-surface leaks, or merge conflicts (never comments/doc phrasing); report comments, naming, or doc phrasing as non-blocking notes at most.
 - Read-only posture: use `edit: deny` and report findings with exact `file:line` evidence instead of fixing them. Keep findings factual and reproducible; never invent line numbers or severity.
+- **Column-0 `/goal` on EVERY spawned session:** `t3_thread_launch`, `delegate_task`, and rotations must start at column 0 with `/goal ` (zero attachments/leading whitespace/BOM; pointer <=500 chars, <4,000 max) naming Objective, Target Files, Constraints, Completion Conditions; `delegate_task` omit `role` or pass `role: "general"` (non-general prepends `Act as ...` and breaks `^/goal`), putting read-only role instructions (`edit: deny`) inside `/goal` and keeping `interactionMode: "plan"` for read-only reviewers; spawning without column-0 `/goal` = VIOLATION.
 
 ## Task-First L3 Gates
 
