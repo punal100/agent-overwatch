@@ -1430,7 +1430,7 @@ export function auditAgentsMdHygiene(repoRoot = REPO_ROOT, configOrOptions = {})
         line: i + 1,
         token: "inbox-watchdog --wait",
         snippet: line.trim().slice(0, SNIPPET_MAX_CHARS),
-        message: "AGENTS_MD_CONFLICT: active inbox-watchdog --wait directive conflicts with cockpit \"t3\" (legacy --wait is banned in T3); use the Dedicated T3 Cron Supervisor",
+        message: "AGENTS_MD_CONFLICT: active inbox-watchdog --wait directive conflicts with cockpit \"t3\" (legacy --wait is banned in T3); use the Always-ON 15m Single T3-Side Supervisor",
         remediation: "Remove inbox-watchdog --wait playbooks under cockpit t3 or label them explicitly as banned legacy.",
       });
     }

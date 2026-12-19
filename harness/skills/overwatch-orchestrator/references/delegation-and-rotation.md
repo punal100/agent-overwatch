@@ -11,7 +11,7 @@ Load this reference when a tier must fail over, a queue callback is stale, a sco
 ## Model Tiers & Provider-Blip Hysteresis
 
 - Resolve every lane tier with `node scripts/agent/overwatch.mjs models --repo . --tier <orchestrator|bulk|verifier-high|verifier-bulk|cron> --json` and keep the returned `modelSelection` exact. Local overrides live in gitignored `.agent-harness.local.json`; never commit model slugs, and fail closed on `MODEL_TIER_UNRESOLVED` or `MODEL_TIER_MISMATCH` from `models --verify`.
-- The fifth `cron` tier serves routine 20m sweeps from the repository root; reserve high-reasoning / `xhigh` for escalations, UI/visual reviews, and milestone/release audits.
+- The fifth `cron` tier optionally resolves the Always-ON 15m Single T3-Side Supervisor (`everyMs: 900000`) from the repository root; flexible model lock supports 100% bulk tier on supervisor+orchestrator+workers OR high-reasoning tier ONLY on the single supervisor with 100% bulk coding orchestrators/workers; reserve high-reasoning / `xhigh` for escalations, UI/visual reviews, and milestone/release audits when not supervisor-only.
 - Treat `orchestrator_capabilities` as a reachability check instead of using the catalog to choose or infer a provider or model when a tier lookup is available.
 - On a transient provider error, capability mismatch, or timeout, confirm the resolved model is listed as reachable, then spend one clean retry on the same lane with the same `modelSelection`.
 - Only if that clean retry fails, fail the lane over from `bulk tier` to the `high-reasoning tier` with an explicitly resolved `modelSelection`, and record the verified failure evidence.
@@ -30,14 +30,14 @@ Follow the sole-owner `t3-code-agent` rules for `mode: "steer"` and `t3_queue` c
 - When separate frontend/backend or multiple remote build queues exist, keep their remote build locks separate so parallel builds never contend on one remote lock.
 - Clean `.cache/briefs/` after each wave completes or is archived.
 
-## Rotation, Cron & Anti-Polling Checklist
+## Rotation, Supervisor & Anti-Polling Checklist
 
 - Confirm the trigger only for active sessions: runtime `>= 150` min (2.5h), items `>= 800`, runs `>= 30`, or early auto-compaction `SESSION_COMPACTED`.
 - While child workers are running, finish or drain the active wave first; never rotate mid-wave or launch a competing successor while children still hold worktrees.
 - Resolve the successor tier with `node scripts/agent/overwatch.mjs models --repo . --tier orchestrator --json` and launch the successor with the returned `modelSelection` verbatim.
 - Confirm the successor thread is `running` via `t3_thread_list` and record `session-record --successor-running true` before stopping, settling, or archiving the predecessor (no 0-active-session gap; `SUCCESSOR_NOT_RUNNING` warns).
 - Drain stale `t3_queue` callbacks per the sole-owner `t3-code-agent` rules, promote live follow-ups, settle the predecessor, and record the new session telemetry with `session-record`.
-- Keep the Dedicated T3 Cron Supervisor (20m, `everyMs: 1200000`, `freshSession: true`) OFF by default; enable it only on explicit unattended/overnight opt-in, never on the Main Orchestrator.
+- Keep the Always-ON 15m Single T3-Side Skeptical Supervisor (`everyMs: 900000`, root-bound `workspaceStrategy: { type: "root" }`, projectId-pinned, `/goal` wakeup, `.cache/briefs/t3-supervisor.md` + `.cache/t3-supervisor/state.json`, anti-premature `1 wakeup = 1 turn` / `ALL_MILESTONES_VERIFIED_IDLE`, zero-sleep, doubt every PASS) on its own thread with `bindToCurrentThread: true` + `freshSession: true` supervisor-only; never bind `freshSession: true` to the Main Orchestrator.
 - Record rotation evidence in the handoff and rotate immediately after `SESSION_COMPACTED` instead of continuing a compacted thread.
 - On a repeated `VIOLATION` across 2 consecutive turns, record `session-record --violation <code>` (`VIOLATION_ESCALATION_REQUIRED` at streak `>= 2`) and dispatch a bounded cleanup worker instead of re-reporting.
 - Quota-lock cleanly to one provider via `node scripts/agent/overwatch.mjs models --repo . --lock-tier <bulk|...>` / `--provider-override <spec>` / `--unlock` without stray defaults while keeping providers enabled.

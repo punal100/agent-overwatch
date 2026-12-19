@@ -1,6 +1,6 @@
 # Legacy Non-T3 Tools Reference
 
-> **LEGACY - Non-T3 Only; banned inside T3 Code.** T3 Code threads must use the native T3 control surface (`t3_thread_send`, `t3_thread_read`, `t3_thread_launch`, `t3_thread_list`, Dedicated T3 Cron Supervisor schedules, and the five global T3 role skills under `~/.agents/skills/`). Never arm `inbox-watchdog.mjs --wait`, `inbox-watchdog.mjs --check`, or direct-daemon `opencode-ctl.mjs` playbooks inside a T3 Code thread.
+> **LEGACY - Non-T3 Only; banned inside T3 Code.** T3 Code threads must use the native T3 control surface (`t3_thread_send`, `t3_thread_read`, `t3_thread_launch`, `t3_thread_list`, Always-ON 15m Single T3-Side Supervisor schedules, and the five global T3 role skills under `~/.agents/skills/`). Never arm `inbox-watchdog.mjs --wait`, `inbox-watchdog.mjs --check`, or direct-daemon `opencode-ctl.mjs` playbooks inside a T3 Code thread.
 
 These pre-T3 compatibility tools remain only for explicit non-T3 legacy harnesses that opt into `_handoff/inbox/` or a direct local OpenCode daemon. They are installed only when a non-T3 cockpit or `--include-legacy` is selected.
 

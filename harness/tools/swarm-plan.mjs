@@ -419,9 +419,13 @@ export function planSwarm({
     model,
     swarmRequireVerifier: resolvedCfg.swarmRequireVerifier === true,
     cronSupervisor: {
-      recommendation: "dedicated-thread-only",
+      recommendation: "single-always-on-root-bound-supervisor",
       boundToMainOrchestrator: false,
-      note: "Run the T3 cron supervisor on its own dedicated thread with freshSession: true; never bind it to the Main Orchestrator.",
+      cadenceMinutes: 15,
+      everyMs: 900000,
+      freshSession: true,
+      bindToCurrentThread: true,
+      note: "Run one Always-ON 15m Single T3-Side Skeptical Supervisor root-bound on its own thread (freshSession: true + bindToCurrentThread: true supervisor-only, /goal wakeup, .cache/briefs/t3-supervisor.md + .cache/t3-supervisor/state.json); never bind freshSession: true to the Main Orchestrator.",
     },
     lanes,
     warnings,
@@ -523,7 +527,7 @@ export function formatSwarmPlan(plan) {
       : "root";
     lines.push(`  ${lane.id} [${lane.kind}] readOnly=${lane.readOnly} ${workspace} ${lane.launch ? "launch" : "deferred"}`);
   }
-  if (plan.cronSupervisor) lines.push(`Cron supervisor: ${plan.cronSupervisor.recommendation} (never bound to the Main Orchestrator)`);
+  if (plan.cronSupervisor) lines.push(`Supervisor: ${plan.cronSupervisor.recommendation} (15m always-ON, root-bound, supervisor-thread-only; never bound to the Main Orchestrator)`);
   if (plan.warnings.length > 0) lines.push(`Warnings: ${plan.warnings.join(", ")}`);
   for (const warning of plan.lockfileContentionWarnings || []) {
     lines.push(`Contention warning [${warning.code}]: ${warning.message}`);

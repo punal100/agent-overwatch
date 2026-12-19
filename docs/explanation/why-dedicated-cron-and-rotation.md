@@ -1,4 +1,4 @@
-# Why Dedicated Cron Threads and Mechanical Rotation Exist
+# Why Dedicated Supervisor Threads and Mechanical Rotation Exist
 
 Supervised autonomy degrades through compounding failures rather than one dramatic break. Three of them account for most of the silent quality loss in a long-running project: the thread that holds the live plan gets overwritten by its own schedule, the working session's context rots past the point where its judgments can be trusted, and the supervision schedule survives the rotation that was supposed to replace it. Each failure is individually survivable; together they produce a supervisor that reports progress while nothing is actually supervised.
 
@@ -18,7 +18,7 @@ This is why a proactive cutoff beats reactive compaction. Compaction is lossy by
 
 The third failure is an ownership bug. When the orchestrator rotates, any schedule bound to it keeps pointing at a thread that no longer works. The cron still fires, still reports, and still looks healthy, but its wakes land in an archived thread while the real successor runs unsupervised. Nothing errors, so the operator sees a schedule that exists and concludes that supervision is active.
 
-A dedicated cron thread fixes the ownership model rather than the symptom. The cron owns the schedule; the orchestrator owns the work. Because the cron rediscovers the live orchestrator each tick from the project's thread list and the recorded session topology, rotation becomes a routine event instead of a schedule-breaking one. When the cron itself ages out, the schedule is explicitly deleted and recreated on its successor, so no wake can silently address a retired thread.
+One root-bound Always-ON 15m Single T3-Side Supervisor thread fixes the ownership model rather than the symptom. The supervisor owns the 15-minute schedule (`everyMs: 900000`) and `/goal` wakeup; the orchestrator owns the work. Because the supervisor rediscovers the single active Main Orchestrator each tick with pinned `projectId` from the project's thread list and the recorded session topology, rotation becomes a routine event instead of a schedule-breaking one. When the cron itself ages out, the schedule is explicitly deleted and recreated on its successor, so no wake can silently address a retired thread.
 
 ## Why Mechanical Cutoffs Beat Judgment
 
@@ -63,6 +63,6 @@ The architectural response is deliberately boring: separate the schedule from th
 ## See Also
 
 - [Rotate Sessions Safely Without Losing Context or Violating ToS](../how-to/rotate-sessions-safely.md)
-- [Set Up a Dedicated T3 Cron Supervisor and Mechanical Self-Rotation](../how-to/t3-self-rotation-and-cron.md)
+- [Set Up the Always-ON Single T3-Side Supervisor and Mechanical Self-Rotation](../how-to/t3-self-rotation-and-cron.md)
 - [Context Engineering, Thin Coordinators & Why Pre-Compaction Rotation Beats `/compact`](context-engineering.md)
 - [Multi-Project Compute Policy & Anti-Substitution Fidelity Gate](multi-project-compute-policy.md)

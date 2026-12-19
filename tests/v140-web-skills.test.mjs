@@ -43,6 +43,7 @@ const EXTRA_COUPLING_RE = /overwatch-[a-z-]+|session-record|drive-code-sync\.mjs
 const SUPERVISOR_REFS = [
   "deep-compliance-audit.md",
   "hourly-wakeup.md",
+  "init-t3-supervisor.md",
   "pre-live-audit.md",
   "research-and-plan.md",
   "supervision-check.md",
@@ -70,7 +71,7 @@ test("v1.4.0 bundled Web skills stay tool-agnostic and ASCII/LF clean", () => {
   assert.equal(fs.existsSync(legacyRef), false, "harness-upgrade.md must be removed from supervisor-workflows references");
   const supervisorRefDir = path.join(SKILLS_ROOT, "supervisor-workflows", "references");
   const supervisorRefNames = fs.readdirSync(supervisorRefDir).filter((name) => name.endsWith(".md")).sort();
-  assert.deepEqual(supervisorRefNames, SUPERVISOR_REFS, "supervisor-workflows references must contain exactly six semantic refs");
+  assert.deepEqual(supervisorRefNames, SUPERVISOR_REFS, "supervisor-workflows references must contain exactly seven semantic refs");
 
   for (const rel of [
     "orchestrator/README.md",
@@ -109,9 +110,23 @@ test("v1.4.0 lean fast-ship policy tokens are present across bundled Web skills"
     "artifact SHA-256",
     "never walk gitignored paths",
     "never stamp or rely on HEAD SHA alone",
-    "20m cron OFF by default",
-    "opt-in unattended/overnight only",
-    "never auto-schedule",
+    "Always-ON 15m",
+    "everyMs: 900000",
+    "root-bound",
+    "projectId-pinned",
+    "allProjects=true",
+    "includeSubagents=true",
+    "bindToCurrentThread: true",
+    "freshSession: true",
+    "supervisor-only",
+    "ALL_MILESTONES_VERIFIED_IDLE",
+    "1 wakeup = 1 turn",
+    ".cache/briefs/t3-supervisor.md",
+    ".cache/t3-supervisor/state.json",
+    "scheduledTaskId",
+    "doubt every PASS",
+    "Anti-premature",
+    "Zero-sleep",
     "frozen local telemetry",
     "SESSION_ROTATION_REQUIRED",
     "RESEARCH_STALE",
@@ -245,9 +260,15 @@ test("v1.4.0 workflow prompt byte parity and lean workflow alignment", () => {
     "git ls-files",
     ".cache/build-stamp.json",
     "artifact SHA-256",
-    "20m cron OFF by default",
-    "opt-in unattended/overnight only",
-    "never auto-schedule",
+    "Always-ON 15m Single T3-Side",
+    "everyMs: 900000",
+    "ALL_MILESTONES_VERIFIED_IDLE",
+    "bindToCurrentThread: true",
+    "freshSession: true",
+    "supervisor-only",
+    "root-bound",
+    "projectId-pinned",
+    "init-t3-supervisor",
     "frozen local telemetry",
     "no mid-wave rotation",
     "drain active wave first",
@@ -283,7 +304,7 @@ test("v1.4.0 strict prompt hygiene and skill spec audits report zero findings", 
   assert.equal(specs.findings.length, 0);
 });
 
-test("v1.4.0 verify-release gate enforces tool-agnostic skills, relaxed caps, and six supervisor refs", () => {
+test("v1.4.0 verify-release gate enforces tool-agnostic skills, relaxed caps, and seven supervisor refs", () => {
   const source = readRel("scripts/verify-release.mjs");
   for (const token of [
     "const MAX_SKILL_LINES = 240;",
@@ -306,7 +327,38 @@ test("v1.4.0 verify-release gate enforces tool-agnostic skills, relaxed caps, an
   }
   assert.equal(bundleFn.includes("harness-upgrade.md"), false, "verify-release supervisor ref list must not include harness-upgrade.md");
   assert.equal(/harness-upgrade\.md/i.test(readRel("orchestrator/README.md")), false, "orchestrator/README.md must not reference harness-upgrade.md");
-  assert.equal(readRel("orchestrator/README.md").includes("six semantic references"), true, "orchestrator/README.md must document the six semantic supervisor references");
+  const initRef = readRel("orchestrator/skills/supervisor-workflows/references/init-t3-supervisor.md");
+  assert.equal(Buffer.byteLength(initRef, "utf8") <= 8192, true, "init-t3-supervisor.md must stay <= 8192 bytes");
+  assert.equal(lineCount(initRef) <= 120, true, "init-t3-supervisor.md must stay <= 120 lines");
+  assertAsciiLfClean("orchestrator/skills/supervisor-workflows/references/init-t3-supervisor.md", initRef);
+  assertContainsAll("init-t3-supervisor.md", initRef, [
+    "list_scheduled_tasks",
+    "t3_thread_list(projectId=",
+    "includeSubagents=true",
+    "workspaceStrategy: { type: \"root\" }",
+    "everyMs: 900000",
+    "bindToCurrentThread: true",
+    "freshSession: true",
+    "15m",
+    "/goal",
+    ".cache/briefs/t3-supervisor.md",
+    ".cache/t3-supervisor/state.json",
+    "wakeups",
+    "lastWakeupUtc",
+    "lastReviewedHead",
+    "scheduledTaskId",
+    "ALL_MILESTONES_VERIFIED_IDLE",
+    "One wakeup = one turn",
+    "running",
+    "Duplicate",
+    "Recovery",
+    "Main Orchestrator",
+  ]);
+  for (const stale of ["20m", "1200000", "OFF by default", "opt-in unattended", "AFK", "unattended/overnight"]) {
+    assert.equal(initRef.includes(stale), false, `init-t3-supervisor.md must not contain stale wording "${stale}"`);
+  }
+  assert.equal(readRel("orchestrator/skills/supervisor-workflows/SKILL.md").includes("references/init-t3-supervisor.md"), true, "supervisor-workflows SKILL.md must route init-t3-supervisor");
+  assert.equal(readRel("orchestrator/README.md").includes("seven semantic references"), true, "orchestrator/README.md must document the seven semantic supervisor references");
 });
 
 test("v1.4.0 /goal parity and high-signal lean fast-ship rules remain across Web skills, role skills, and cron how-to", () => {

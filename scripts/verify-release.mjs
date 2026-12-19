@@ -64,6 +64,7 @@ function collectSkillBundleErrors(repoRoot) {
     "hourly-wakeup.md",
     "unattended-wakeup.md",
     "deep-compliance-audit.md",
+    "init-t3-supervisor.md",
   ]);
   const positionalRe = /\brun [1-8]\b|\bWorkflow 0\d\b|(?:^|[\/\s`(])0[1-8]-[a-z]/m;
   const forbiddenTermRe = /Web [Ss]kills?|Required Web|standing Web [Ss]kills?/;
