@@ -80,24 +80,22 @@ test("v1.3.3 managed AGENTS templates keep valid managed blocks and codify every
 
     assert.match(text, /Dedicated T3 Cron Supervisor/, `${rel} must define the Dedicated T3 Cron Supervisor`);
     assert.match(text, /t3_thread_list/, `${rel} must discover the orchestrator with t3_thread_list`);
-    assert.match(text, />= 150/, `${rel} must state the 150 minute rotation cutoff`);
-    assert.match(text, />= 800/, `${rel} must state the 800 item rotation cutoff`);
-    assert.match(text, />= 30/, `${rel} must state the 30 run rotation cutoff`);
-    assert.match(text, /~200K/, `${rel} must state the ~200K token rotation cutoff`);
+    assert.match(text, /everyMs: 1200000/, `${rel} must keep the opt-in 20m cron interval`);
+    assert.match(text, /OFF by default/, `${rel} must keep opt-in cron OFF by default`);
     assert.match(text, /<= 40/, `${rel} must cap HANDOFF.md at 40 lines`);
-    assert.match(text, /t3_thread_launch/, `${rel} must rotate with t3_thread_launch`);
     assert.match(text, /modelSelection/, `${rel} must gate explicit modelSelection`);
     assert.match(text, /orchestrator_capabilities/, `${rel} must resolve models from orchestrator_capabilities`);
-    assert.match(text, /25 min/, `${rel} must enforce the 25 minute stall watchdog`);
-    assert.match(text, /2-4/, `${rel} must keep the 2-4 parallel worktree floor`);
-    assert.match(text, /<= 1/, `${rel} must keep one writer per worktree`);
-    assert.match(text, /edit: deny/, `${rel} must keep the read-only adversarial verifier`);
+    assert.match(text, /<=3/, `${rel} must keep the bounded parallel worktree budget`);
+    assert.match(text, /single-owner hotspot/, `${rel} must keep single-owner hotspot config files`);
+    assert.match(text, /edit: deny/, `${rel} must keep the read-only task-first L3 verifier`);
     assert.match(text, /Blocked/, `${rel} must detect Blocked requirement markers`);
     assert.match(text, /PARTIAL/, `${rel} must detect PARTIAL requirement markers`);
     assert.match(text, /STUB/, `${rel} must detect STUB requirement markers`);
     assert.match(text, /DEFERRED/, `${rel} must detect DEFERRED requirement markers`);
     assert.match(text, /prompt --kind/, `${rel} must reference overwatch.mjs prompt --kind`);
     assert.match(text, /session-record/, `${rel} must reference overwatch.mjs session-record`);
+    assert.match(text, /successor-running true/, `${rel} must confirm successor running before settle`);
+    assert.match(text, /Start-Sleep/, `${rel} must forbid Start-Sleep polling`);
   }
 
   for (const rel of [...TEMPLATES, "examples/theo-t3-recommended/AGENTS.md"]) {
@@ -134,9 +132,36 @@ test("v1.3.3 supervision docs never prescribe bindToCurrentThread + freshSession
 });
 
 test("v1.3.3 mechanical thresholds, explicit modelSelection, and the 25m watchdog reach every operational surface", () => {
+  for (const rel of ["harness/templates/AGENTS.md", "harness/templates/AGENTS.t3.md"]) {
+    const text = readContent(rel);
+    for (const token of [
+      "Dedicated T3 Cron Supervisor",
+      "everyMs: 1200000",
+      "OFF by default",
+      "t3_thread_list",
+      "modelSelection",
+      "orchestrator_capabilities",
+      "session-record --successor-running true",
+      "SUCCESSOR_NOT_RUNNING",
+      "Start-Sleep",
+      "t3_thread_wait",
+      "polling loops",
+      "<=3",
+      "single-owner hotspot",
+      "sequential merges",
+      "remote build locks",
+      "clean `.cache/briefs/`",
+      "edit: deny",
+      "operator-words.md",
+      "privacy-clean",
+      "<= 12-15",
+      "Always allow",
+      "<= 20",
+    ]) {
+      assert.equal(text.includes(token), true, `${rel} must document "${token}"`);
+    }
+  }
   const ROTATION_SURFACES = [
-    "harness/templates/AGENTS.md",
-    "harness/templates/AGENTS.t3.md",
     "orchestrator/skills/pc-dev-workspace/SKILL.md",
     "orchestrator/skills/t3-code-agent/SKILL.md",
     "orchestrator/skills/project-drive-sync/SKILL.md",
@@ -149,9 +174,12 @@ test("v1.3.3 mechanical thresholds, explicit modelSelection, and the 25m watchdo
   ];
   for (const rel of ROTATION_SURFACES) {
     const text = readContent(rel);
-    for (const token of [">= 150", ">= 800", ">= 30", "~200K", "modelSelection", "25 min", "2-4", "<= 1", "edit: deny"]) {
+    for (const token of [">= 150", ">= 800", ">= 30", "~200K", "modelSelection", "25 min"]) {
       assert.equal(text.includes(token), true, `${rel} must document "${token}"`);
     }
+    assert.match(text, /2-4|<= ?3|<=3/, `${rel} must document a bounded parallel worktree budget`);
+    assert.match(text, /<= ?1\b|one writer|single-writer|single-owner/i, `${rel} must document the single-writer bound`);
+    assert.match(text, /edit: deny|task-first L3/i, `${rel} must document the read-only task-first L3 verifier`);
   }
 
   // All three standing Web skills plus the primary Web supervision prompt must carry both fidelity gates.
@@ -163,12 +191,14 @@ test("v1.3.3 mechanical thresholds, explicit modelSelection, and the 25m watchdo
   ];
   for (const rel of GATE_SURFACES) {
     const text = readContent(rel);
-    assert.match(text, /Anti-Substitution Fidelity Gate/, `${rel} must keep the Anti-Substitution Fidelity Gate`);
+    assert.match(text, /Anti-Substitution/, `${rel} must keep the Anti-Substitution Fidelity Gate`);
     assert.match(text, /Zero-Silent-Block/, `${rel} must keep the Zero-Silent-Block gate`);
-    assert.equal(text.includes("requirementBlockAudit"), true, `${rel} must surface markers through requirementBlockAudit`);
     for (const marker of ["Blocked", "PARTIAL", "STUB", "DEFERRED"]) {
       assert.equal(text.includes(marker), true, `${rel} must name the ${marker} requirement marker`);
     }
+  }
+  for (const rel of ["orchestrator/workflows/scheduled-wakeup.md", "orchestrator/workflows/recovery-playbooks.md"]) {
+    assert.equal(readContent(rel).includes("requirementBlockAudit"), true, `${rel} must surface markers through requirementBlockAudit`);
   }
   for (const rel of ["orchestrator/skills/t3-code-agent/SKILL.md", "orchestrator/workflows/scheduled-wakeup.md"]) {
     const text = readContent(rel);
@@ -211,17 +241,18 @@ test("v1.3.3 payload, brief, and compaction caps are codified across templates, 
   ];
   for (const rel of DETAILED) {
     const text = readContent(rel);
-    for (const token of [...BRIEF_CAPS, ...DETAIL_CAPS, GOAL_CAP]) {
+    for (const token of [...BRIEF_CAPS, "#51506", "#53720", "400 INVALID_ARGUMENT", GOAL_CAP]) {
       assert.equal(text.includes(token), true, `${rel} must document the payload/compaction token "${token}"`);
     }
   }
+  assert.equal(readContent("orchestrator/skills/t3-code-agent/SKILL.md").includes("call_mcp_tool"), true, "t3-code-agent must keep the lazy call_mcp_tool compaction failure detail");
   for (const rel of DETAILED.filter((entry) => !entry.startsWith("docs/explanation/"))) {
     assert.equal(readContent(rel).includes(CALL_CAP), true, `${rel} must cap T3 MCP calls per planner step at "${CALL_CAP}"`);
   }
   for (const rel of TEMPLATES) {
     const text = readContent(rel);
-    for (const token of [".cache/briefs/<lane>.md", "< 1,500", "<= 500", CALL_CAP]) {
-      assert.equal(text.includes(token), true, `${rel} must keep the brief/pointer cap token "${token}"`);
+    for (const token of [".cache/briefs/<lane>.md", "overwatch.mjs prompt --kind"]) {
+      assert.equal(text.includes(token), true, `${rel} must keep the brief/pointer routing token "${token}"`);
     }
   }
   const cliRef = readCliReference();

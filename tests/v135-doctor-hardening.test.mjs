@@ -659,8 +659,9 @@ test("v1.3.5 templates, examples, and cron prompts keep the 20-minute default an
     assert.equal(text.includes("freshSession: true"), true, `${rel} must keep the cron supervision guardrail`);
   }
   const exampleAgents = read("examples/theo-t3-recommended/AGENTS.md");
-  const nativeScheduling = exampleAgents.split("## Native Scheduling")[1] || "";
-  assert.equal(nativeScheduling.includes("everyMs: 1200000"), true, "## Native Scheduling must state the 20-minute default");
+  assert.equal(exampleAgents.includes("Dedicated T3 Cron Supervisor"), true, "example AGENTS must name the Dedicated T3 Cron Supervisor");
+  assert.equal(exampleAgents.includes("everyMs: 1200000"), true, "example AGENTS must state the 20-minute default");
+  assert.equal(exampleAgents.includes("OFF by default"), true, "example AGENTS must keep cron opt-in OFF by default");
   assert.equal(read("examples/theo-t3-recommended/SKILLS.md").includes("web-session-handoff"), true);
 
   const operatorWords = read("docs/reference/requirements/operator-words.md");
@@ -672,15 +673,10 @@ test("v1.3.5 templates, examples, and cron prompts keep the 20-minute default an
 
   // P07 Option B: Split-by-Audit-Type verifier routing lives in the owning skills, release notes, and changelog; the slim template points to the verifier role skill.
   const slimT3 = read("harness/templates/AGENTS.t3.md");
-  for (const token of ["overwatch-verifier", "Omission Audit", "Wiring & Default-Path Check", "Fresh-Artifact Check", "edit: deny"]) {
+  for (const token of ["overwatch-verifier", "edit: deny", "task-first L3", "milestone/release/UI"]) {
     assert.equal(slimT3.includes(token), true, `AGENTS.t3.md must point to verifier routing token "${token}"`);
   }
-  for (const rel of [
-    "orchestrator/skills/t3-code-agent/SKILL.md",
-    "orchestrator/skills/pc-dev-workspace/SKILL.md",
-    "docs/releases/v1.3.5.md",
-    "CHANGELOG.md",
-  ]) {
+  for (const rel of ["docs/releases/v1.3.5.md", "CHANGELOG.md"]) {
     const text = readContent(rel);
     for (const token of [
       "Split-by-Audit-Type",
@@ -692,7 +688,16 @@ test("v1.3.5 templates, examples, and cron prompts keep the 20-minute default an
       "milestone/release code audits",
       "Read-Only high-reasoning tier auditor",
     ]) {
-      assert.equal(text.includes(token), true, `${rel} must cover Option B token "${token}"`);
+      assert.equal(text.includes(token), true, `${rel} must preserve historical Option B token "${token}"`);
+    }
+  }
+  for (const rel of [
+    "orchestrator/skills/t3-code-agent/SKILL.md",
+    "orchestrator/skills/pc-dev-workspace/SKILL.md",
+  ]) {
+    const text = readContent(rel);
+    for (const token of ["bulk tier", "Round-2+", "high-reasoning", "visual/UI", "Diataxis", "milestone/release", "read-only", "L3"]) {
+      assert.equal(text.includes(token), true, `${rel} must cover generalized verifier routing token "${token}"`);
     }
   }
   const expectedSkillByKind = {
@@ -704,18 +709,9 @@ test("v1.3.5 templates, examples, and cron prompts keep the 20-minute default an
     const text = generatePrompt(kind);
     assert.equal(text.includes(skill), true, `generatePrompt("${kind}") must invoke the owning skill "${skill}"`);
   }
-  for (const token of [
-    "Split-by-Audit-Type",
-    "bulk tier",
-    "Round-2+",
-    "math/CUDA/geometry/concurrency",
-    "visual/UI audits",
-    "doc-alignment/Diataxis audits",
-    "milestone/release code audits",
-    "Read-Only high-reasoning tier",
-  ]) {
-    assert.equal(readSkillBundle("orchestrator/skills/pc-dev-workspace/SKILL.md").includes(token), true, `pc-dev-workspace skill bundle must cover Option B token "${token}"`);
-    assert.equal(readSkillBundle("orchestrator/skills/t3-code-agent/SKILL.md").includes(token), true, `t3-code-agent skill bundle must cover Option B token "${token}"`);
+  for (const token of ["bulk tier", "Round-2+", "high-reasoning", "visual/UI", "Diataxis", "milestone/release", "read-only", "L3"]) {
+    assert.equal(readSkillBundle("orchestrator/skills/pc-dev-workspace/SKILL.md").includes(token), true, `pc-dev-workspace skill bundle must cover generalized routing token "${token}"`);
+    assert.equal(readSkillBundle("orchestrator/skills/t3-code-agent/SKILL.md").includes(token), true, `t3-code-agent skill bundle must cover generalized routing token "${token}"`);
   }
   const agentsT3 = read("harness/templates/AGENTS.t3.md").toLowerCase();
   for (const forbidden of ["opencode", "antigravity", "inbox-watchdog"]) {

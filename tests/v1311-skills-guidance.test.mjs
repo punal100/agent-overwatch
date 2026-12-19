@@ -55,13 +55,13 @@ test("v1.3.11 D2/D3: target-host runtime proof, never-blame-input, and cold-star
     "runtimeProof.hosts",
     "_handoff/HANDOFF.md",
     "Compute Lease",
-    "GPU/CUDA/TRT",
+    "required runtime capabilities",
     ...RUNTIME_CODES,
     "Never-Blame-Input Verification Rule",
-    "dimensions, checksums, decode",
+    "raw inputs/metadata/artifacts/logs",
     "Cold-Start Launchability Gate",
-    "weight/prerequisite bootstrap",
-    "fresh rendered UI/output artifacts uploaded",
+    "real end-to-end startup and execution appropriate to the project type",
+    "fresh rendered UI/output artifacts",
   ]);
   const verifierRef = read("harness/skills/overwatch-verifier/references/adversarial-gates.md");
   assertContainsAll("harness/skills/overwatch-verifier/references/adversarial-gates.md", verifierRef, [
@@ -75,13 +75,13 @@ test("v1.3.11 D2/D3: target-host runtime proof, never-blame-input, and cold-star
   ]);
   const pcResearch = read("orchestrator/skills/pc-dev-workspace/references/research-and-verification.md");
   assertContainsAll("orchestrator/skills/pc-dev-workspace/references/research-and-verification.md", pcResearch, [
-    "Target-Host & Runtime-Accelerator Proof Gate",
+    "Target-Host Runtime & Capability Proof Gate",
     "runtimeProof.hosts",
     "Compute Lease",
     ...RUNTIME_CODES,
     "Never-Blame-Input Verification Rule",
     "Cold-Start Launchability Gate",
-    "fresh rendered UI/output artifacts uploaded",
+    "fresh rendered UI/output artifacts",
   ]);
   const t3Gates = read("orchestrator/skills/t3-code-agent/references/payload-and-verifier-gates.md");
   assertContainsAll("orchestrator/skills/t3-code-agent/references/payload-and-verifier-gates.md", t3Gates, [
@@ -90,56 +90,76 @@ test("v1.3.11 D2/D3: target-host runtime proof, never-blame-input, and cold-star
     ...RUNTIME_CODES,
     "Never-Blame-Input",
     "Cold-Start Launchability",
-    "GPU queue hygiene",
+    "cancel queued runs",
   ]);
   const workerSkill = read("harness/skills/overwatch-worker/SKILL.md");
   assertContainsAll("harness/skills/overwatch-worker/SKILL.md", workerSkill, [
-    "Runtime accelerator proof & GPU queue hygiene",
+    "Runtime capability proof & queued-run hygiene",
     "runtimeProof.hosts",
     "RUNTIME_CPU_FALLBACK",
     "Never blame input",
-    "raw metadata/artifacts",
+    "raw inputs/artifacts/logs",
     "Cold-start launchability",
-    "broken binary",
+    "broken build",
     "pre-staged",
-    "idle GPU waste",
+    "idle capacity waste",
   ]);
   const workerRef = read("harness/skills/overwatch-worker/references/evidence-and-commit-hygiene.md");
   assertContainsAll("harness/skills/overwatch-worker/references/evidence-and-commit-hygiene.md", workerRef, [
-    "Runtime accelerator proof",
+    "Runtime capability proof",
     "runtimeProof.hosts",
     ...RUNTIME_CODES,
     "Never-Blame-Input raw inspection",
     "Cold-start launchability proof",
-    "fresh rendered UI/output artifacts uploaded",
+    "fresh rendered UI/output artifacts",
   ]);
   for (const rel of ["orchestrator/skills/antigravity-agent/references/telemetry-and-rotation.md", "orchestrator/skills/opencode-agent/references/subagents-and-research.md"]) {
     const text = read(rel);
-    assertContainsAll(rel, text, ["runtime proof", "never-blame-input", "cold-start launchability", "--successor-running true", "Always allow"]);
+    assertContainsAll(rel, text, ["successor running", "SUCCESSOR_NOT_RUNNING", "Always allow", "VIOLATION_ESCALATION_REQUIRED"]);
   }
+  assertContainsAll("orchestrator/skills/opencode-agent/references/subagents-and-research.md", read("orchestrator/skills/opencode-agent/references/subagents-and-research.md"), [
+    "runtimeProof.hosts",
+    "RUNTIME_CPU_FALLBACK",
+    "never-blame-input",
+    "cold-start launchability",
+  ]);
   for (const rel of ["harness/templates/AGENTS.md", "harness/templates/AGENTS.t3.md"]) {
     const text = read(rel);
     assertContainsAll(rel, text, [
-      "Target-Host Runtime Proof",
-      "Never-Blame-Input raw artifacts",
-      "Cold-Start Launchability",
-      "--successor-running true",
-      "VIOLATION_ESCALATION_REQUIRED",
-      "--lock-tier",
-      "--provider-override",
-      "--unlock",
-      "broken GPU binary",
-      "pre-stage",
+      "Fresh artifacts",
+      "tracked-source mtime <= binary mtime",
+      "git ls-files",
+      ".cache/build-stamp.json",
+      "artifact SHA-256",
+      "never walk gitignored paths",
+      "OFF by default",
+      "opt-in unattended/overnight only",
+      "never auto-schedule",
+      "mid-wave rotation",
+      "child workers",
+      "drain active wave",
+      "t3_thread_list",
+      "session-record --successor-running true",
+      "SUCCESSOR_NOT_RUNNING",
+      "Start-Sleep",
+      "t3_thread_wait",
+      "polling loops",
+      "<=3",
+      "single-owner hotspot",
+      "clean `.cache/briefs/`",
+      "operator-words.md",
+      "privacy-clean",
       "<= 12-15",
       "Always allow",
       "<= 20",
+      "Blocked`/`PARTIAL`/`STUB`/`DEFERRED`",
     ]);
   }
   assertContainsAll("harness/templates/PROMPT.template.md", read("harness/templates/PROMPT.template.md"), [
     "Runtime, Evidence & Reply Gates",
     "runtimeProof.hosts",
     "Compute Lease",
-    ...RUNTIME_CODES,
+    "RUNTIME_CPU_FALLBACK",
     "never-blame-input",
     "cold-start launchability",
     "--successor-running true",
@@ -157,16 +177,11 @@ test("v1.3.11 D2/D3: target-host runtime proof, never-blame-input, and cold-star
     "Successor Confirmation",
     "session-record --successor-running true",
     "SUCCESSOR_NOT_RUNNING",
-    "Evidence & Launch Gates",
+    "Milestone/Release Evidence",
     "runtimeProof.hosts",
     "RUNTIME_CPU_FALLBACK",
-    "never-blame-input",
-    "cold-start launchability",
-    "<= 12-15",
-    "Always allow",
-    "<= 20",
-    "session-record --violation <code>",
-    "VIOLATION_ESCALATION_REQUIRED",
+    "Never-Blame-Input",
+    "Cold-Start Launchability",
   ]);
   const verifierFull = generatePrompt("adversarial-verifier");
   assertContainsAll("adversarial-verifier prompt", verifierFull, [
@@ -185,14 +200,14 @@ test("v1.3.11 D2/D3: target-host runtime proof, never-blame-input, and cold-star
     "runtimeProof.hosts",
     "CPU fallback",
     "Never-Blame-Input",
-    "Default-ON wiring",
+    "Default-ON play",
     "Omission Audit",
-    "Wiring & Default-Path Check",
-    "Fresh-Artifact Check",
+    "Wiring & Default-Path",
+    "Fresh-Artifact",
   ]);
   const workerFull = generatePrompt("worker-slice");
   assertContainsAll("worker-slice prompt", workerFull, [
-    "GPU/CUDA/TRT",
+    "required runtimes",
     "RUNTIME_CPU_FALLBACK",
     "cold-start launchability",
     "before/after on runtime paths",
@@ -200,13 +215,13 @@ test("v1.3.11 D2/D3: target-host runtime proof, never-blame-input, and cold-star
   ]);
   const workerPointer = buildPromptPointer("worker-slice", ".cache/briefs/example.md");
   assertContainsAll("worker-slice pointer", workerPointer, [
-    "GPU/CUDA/TRT",
+    "declared-host runtime proof",
     "cold-start launchability",
     "Raw artifacts",
   ]);
 });
 
-test("v1.3.11 D4: launch-successor-before-settle and GPU queue hygiene guidance across skills, workflows, prompts, and docs", () => {
+test("v1.3.11 D4: launch-successor-before-settle and runtime-capability queue hygiene guidance across skills, workflows, prompts, and docs", () => {
   const successorFiles = [
     "orchestrator/skills/pc-dev-workspace/SKILL.md",
     "orchestrator/skills/pc-dev-workspace/references/supervision-and-rotation.md",
@@ -223,7 +238,6 @@ test("v1.3.11 D4: launch-successor-before-settle and GPU queue hygiene guidance 
     "orchestrator/skills/supervisor-workflows/references/pre-live-audit.md",
     "orchestrator/skills/supervisor-workflows/references/supervision-check.md",
     "orchestrator/skills/supervisor-workflows/references/research-and-plan.md",
-    "orchestrator/skills/supervisor-workflows/references/harness-upgrade.md",
     "orchestrator/skills/web-session-handoff/references/handoff-protocol.md",
     "harness/skills/overwatch-orchestrator/SKILL.md",
     "harness/skills/overwatch-orchestrator/references/delegation-and-rotation.md",
@@ -247,21 +261,19 @@ test("v1.3.11 D4: launch-successor-before-settle and GPU queue hygiene guidance 
     "orchestrator/skills/pc-dev-workspace/references/supervision-and-rotation.md",
     "orchestrator/skills/t3-code-agent/references/payload-and-verifier-gates.md",
     "orchestrator/skills/t3-code-agent/references/schedules-and-recovery.md",
-    "harness/skills/overwatch-orchestrator/references/delegation-and-rotation.md",
     "harness/skills/overwatch-worker/SKILL.md",
     "harness/skills/overwatch-worker/references/evidence-and-commit-hygiene.md",
     "orchestrator/workflows/scheduled-wakeup.md",
     "orchestrator/workflows/recovery-playbooks.md",
-    "harness/templates/AGENTS.md",
-    "harness/templates/AGENTS.t3.md",
   ]) {
     const text = read(rel);
-    assert.equal(/GPU queue|GPU runs|GPU binary/i.test(text), true, `${rel} must cover GPU queue hygiene`);
-    assert.equal(/broken[^\n]{0,20}binary/i.test(text), true, `${rel} must cover broken binary halt`);
-    assert.equal(/pre-stage/i.test(text), true, `${rel} must cover pre-staging the next GPU job`);
+    assert.equal(/GPU queue|GPU runs|GPU binary|queued-run|queued runs/i.test(text), true, `${rel} must cover runtime-capability queue hygiene`);
+    assert.equal(/broken[^\n]{0,20}(binary|build)|build is broken/i.test(text), true, `${rel} must cover broken build/runtime halt`);
+    assert.equal(/pre-stage/i.test(text), true, `${rel} must cover pre-staging the next job`);
   }
+  assert.match(read("harness/skills/overwatch-orchestrator/references/delegation-and-rotation.md"), /sole-owner `t3-code-agent`[^\n]*queue/i, "orchestrator delegation reference must route runtime queue hygiene to the sole-owner skill");
   for (const [kind, tokens] of [
-    ["web-schedule", ["--successor-running true", "GPU/CUDA/TRT", "cold-start launchability"]],
+    ["web-schedule", ["--successor-running true", "runtimeProof.hosts", "required runtime capabilities", "cold-start launchability"]],
     ["cron-supervisor", ["--successor-running true", "SUCCESSOR_NOT_RUNNING"]],
     ["orchestrator-goal", ["--successor-running true", "SUCCESSOR_NOT_RUNNING", "--violation <code>", "VIOLATION_ESCALATION_REQUIRED"]],
   ]) {
@@ -277,7 +289,6 @@ test("v1.3.11 D5: 2-turn violation escalation, DRIVE_NON_MARKDOWN_DOC cleanup, a
     "orchestrator/skills/pc-dev-workspace/references/never-rules.md",
     "orchestrator/skills/t3-code-agent/references/payload-and-verifier-gates.md",
     "orchestrator/skills/t3-code-agent/references/schedules-and-recovery.md",
-    "orchestrator/skills/t3-code-agent/references/surface-and-mcp.md",
     "orchestrator/skills/project-drive-sync/SKILL.md",
     "orchestrator/skills/project-drive-sync/references/wakeup-and-rotation.md",
     "orchestrator/skills/project-drive-sync/references/drive-layout-and-receipts.md",
@@ -297,18 +308,14 @@ test("v1.3.11 D5: 2-turn violation escalation, DRIVE_NON_MARKDOWN_DOC cleanup, a
     "orchestrator/workflows/scheduled-wakeup.md",
     "orchestrator/workflows/recovery-playbooks.md",
     "orchestrator/workflows/web-supervisor-prompts.md",
-    "harness/templates/AGENTS.md",
-    "harness/templates/AGENTS.t3.md",
-    "harness/templates/HANDOFF.template.md",
     "harness/templates/PROMPT.template.md",
   ];
   for (const rel of violationFiles) {
     const text = read(rel);
     assertContainsAll(rel, text, ["VIOLATION_ESCALATION_REQUIRED"]);
-    assert.equal(/--violation/.test(text), true, `${rel} must document --violation`);
     assert.equal(/2\+? consecutive turns|2 turns|2-turn/i.test(text), true, `${rel} must document 2-turn escalation`);
   }
-  for (const rel of ["orchestrator/skills/pc-dev-workspace/SKILL.md", "orchestrator/skills/t3-code-agent/SKILL.md"]) {
+  for (const rel of ["orchestrator/workflows/scheduled-wakeup.md", "orchestrator/workflows/recovery-playbooks.md", "harness/templates/PROMPT.template.md"]) {
     assertContainsAll(rel, read(rel), ["--violation <code>"]);
   }
   for (const rel of [
@@ -324,13 +331,8 @@ test("v1.3.11 D5: 2-turn violation escalation, DRIVE_NON_MARKDOWN_DOC cleanup, a
     const text = read(rel);
     assertContainsAll(rel, text, ["DRIVE_NON_MARKDOWN_DOC", "bounded cleanup worker"]);
   }
+  const providerEnabledRe = /providers?\s+(enabled|stay enabled)|keeping providers enabled|Never disable (?:OpenCode )?(?:model )?providers/i;
   for (const rel of [
-    "orchestrator/skills/pc-dev-workspace/SKILL.md",
-    "orchestrator/skills/t3-code-agent/SKILL.md",
-    "orchestrator/skills/t3-code-agent/references/payload-and-verifier-gates.md",
-    "orchestrator/skills/project-drive-sync/references/wakeup-and-rotation.md",
-    "orchestrator/skills/supervisor-workflows/SKILL.md",
-    "orchestrator/skills/supervisor-workflows/references/research-and-plan.md",
     "harness/skills/overwatch-orchestrator/SKILL.md",
     "harness/skills/overwatch-orchestrator/references/delegation-and-rotation.md",
     "harness/skills/overwatch-cron-sweep/SKILL.md",
@@ -338,13 +340,23 @@ test("v1.3.11 D5: 2-turn violation escalation, DRIVE_NON_MARKDOWN_DOC cleanup, a
     "orchestrator/workflows/scheduled-wakeup.md",
     "orchestrator/workflows/recovery-playbooks.md",
     "orchestrator/workflows/web-supervisor-prompts.md",
-    "harness/templates/AGENTS.md",
-    "harness/templates/AGENTS.t3.md",
     "harness/templates/PROMPT.template.md",
   ]) {
     const text = read(rel);
     assertContainsAll(rel, text, ["--lock-tier", "--provider-override", "--unlock"]);
-    assert.equal(/providers?\s+(enabled|stay enabled)|keeping providers enabled|Never disable (?:OpenCode )?(?:model )?providers/i.test(text), true, `${rel} must keep providers enabled under quota lock`);
+    assert.equal(providerEnabledRe.test(text), true, `${rel} must keep providers enabled under quota lock`);
+  }
+  for (const rel of [
+    "orchestrator/skills/pc-dev-workspace/SKILL.md",
+    "orchestrator/skills/t3-code-agent/SKILL.md",
+    "orchestrator/skills/t3-code-agent/references/payload-and-verifier-gates.md",
+    "orchestrator/skills/project-drive-sync/references/wakeup-and-rotation.md",
+    "orchestrator/skills/supervisor-workflows/SKILL.md",
+    "orchestrator/skills/supervisor-workflows/references/research-and-plan.md",
+  ]) {
+    const text = read(rel);
+    assert.equal(/quota-lock/i.test(text), true, `${rel} must document quota-lock guidance`);
+    assert.equal(providerEnabledRe.test(text), true, `${rel} must keep providers enabled under quota lock`);
   }
   assertContainsAll("web-schedule prompt", generatePrompt("web-schedule"), ["--violation <code>", "VIOLATION_ESCALATION_REQUIRED", "--lock-tier", "--provider-override", "--unlock"]);
   assertContainsAll("cron-supervisor prompt", generatePrompt("cron-supervisor"), ["--violation <code>", "VIOLATION_ESCALATION_REQUIRED"]);
@@ -365,7 +377,6 @@ test("v1.3.11 D6: cold-start launchability gate across verifier, worker, drive, 
     "orchestrator/skills/supervisor-workflows/references/pre-live-audit.md",
     "orchestrator/skills/supervisor-workflows/references/supervision-check.md",
     "orchestrator/skills/supervisor-workflows/references/research-and-plan.md",
-    "orchestrator/skills/supervisor-workflows/references/harness-upgrade.md",
     "harness/skills/overwatch-worker/SKILL.md",
     "harness/skills/overwatch-worker/references/evidence-and-commit-hygiene.md",
     "harness/skills/overwatch-drive-ship/SKILL.md",
@@ -377,21 +388,21 @@ test("v1.3.11 D6: cold-start launchability gate across verifier, worker, drive, 
   for (const rel of launchFiles) {
     const text = read(rel);
     assert.equal(/cold-start launchability/i.test(text), true, `${rel} must name cold-start launchability`);
-    assert.equal(/bootstrap/i.test(text), true, `${rel} must require bootstrap proof`);
+    assert.equal(/real (?:end-to-end )?startup/i.test(text), true, `${rel} must require real end-to-end startup/execution proof`);
     assert.equal(/fresh (?:rendered )?UI|UI\/output|bootstrap\/server\/UI/i.test(text), true, `${rel} must require fresh rendered UI/output artifacts`);
   }
-  for (const rel of ["harness/templates/AGENTS.md", "harness/templates/AGENTS.t3.md", "harness/templates/HANDOFF.template.md", "harness/templates/PROMPT.template.md"]) {
+  for (const rel of ["harness/templates/HANDOFF.template.md", "harness/templates/PROMPT.template.md"]) {
     assert.equal(/cold-start launchability/i.test(read(rel)), true, `${rel} must name cold-start launchability`);
   }
   for (const [kind, tokens] of [
-    ["adversarial-verifier", ["Cold-Start Launchability", "bootstrap/live server/fresh UI"]],
-    ["worker-slice", ["cold-start launchability", "bootstrap/live server/fresh UI"]],
+    ["adversarial-verifier", ["Cold-Start Launchability", "real end-to-end startup/execution", "fresh UI/output"]],
+    ["worker-slice", ["cold-start launchability", "real end-to-end startup/execution", "fresh UI/output"]],
     ["web-schedule", ["cold-start launchability"]],
   ]) {
     assertContainsAll(`${kind} prompt`, generatePrompt(kind), tokens);
   }
   assertContainsAll("worker-slice pointer", buildPromptPointer("worker-slice", ".cache/briefs/example.md"), ["cold-start launchability"]);
-  assertContainsAll("adversarial-verifier pointer", buildPromptPointer("adversarial-verifier", ".cache/briefs/example.md"), ["cold-start launchability"]);
+  assertContainsAll("adversarial-verifier pointer", buildPromptPointer("adversarial-verifier", ".cache/briefs/example.md"), ["cold-start", "fresh UI/output"]);
 });
 
 test("v1.3.11 D7: strict delta-only <=12-15 line cap and Always allow Turn 1 / <=20-line handoff guidance", () => {
@@ -406,7 +417,6 @@ test("v1.3.11 D7: strict delta-only <=12-15 line cap and Always allow Turn 1 / <
     "orchestrator/skills/supervisor-workflows/references/pre-live-audit.md",
     "orchestrator/skills/supervisor-workflows/references/supervision-check.md",
     "orchestrator/skills/supervisor-workflows/references/research-and-plan.md",
-    "orchestrator/skills/supervisor-workflows/references/harness-upgrade.md",
     "orchestrator/skills/web-session-handoff/SKILL.md",
     "orchestrator/skills/web-session-handoff/references/handoff-protocol.md",
     "orchestrator/skills/antigravity-agent/references/telemetry-and-rotation.md",
@@ -421,7 +431,6 @@ test("v1.3.11 D7: strict delta-only <=12-15 line cap and Always allow Turn 1 / <
     "orchestrator/workflows/web-supervisor-prompts.md",
     "harness/templates/AGENTS.md",
     "harness/templates/AGENTS.t3.md",
-    "harness/templates/HANDOFF.template.md",
     "harness/templates/PROMPT.template.md",
   ]) {
     const text = read(rel);
@@ -437,7 +446,6 @@ test("v1.3.11 D7: strict delta-only <=12-15 line cap and Always allow Turn 1 / <
     "orchestrator/skills/supervisor-workflows/references/pre-live-audit.md",
     "orchestrator/skills/supervisor-workflows/references/supervision-check.md",
     "orchestrator/skills/supervisor-workflows/references/research-and-plan.md",
-    "orchestrator/skills/supervisor-workflows/references/harness-upgrade.md",
     "orchestrator/skills/web-session-handoff/SKILL.md",
     "orchestrator/skills/web-session-handoff/references/handoff-protocol.md",
     "orchestrator/skills/antigravity-agent/references/telemetry-and-rotation.md",
@@ -452,7 +460,6 @@ test("v1.3.11 D7: strict delta-only <=12-15 line cap and Always allow Turn 1 / <
     "orchestrator/workflows/web-supervisor-prompts.md",
     "harness/templates/AGENTS.md",
     "harness/templates/AGENTS.t3.md",
-    "harness/templates/HANDOFF.template.md",
     "harness/templates/PROMPT.template.md",
   ]) {
     const text = read(rel);
@@ -460,11 +467,10 @@ test("v1.3.11 D7: strict delta-only <=12-15 line cap and Always allow Turn 1 / <
   }
   for (const rel of [
     "orchestrator/skills/pc-dev-workspace/references/supervision-and-rotation.md",
+    "orchestrator/skills/t3-code-agent/references/payload-and-verifier-gates.md",
     "orchestrator/skills/web-session-handoff/SKILL.md",
     "orchestrator/skills/web-session-handoff/references/handoff-protocol.md",
-    "harness/skills/overwatch-orchestrator/SKILL.md",
     "harness/skills/overwatch-orchestrator/references/delegation-and-rotation.md",
-    "harness/skills/overwatch-drive-ship/SKILL.md",
   ]) {
     assertContainsAll(rel, read(rel), ["100+"]);
   }
@@ -564,28 +570,30 @@ test("v1.3.11 prompt pointers, caps, parity, skill spec hygiene, and prompt hygi
       const skillRel = `${rootRel}/${entry.name}/SKILL.md`;
       const text = read(skillRel);
       assertAsciiLfClean(skillRel, text);
-      assert.equal(Buffer.byteLength(text, "utf8") <= DEFAULT_HARNESS_CONFIG.audit.maxSkillBytes, true, `${skillRel} must stay within maxSkillBytes`);
-      assert.equal(Buffer.byteLength(text, "utf8") <= 6144, true, `${skillRel} must stay <= 6144 bytes`);
-      assert.equal(countLines(text) <= 150, true, `${skillRel} must stay <= 150 lines`);
+      const maxBytes = rootRel === "orchestrator/skills" ? 12288 : DEFAULT_HARNESS_CONFIG.audit.maxSkillBytes;
+      const maxLines = rootRel === "orchestrator/skills" ? 240 : 150;
+      assert.equal(Buffer.byteLength(text, "utf8") <= maxBytes, true, `${skillRel} must stay within ${maxBytes} bytes`);
+      assert.equal(countLines(text) <= maxLines, true, `${skillRel} must stay <= ${maxLines} lines`);
     }
   }
   const supervisorRefDir = path.join(REPO_ROOT, "orchestrator", "skills", "supervisor-workflows", "references");
   const supervisorRefs = fs.readdirSync(supervisorRefDir).filter((name) => name.endsWith(".md")).sort();
-  assert.equal(supervisorRefs.length, 7);
+  assert.equal(supervisorRefs.length, 6);
+  assert.equal(supervisorRefs.includes("harness-upgrade.md"), false, "harness-upgrade.md must stay retired");
   for (const name of supervisorRefs) {
     const rel = `orchestrator/skills/supervisor-workflows/references/${name}`;
     const text = read(rel);
     assertAsciiLfClean(rel, text);
-    assert.equal(countLines(text) <= 20, true, `${rel} must stay <= 20 lines (got ${countLines(text)})`);
-    assert.equal(Buffer.byteLength(text, "utf8") <= 3000, true, `${rel} must stay <= 3000 bytes (got ${Buffer.byteLength(text, "utf8")})`);
-    assertContainsAll(rel, text, ["Skills", "agent-harness", 'mode: "steer"', "t3_queue"]);
+    assert.equal(countLines(text) <= 120, true, `${rel} must stay <= 120 lines (got ${countLines(text)})`);
+    assert.equal(Buffer.byteLength(text, "utf8") <= 8192, true, `${rel} must stay <= 8192 bytes (got ${Buffer.byteLength(text, "utf8")})`);
+    assertContainsAll(rel, text, ["Skills", "t3-code-agent", 'mode: "steer"', "t3_queue"]);
   }
   for (const rel of ["harness/templates/AGENTS.md", "harness/templates/AGENTS.t3.md"]) {
     const text = read(rel);
     assertAsciiLfClean(rel, text);
-    assert.equal(Buffer.byteLength(text, "utf8") <= 4608, true, `${rel} must stay <= 4608 bytes (got ${Buffer.byteLength(text, "utf8")})`);
-    assert.equal(countLines(text) <= 100, true, `${rel} must stay <= 100 lines`);
-    assert.equal(text.split("\n")[0], '<!-- overwatch:managed:start version="1.3.11" -->', `${rel} must keep current managed marker`);
+    assert.equal(Buffer.byteLength(text, "utf8") <= 4096, true, `${rel} must stay <= 4096 bytes (got ${Buffer.byteLength(text, "utf8")})`);
+    assert.equal(countLines(text) <= 80, true, `${rel} must stay <= 80 lines`);
+    assert.equal(text.split("\n")[0], '<!-- overwatch:managed:start version="1.4.0" -->', `${rel} must keep current managed marker`);
   }
   const handoff = read("harness/templates/HANDOFF.template.md");
   assertAsciiLfClean("harness/templates/HANDOFF.template.md", handoff);

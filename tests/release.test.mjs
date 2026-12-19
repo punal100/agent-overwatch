@@ -34,7 +34,7 @@ function createUntaggedReleaseRepo() {
       version: PACKAGE_VERSION,
       description: "Isolated untagged release verification fixture.",
       engines: { node: ">=20.0.0" },
-      scripts: { test: "node --test tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs tests/v1311-release.test.mjs" },
+      scripts: { test: "node --test tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs tests/v1311-release.test.mjs tests/v140-core.test.mjs tests/v140-templates-skills.test.mjs tests/v140-web-skills.test.mjs tests/v140-release.test.mjs" },
       files: [],
     }, null, 2)}\n`,
     "utf8",
@@ -58,32 +58,15 @@ function createUntaggedReleaseRepo() {
     ].join("\n"),
     "utf8",
   );
-  fs.writeFileSync(
-    path.join(dir, "docs", "releases", `v${PACKAGE_VERSION}.md`),
-    [
-      `# v${PACKAGE_VERSION}`,
-      "",
-      "## Release Highlights",
-      "",
-      "## Install & Quickstart",
-      "",
-      "## Architecture & Subsystem Notes",
-      "",
-      "## Safety, Governance & Invariants",
-      "",
-      "## Compatibility & Verification Matrix",
-      "",
-      "P27 Default-ON auditDefaultOnWiring audit.defaultOnWiring DEFAULT_ON_WIRING_VIOLATION default-on-allow runtimeProof hosts requireAccelerator requiredRuntimes minGpuUtilizationPercent proofPath maxProofAgeHours RUNTIME_PROOF_MISSING RUNTIME_PROOF_INVALID RUNTIME_PROOF_MISSING_HOST RUNTIME_PROOF_STALE RUNTIME_ACCELERATOR_UNLINKED RUNTIME_GPU_IDLE RUNTIME_CPU_FALLBACK Never-Blame-Input Cold-Start Launchability --successor-running SUCCESSOR_NOT_RUNNING --violation VIOLATION_ESCALATION_REQUIRED violationStreak violationCode --lock-tier --provider-override --unlock --dry-run lockedTier providerOverride repo-local-lock MODEL_TIER_LOCKED MODEL_TIER_UNLOCKED <= 12-15 Always allow <= 20 100+ v1.3.10 R3 P3 runtimeMode five standing Skills tests/v1311-release.test.mjs",
-      "",
-    ].join("\n"),
-    "utf8",
-  );
   for (const rel of [
     "docs/reference/configuration.md",
     "docs/reference/cli-tools.md",
     "docs/how-to/operator-prompting-guide.md",
+    `docs/releases/v${PACKAGE_VERSION}.md`,
+    "docs/releases/v1.3.11.md",
     "tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs",
     "tests/v1311-release.test.mjs",
+    "tests/v140-release.test.mjs",
     "harness/templates/.agent-harness.example.json",
   ]) {
     fs.copyFileSync(path.join(REPO_ROOT, rel), path.join(dir, rel));
@@ -99,7 +82,7 @@ function createUntaggedReleaseRepo() {
 }
 
 test("release integrity, SemVer tag parity, 100% CLI/config documentation coverage, and tracked-tree privacy pass", () => {
-  assert.equal(PACKAGE_VERSION, "1.3.11");
+  assert.equal(PACKAGE_VERSION, "1.4.0");
   const okRes = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: `v${PACKAGE_VERSION}` });
   assert.equal(okRes.ok, true, `release errors: ${okRes.errors.join("; ")}`);
   assert.equal(okRes.privacy.findings.length, 0);
@@ -110,7 +93,7 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
   assert.equal(untaggedRes.ok, true, `allowUntagged errors: ${untaggedRes.errors.join("; ")}`);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
-  assert.equal(pkg.version, "1.3.11");
+  assert.equal(pkg.version, "1.4.0");
   assert.equal(pkg.files.includes("examples/"), true, "package files must ship the example sets");
   assert.equal(pkg.files.includes("orchestrator/"), true, "package files must ship orchestrator skills and references");
 

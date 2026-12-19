@@ -55,9 +55,9 @@ const CLI_DOC_TOKENS = [
 ];
 
 test("v1.3.11 release metadata: package/version, release notes, changelog, indexes, managed markers, docs, and verify-release parity", () => {
-  assert.equal(PACKAGE_VERSION, "1.3.11");
+  assert.equal(PACKAGE_VERSION, "1.4.0");
   const pkg = JSON.parse(readRepoFile("package.json"));
-  assert.equal(pkg.version, "1.3.11");
+  assert.equal(pkg.version, "1.4.0");
   for (const rel of [
     "tests/v1311-default-on-wiring.test.mjs",
     "tests/v1311-model-lock.test.mjs",
@@ -143,7 +143,7 @@ test("v1.3.11 release metadata: package/version, release notes, changelog, index
 
   const changelog = readRepoFile("CHANGELOG.md");
   assert.match(changelog, /^## \[1\.3\.11\] - 2026-12-18$/m);
-  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.11...HEAD"), true);
+  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.4.0...HEAD"), true);
   assert.equal(changelog.includes("[1.3.11]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.11"), true);
   assert.equal(changelog.includes("docs/releases/v1.3.11.md"), true);
   assert.equal(changelog.indexOf("## [1.3.11] - 2026-12-18") < changelog.indexOf("## [1.3.10] - 2026-12-16"), true);
@@ -162,29 +162,33 @@ test("v1.3.11 release metadata: package/version, release notes, changelog, index
     "harness/templates/AGENTS.t3.md",
     "examples/theo-t3-recommended/AGENTS.md",
   ]) {
-    assert.equal(readRepoFile(rel).split("\n")[0], '<!-- overwatch:managed:start version="1.3.11" -->', `${rel} managed marker must be 1.3.11`);
+    assert.equal(readRepoFile(rel).split("\n")[0], '<!-- overwatch:managed:start version="1.4.0" -->', `${rel} managed marker must be 1.4.0`);
   }
 
   const harnessCfg = JSON.parse(readRepoFile(".agent-harness.json"));
+  const v140Index = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.4.0.md");
   const v1311Index = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.3.11.md");
   const v1310Index = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.3.10.md");
+  assert.equal(v140Index >= 0, true, "standingPureDocs must include docs/releases/v1.4.0.md");
   assert.equal(v1311Index >= 0, true, "standingPureDocs must include docs/releases/v1.3.11.md");
+  assert.equal(v140Index, v1311Index - 1, "v1.4.0 release notes must sit directly above v1.3.11");
   assert.equal(v1311Index, v1310Index - 1, "v1.3.11 release notes must sit directly above v1.3.10");
 
   const readme = readRepoFile("README.md");
   assert.equal(Buffer.byteLength(readme, "utf8") <= 15360, true, `README.md must stay <= 15360 B (got ${Buffer.byteLength(readme, "utf8")} B)`);
   for (const token of [
-    "releases/tag/v1.3.11",
-    "Release v1.3.11",
-    "git clone --branch v1.3.11 ",
-    "verify-release.mjs --tag v1.3.11",
+    "releases/tag/v1.4.0",
+    "Release v1.4.0",
+    "git clone --branch v1.4.0 ",
+    "verify-release.mjs --tag v1.4.0",
+    "docs/releases/v1.4.0.md",
     "docs/releases/v1.3.11.md",
     "docs/releases/v1.3.10.md",
     "docs/releases/v1.3.9.md",
     "docs/releases/v1.3.8.md",
     "docs/releases/v1.3.7.md",
   ]) {
-    assert.equal(readme.includes(token), true, `README.md missing v1.3.11 token "${token}"`);
+    assert.equal(readme.includes(token), true, `README.md missing v1.4.0 token "${token}"`);
   }
 
   const example = JSON.parse(readRepoFile("harness/templates/.agent-harness.example.json"));
@@ -232,8 +236,8 @@ test("v1.3.11 release metadata: package/version, release notes, changelog, index
 
   const integrity = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, allowUntagged: true });
   assert.equal(integrity.ok, true, `verify-release failed: ${integrity.errors.join("; ")}`);
-  assert.equal(integrity.version, "1.3.11");
-  assert.equal(integrity.releaseNoteRel, "docs/releases/v1.3.11.md");
+  assert.equal(integrity.version, "1.4.0");
+  assert.equal(integrity.releaseNoteRel, "docs/releases/v1.4.0.md");
   assert.equal(integrity.privacy.findings.length, 0);
   assert.equal(integrity.privacy.truncated, false);
   assert.equal(integrity.diataxis && integrity.diataxis.ok, true);
@@ -303,7 +307,7 @@ test("v1.3.11 active docs and tutorials document runtime proof, quota lock, sess
     }
   }
   const quickstart = readRepoFile("docs/tutorials/quickstart.md");
-  for (const token of ["runtimeProof", "audit.defaultOnWiring", "--successor-running", "--violation", "--lock-tier", "--provider-override", "--unlock", "--dry-run", "verify-release.mjs --tag v1.3.11 --allow-untagged"]) {
+  for (const token of ["runtimeProof", "audit.defaultOnWiring", "--successor-running", "--violation", "--lock-tier", "--provider-override", "--unlock", "--dry-run", "verify-release.mjs --tag v1.4.0 --allow-untagged"]) {
     assert.equal(quickstart.includes(token), true, `docs/tutorials/quickstart.md missing v1.3.11 token "${token}"`);
   }
 });

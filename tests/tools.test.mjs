@@ -417,8 +417,8 @@ test("antigravity self-rotation adapter enforces [/goal](slashCommand;goal) synt
     "utf8",
   );
   assert.match(handoffTpl, /Authority & Ground-Truth Rule/);
-  assert.match(handoffTpl, /Verified Evidence/);
-  assert.match(handoffTpl, /Coupled Metrics/);
+  assert.match(handoffTpl, /Inner-Loop Evidence/);
+  assert.match(handoffTpl, /coupled metrics/i);
   assert.ok(handoffTpl.trim().split(/\r?\n/).length <= 45, "HANDOFF.template.md must stay compact (<= 45 lines)");
   assert.match(promptTpl, /Coupled Scorecard/);
   assert.match(promptTpl, /Failure, Flatline & Preflight Behavior/);
@@ -632,7 +632,7 @@ test("v1.1.5 hardening: minimal Remote MCP, seven-part strict raw .md Drive layo
     assert.match(text, /local harness/i, `${label} must assign heavy lifting to the local harness`);
   }
   assert.match(wakeupWf, /dispatch local harness/i, "scheduled wakeup must dispatch local harness jobs");
-  assert.match(driveSkill, /Full-resolution audits:\*\* The local harness runs the multi-image audit/is, "project-drive-sync must assign full-resolution audits to the local harness");
+  assert.match(driveSkill, /Full-resolution audits:\*\* the local harness runs the multi-image audit/is, "project-drive-sync must assign full-resolution audits to the local harness");
   assert.doesNotMatch(pcSkill, /verify full-resolution visual outputs/i, "Web AI must not claim full-resolution visual verification");
   assert.doesNotMatch(driveSkill, /inspect full-resolution pixels directly/i, "Web AI must not inspect full-resolution pixels directly");
   assert.doesNotMatch(superviseDoc, /full-res pixels/i, "Web AI must spot-check images, not run full-resolution pixel audits");
@@ -653,12 +653,13 @@ test("v1.1.5 hardening: minimal Remote MCP, seven-part strict raw .md Drive layo
   for (const [label, text] of [
     ["harness/templates/HANDOFF.template.md", handoffTpl],
     ["docs/how-to/supervise-from-web-ai.md", superviseDoc],
-    ["orchestrator/workflows/scheduled-wakeup.md", wakeupWf],
     ["orchestrator/workflows/recovery-playbooks.md", recoveryWf],
   ]) {
     assert.match(text, /rclone[^.]*primary|primary[^.]*rclone/is, `${label} must make rclone the primary transport`);
     assert.match(text, /gws[^.]*fallback/is, `${label} must document gws as fallback`);
   }
+  assert.match(wakeupWf, /rclone/i, "scheduled wakeup must keep Drive/rclone refresh guidance");
+  assert.match(wakeupWf, /Freshness Gate/i, "scheduled wakeup must keep the Drive Freshness Gate");
   for (const [label, text] of [
     ["docs/how-to/supervise-from-web-ai.md", superviseDoc],
     ["orchestrator/workflows/scheduled-wakeup.md", wakeupWf],
@@ -679,8 +680,15 @@ test("v1.1.5 hardening: minimal Remote MCP, seven-part strict raw .md Drive layo
     assert.match(text, /operator-words\.md/, `${label} must reference operator-words.md`);
     assert.match(text, /record-prompt\.mjs/, `${label} must reference record-prompt.mjs`);
     assert.match(text, /verbatim/i, `${label} must require verbatim operator words`);
+  }
+  for (const [label, text] of [
+    ["harness/templates/PROMPT.template.md", promptTpl],
+    ["docs/how-to/supervise-from-web-ai.md", superviseDoc],
+    ["docs/how-to/rotate-sessions-safely.md", rotateDoc],
+  ]) {
     assert.equal(text.includes(operatorWordsCommit), true, `${label} must include the atomic requirements commit message`);
   }
+  assert.match(agentsTpl, /commit before edits/i, "AGENTS template must keep the atomic requirements commit gate");
   assert.match(handoffTpl, /Operator Words Commit Check/, "HANDOFF template must include the operator words check");
   assert.match(agentsTpl, /magic number/i, "AGENTS template must preserve zero-magic-numbers discipline");
   for (const text of [agentsTpl, promptTpl]) {
@@ -708,36 +716,40 @@ test("v1.1.5 hardening: minimal Remote MCP, seven-part strict raw .md Drive layo
     ["orchestrator/skills/opencode-agent/SKILL.md", ocSkill],
     ["orchestrator/skills/antigravity-agent/SKILL.md", agSkill],
   ]) {
-    for (const re of [/dual-harness/i, /single-harness/i, /single-writer/i, /git worktree/i, /cross-check/i]) {
+    for (const re of [/single-writer/i, /git worktree/i, /cross-check/i]) {
       assert.match(text, re, `${label} must document ${re}`);
     }
   }
-  for (const re of [/writer\/worktree/i, /worktree/i]) {
+  for (const [label, text] of [
+    ["orchestrator/skills/opencode-agent/SKILL.md", ocSkill],
+    ["orchestrator/skills/antigravity-agent/SKILL.md", agSkill],
+  ]) {
+    for (const re of [/dual-harness/i, /single-harness/i]) {
+      assert.match(text, re, `${label} must document ${re}`);
+    }
+  }
+  for (const re of [/single-owner|single-writer/i, /worktree/i]) {
     assert.match(agentsTpl, re, `AGENTS template must keep slim guardrail ${re}`);
   }
-  assert.match(agentsTpl, /Never disable OpenCode providers/i, "AGENTS template must keep the no-provider-disabling rule");
+  assert.match(agentsTpl, /never disable (OpenCode )?providers/i, "AGENTS template must keep the no-provider-disabling rule");
   for (const re of [/planning/i, /research/i, /audit/i, /override/i]) {
     assert.match(ocSkill, re, `opencode-agent must document ${re}`);
   }
 
   // Requirement 5: one Main Coordinator Session while every session keeps its own subagent swarm.
   for (const [label, text] of [
-    ["orchestrator/skills/pc-dev-workspace/SKILL.md", pcSkill],
     ["docs/how-to/rotate-sessions-safely.md", rotateDoc],
     ["docs/explanation/context-engineering.md", contextDoc],
   ]) {
     assert.match(text, /Main Coordinator Session/, `${label} must define the Main Coordinator Session`);
   }
-  for (const [label, text] of [
-    ["orchestrator/skills/pc-dev-workspace/SKILL.md", pcSkill],
-    ["harness/templates/HANDOFF.template.md", handoffTpl],
-  ]) {
-    assert.match(text, /subagent swarm/i, `${label} must distinguish per-session subagent swarms`);
-  }
-  assert.match(agentsTpl, /Main Orchestrator/i, "AGENTS template must keep orchestrator rotation terminology");
+  assert.match(pcSkill, /Main Orchestrator|Main Coordinator Session/, "pc-dev-workspace must preserve main-session rotation terminology");
+  assert.match(pcSkill, /includeSubagents=true|subagent swarm/i, "pc-dev-workspace must inspect subagents before claiming idle");
+  assert.match(handoffTpl, /explorer \/ verifier \/ writer|subagent swarm/i, "HANDOFF template must distinguish companion/subagent swarms");
+  assert.match(agentsTpl, /rotation|rotate/i, "AGENTS template must keep orchestrator rotation terminology");
   for (const text of [agentsTpl, handoffTpl, pcSkill]) {
-    assert.match(text, /2-4/, "session swarm must define parallel reader bounds");
-    assert.match(text, /<= 1/, "session swarm must define the single-writer bound");
+    assert.match(text, /<=3/, "worktree budget must define bounded parallel worktrees");
+    assert.match(text, /one writer|single-writer|single-owner/i, "worktree budget must define the single-writer bound");
   }
   assert.match(handoffTpl, /Active Sessions & Harness Topology/, "HANDOFF template must track session topology");
   assert.match(handoffTpl, /Drive Sync Status/, "HANDOFF template must record Drive sync status");
@@ -774,15 +786,21 @@ test("v1.1.7 hardening: ultra-minimal 3-tool profile, job-quartet removal, 0-1 c
     assert.match(text, /job quartet/i, `${label} must explain the removed job quartet`);
     assert.match(text, /git_\*/, `${label} must explain the disabled git_* surface`);
     assert.match(text, /single-writer/i, `${label} must preserve single-writer safety`);
-    assert.match(text, /95%/, `${label} must state the ~95% schema-bloat reduction`);
-    assert.match(text, /2-tool/i, `${label} must mention the viable 2-tool variant`);
   }
   for (const [label, text] of [
     ["orchestrator/skills/pc-dev-workspace/SKILL.md", pcSkill],
-    ["orchestrator/README.md", orchestratorReadme],
     ["docs/how-to/supervise-from-web-ai.md", superviseDoc],
+    ["README.md", readme],
   ]) {
-    for (const tool of removedTools) {
+    assert.match(text, /95%/, `${label} must state the ~95% schema-bloat reduction`);
+    assert.match(text, /2-tool/i, `${label} must mention the viable 2-tool variant`);
+  }
+  for (const [label, text, tools] of [
+    ["orchestrator/skills/pc-dev-workspace/SKILL.md", pcSkill, removedTools],
+    ["orchestrator/README.md", orchestratorReadme, ["`read_file`", "`notify_user`"]],
+    ["docs/how-to/supervise-from-web-ai.md", superviseDoc, removedTools],
+  ]) {
+    for (const tool of tools) {
       assert.equal(text.includes(tool), true, `${label} must list the disabled tool ${tool}`);
     }
   }
@@ -800,17 +818,21 @@ test("v1.1.7 hardening: ultra-minimal 3-tool profile, job-quartet removal, 0-1 c
     ["docs/how-to/supervise-from-web-ai.md", superviseDoc],
   ]) {
     assert.match(text, /0-1 call-per-turn|exactly 1 call|one batched|at most one Remote MCP call/i, `${label} must state the per-turn call budget`);
-    assert.match(text, /get_system_info/, `${label} must address the removed get_system_info probe`);
-    assert.match(text, /never poll|not poll|no-polling/i, `${label} must forbid polling`);
+    assert.match(text, /never poll|not poll|no-polling|polling loops|back-to-back polling/i, `${label} must forbid polling`);
     assert.match(text, /\.cache\//, `${label} must keep dispatch scratch files in repo-local .cache/`);
   }
+  assert.match(pcSkill, /get_system_info/, "pc-dev-workspace must address the removed get_system_info probe");
+  assert.match(superviseDoc, /get_system_info/, "supervision doc must address the removed get_system_info probe");
+  assert.match(wakeupWf, /one control-plane call|ONE batched read-only `run_command`/, "scheduled wakeup must consolidate into one control-plane call");
   assert.match(wakeupWf, /ONE batched read-only `run_command`/, "scheduled wakeup must consolidate into one batched run_command");
   assert.match(wakeupWf, /return the `job_id`/, "scheduled wakeup must return the auto-promoted job_id");
   assert.match(wakeupWf, /0 Remote MCP calls while planning/, "scheduled wakeup must allow zero calls while drafting");
-  assert.match(wakeupWf, /never both and never back-to-back polls/, "scheduled wakeup must forbid back-to-back polls");
+  assert.match(wakeupWf, /back-to-back polling/, "scheduled wakeup must forbid back-to-back polling");
+  assert.match(wakeupWf, /never run both planes in one wakeup/, "scheduled wakeup must forbid dual-plane wakeups");
   assert.match(recoveryWf, /Ultra-minimal supervision budget/, "recovery playbooks must gate on the ultra-minimal supervision budget");
   assert.match(recoveryWf, /four gates/, "recovery playbooks must enumerate four pre-rotation gates");
   assert.match(recoveryWf, /no standalone `get_system_info` probe/, "recovery playbooks must forbid standalone get_system_info");
+  assert.match(recoveryWf, /no immediate or back-to-back polling/i, "recovery playbooks must forbid immediate or back-to-back polling");
   assert.match(releaseNotes, /No standalone `get_system_info` probe/, "release notes must document the zero-probe rule");
   assert.match(releaseNotes, /forbid immediate or back-to-back polling/i, "release notes must document the no-polling rule");
 
@@ -831,7 +853,7 @@ test("v1.1.7 hardening: ultra-minimal 3-tool profile, job-quartet removal, 0-1 c
   assert.match(agentsTpl, /15 KiB/, "AGENTS template must keep the active operator-words cap");
   assert.match(pcSkill, /initial operator prompt.*every substantive in-between follow-up/is, "skill must cover initial and in-between prompts");
   assert.match(pcSkill, /never trim, summarize, or delete operator wording/, "pc-dev-workspace skill must forbid trimming operator words");
-  assert.match(handoffTpl, /archived verbatim under `operator-words-archive\//, "HANDOFF template must record the archive state");
+  assert.match(handoffTpl, /verbatim under `operator-words-archive\//, "HANDOFF template must record the archive state");
   assert.match(superviseDoc, /\/btw/, "supervision doc must include /btw notes in the capture rule");
   assert.match(releaseNotes, /Initial \+ In-Between Verbatim Operator-Words Capture/, "release notes must title the operator-words standard");
   assert.equal(readme.includes(`v${PACKAGE_VERSION}`), true, `README must point at v${PACKAGE_VERSION}`);
@@ -849,13 +871,15 @@ test("v1.1.8 hardening: native opencode api control surface, single-flight rclon
   // Requirement 1: native /api/... control surface, anti-collision and anti-stuck.
   for (const [label, text] of [
     ["orchestrator/skills/opencode-agent/SKILL.md", opencodeSkill],
-    ["orchestrator/workflows/scheduled-wakeup.md", wakeupWf],
     ["docs/how-to/supervise-from-web-ai.md", superviseDoc],
   ]) {
     assert.equal(text.includes("/api/session/active"), true, `${label} must check /api/session/active before dispatch`);
     assert.equal(text.includes("/interrupt"), true, `${label} must document the interrupt route`);
     assert.match(text, /HTTP 405/, `${label} must warn that legacy v1 routes answer HTTP 405`);
   }
+  assert.match(wakeupWf, /t3_thread_list/, "scheduled wakeup must route steering through tool-agnostic T3 thread inventory");
+  assert.match(wakeupWf, /never run both planes in one wakeup/, "scheduled wakeup must forbid mixing T3 and Remote MCP planes");
+  assert.match(wakeupWf, /ONE batched read-only `run_command`/, "scheduled wakeup must keep the legacy single-batched fallback");
   for (const token of [
     "/api/...",
     "/api/session/active",
@@ -872,8 +896,9 @@ test("v1.1.8 hardening: native opencode api control surface, single-flight rclon
   }
   assert.match(opencodeSkill, /colliding duplicate/i, "the skill must explain the colliding-duplicate risk");
   assert.match(opencodeSkill, /orphaned child PIDs/i, "the skill must gate PID cleanup behind interrupt");
-  assert.match(wakeupWf, /opencode api GET \/api\/session\/active/, "scheduled wakeup must run the anti-collision check");
-  assert.match(wakeupWf, /\/background/, "scheduled wakeup must document the blocking-call hand-off");
+  assert.match(opencodeSkill, /opencode api GET \/api\/session\/active/, "opencode-agent must run the anti-collision check");
+  assert.match(opencodeSkill, /\/background/, "opencode-agent must document the blocking-call hand-off");
+  assert.match(wakeupWf, /auto-promotes long launches|return the `job_id`/, "scheduled wakeup must document the blocking-call hand-off");
 
   // Requirement 2: single-flight rclone across every operational doc.
   for (const [label, text] of [
@@ -884,6 +909,13 @@ test("v1.1.8 hardening: native opencode api control surface, single-flight rclon
     ["README.md", readme],
   ]) {
     assert.match(text, /single-flight/i, `${label} must state the single-flight rclone rule`);
+  }
+  for (const [label, text] of [
+    ["orchestrator/skills/project-drive-sync/SKILL.md", driveSkill],
+    ["orchestrator/workflows/recovery-playbooks.md", recoveryWf],
+    ["docs/how-to/supervise-from-web-ai.md", superviseDoc],
+    ["README.md", readme],
+  ]) {
     assert.equal(text.includes("--transfers 3 --checkers 6 --fast-list"), true, `${label} must document the tuned rclone flags`);
     assert.equal(text.includes("--drive-pacer-min-sleep 100ms"), true, `${label} must document the Drive pacer`);
     assert.equal(text.includes("403 userRateLimitExceeded"), true, `${label} must document Drive back-pressure handling`);

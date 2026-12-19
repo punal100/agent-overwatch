@@ -998,8 +998,8 @@ test("v1.3.9 architecture: templates are <=100 lines and <=4608 bytes with prece
     const text = readRepoFile(rel);
     const lines = text.split("\n").length - 1;
     const bytes = Buffer.byteLength(text, "utf8");
-    assert.equal(lines <= 100, true, `${rel} must be <= 100 lines (got ${lines})`);
-    assert.equal(bytes <= 4608, true, `${rel} must be <= 4608 bytes (got ${bytes})`);
+    assert.equal(lines <= 80, true, `${rel} must be <= 80 lines (got ${lines})`);
+    assert.equal(bytes <= 4096, true, `${rel} must be <= 4096 bytes (got ${bytes})`);
     const precedenceLine = text.split("\n").find((line) => line.includes("Precedence:"));
     assert.ok(precedenceLine, `${rel} must state explicit instruction precedence`);
     let lastIndex = -1;
@@ -1010,7 +1010,6 @@ test("v1.3.9 architecture: templates are <=100 lines and <=4608 bytes with prece
     }
     assert.equal(text.includes("models --repo"), true, `${rel} must document models --repo`);
     assert.equal(text.includes("MODEL_TIER_UNRESOLVED"), true, `${rel} must name MODEL_TIER_UNRESOLVED`);
-    assert.equal(text.includes("MODEL_TIER_MISMATCH"), true, `${rel} must name MODEL_TIER_MISMATCH`);
     assert.match(text, /Never disable (?:OpenCode )?(?:model )?providers/i, `${rel} must forbid disabling providers`);
     for (const skill of [...GLOBAL_SKILL_NAMES, "repo-guardrails"]) {
       assert.equal(text.includes(`\`${skill}\``), true, `${rel} must point to ${skill}`);
@@ -1469,8 +1468,8 @@ test("v1.3.9 architecture seeded property: randomized living-doc archives preser
 
 test("v1.3.9 architecture: release metadata, docs, changelog, operator words, templates, and verify-release stay in parity", () => {
   const pkg = JSON.parse(readRepoFile("package.json"));
-  assert.equal(pkg.version, "1.3.11");
-  assert.equal(PACKAGE_VERSION, "1.3.11");
+  assert.equal(pkg.version, "1.4.0");
+  assert.equal(PACKAGE_VERSION, "1.4.0");
   for (const rel of [
     "tests/v139-skills-sync.test.mjs",
     "tests/v139-audit-archiver.test.mjs",
@@ -1484,7 +1483,7 @@ test("v1.3.9 architecture: release metadata, docs, changelog, operator words, te
     "harness/templates/AGENTS.t3.md",
     "examples/theo-t3-recommended/AGENTS.md",
   ]) {
-    assert.equal(readRepoFile(rel).split("\n")[0], '<!-- overwatch:managed:start version="1.3.11" -->', `${rel} must carry the v1.3.11 managed marker`);
+    assert.equal(readRepoFile(rel).split("\n")[0], '<!-- overwatch:managed:start version="1.4.0" -->', `${rel} must carry the v1.4.0 managed marker`);
   }
 
   const harnessCfg = JSON.parse(readRepoFile(".agent-harness.json"));
@@ -1500,17 +1499,17 @@ test("v1.3.9 architecture: release metadata, docs, changelog, operator words, te
   const changelog = readRepoFile("CHANGELOG.md");
   assert.equal(changelog.includes("## [1.3.9] - 2026-12-15"), true);
   assert.equal(changelog.includes("docs/releases/v1.3.9.md"), true);
-  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.11...HEAD"), true);
+  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.4.0...HEAD"), true);
   assert.equal(changelog.includes("[1.3.9]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.9"), true);
   assert.equal(changelog.indexOf("## [1.3.9] - 2026-12-15") < changelog.indexOf("## [1.3.8] - 2026-12-15"), true);
 
   const readme = readRepoFile("README.md");
   assert.equal(Buffer.byteLength(readme, "utf8") <= 15360, true);
   for (const token of [
-    "releases/tag/v1.3.11",
-    "Release v1.3.11",
-    "git clone --branch v1.3.11 ",
-    "verify-release.mjs --tag v1.3.11",
+    "releases/tag/v1.4.0",
+    "Release v1.4.0",
+    "git clone --branch v1.4.0 ",
+    "verify-release.mjs --tag v1.4.0",
     "docs/releases/v1.3.9.md",
     "docs/releases/v1.3.8.md",
   ]) {
@@ -1608,15 +1607,15 @@ test("v1.3.9 architecture: release metadata, docs, changelog, operator words, te
 
   const integrity = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, allowUntagged: true });
   assert.equal(integrity.ok, true, `verify-release failed: ${integrity.errors.join("; ")}`);
-  assert.equal(integrity.version, "1.3.11");
-  assert.equal(integrity.releaseNoteRel, "docs/releases/v1.3.11.md");
+  assert.equal(integrity.version, "1.4.0");
+  assert.equal(integrity.releaseNoteRel, "docs/releases/v1.4.0.md");
   assert.equal(integrity.privacy.findings.length, 0);
   assert.equal(integrity.privacy.truncated, false);
   assert.equal(integrity.diataxis && integrity.diataxis.ok, true);
 
   const verifyCli = runNode([VERIFY_RELEASE_BIN, "--allow-untagged"]);
   assert.equal(verifyCli.status, 0, verifyCli.stderr || verifyCli.stdout);
-  assert.match(verifyCli.stdout, /v1\.3\.11/);
+  assert.match(verifyCli.stdout, /v1\.4\.0/);
   assert.match(verifyCli.stdout, /coverage=100%/);
   assert.match(verifyCli.stdout, /deps=0/);
   assert.match(verifyCli.stdout, /ascii-mjs=true/);
@@ -2133,14 +2132,11 @@ test("v1.3.9 P23: strict 7-part raw .md Drive standard and read-only audit parit
     "native Google Docs",
     "raw `.md`",
     "rclone copyto",
-    "drive-code-sync.mjs",
     "same-stem Google Doc + `.md`",
     "51200",
     "_COMPLETE.json",
-    "--audit-workspace",
     "rclone lsjson",
     "--strict",
-    "--fixture",
     "auditDriveWorkspace",
     ...DRIVE_WORKSPACE_FINDING_CODES,
   ];
@@ -2148,6 +2144,10 @@ test("v1.3.9 P23: strict 7-part raw .md Drive standard and read-only audit parit
     assert.match(bundle, /(?:seven|7)-part/i, `${label} bundle must define the 7-part layout`);
     for (const token of sharedBundleTokens) {
       assert.equal(bundle.includes(token), true, `${label} bundle missing P23 token "${token}"`);
+    }
+    for (const token of ["drive-code-sync.mjs", "--audit-workspace", "--fixture"]) {
+      assert.equal(driveBundle.includes(token), false, `project-drive-sync must stay tool-agnostic (found helper CLI token "${token}")`);
+      assert.equal(shipBundle.includes(token), true, `overwatch-drive-ship must keep helper CLI token "${token}"`);
     }
     assert.equal(driveBundle.includes("Read-Only Workspace Hygiene Audit"), true, "project-drive-sync reference must document the read-only workspace audit");
     assert.equal(bundle.includes("Web Skills"), false, `${label} bundle must stay free of Web Skills phrasing`);
@@ -2157,10 +2157,10 @@ test("v1.3.9 P23: strict 7-part raw .md Drive standard and read-only audit parit
   const templateFiles = ["harness/templates/AGENTS.md", "harness/templates/AGENTS.t3.md"];
   for (const rel of templateFiles) {
     const text = readRepoFile(rel);
-    for (const token of ["INDEX.md", "raw `.md`", "native Google Docs", "`docs/`", "`<=1-page pointer map`", "narrative logs", "audit.maxLivingDocBytes", "livingDocs"]) {
+    for (const token of ["INDEX.md", "raw `.md`", "native Google Docs", "`docs/`", "`<=1-page pointer map`"]) {
       assert.equal(text.includes(token), true, `${rel} missing P23 token "${token}"`);
     }
-    assert.equal(Buffer.byteLength(text, "utf8") <= 4608, true, `${rel} must stay <= 4608 bytes`);
+    assert.equal(Buffer.byteLength(text, "utf8") <= 4096, true, `${rel} must stay <= 4096 bytes`);
     assert.equal(/(?:six|6)-part|Google Doc vs\. Raw Markdown Convention/i.test(text), false, `${rel} must not retain pre-P23 Drive guidance`);
   }
 

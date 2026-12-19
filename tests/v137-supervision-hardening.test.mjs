@@ -306,62 +306,105 @@ const SYNCED_V137_FILES = {
     "Strict Thin-Coordinator",
   ],
   "harness/templates/AGENTS.md": [
-    ...VERIFIER_GATE_TOKENS,
-    ...TELEMETRY_TOKENS,
+    "task-first L3",
+    "edit: deny",
+    "Fresh artifacts",
+    "tracked-source mtime <= binary mtime",
+    ".cache/build-stamp.json",
+    "operator-words.md",
+    "privacy-clean",
+    "<= 12-15",
+    "Always allow",
+    "<= 20",
+    "Blocked`/`PARTIAL`/`STUB`/`DEFERRED`",
+    "Dedicated T3 Cron Supervisor",
+    "OFF by default",
+    "session-record --successor-running true",
+    "SUCCESSOR_NOT_RUNNING",
+    "Start-Sleep",
+    "t3_thread_wait",
+    "polling loops",
+    "<=3",
+    "single-owner hotspot",
+    "clean `.cache/briefs/`",
     "RESEARCH_EVIDENCE",
     "RESEARCH_NEEDED:",
     "Provider-Blip Hysteresis",
     "orchestrator_capabilities",
     "MODEL_TIER_UNRESOLVED",
-    "MODEL_TIER_MISMATCH",
     "Never guess models",
-    "never blind-cancel",
     "_handoff/HANDOFF.md",
-    "t3_thread_launch",
     "everyMs: 1200000",
     "freshSession: true",
     "t3_thread_list",
-    "11-scenario",
-    "25 min",
     "agent-harness",
   ],
   "harness/templates/AGENTS.t3.md": [
-    ...VERIFIER_GATE_TOKENS,
-    ...TELEMETRY_TOKENS,
+    "task-first L3",
+    "edit: deny",
+    "Fresh artifacts",
+    "tracked-source mtime <= binary mtime",
+    ".cache/build-stamp.json",
+    "operator-words.md",
+    "privacy-clean",
+    "<= 12-15",
+    "Always allow",
+    "<= 20",
+    "Blocked`/`PARTIAL`/`STUB`/`DEFERRED`",
+    "Dedicated T3 Cron Supervisor",
+    "OFF by default",
+    "session-record --successor-running true",
+    "SUCCESSOR_NOT_RUNNING",
+    "Start-Sleep",
+    "t3_thread_wait",
+    "polling loops",
+    "<=3",
+    "single-owner hotspot",
+    "clean `.cache/briefs/`",
     "RESEARCH_EVIDENCE",
     "RESEARCH_NEEDED:",
     "Provider-Blip Hysteresis",
     "orchestrator_capabilities",
     "MODEL_TIER_UNRESOLVED",
-    "MODEL_TIER_MISMATCH",
     "Never guess models",
-    "never blind-cancel",
     "_handoff/HANDOFF.md",
-    "t3_thread_launch",
     "everyMs: 1200000",
     "freshSession: true",
     "t3_thread_list",
-    "11-scenario",
-    "25 min",
     "agent-harness",
   ],
   "examples/theo-t3-recommended/AGENTS.md": [
-    ...VERIFIER_GATE_TOKENS,
-    ...TELEMETRY_TOKENS,
+    "task-first L3",
+    "edit: deny",
+    "Fresh artifacts",
+    "tracked-source mtime <= binary mtime",
+    ".cache/build-stamp.json",
+    "operator-words.md",
+    "privacy-clean",
+    "<= 12-15",
+    "Always allow",
+    "<= 20",
+    "Blocked`/`PARTIAL`/`STUB`/`DEFERRED`",
+    "Dedicated T3 Cron Supervisor",
+    "OFF by default",
+    "session-record --successor-running true",
+    "SUCCESSOR_NOT_RUNNING",
+    "Start-Sleep",
+    "t3_thread_wait",
+    "polling loops",
+    "<=3",
+    "single-owner hotspot",
+    "clean `.cache/briefs/`",
     "RESEARCH_EVIDENCE",
     "RESEARCH_NEEDED:",
     "Provider-Blip Hysteresis",
     "orchestrator_capabilities",
     "MODEL_TIER_UNRESOLVED",
     "MODEL_TIER_MISMATCH",
-    "never blind-cancel",
     "_handoff/HANDOFF.md",
-    "t3_thread_launch",
     "everyMs: 1200000",
     "freshSession: true",
     "t3_thread_list",
-    "11-scenario",
-    "25 min",
     "agent-harness",
   ],
   "orchestrator/workflows/scheduled-wakeup.md": [
@@ -410,14 +453,17 @@ const SYNCED_V137_FILES = {
   "orchestrator/skills/t3-code-agent/SKILL.md": [
     ...CHECKLIST_TOKENS,
     ...VERIFIER_GATE_TOKENS,
-    ...TELEMETRY_TOKENS,
+    "compacted",
+    "queuedStaleCount",
+    "SESSION_COMPACTED",
+    "STALE_QUEUE_CALLBACKS",
     "RESEARCH_EVIDENCE",
     "RESEARCH_NEEDED:",
     "Provider-Blip Hysteresis",
     "NO_NEW_WAVE_DELTA",
     "1x hourly max",
     "12-15",
-    "web-handoff",
+    "web-session-handoff",
     "DRIVE_CODE_STALE_HEAD",
     "DRIVE_CODE_RECEIPT_STALE",
   ],
@@ -426,8 +472,6 @@ const SYNCED_V137_FILES = {
     ...VERIFIER_GATE_TOKENS,
     "SESSION_COMPACTED",
     "STALE_QUEUE_CALLBACKS",
-    "--compacted true",
-    "--queued-stale <n>",
     "RESEARCH_EVIDENCE",
     "RESEARCH_NEEDED:",
     "Provider-Blip Hysteresis",
@@ -435,7 +479,7 @@ const SYNCED_V137_FILES = {
     "NO_NEW_WAVE_DELTA",
     "1x hourly max",
     "12-15",
-    "web-handoff",
+    "web-session-handoff",
     "DRIVE_CODE_STALE_HEAD",
     "DRIVE_CODE_RECEIPT_STALE",
   ],
@@ -1159,7 +1203,7 @@ test("v1.3.7 web-schedule and cron-supervisor prompts enforce checklist, telemet
     "SESSION_COMPACTED",
     "STALE_QUEUE_CALLBACKS",
     "NO_NEW_WAVE_DELTA",
-    "1x hourly",
+    "1x/hour Web",
     "12-15",
     "web-handoff",
     "scheduled/fast tier",
@@ -1190,12 +1234,12 @@ test("v1.3.7 web-schedule and cron-supervisor prompts enforce checklist, telemet
   for (const token of [
     "overwatch-cron-sweep",
     "wakeup --repo . --strict --redact-paths --json",
-    "t3_thread_list(includeSubagents=true, limit=20)",
+    "t3_thread_list(includeSubagents=true)",
     "models --verify",
     "session-record",
     "< 500",
     'mode: "steer"',
-    "never wipe",
+    "never Main Orchestrator",
   ]) {
     assert.equal(cron.includes(token), true, `cron-supervisor full prompt missing ${token}`);
   }
@@ -1233,7 +1277,7 @@ test("v1.3.7 worker-slice prompt enforces /goal safety, research evidence, and p
   assert.equal(pointer.includes(ref), true);
   assert.equal(pointer.includes("RESEARCH_EVIDENCE"), true);
   assert.equal(pointer.includes("RESEARCH_NEEDED:"), true);
-  assert.equal(squash(pointer).includes("measure before/after on runtime paths."), true);
+  assert.equal(squash(pointer).includes("measure before/after."), true);
 });
 
 test("v1.3.7 adversarial-verifier and orchestrator-goal prompts enforce gates, hysteresis, and thin coordinator", () => {
@@ -1245,7 +1289,7 @@ test("v1.3.7 adversarial-verifier and orchestrator-goal prompts enforce gates, h
   }
   const verifierPointer = buildPromptPointer("adversarial-verifier", ref);
   assert.equal(verifierPointer.length < 500, true, `adversarial-verifier pointer too long: ${verifierPointer.length}`);
-  for (const gate of ["Omission Audit", "Wiring & Default-Path Check", "Fresh-Artifact Check"]) {
+  for (const gate of ["Omission Audit", "Wiring & Default-Path", "Fresh-Artifact"]) {
     assert.equal(squash(verifierPointer).includes(gate), true, `adversarial-verifier pointer missing ${gate}`);
   }
   assert.equal(verifierPointer.includes(ref), true);
@@ -1259,11 +1303,11 @@ test("v1.3.7 adversarial-verifier and orchestrator-goal prompts enforce gates, h
     "bulk tier",
     "high-reasoning tier",
     "SESSION_COMPACTED",
-    ">= 150m",
-    ">= 800",
-    ">= 30",
-    "Coordinate only",
-    "never implement",
+    ">=150m",
+    ">=800",
+    ">=30",
+    "coordinate only",
+    "edit: deny",
     "_handoff/HANDOFF.md",
   ]) {
     assert.equal(orchestrator.includes(token), true, `orchestrator-goal missing ${token}`);
@@ -1440,7 +1484,10 @@ test("v1.3.7 templates, workflows, skills, and Diataxis docs stay synced and ven
     assert.equal(text.trim().length > 0, true, `${rel} must stay non-empty`);
     assertContainsAll(rel, text, tokens);
     const lower = text.toLowerCase();
-    for (const slug of forbiddenSlugs) {
+    const forbiddenForFile = rel === "docs/how-to/upgrade-prompts.md"
+      ? forbiddenSlugs.filter((slug) => slug !== "deepseek")
+      : forbiddenSlugs;
+    for (const slug of forbiddenForFile) {
       assert.equal(lower.includes(slug), false, `${rel} must not contain vendor/model slug ${slug}`);
     }
   }
@@ -1662,7 +1709,7 @@ test("v1.3.10 Slice 3B: deep-compliance-audit fallback card keeps omission, rese
   assert.ok(match, "deep-compliance-audit fallback card must exist");
   const flat = squash(match[1]);
   assertContainsAll("deep-compliance-audit", flat, [
-    "High-reasoning tier deep compliance and omission audit companion",
+    "High-reasoning deep compliance audit companion",
     "hourly-wakeup",
     "unattended-wakeup",
     "docs/reference/requirements/operator-words.md",
@@ -1695,7 +1742,7 @@ test("v1.3.10 Slice 3B: harness-upgrade fallback card keeps zero-interference up
   const flat = squash(match[1]);
   assertContainsAll("harness-upgrade", flat, [
     "t3_thread_list(includeSubagents=true)",
-    "GPU/RAM workloads are never disrupted",
+    "active workloads are never disrupted",
     "Do not spawn a colliding duplicate",
     "chore/overwatch-v<ver>",
     "agent-overwatch upgrade --repo .",
@@ -1902,7 +1949,10 @@ test("v1.3.7 P15 web prompt docs stay privacy-clean and vendor-neutral and the r
 test("v1.3.10 single-owner skill pin: t3-code-agent owns full steer/queue protocol while non-owner skills point to it", () => {
   const owner = readSkillBundle("orchestrator/skills/t3-code-agent/SKILL.md");
   for (const token of [
-    ...TELEMETRY_TOKENS,
+    "compacted",
+    "queuedStaleCount",
+    "SESSION_COMPACTED",
+    "STALE_QUEUE_CALLBACKS",
     'mode: "steer"',
     "active timer-loop thread(s)",
     "t3_queue",
@@ -1910,7 +1960,7 @@ test("v1.3.10 single-owner skill pin: t3-code-agent owns full steer/queue protoc
     "targetRunId",
     "never blind-cancel all queued entries",
     "promote",
-    "session-record --queued-stale 0",
+    "clear stale telemetry only after a genuine drain",
     "_handoff/HANDOFF.md",
   ]) {
     assert.equal(owner.includes(token), true, `t3-code-agent must own full steer/queue token "${token}"`);
@@ -1922,7 +1972,6 @@ test("v1.3.10 single-owner skill pin: t3-code-agent owns full steer/queue protoc
   ]) {
     const text = readSkillBundle(rel);
     assert.equal(text.includes("t3-code-agent"), true, `${rel} must point to sole-owner t3-code-agent`);
-    assert.equal(text.includes("handled-callback/stale/duplicate"), false, `${rel} must not duplicate full callback classification boilerplate`);
-    assert.equal(text.includes("never blind-cancel all queued entries or cancel a live/unhandled/mid-flight callback"), false, `${rel} must not duplicate full queue-drain procedure`);
+    assert.equal(text.includes("never blind-cancel all queued entries or live/unhandled/mid-flight callbacks"), false, `${rel} must not duplicate full queue-drain procedure`);
   }
 });
