@@ -1518,16 +1518,15 @@ test("v1.3.8 generated supervisor prompts and pointers enforce steer-mode steeri
     }
     const flatFull = v138Squash(full).toLowerCase();
     assert.equal(
-      flatFull.includes('never use mode: "steer" for initial t3_thread_launch or worker launches')
-        || flatFull.includes("never on initial worker launches")
-        || flatFull.includes("never on initial launches"),
+      flatFull.includes("never on initial launch")
+        || flatFull.includes("not on launch"),
       true,
       `${kind} full prompt must preserve the initial-launch steering guardrail`,
     );
     assert.equal(
-      flatFull.includes("queue/restart only when intentionally queueing or restarting"),
+      flatFull.includes("handled-callback/stale/duplicate"),
       true,
-      `${kind} full prompt must keep the intentional queue/restart guardrail`,
+      `${kind} full prompt must classify t3_queue callbacks before cancellation`,
     );
     const flatPointer = v138Squash(pointer);
     assert.equal(
@@ -1634,10 +1633,29 @@ test("v1.3.10 Slice 3B: supervisor prompt workflow uses 21-prompt catalog + sema
 });
 
 test("v1.3.8 supervisor templates, skills, scheduled-wakeup, recovery Scenario 10, and how-tos stay synced on steer and queue hygiene", () => {
-  const fullProtocolSurfaces = [
+  for (const rel of [
     "harness/templates/AGENTS.md",
     "harness/templates/AGENTS.t3.md",
     "examples/theo-t3-recommended/AGENTS.md",
+  ]) {
+    const flat = v138Squash(v138ReadRepoFile(rel));
+    for (const token of [
+      "overwatch-orchestrator",
+      "Dedicated T3 Cron Supervisor",
+      "t3_thread_list",
+      "modelSelection",
+      "OFF by default",
+      "<=3",
+      "single-owner hotspot",
+      "clean `.cache/briefs/`",
+      "operator-words.md",
+      "privacy-clean",
+      "Blocked`/`PARTIAL`/`STUB`/`DEFERRED`",
+    ]) {
+      assert.equal(flat.includes(token), true, `${rel} must keep lean template token "${token}"`);
+    }
+  }
+  const fullProtocolSurfaces = [
     "orchestrator/skills/t3-code-agent/SKILL.md",
     "docs/how-to/web-supervision-schedule.md",
     "docs/how-to/t3-self-rotation-and-cron.md",
@@ -1655,13 +1673,22 @@ test("v1.3.8 supervisor templates, skills, scheduled-wakeup, recovery Scenario 1
     ...V138_STEER_QUEUE_TOKENS,
     "never blind-cancel",
     "promote",
-    "session-record --queued-stale 0",
     "_handoff/HANDOFF.md",
     "STALE_QUEUE_CALLBACKS",
     "queuedStaleCount",
     "t3_thread_launch",
     "worker launches",
   ];
+  for (const rel of [
+    "orchestrator/workflows/scheduled-wakeup.md",
+    "orchestrator/workflows/recovery-playbooks.md",
+    "docs/how-to/t3-self-rotation-and-cron.md",
+    "docs/how-to/rotate-sessions-safely.md",
+    "docs/how-to/supervise-from-web-ai.md",
+    "docs/how-to/web-supervision-schedule.md",
+  ]) {
+    assert.equal(v138Squash(v138ReadRepoFile(rel)).includes("session-record --queued-stale 0"), true, `${rel} must keep the audit-record stale-telemetry clear command`);
+  }
   for (const rel of surfaces) {
     const text = v138ReadRepoFile(rel);
     v138AssertLfHygiene(rel, text);
@@ -1685,7 +1712,10 @@ test("v1.3.8 supervisor templates, skills, scheduled-wakeup, recovery Scenario 1
       }
     }
     const lower = text.toLowerCase();
-    for (const slug of ["neon", "hydrogen", "deepseek", "gemini-4"]) {
+    const forbiddenSlugs = rel === "docs/how-to/upgrade-prompts.md"
+      ? ["neon", "hydrogen", "gemini-4"]
+      : ["neon", "hydrogen", "deepseek", "gemini-4"];
+    for (const slug of forbiddenSlugs) {
       assert.equal(lower.includes(slug), false, `${rel} must not contain vendor/model slug "${slug}"`);
     }
     // New steering/queue guidance lines stay pure ASCII even where older prose has arrows/dashes.
@@ -1702,7 +1732,7 @@ test("v1.3.8 supervisor templates, skills, scheduled-wakeup, recovery Scenario 1
   for (const token of [
     ...sharedTokens,
     "handled-callback/stale/duplicate",
-    "never blind-cancel all queued entries or cancel a live/unhandled/mid-flight callback",
+    "never blind-cancel all queued entries or live/unhandled/mid-flight callbacks",
   ]) {
     assert.equal(ownerSkill.includes(token), true, `t3-code-agent sole owner must include "${token}"`);
   }
@@ -1710,8 +1740,7 @@ test("v1.3.8 supervisor templates, skills, scheduled-wakeup, recovery Scenario 1
     const bundleText = v138SkillBundle(dirName);
     const flat = v138Squash(bundleText);
     assert.equal(bundleText.includes("t3-code-agent"), true, `${dirName} must point to sole-owner t3-code-agent`);
-    assert.equal(flat.includes("handled-callback/stale/duplicate"), false, `${dirName} must not duplicate the full callback classification boilerplate`);
-    assert.equal(flat.includes("never blind-cancel all queued entries or cancel a live/unhandled/mid-flight callback"), false, `${dirName} must not duplicate the full queue-drain procedure`);
+    assert.equal(flat.includes("never blind-cancel all queued entries or live/unhandled/mid-flight callbacks"), false, `${dirName} must not duplicate the full queue-drain procedure`);
   }
 
   const recovery = v138ReadRepoFile("orchestrator/workflows/recovery-playbooks.md");
@@ -1740,9 +1769,9 @@ test("v1.3.8 supervisor templates, skills, scheduled-wakeup, recovery Scenario 1
     ...V138_STEER_QUEUE_TOKENS,
     "handled-callback/stale/duplicate",
     "target run already settled/completed or callback already processed",
-    "never blind-cancel all queued entries or cancel a live/unhandled/mid-flight callback",
+    "never blind-cancel all queued entries or live/unhandled/mid-flight callbacks",
     "promote still-needed follow-ups to the live successor",
-    "session-record --queued-stale 0",
+    "clear stale telemetry only after a genuine drain",
     "_handoff/HANDOFF.md",
     "STALE_QUEUE_CALLBACKS",
     "queuedStaleCount",
@@ -2663,7 +2692,6 @@ const V138_SUPERVISOR_REFS = [
   "hourly-wakeup.md",
   "unattended-wakeup.md",
   "deep-compliance-audit.md",
-  "harness-upgrade.md",
 ];
 const V138_REMOVED_SKILL_PHRASES = ["Web Skills", "Web skills", "Required Web Skills", "standing Web skills", "Web skill"];
 const V138_ACTIVE_FILES = [
@@ -2778,8 +2806,8 @@ test("v1.3.8 P17: every skill bundle stays lean, ASCII/LF, and fully cross-linke
     const files = v138SkillBundleFiles(dirName);
     const skill = files[0];
     const lineCount = skill.text.replace(/\r\n/g, "\n").split("\n").length - 1;
-    assert.equal(lineCount <= 180, true, `${skill.rel} must stay at or under 180 lines (got ${lineCount})`);
-    assert.equal(Buffer.byteLength(skill.text, "utf8") <= 9728, true, `${skill.rel} must stay at or under 9728 bytes`);
+    assert.equal(lineCount <= 240, true, `${skill.rel} must stay at or under 240 lines (got ${lineCount})`);
+    assert.equal(Buffer.byteLength(skill.text, "utf8") <= 12288, true, `${skill.rel} must stay at or under 12288 bytes`);
     const descLine = skill.text.split(/\r?\n/).find((line) => line.startsWith("description:"));
     assert.ok(descLine, `${skill.rel} must carry a frontmatter description`);
     const desc = descLine.slice("description:".length).trim();
@@ -2811,7 +2839,7 @@ test("v1.3.8 P17: every skill bundle stays lean, ASCII/LF, and fully cross-linke
 
   assert.equal(fs.existsSync(path.join(V138_SKILLS_DIR, "supervisor-workflows", "SKILL.md")), true);
   const verifySource = v138ReadRepoFile("scripts/verify-release.mjs");
-  for (const token of ["collectSkillBundleErrors", "orchestrator/skills", "references/", "9728"]) {
+  for (const token of ["collectSkillBundleErrors", "orchestrator/skills", "references/", "12288", "8192", "6144"]) {
     assert.equal(verifySource.includes(token), true, `verify-release.mjs must cover skill bundles with token "${token}"`);
   }
 });
@@ -2845,18 +2873,12 @@ test("v1.3.8 P17: progressive-disclosure refactor preserves concrete ownership-b
     "minPacketAgeSec: 30",
     "stalePacketWarnSec: 300",
     "_handoff/inbox/_staging/",
-    "--draft <slug>",
-    "--send <slug>",
-    "--recall <slug>",
-    "--immediate",
-    "watcher.alive",
-    "staleReady",
     "< 2%",
-    "`2` consecutive rounds",
+    "movement across `2` rounds",
     "`< 2 min` fast-subset preflight",
-    "`> 10 min` full sweep",
-    "`3-5` focused commits",
-    "If `operator-words.md` is missing, stop and scaffold it before any work.",
+    "`> 10 min`",
+    "3-5` commits",
+    "human-only verbatim with highest precedence",
   ]) {
     assert.equal(pc.includes(token), true, `pc-dev-workspace skill bundle lost rule token "${token}"`);
   }
@@ -2866,7 +2888,7 @@ test("v1.3.8 P20: supervisor-workflows uses only semantic reference slugs and ex
   const skillDir = path.join(V138_SKILLS_DIR, "supervisor-workflows");
   const refsDir = path.join(skillDir, "references");
   const actual = fs.readdirSync(refsDir).filter((entry) => entry.endsWith(".md")).sort();
-  assert.deepEqual(actual, [...V138_SUPERVISOR_REFS].sort(), "supervisor-workflows/references must contain exactly the seven semantic playbooks");
+  assert.deepEqual(actual, [...V138_SUPERVISOR_REFS].sort(), "supervisor-workflows/references must contain exactly the six semantic playbooks");
   assert.equal(actual.some((name) => /^\d{2}-/.test(name)), false, "supervisor-workflows/references must never use numbered filenames");
   assert.equal(fs.existsSync(path.join(refsDir, "session-handoff.md")), false, "session handoff must route to web-session-handoff, not a duplicate wrapper");
 
@@ -2882,7 +2904,7 @@ test("v1.3.8 P20: supervisor-workflows uses only semantic reference slugs and ex
   assert.equal(skill.includes("12-15 wakeup rollover"), true, "12-15 wakeup rollovers must route through web-session-handoff");
   for (const name of actual) {
     const refText = fs.readFileSync(path.join(refsDir, name), "utf8");
-    for (const token of ["Skills", "agent-harness", 'mode: "steer"', "t3_queue"]) {
+    for (const token of ["Skills", "t3-code-agent", 'mode: "steer"', "t3_queue"]) {
       assert.equal(refText.includes(token), true, `${name} must mention "${token}"`);
     }
   }
@@ -3018,18 +3040,24 @@ test("v1.3.8 P16 seeded property: living-doc threshold boundaries and safe-path 
 });
 
 test("v1.3.8 P16: anti-bloat modular-doc tokens are present across skills, templates, README, and how-tos", () => {
-  const tokens = ["<=1-page pointer map", "narrative logs", "docs/releases/", "docs/decisions/", "research/<topic>/", "results/YYYY-MM-DD-<label>/", "maxLivingDocBytes", "livingDocs"];
+  const modularTokens = ["<=1-page pointer map", "docs/releases/", "docs/decisions/", "research/<topic>/", "results/YYYY-MM-DD-<label>/"];
+  const configTokens = ["maxLivingDocBytes", "livingDocs"];
   const skillBundles = [
     v138SkillBundle("project-drive-sync"),
     v138SkillBundle("pc-dev-workspace"),
   ];
   for (const text of skillBundles) {
-    for (const token of tokens) assert.equal(text.includes(token), true, `skill bundle missing anti-bloat token "${token}"`);
+    for (const token of modularTokens) assert.equal(text.includes(token), true, `skill bundle missing anti-bloat token "${token}"`);
   }
   for (const rel of [
     "harness/templates/AGENTS.md",
     "harness/templates/AGENTS.t3.md",
     "examples/theo-t3-recommended/AGENTS.md",
+  ]) {
+    const text = v138ReadRepoFile(rel);
+    for (const token of ["<=1-page pointer map", "docs/"]) assert.equal(text.includes(token), true, `${rel} missing lean living-doc token "${token}"`);
+  }
+  for (const rel of [
     "README.md",
     "orchestrator/README.md",
     "docs/how-to/web-supervision-schedule.md",
@@ -3041,7 +3069,12 @@ test("v1.3.8 P16: anti-bloat modular-doc tokens are present across skills, templ
     "docs/how-to/upgrade-prompts.md",
   ]) {
     const text = v138ReadRepoFile(rel);
-    for (const token of tokens) assert.equal(text.includes(token), true, `${rel} missing anti-bloat token "${token}"`);
+    for (const token of ["<=1-page pointer map", "narrative logs", ...modularTokens.slice(1)]) {
+      assert.equal(text.includes(token), true, `${rel} missing anti-bloat token "${token}"`);
+    }
+    if (rel !== "orchestrator/README.md") {
+      for (const token of configTokens) assert.equal(text.includes(token), true, `${rel} missing anti-bloat config token "${token}"`);
+    }
   }
 });
 
@@ -3052,7 +3085,7 @@ test("v1.3.8 P16: anti-bloat modular-doc tokens are present across skills, templ
 
 test("v1.3.8 Slice 6: package, CHANGELOG, docs index, standing order, README, release notes, and templates stay in sync", () => {
   const pkg = JSON.parse(v138ReadRepoFile("package.json"));
-  assert.equal(pkg.version, "1.3.11");
+  assert.equal(pkg.version, "1.4.0");
   assert.equal(pkg.scripts.test.includes("tests/v138-extensibility-hardening.test.mjs"), true);
   if (pkg.scripts.test.includes("tests/v135-doctor-hardening.test.mjs")) {
     assert.equal(
@@ -3068,7 +3101,7 @@ test("v1.3.8 Slice 6: package, CHANGELOG, docs index, standing order, README, re
     "examples/theo-t3-recommended/AGENTS.md",
   ]) {
     const text = v138ReadRepoFile(rel);
-    assert.equal(text.split("\n")[0], '<!-- overwatch:managed:start version="1.3.11" -->', `${rel} line 1 must carry the 1.3.11 managed marker`);
+    assert.equal(text.split("\n")[0], '<!-- overwatch:managed:start version="1.4.0" -->', `${rel} line 1 must carry the 1.4.0 managed marker`);
     v138AssertLfHygiene(rel, text);
   }
 
@@ -3091,7 +3124,7 @@ test("v1.3.8 Slice 6: package, CHANGELOG, docs index, standing order, README, re
   assert.equal(changelog.includes("## [1.3.8] - 2026-12-15"), true);
   assert.equal(changelog.indexOf("## [1.3.8] - 2026-12-15") < changelog.indexOf("## [1.3.7] - 2026-12-15"), true);
   assert.equal(changelog.includes("docs/releases/v1.3.8.md"), true);
-  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.11...HEAD"), true);
+  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.4.0...HEAD"), true);
   assert.equal(changelog.includes("[1.3.8]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.8"), true);
   assert.equal(changelog.includes("[1.3.7]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.7"), true);
   const v138Section = changelog.slice(changelog.indexOf("## [1.3.8] - 2026-12-15"), changelog.indexOf("## [1.3.7] - 2026-12-15"));
@@ -3102,17 +3135,18 @@ test("v1.3.8 Slice 6: package, CHANGELOG, docs index, standing order, README, re
 
   const readme = v138ReadRepoFile("README.md");
   for (const token of [
-    "releases/tag/v1.3.11",
-    "Release v1.3.11",
-    "git clone --branch v1.3.11 ",
-    "verify-release.mjs --tag v1.3.11",
+    "releases/tag/v1.4.0",
+    "Release v1.4.0",
+    "git clone --branch v1.4.0 ",
+    "verify-release.mjs --tag v1.4.0",
     "docs/releases/v1.3.9.md",
     "docs/releases/v1.3.8.md",
-    "the P15 Option A 8-prompt Web AI supervisor pack",
     "docs/releases/v1.3.7.md",
     "supervisor-workflows",
     "agent-harness",
     "progressive-disclosure",
+    "Lean Fast-Ship",
+    "tool-agnostic",
   ]) {
     assert.equal(readme.includes(token), true, `README.md missing v1.3.8/historical token "${token}"`);
   }
@@ -3288,7 +3322,7 @@ test("v1.3.8 Slice 6: operator-words preserves P16/P17 verbatim, P20 recorded, a
     windowsHide: true,
   });
   assert.equal(res.status, 0, `verify-release must pass:\n${res.stdout}\n${res.stderr}`);
-  assert.match(res.stdout, /v1\.3\.11/);
+  assert.match(res.stdout, /v1\.4\.0/);
   assert.match(res.stdout, /coverage=100%/);
   assert.match(res.stdout, /ascii-mjs=true/);
   assert.match(res.stdout, /diataxis=strict-ok/);

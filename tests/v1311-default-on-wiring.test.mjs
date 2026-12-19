@@ -543,9 +543,10 @@ test("v1.3.11 default-on-wiring docs, skills, and adversarial-verifier prompt do
   assert.equal(gatesRef.includes("wiringCheck"), true);
 
   const pcSkill = readRepoFile("orchestrator/skills/pc-dev-workspace/SKILL.md");
-  assert.equal(pcSkill.includes("default-ON production wiring"), true);
+  assert.equal(pcSkill.includes("research-and-verification"), true, "pc-dev-workspace must route verifier gates to its research/verification reference");
+  assert.equal(pcSkill.includes("unwired/default-OFF"), true, "pc-dev-workspace must block unwired/default-OFF production code");
   const pcResearch = readRepoFile("orchestrator/skills/pc-dev-workspace/references/research-and-verification.md");
-  for (const token of ["must default ON once verified", "default = false", "legacy dual-path", "default-path non-mocked E2E proof"]) {
+  for (const token of ["Wiring & Default-Path Check", "operator-mandated production features default ON once verified", "default = false", "legacy dual-path", "non-mocked E2E default-path proof"]) {
     assert.equal(pcResearch.includes(token), true, `pc-dev-workspace research reference missing "${token}"`);
   }
   const auditExplanation = readRepoFile("docs/explanation/multi-stage-audit-and-invariants.md");
@@ -559,7 +560,7 @@ test("v1.3.11 default-on-wiring docs, skills, and adversarial-verifier prompt do
   }
   const pointer = buildPromptPointer("adversarial-verifier", ".cache/briefs/example.md");
   assert.equal(pointer.length < 500, true, `pointer too long: ${pointer.length}`);
-  assert.equal(pointer.includes("Default-ON wiring"), true);
+  assert.equal(pointer.includes("Default-ON play"), true);
 });
 
 test("v1.3.11 live repository passes strict auditDefaultOnWiring with zero findings", async () => {

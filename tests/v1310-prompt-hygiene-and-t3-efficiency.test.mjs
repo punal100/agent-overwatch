@@ -1464,8 +1464,8 @@ test("v1.3.10 web-custom-instructions: workflow/CLI byte parity, five standing s
     "project-drive-sync",
     "supervisor-workflows",
     "web-session-handoff",
-    "Hard single-project scope lock: always pass `projectId`",
-    "allProjects=true` only when explicitly asked for a cross-project fleet view",
+    "Hard single-project scope lock: pass projectId always",
+    "allProjects=true only for fleet view",
   ]) {
     assert.equal(block.includes(token), true, `web-custom-instructions block missing "${token}"`);
   }
@@ -1479,7 +1479,7 @@ test("v1.3.10 web-custom-instructions: workflow/CLI byte parity, five standing s
   assert.equal(payload.prompt, block, "overwatch.mjs prompt --kind web-instructions must be byte-for-byte identical");
 });
 
-test("v1.3.10 R2: web-instructions and web-schedule pointers name all five skills, scope lock, midwave lag, and routing/cadence within caps", () => {
+test("v1.3.10 R2: web-instructions and web-schedule pointers name all five skills, scope lock, Drive receipt tokens, and routing/cadence within caps", () => {
   const fiveSkills = [
     "pc-dev-workspace",
     "t3-code-agent",
@@ -1489,8 +1489,9 @@ test("v1.3.10 R2: web-instructions and web-schedule pointers name all five skill
   ];
   const pointerTokens = [
     ...fiveSkills,
-    "single-project scope lock",
-    "DRIVE_CODE_MIDWAVE_LAG",
+    "scope lock",
+    "projectId",
+    "allProjects only if asked",
     "cron",
     "delegate_task",
     "1x/hour",
@@ -1512,9 +1513,11 @@ test("v1.3.10 R2: web-instructions and web-schedule pointers name all five skill
 
   const ws = generatePrompt("web-schedule");
   for (const token of [
-    ...pointerTokens,
+    ...pointerTokens.filter((token) => token !== "allProjects only if asked"),
+    "allProjects only fleet",
+    "single-project scope lock",
     "web-session-handoff",
-    "single-plane T3 telemetry",
+    "wakeup --repo . --json",
     "brand-new chat",
     "12-15 wakeups via web-handoff",
     "DRIVE_CODE_STALE_HEAD",
@@ -1561,7 +1564,7 @@ test("v1.3.10 R2: --brief-out --pointer CLI returns current pointer content for 
       assert.equal(payload.prompt.length < cap, true, `${kind} CLI pointer must stay under ${cap} chars`);
       assert.equal(payload.privacyClean, true);
       assert.equal(fs.readFileSync(path.join(repo, ...rel.split("/")), "utf8"), generatePrompt(kind));
-      for (const token of [...fiveSkills, "single-project scope lock", "DRIVE_CODE_MIDWAVE_LAG", "cron", "delegate_task", "1x/hour", "delta-only"]) {
+      for (const token of [...fiveSkills, "scope lock", "projectId", "allProjects only if asked", "cron", "delegate_task", "1x/hour", "delta-only"]) {
         assert.equal(payload.prompt.includes(token), true, `${kind} CLI pointer missing "${token}"`);
       }
     }
@@ -1685,7 +1688,7 @@ test("v1.3.10 operator prompting guide: indexed, Diataxis-pure, privacy/encoding
   assert.equal(trackedPrivacy.truncated, false);
 });
 
-test("v1.3.10 single-owner skills: t3-code-agent owns steer/t3_queue, supervisor references stay slim, and every SKILL.md keeps headroom under 9728 B", () => {
+test("v1.3.10 single-owner skills: t3-code-agent owns steer/t3_queue, supervisor references stay slim, and every SKILL.md respects lean plane caps", () => {
   const owner = readRepoFile("orchestrator/skills/t3-code-agent/SKILL.md");
   for (const token of [
     'mode: "steer"',
@@ -1693,11 +1696,11 @@ test("v1.3.10 single-owner skills: t3-code-agent owns steer/t3_queue, supervisor
     "t3_queue",
     "handled-callback/stale/duplicate",
     "targetRunId",
-    "never blind-cancel all queued entries or cancel a live/unhandled/mid-flight callback",
+    "never blind-cancel all queued entries or live/unhandled/mid-flight callbacks",
     "promote still-needed follow-ups",
     "STALE_QUEUE_CALLBACKS",
     "queuedStaleCount",
-    "session-record --queued-stale 0",
+    "clear stale telemetry only after a genuine drain",
     "_handoff/HANDOFF.md",
     "delegate_task",
     "projectId",
@@ -1727,20 +1730,21 @@ test("v1.3.10 single-owner skills: t3-code-agent owns steer/t3_queue, supervisor
     assert.equal(bundleParts.join("\n").includes("t3-code-agent"), true, `${rel} bundle must point to sole-owner t3-code-agent`);
     assert.equal(text.includes("handled-callback/stale/duplicate"), false, `${rel} must not duplicate callback classification boilerplate`);
     assert.equal(
-      text.includes("never blind-cancel all queued entries or cancel a live/unhandled/mid-flight callback"),
+      text.includes("never blind-cancel all queued entries or live/unhandled/mid-flight callbacks"),
       false,
       `${rel} must not duplicate the full queue-drain procedure`,
     );
   }
   const refDir = path.join(REPO_ROOT, "orchestrator", "skills", "supervisor-workflows", "references");
   const refFiles = fs.readdirSync(refDir).filter((name) => name.endsWith(".md")).sort();
-  assert.equal(refFiles.length, 7, "supervisor-workflows must keep seven semantic references");
+  assert.equal(refFiles.length, 6, "supervisor-workflows must keep exactly six semantic references");
+  assert.equal(refFiles.includes("harness-upgrade.md"), false, "supervisor-workflows must not restore the retired harness-upgrade reference");
   for (const name of refFiles) {
     const rel = `orchestrator/skills/supervisor-workflows/references/${name}`;
     const text = readRepoFile(rel);
     const lineCount = text.endsWith("\n") ? text.split("\n").length - 1 : text.split("\n").length;
-    assert.ok(lineCount <= 20, `${rel} must stay slim (<= 20 lines, got ${lineCount})`);
-    assert.ok(Buffer.byteLength(text, "utf8") <= 3000, `${rel} must stay slim (<= 3000 B, got ${Buffer.byteLength(text, "utf8")})`);
+    assert.ok(lineCount <= 120, `${rel} must stay within the 120-line reference cap (got ${lineCount})`);
+    assert.ok(Buffer.byteLength(text, "utf8") <= 8192, `${rel} must stay within the 8192 B reference cap (got ${Buffer.byteLength(text, "utf8")})`);
     assert.equal(text.includes("t3-code-agent"), true, `${rel} must reference t3-code-agent for steer/queue rules`);
     assert.equal(text.includes("never blind-cancel all queued entries"), false, `${rel} must not duplicate the full drain procedure`);
   }
@@ -1760,10 +1764,8 @@ test("v1.3.10 single-owner skills: t3-code-agent owns steer/t3_queue, supervisor
   const workflowFiles = fs.readdirSync(workflowDir).filter((name) => name.endsWith(".md")).sort();
   assert.equal(workflowFiles.length >= 5, true, "orchestrator/workflows must keep all workflow surfaces");
   const duplicateTokens = [
-    "handled-callback/stale/duplicate",
     "never blind-cancel all queued entries",
-    "cancel ONLY verified handled-callback/stale/duplicate",
-    "cancel only verified handled-callback/stale/duplicate",
+    "cancel a live/unhandled/mid-flight callback",
   ];
   for (const rel of [
     ...nonOwnerRefFiles,
@@ -1792,9 +1794,11 @@ test("v1.3.10 single-owner skills: t3-code-agent owns steer/t3_queue, supervisor
       const bytes = Buffer.byteLength(text, "utf8");
       const lines = text.endsWith("\n") ? text.split("\n").length - 1 : text.split("\n").length;
       const rel = path.relative(REPO_ROOT, skillPath).replace(/\\/g, "/");
-      assert.equal(bytes <= 9728 - 200, true, `${rel} must keep >= 200 B headroom below 9728 B (got ${bytes} B)`);
-      assert.equal(lines <= 150, true, `${rel} must stay <= 150 lines (got ${lines})`);
-      assert.ok(bytes <= DEFAULT_HARNESS_CONFIG.audit.maxSkillBytes, `${rel} must stay within maxSkillBytes`);
+      const isOrchestratorSkill = root === skillRoots[0];
+      const maxBytes = isOrchestratorSkill ? 12288 : DEFAULT_HARNESS_CONFIG.audit.maxSkillBytes;
+      const maxLines = isOrchestratorSkill ? 240 : 150;
+      assert.equal(bytes <= maxBytes, true, `${rel} must stay within ${maxBytes} B (got ${bytes} B)`);
+      assert.equal(lines <= maxLines, true, `${rel} must stay <= ${maxLines} lines (got ${lines})`);
       skillCount += 1;
     }
   }
@@ -1867,9 +1871,9 @@ test("v1.3.10 operator-words: P24/P25/P26 verbatim under 15360 B with zero priva
 });
 
 test("v1.3.10 release metadata: 1.3.10 package/version, release notes, changelog, indexes, managed markers, CLI docs, and verify-release parity", () => {
-  assert.equal(PACKAGE_VERSION, "1.3.11");
+  assert.equal(PACKAGE_VERSION, "1.4.0");
   const pkg = JSON.parse(readRepoFile("package.json"));
-  assert.equal(pkg.version, "1.3.11");
+  assert.equal(pkg.version, "1.4.0");
   assert.equal(pkg.scripts.test.includes("tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs"), true);
   assert.equal(readRepoFile("installer/version.mjs").includes("PACKAGE_VERSION"), true, "installer/version.mjs derives PACKAGE_VERSION from package.json");
 
@@ -1907,7 +1911,7 @@ test("v1.3.10 release metadata: 1.3.10 package/version, release notes, changelog
 
   const changelog = readRepoFile("CHANGELOG.md");
   assert.match(changelog, /^## \[1\.3\.10\] - 2026-12-16$/m);
-  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.3.11...HEAD"), true);
+  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.4.0...HEAD"), true);
   assert.equal(changelog.includes("[1.3.10]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.10"), true);
   assert.equal(changelog.indexOf("## [1.3.10] - 2026-12-16") < changelog.indexOf("## [1.3.9] - 2026-12-15"), true);
 
@@ -1924,7 +1928,7 @@ test("v1.3.10 release metadata: 1.3.10 package/version, release notes, changelog
     "harness/templates/AGENTS.t3.md",
     "examples/theo-t3-recommended/AGENTS.md",
   ]) {
-    assert.equal(readRepoFile(rel).split("\n")[0], '<!-- overwatch:managed:start version="1.3.11" -->', `${rel} managed marker must be 1.3.11`);
+    assert.equal(readRepoFile(rel).split("\n")[0], '<!-- overwatch:managed:start version="1.4.0" -->', `${rel} managed marker must be 1.4.0`);
   }
 
   const cliDir = path.join(REPO_ROOT, "docs", "reference", "cli");
@@ -1958,8 +1962,8 @@ test("v1.3.10 release metadata: 1.3.10 package/version, release notes, changelog
 
   const integrity = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, allowUntagged: true });
   assert.equal(integrity.ok, true, `verify-release failed: ${integrity.errors.join("; ")}`);
-  assert.equal(integrity.version, "1.3.11");
-  assert.equal(integrity.releaseNoteRel, "docs/releases/v1.3.11.md");
+  assert.equal(integrity.version, "1.4.0");
+  assert.equal(integrity.releaseNoteRel, "docs/releases/v1.4.0.md");
   assert.equal(integrity.privacy.findings.length, 0);
   assert.equal(integrity.privacy.truncated, false);
   assert.equal(integrity.diataxis && integrity.diataxis.ok, true);

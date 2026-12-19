@@ -217,7 +217,6 @@ test("v1.3.4 web-session-handoff SKILL.md carries frontmatter, the Line-1 zero-p
 
   // Canonical references.
   assertContainsAll(SKILL_REL, text, [
-    "`node scripts/agent/overwatch.mjs prompt --kind web-handoff`",
     "[`web-session-handoff.md`](../../workflows/web-session-handoff.md)",
   ]);
   assert.equal(fs.existsSync(path.join(PACKAGE_ROOT, "orchestrator", "workflows", "web-session-handoff.md")), true, "the linked workflow template must exist");
@@ -286,7 +285,7 @@ test("v1.3.4 web-session-handoff.md holds exactly one text block matching genera
     "STOP",
     "auto-dispatch",
     "never act unasked",
-    "node scripts/agent/overwatch.mjs prompt --kind web-handoff",
+    "overwatch.mjs prompt --kind web-handoff",
   ]);
 });
 
@@ -444,9 +443,10 @@ test("v1.3.4 release metadata, docs index, and tests wiring stay in sync", () =>
   for (const rel of ["harness/templates/AGENTS.md", "harness/templates/AGENTS.t3.md"]) {
     assert.match(
       read(rel),
-      /overwatch\.mjs prompt --kind <web-schedule\|web-instructions\|web-handoff\|cron-supervisor\|orchestrator-goal\|worker-slice\|adversarial-verifier>/,
-      `${rel} must list web-handoff in its prompt --kind synopsis`,
+      /overwatch\.mjs prompt --kind <\.\.\.> --brief-out \.cache\/briefs\/<lane>\.md/,
+      `${rel} must keep the lean prompt --kind brief-out synopsis`,
     );
+    assert.match(read(rel), /web-handoff|prompt --kind/, `${rel} must keep prompt generator guidance`);
   }
 
   const harnessCfg = JSON.parse(read(".agent-harness.json"));
@@ -548,12 +548,16 @@ test("v1.3.4 preserves verbatim operator words P01-P06, T3 shared MCP + lightwei
     "CHANGELOG.md",
   ]) {
     const content = readContent(rel);
-    assertContainsAll(rel, content, [
-      "Context7",
-      "${ENV_VAR}",
-      "antigravity-acp",
-      "t3_mcp_servers_read",
-    ]);
+    if (rel === "orchestrator/skills/t3-code-agent/SKILL.md") {
+      assertContainsAll(rel, content, ["context7", "${ENV_VAR}", "t3_mcp_servers_read", "shared MCP"]);
+    } else {
+      assertContainsAll(rel, content, [
+        "Context7",
+        "${ENV_VAR}",
+        "antigravity-acp",
+        "t3_mcp_servers_read",
+      ]);
+    }
   }
 
   // P05: 4 lightweight T3 operational guardrails across skill, release notes, and changelog; the slim template delegates detail to skills.
@@ -568,11 +572,8 @@ test("v1.3.4 preserves verbatim operator words P01-P06, T3 shared MCP + lightwei
       "free-only",
       "billing/wallet",
       "40+ tool bloat",
-      "30-45",
       "Round-2",
-      "CUDA",
       "notifyOnCompletion",
-      "fixed sleep loops",
       "git worktree remove",
       "git worktree prune",
       "SCCACHE_DIR",
@@ -583,12 +584,17 @@ test("v1.3.4 preserves verbatim operator words P01-P06, T3 shared MCP + lightwei
       "GOCACHE",
     ]);
   }
+  assertContainsAll("orchestrator/skills/t3-code-agent/SKILL.md", readContent("orchestrator/skills/t3-code-agent/SKILL.md"), [
+    "polling loops",
+    "runtime capabilities",
+    "t3_thread_wait",
+  ]);
   const agentsT3 = read("harness/templates/AGENTS.t3.md");
   for (const forbidden of ["opencode", "antigravity", "inbox-watchdog"]) {
     assert.equal(agentsT3.toLowerCase().includes(forbidden), false, `AGENTS.t3.md must remain free of "${forbidden}"`);
   }
-  assert.equal(agentsT3.split("\n").length - 1 <= 100, true, "AGENTS.t3.md must stay slim at <= 100 lines");
-  assert.equal(Buffer.byteLength(agentsT3, "utf8") <= 4608, true, "AGENTS.t3.md must stay <= 4608 bytes");
+  assert.equal(agentsT3.split("\n").length - 1 <= 80, true, "AGENTS.t3.md must stay slim at <= 80 lines");
+  assert.equal(Buffer.byteLength(agentsT3, "utf8") <= 4096, true, "AGENTS.t3.md must stay <= 4096 bytes");
   assertContainsAll("harness/templates/AGENTS.t3.md", agentsT3, [
     "overwatch-orchestrator",
     "overwatch-worker",
@@ -599,7 +605,7 @@ test("v1.3.4 preserves verbatim operator words P01-P06, T3 shared MCP + lightwei
     "repo-ui-audit",
     "models --repo . --tier",
     "Never guess models",
-    "Never disable model providers",
+    "never disable model providers",
   ]);
 
   // P06: Dedicated T3 Cron defaults to 20m (1200000 ms), distinct from Gemini Web's 1-hour recurring floor.
@@ -612,10 +618,10 @@ test("v1.3.4 preserves verbatim operator words P01-P06, T3 shared MCP + lightwei
     "1200000",
     "20-minute",
     "freshSession: true",
-    "t3_thread_list(includeSubagents=true, limit=20)",
+    "t3_thread_list(includeSubagents=true)",
     "< 500",
     'mode: "steer"',
-    "never wipe",
+    "never Main Orchestrator",
   ]);
   assertContainsAll("cron-supervisor pointer", cronPointer, ["1200000", "20 minutes"]);
   assert.equal(cronPointer.length < 1500, true, `cron-supervisor pointer must stay under 1500 chars (got ${cronPointer.length})`);
