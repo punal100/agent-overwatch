@@ -208,10 +208,10 @@ test("v1.3.9 Slice 4: skill-spec-hygiene validates frontmatter, caps, 1-level an
     writeFile(
       repo,
       "orchestrator/skills/big/SKILL.md",
-      validSkill("big", "# Big\n" + "line\n".repeat(185)),
+      validSkill("big", "# Big\n" + "line\n".repeat(245)),
     );
     const clean = auditSkillSpecs(repo, { strict: true });
-    assert.equal(clean.ok, false, "185-line orchestrator skill exceeds 180-line cap");
+    assert.equal(clean.ok, false, "245-line orchestrator skill exceeds 240-line cap");
     assert.equal(clean.findings.some((f) => f.code === "SKILL_SPEC_HYGIENE" && f.rule === "size-lines"), true);
 
     const badRepo = tempDir("v139-skill-bad-");
