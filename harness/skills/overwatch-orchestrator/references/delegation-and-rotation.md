@@ -51,3 +51,7 @@ Follow the sole-owner `t3-code-agent` rules for `mode: "steer"` and `t3_queue` c
 - When project uses Drive/rclone, treat `DRIVE_CODE_MIDWAVE_LAG` as advisory when clean `< 6h`, escalating to `DRIVE_CODE_STALE_HEAD` at `>= 6h` and `DRIVE_CODE_RECEIPT_STALE` at `>= 24h`.
 - Sync the five `overwatch-*` role skills with `agent-overwatch skills sync`, resolve `duplicate-skill-dirs` findings, and run `overwatch.mjs archive` before living docs bloat.
 - Report only commands actually run, their exit codes, and artifact paths relative to the repository.
+
+## Column-0 /goal and HTTP 530/1033 Recovery
+- EVERY spawned session (t3_thread_launch, delegate_task, rotations, 15m supervisors) starts column-0 `/goal ` (zero attachments/leading whitespace/BOM; pointer <=500 chars, <4,000 max) naming Objective, Target Files, Constraints, Completion Conditions; `delegate_task` omit role or pass role: "general" (non-general prepends `Act as ...` and breaks ^/goal), role rules inside /goal, `interactionMode: "plan"` for read-only; spawn without column-0 /goal = VIOLATION.
+- After PC reboot/sleep, Cloudflare/T3 Connect relay may return HTTP 530 (Error 1033) while coming up or stay stuck even when local T3 is healthy: wait 30-60s, retry once; if local T3 is up while remote stays 530, restart only the cloudflared tunnel helper.

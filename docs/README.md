@@ -43,7 +43,7 @@ Documentation follows the four-quadrant layout: **tutorials** walk through setup
 
 - [Unified T3-First MCP & Canonical Skill-Root Setup](how-to/unified-t3-mcp-and-skills.md)
 - [Operator Prompting Guide (Formula, Scorecard, and Library)](how-to/operator-prompting-guide.md)
-- [Use Lean Web AI Supervisor Prompts (21-Prompt @skill Catalog + Fallback Cards)](how-to/web-supervisor-prompts.md)
+- [Use Lean Web AI Supervisor Prompts (20-Prompt @skill Catalog + Fallback Cards)](how-to/web-supervisor-prompts.md)
 - [Schedule Generic Web Supervision Wakeups](how-to/web-supervision-schedule.md)
 - [Set Up the Always-ON Single T3-Side Supervisor and Mechanical Self-Rotation](how-to/t3-self-rotation-and-cron.md)
 - [Drop-In Auto-Upgrade Prompts (Projects & Web AI Orchestrators)](how-to/upgrade-prompts.md)

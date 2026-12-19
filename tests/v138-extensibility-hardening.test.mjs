@@ -1504,11 +1504,18 @@ test("v1.3.8 generated supervisor prompts and pointers enforce steer-mode steeri
       }
       assert.equal(text.includes("never blind-cancel"), true, `${label} must forbid blind queue cancellation`);
       if (label.endsWith(" full")) {
-        for (const token of ["session-record --queued-stale 0", "_handoff/HANDOFF.md", "STALE_QUEUE_CALLBACKS"]) {
-          assert.equal(text.includes(token), true, `${label} must include "${token}"`);
-        }
         if (kind === "cron-supervisor") {
-          assert.equal(text.includes("queuedStaleCount"), true, `${label} must include queuedStaleCount telemetry`);
+          assert.equal(text.includes("t3_queue"), true, `${label} must include t3_queue safety`);
+          assert.equal(text.includes("handled-callback/stale/duplicate"), true, `${label} must classify queue callbacks`);
+          assert.equal(pointer.includes("STALE_QUEUE_CALLBACKS"), true, `${kind} pointer must include STALE_QUEUE_CALLBACKS telemetry`);
+          assert.equal(pointer.includes("queuedStaleCount"), true, `${kind} pointer must include queuedStaleCount telemetry`);
+        } else {
+          for (const token of ["session-record --queued-stale 0", "_handoff/HANDOFF.md", "STALE_QUEUE_CALLBACKS"]) {
+            assert.equal(text.includes(token), true, `${label} must include "${token}"`);
+          }
+          if (kind === "cron-supervisor") {
+            assert.equal(text.includes("queuedStaleCount"), true, `${label} must include queuedStaleCount telemetry`);
+          }
         }
       }
       assert.equal(text.includes("\r"), false, `${label} must use LF only`);
@@ -1559,12 +1566,12 @@ test("v1.3.10 Slice 3B: supervisor prompt workflow uses 21-prompt catalog + sema
   v138AssertLfHygiene(workflowRel, workflow, { requireAscii: true });
   v138AssertLfHygiene(howtoRel, howto, { requireAscii: true });
 
-  assert.equal(workflow.startsWith("# Lean Web AI Supervisor Prompts (21 @skill Catalog + Fallback Cards)\n"), true);
+  assert.equal(workflow.startsWith("# Lean Web AI Supervisor Prompts (20 @skill Catalog + Fallback Cards)\n"), true);
   assert.equal(/\bPrompts?\s+[1-8]\b/.test(workflow), false, "workflow must not use positional Prompt 1..8 references");
   assert.equal(workflow.includes("Prompts 5-6"), false, "workflow must not use positional Prompts 5-6 references");
   assert.equal(/^\| ([1-8]) \| \[/m.test(workflow), false, "workflow must not keep a numbered Quick Picker table");
   const textBlocks = [...workflow.matchAll(/```text\n([\s\S]*?)```/g)].map((match) => match[1]);
-  assert.equal(textBlocks.length, 30, "workflow must expose the formula, 21 lean prompts, and 8 fallback cards as text blocks");
+  assert.equal(textBlocks.length, 28, "workflow must expose the formula, 20 lean prompts, and 7 fallback cards as text blocks");
   for (const block of textBlocks) {
     assert.equal(block.trim().length < 1800, true, `workflow fenced card must stay under 1800 chars (got ${block.trim().length})`);
   }
@@ -1578,7 +1585,6 @@ test("v1.3.10 Slice 3B: supervisor prompt workflow uses 21-prompt catalog + sema
     "hourly-wakeup",
     "unattended-wakeup",
     "deep-compliance-audit",
-    "harness-upgrade",
     "web-session-handoff",
   ]);
   for (const card of cards) {
@@ -1619,7 +1625,7 @@ test("v1.3.10 Slice 3B: supervisor prompt workflow uses 21-prompt catalog + sema
     "t3_thread_launch",
     "worker launches",
     "operator-prompting-guide.md",
-    "21-prompt lean `@skill` catalog",
+    "20-prompt lean `@skill` catalog",
     "1,800 characters",
   ]) {
     assert.equal(howtoFlat.includes(token), true, `${howtoRel} missing "${token}"`);
@@ -1641,10 +1647,10 @@ test("v1.3.8 supervisor templates, skills, scheduled-wakeup, recovery Scenario 1
     const flat = v138Squash(v138ReadRepoFile(rel));
     for (const token of [
       "overwatch-orchestrator",
-      "Dedicated T3 Cron Supervisor",
+      "Always-ON 15m Single T3-Side",
       "t3_thread_list",
       "modelSelection",
-      "OFF by default",
+      "ALL_MILESTONES_VERIFIED_IDLE",
       "<=3",
       "single-owner hotspot",
       "clean `.cache/briefs/`",
@@ -2690,6 +2696,7 @@ const V138_SUPERVISOR_REFS = [
   "hourly-wakeup.md",
   "unattended-wakeup.md",
   "deep-compliance-audit.md",
+  "init-t3-supervisor.md",
 ];
 const V138_REMOVED_SKILL_PHRASES = ["Web Skills", "Web skills", "Required Web Skills", "standing Web skills", "Web skill"];
 const V138_ACTIVE_FILES = [
@@ -2743,7 +2750,7 @@ test("v1.3.8 P16: active operational prompts and docs use Skills terminology and
     assert.equal(/v1\.\d+\.\d+/.test(text), false, `prompt surface ${index} still contains a hardcoded v1.x gate tag`);
   }
   const webPrompt = generatePrompt("web-schedule");
-  for (const token of ["supervisor-workflows", "hourly-wakeup", "supervision-check", "pc-dev-workspace", "t3-code-agent", "project-drive-sync"]) {
+  for (const token of ["supervisor-workflows", "pc-dev-workspace", "t3-code-agent", "project-drive-sync", "web-session-handoff"]) {
     assert.equal(webPrompt.includes(token), true, `web-schedule prompt must invoke skill path token "${token}"`);
   }
 
@@ -2769,8 +2776,6 @@ test("v1.3.8 P16: active operational prompts and docs use Skills terminology and
   for (const token of [
     "Web Supervisor <project-id> (scheduled/fast tier)",
     "supervisor-workflows",
-    "hourly-wakeup",
-    "supervision-check",
     "pc-dev-workspace",
     "t3-code-agent",
     "project-drive-sync",
@@ -2886,7 +2891,7 @@ test("v1.3.8 P20: supervisor-workflows uses only semantic reference slugs and ex
   const skillDir = path.join(V138_SKILLS_DIR, "supervisor-workflows");
   const refsDir = path.join(skillDir, "references");
   const actual = fs.readdirSync(refsDir).filter((entry) => entry.endsWith(".md")).sort();
-  assert.deepEqual(actual, [...V138_SUPERVISOR_REFS].sort(), "supervisor-workflows/references must contain exactly the six semantic playbooks");
+  assert.deepEqual(actual, [...V138_SUPERVISOR_REFS].sort(), "supervisor-workflows/references must contain exactly the seven semantic playbooks");
   assert.equal(actual.some((name) => /^\d{2}-/.test(name)), false, "supervisor-workflows/references must never use numbered filenames");
   assert.equal(fs.existsSync(path.join(refsDir, "session-handoff.md")), false, "session handoff must route to web-session-handoff, not a duplicate wrapper");
 
@@ -2918,9 +2923,9 @@ test("v1.3.8 P20: supervisor-workflows uses only semantic reference slugs and ex
     assert.equal(v138ReadRepoFile(rel).includes("supervisor-workflows"), true, `${rel} must lead with the supervisor-workflows primary path`);
   }
   const fallback = v138ReadRepoFile("orchestrator/workflows/web-supervisor-prompts.md");
-  assert.equal((fallback.match(/^```text$/gm) || []).length, 30, "the workflow must expose the formula, 21 lean prompts, and 8 fallback cards");
-  assert.equal(fallback.startsWith("# Lean Web AI Supervisor Prompts (21 @skill Catalog + Fallback Cards)\n"), true);
-  assert.equal(fallback.includes("21 Lean & Mean `@skill` Prompt Examples"), true);
+  assert.equal((fallback.match(/^```text$/gm) || []).length, 28, "the workflow must expose the formula, 20 lean prompts, and 7 fallback cards");
+  assert.equal(fallback.startsWith("# Lean Web AI Supervisor Prompts (20 @skill Catalog + Fallback Cards)\n"), true);
+  assert.equal(fallback.includes("20 Lean & Mean `@skill` Prompt Examples"), true);
 });
 
 test("v1.3.8 P16: living-doc guard honors boundaries, custom paths, null disable, missing files, and fail-closed config", async () => {

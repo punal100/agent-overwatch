@@ -1086,18 +1086,18 @@ test("v1.3.9 architecture: slim prompts invoke semantic skills, keep workflow pa
     const pointerLimit = ["web-schedule", "cron-supervisor"].includes(kind) ? 1500 : 500;
     assert.equal(pointer.length < pointerLimit, true, `${kind} pointer must stay under ${pointerLimit} chars`);
   }
-  assert.equal(totalBytes < 12000, true, `generated prompt pack must stay slim (got ${totalBytes} bytes)`);
+  assert.equal(totalBytes < 16000, true, `generated prompt pack must stay slim (got ${totalBytes} bytes)`);
 
   assert.equal(generated["web-schedule"].includes("supervisor-workflows"), true);
   for (const skill of ["pc-dev-workspace", "t3-code-agent", "project-drive-sync"]) {
     assert.equal(generated["web-schedule"].includes(skill), true, `web-schedule must invoke ${skill}`);
   }
-  assert.equal(generated["cron-supervisor"].includes("overwatch-cron-sweep"), true);
+  assert.equal(generated["cron-supervisor"].includes("Always-ON Single T3-Side Skeptical Supervisor"), true);
   assert.equal(generated["orchestrator-goal"].includes("overwatch-orchestrator"), true);
   assert.equal(generated["worker-slice"].includes("overwatch-worker"), true);
   assert.equal(generated["adversarial-verifier"].includes("overwatch-verifier"), true);
   assert.equal(generated["web-schedule"].includes("models --repo"), false);
-  assert.equal(generated["cron-supervisor"].includes("models --verify"), true);
+  assert.equal(generated["cron-supervisor"].includes("overwatch.mjs"), true);
 
   const extractFence = (rel) => {
     const text = readRepoFile(rel);

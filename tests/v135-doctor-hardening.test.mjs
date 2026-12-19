@@ -145,11 +145,11 @@ test("v1.3.5 auditCronGovernance flags positive prescriptions and ignores prohib
       "Run schedule_task with { type: \"interval\", everyMs: 7200000 }.",
       "Never call schedule_task with bindToCurrentThread: true + freshSession: true on the Main Orchestrator.",
       "Do not set everyMs: 3600000 for a Dedicated T3 Cron Supervisor.",
-      "Updated from everyMs: 3600000 to everyMs: 1200000.",
+      "Updated from everyMs: 3600000 to everyMs: 900000.",
       "Legacy runbooks used everyMs: 7200000; keep them deprecated.",
       "Gemini Web only supports a 1-hour (3600000 ms) recurring floor.",
       "Set timeoutMs: 3600000 for the slow build probe.",
-      "Run everyMs: 1200000 and everyMs: 60000 for the supported defaults.",
+      "Run everyMs: 900000 and everyMs: 60000 for the supported defaults.",
       "",
     ].join("\n"), "utf8");
 
@@ -649,26 +649,30 @@ test("v1.3.5 release notes, docs index, CLI reference, upgrade guide, changelog,
 
 test("v1.3.5 templates, examples, and cron prompts keep the 20-minute default and preserve operator words", () => {
   const prompt = generatePrompt("cron-supervisor");
-  assert.equal(prompt.includes("overwatch-cron-sweep"), true);
-  assert.equal(prompt.includes(`${DEFAULT_T3_CRON_INTERVAL_MIN}-minute`), true);
+  assert.equal(prompt.includes("Always-ON Single T3-Side Skeptical Supervisor"), true);
+  assert.equal(prompt.includes("15m"), true);
   assert.equal(prompt.includes(`everyMs: ${DEFAULT_T3_CRON_INTERVAL_MS}`), true);
   assert.equal(prompt.includes("freshSession: true"), true);
+  assert.equal(DEFAULT_T3_CRON_INTERVAL_MIN, 15);
+  assert.equal(DEFAULT_T3_CRON_INTERVAL_MS, 900000);
   for (const rel of ["harness/templates/AGENTS.md", "harness/templates/AGENTS.t3.md", "examples/theo-t3-recommended/AGENTS.md"]) {
     const text = read(rel);
-    assert.equal(text.includes("1200000"), true, `${rel} must state the 20-minute cron default`);
-    assert.equal(text.includes("freshSession: true"), true, `${rel} must keep the cron supervision guardrail`);
+    assert.equal(text.includes("900000"), true, `${rel} must state the 15m supervisor default`);
+    assert.equal(text.includes("freshSession: true"), true, `${rel} must keep the supervisor guardrail`);
   }
   const exampleAgents = read("examples/theo-t3-recommended/AGENTS.md");
-  assert.equal(exampleAgents.includes("Dedicated T3 Cron Supervisor"), true, "example AGENTS must name the Dedicated T3 Cron Supervisor");
-  assert.equal(exampleAgents.includes("everyMs: 1200000"), true, "example AGENTS must state the 20-minute default");
-  assert.equal(exampleAgents.includes("OFF by default"), true, "example AGENTS must keep cron opt-in OFF by default");
+  assert.equal(exampleAgents.includes("Always-ON 15m Single T3-Side Skeptical Supervisor"), true, "example AGENTS must name the Always-ON 15m Single T3-Side Skeptical Supervisor");
+  assert.equal(exampleAgents.includes("everyMs: 900000"), true, "example AGENTS must state the 15m default");
+  assert.equal(exampleAgents.includes("ALL_MILESTONES_VERIFIED_IDLE"), true, "example AGENTS must report ALL_MILESTONES_VERIFIED_IDLE");
   assert.equal(read("examples/theo-t3-recommended/SKILLS.md").includes("web-session-handoff"), true);
 
   const operatorWords = read("docs/reference/requirements/operator-words.md");
+  const archiveDir = path.join(PACKAGE_ROOT, "docs", "reference", "requirements", "operator-words-archive");
+  const allWords = [operatorWords, ...fs.readdirSync(archiveDir).filter((name) => name.endsWith(".md")).sort().map((name) => fs.readFileSync(path.join(archiveDir, name), "utf8"))].join("\n");
   for (const marker of ["P01", "P02", "P03", "P04", "P05", "P06", "P07"]) {
-    assert.equal(operatorWords.includes(marker), true, `operator-words.md must preserve ${marker}`);
+    assert.equal(allWords.includes(marker), true, `operator-words.md/archive must preserve ${marker}`);
   }
-  assert.equal(operatorWords.includes("option b sounds good"), true, "operator-words.md must preserve verbatim P07 text");
+  assert.equal(allWords.includes("option b sounds good"), true, "operator-words.md/archive must preserve verbatim P07 text");
   assert.equal(operatorWords.includes("\r"), false, "operator-words.md must keep LF line endings");
 
   // P07 Option B: Split-by-Audit-Type verifier routing lives in the owning skills, release notes, and changelog; the slim template points to the verifier role skill.

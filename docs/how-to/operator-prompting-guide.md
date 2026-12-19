@@ -56,7 +56,7 @@ The single source of truth is [`orchestrator/workflows/web-supervisor-prompts.md
 - **Research, Features & Pre-Live Hardening (4 prompts):** cited `research-and-plan`, `pre-live-audit` kickoff, verbatim operator requirement recording in `operator-words.md`, and strict `<PHASE_1>` headless/API before `<PHASE_2>` UI/preview build order.
 - **Debugging, Failures & Recovery (4 prompts):** `.cache/<error>.log` root-cause fix, host network-blip retry on the exact same `modelSelection`, quota/account restoration recovery, and wrong-model/provider-drift `VIOLATION` catch via `overwatch.mjs models`.
 - **Parallelism, Bookkeeping & Drive Hygiene (4 prompts; Drive prompts when project uses Drive/rclone):** `delegate_task` under-utilization audit, `t3_queue` and completed-thread cleanup, raw `.md` Drive receipt and `--audit-workspace` sync check, and test-asset generation prompts using `<SHARED_DATASET>` and `<HAZARD_OR_DEFECT>`.
-- **Schedules, Audits, Upgrades & Handoff (5 prompts):** 1x hourly operator-gated `hourly-wakeup`, continuous always-ON `unattended-wakeup` with read-only T3 peer review, `deep-compliance-audit`, zero-interference `harness-upgrade`, and clean brand-new-chat rollover with `@web-session-handoff`.
+- **Schedules, Audits & Handoff (4 prompts):** 1x hourly operator-gated `hourly-wakeup`, continuous always-ON `unattended-wakeup` with read-only T3 peer review, `deep-compliance-audit`, and clean brand-new-chat rollover with `@web-session-handoff`.
 
 Minimal templates to adapt:
 

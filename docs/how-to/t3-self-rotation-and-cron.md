@@ -47,7 +47,7 @@ The two procedures belong together: a schedule bound to the orchestrator dies or
 ## 5. Prevent Orphaned Schedules After Rotation
 
 - The root-bound supervisor rediscovers the successor on its next tick via `t3_thread_list(projectId=..., includeSubagents=true)` plus `Active Sessions & Harness Topology`; it never holds a guessed id and never uses `allProjects=true`.
-- When the supervisor thread itself rotates, `delete_scheduled_task` the old task and create the replacement on the successor root-bound supervisor thread with `bindToCurrentThread: true` + `freshSession: true` supervisor-only and the `/goal` wakeup prompt, then update the recorded ids and `.cache/t3-supervisor/state.json`.
+- When the supervisor thread itself rotates, `delete_scheduled_task` the old task and create the replacement on the successor root-bound supervisor thread with `bindToCurrentThread: true` + `freshSession: true` supervisor-only (never on the Main Orchestrator) and the `/goal` wakeup prompt, then update the recorded ids and `.cache/t3-supervisor/state.json`.
 - If a wakeup lands in a settled thread, stop that schedule, re-point the 15m schedule at the root-bound supervisor thread, and record the incident under the recovery playbook for missed rotation.
 - Never rely on auto-compaction to force a rotation; it drops requirements and leaves the schedule untouched.
 

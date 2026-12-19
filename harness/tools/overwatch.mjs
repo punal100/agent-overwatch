@@ -235,6 +235,7 @@ const OVERWATCH_KNOWN_FLAGS = Object.freeze([
   "--stamp",
   "--write",
   "--exclude",
+  "--strict-mtime",
   "--help",
   "-h",
 ]);
@@ -1765,24 +1766,26 @@ Open brand-new chat; verify t3_thread_list(includeSubagents=true), INDEX.md, doc
 Generate: overwatch.mjs prompt --kind web-handoff
 `,
   "web-schedule": `# Web Supervision Schedule (generic project)
-Web Supervisor <project-id> (scheduled/fast tier). Load pc-dev-workspace, t3-code-agent, project-drive-sync, supervisor-workflows, web-session-handoff; scope lock (projectId; allProjects only fleet).
-Lean Fast-Ship: git diff --check, privacy scan, targeted tests, operator-words; heavy audit --strict/doctor --strict/Diataxis/Drive scans only milestone/release; skip per-branch verifiers <=5 files, doc/comment-only, conflict syncs, R2+ fixups; merge green tests; task-first L3 milestone/release/UI blocks ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF, privacy/frozen-surface leaks, merge conflicts (never comments/doc phrasing); <=3 disjoint worktrees, single-owner hotspot config files (package.json, build configs, schemas), dependency-ordered sequential merges, separate frontend/backend remote build locks when multiple queues exist, clean .cache/briefs/; Always-ON 15m Single T3-Side Supervisor: everyMs: 900000, one root-bound projectId-pinned thread, /goal wakeup, .cache/briefs/t3-supervisor.md + .cache/t3-supervisor/state.json, bindToCurrentThread: true + freshSession: true supervisor-only (never on Main Orchestrator), 1 wakeup = 1 turn / ALL_MILESTONES_VERIFIED_IDLE, zero Start-Sleep/t3_thread_wait polling loops; no mid-wave rotation while child workers run (drain active wave first, confirm successor running before settle).
-1. QUEUE_CLEANUP: t3_queue targetRunId; steer active timer-loop thread(s) t3_thread_send mode: "steer"; cancel handled-callback/stale/duplicate only, never blind-cancel; drain STALE_QUEUE_CALLBACKS/queuedStaleCount; session-record --queued-stale 0 with _handoff/HANDOFF.md.
+Web Supervisor <project-id> (scheduled/fast tier). pc-dev-workspace, t3-code-agent, project-drive-sync, supervisor-workflows, web-session-handoff; single-project scope lock (projectId; allProjects only fleet).
+Fast-Ship: git diff --check, privacy scan, targeted tests, operator-words; heavy audit --strict/doctor --strict/Diataxis/Drive scans only milestone/release; skip per-branch verifiers <=5 files, doc/comment-only, conflict syncs, R2+ fixups; task-first L3 milestone/release/UI blocks ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF, privacy/frozen-surface leaks, merge conflicts (never comments/doc phrasing); <=3 disjoint worktrees, single-owner hotspot config files (package.json, build configs, schemas), dependency-ordered sequential merges, separate frontend/backend remote build locks when multiple queues exist, clean .cache/briefs/; Always-ON 15m Single T3-Side Supervisor: everyMs: 900000, one root-bound projectId-pinned thread, /goal wakeup, .cache/briefs/t3-supervisor.md + .cache/t3-supervisor/state.json, bindToCurrentThread: true + freshSession: true supervisor-only (never on Main Orchestrator), 1 wakeup = 1 turn / ALL_MILESTONES_VERIFIED_IDLE, zero Start-Sleep/t3_thread_wait polling loops; no mid-wave rotation while child workers run (drain active wave first, confirm successor running before settle).
+1. QUEUE_CLEANUP: t3_queue targetRunId; steer active timer-loop thread(s) t3_thread_send mode: "steer" (not on launch); cancel handled-callback/stale/duplicate only, never blind-cancel; drain STALE_QUEUE_CALLBACKS/queuedStaleCount; session-record --queued-stale 0 with _handoff/HANDOFF.md.
 2. DRIVE_RECEIPT: code/_DRIVE_SYNC_RECEIPT.json; INDEX.md+docs/; DRIVE_CODE_STALE_HEAD; DRIVE_CODE_RECEIPT_STALE.
-3. ORCHESTRATOR_GATE: wakeup --repo . --json; rotate 150m/800/30 or SESSION_COMPACTED; Always-ON 15m supervisor own root-bound thread; NEVER freshSession: true on Main Orchestrator; 1x/hour Web; confirm successor running (--successor-running true); 2-turn VIOLATION (--violation <code>, VIOLATION_ESCALATION_REQUIRED).
+3. ORCHESTRATOR_GATE: wakeup --repo . --json; rotate 150m/800/30 or SESSION_COMPACTED; Always-ON cron 15m supervisor own root-bound thread; NEVER freshSession: true on Main Orchestrator; 1x/hour Web; confirm successor running (--successor-running true); 2-turn VIOLATION (--violation <code>, VIOLATION_ESCALATION_REQUIRED).
 4. STALL_&_PARALLEL: 2-4 lanes; modelSelection; delegate_task; 25m; Anti-Substitution PARTIAL/STUB; runtimeProof.hosts when declared; required runtime capabilities; RUNTIME_CPU_FALLBACK; Never-Blame-Input raw; cold-start launchability (real end-to-end startup and execution appropriate to the project type; fresh rendered UI/output artifacts when UI/visual output exists).
 5. EXTERNAL_SEARCH: 1 cited query or NO_NEW_WAVE_DELTA if HEAD unchanged.
-delta-only <= 12-15 lines; Always allow Turn 1; <= 20-line handoffs; web-handoff rotation 12-15 wakeups in brand-new chat.`,
-  "cron-supervisor": `/goal Always-ON Single T3-Side Skeptical Supervisor for <project-id>: 15m supervision (everyMs: 900000; no fixed expiry unless operator adds one).
+delta-only <= 12-15 lines; Always allow Turn 1; <= 20-line handoffs; 12-15 wakeups via web-handoff in brand-new chat`,
+  "cron-supervisor": `/goal Always-ON Single T3-Side Skeptical Supervisor for <project-id>: 15m supervision (everyMs: 900000; no fixed expiry unless operator adds).
 Playbook .cache/briefs/t3-supervisor.md; state .cache/t3-supervisor/state.json (wakeups, lastWakeupUtc, lastReviewedHead, scheduledTaskId).
-- Thread: one root-bound supervisor thread per project (workspaceStrategy: { type: "root" }, never stale feature/chore worktree); pin projectId in t3_thread_list(projectId=..., includeSubagents=true), never allProjects=true. Schedule on supervisor thread ONLY: bindToCurrentThread: true + freshSession: true; never freshSession: true on Main Orchestrator.
-- Models: 100% bulk tier on supervisor+orchestrator+workers OR high-reasoning tier ONLY on single supervisor with 100% bulk on coding orchestrators/workers; resolve via overwatch.mjs models --tier <tier>; never guess models or disable providers.
-- Anti-premature (1 wakeup = 1 turn): one tick/steer/milestone closure never completes the always-ON supervision goal; never disable/delete/settle schedule autonomously; all milestones verified green -> keep repo clean/idle, report ALL_MILESTONES_VERIFIED_IDLE until operator stops it.
-- Zero-sleep: no Start-Sleep or back-to-back t3_thread_wait loops; run live checks, doubt every PASS, inspect live diffs, compiled test outputs, real target-host execution when declared, visual/UI artifacts when UI exists, Default-ON wiring, Anti-Substitution (PARTIAL, never DONE), newest docs/reference/requirements/operator-words.md; steer the single active Main Orchestrator with mode: "steer" (never spawn duplicate); milestone-only single-flight Drive sync when project uses Drive; end turn cleanly.
-- Allowed autonomously: interrupt/recover >= 25m stalls, drain verified stale t3_queue callbacks, rotate Main Orchestrator only at clean milestone boundary with 0 running children if compacted/degraded (confirm successor running via t3_thread_list before settle), cited web research, clean milestone Drive syncs. Forbidden: git push, merge main, release tags, deleting user data/caches, mutating rclone dedupe, relaxing operator-words/licenses, paid APIs.
-- Fast-ship: inner loop <5s (git diff --check, privacy scan, targeted tests, operator-words); heavy audit --strict/doctor --strict/Diataxis/Drive scans milestone/release only; skip <=5-file/doc/comment-only/conflict/R2+ verifiers; milestone/release/UI L3 blocks ONLY functional bugs/failing tests/silent CPU fallback/unwired/default-OFF/privacy leaks/merge conflicts (never comments/doc phrasing); <=3 disjoint worktrees, single-owner hotspots, sequential merges, locks when multiple queues, clean .cache/briefs/; delta-only <= 12-15 lines, Verified against:.`,
-  "orchestrator-goal": `# Main Orchestrator /goal (generic project)
-Use overwatch-orchestrator <project-id>; coordinate only.
+- Thread: one root-bound supervisor (workspaceStrategy: { type: "root" }); pin projectId in t3_thread_list(projectId=..., includeSubagents=true), never allProjects=true. Schedule on supervisor thread: bindToCurrentThread: true + freshSession: true; never freshSession: true on Main Orchestrator.
+- Models: 100% bulk tier on supervisor+orchestrator+workers OR high-reasoning tier ONLY on single supervisor with 100% bulk on coding orchestrators/workers; overwatch.mjs models --tier <tier>; never guess models or disable providers.
+- Anti-premature (1 wakeup = 1 turn): one tick/steer/closure never completes the always-ON goal; never disable/delete/settle schedule autonomously; all milestones verified green -> clean/idle, report ALL_MILESTONES_VERIFIED_IDLE.
+- Spawn: EVERY spawn starts column-0 /goal naming Objective, Target Files, Constraints, Completion Conditions; delegate_task omit role or role: general (else prepends text breaks ^/goal), role rules inside /goal; missing = VIOLATION.
+- Zero-sleep: no Start-Sleep or back-to-back t3_thread_wait loops; doubt every PASS, live diffs, compiled test outputs, target-host execution, visual/UI artifacts when UI exists, Default-ON wiring, Anti-Substitution (PARTIAL, never DONE), operator-words.md; steer active timer-loop thread(s) active Main Orchestrator mode: "steer" (not on launch; never spawn duplicate); milestone-only single-flight Drive sync; end turn.
+- Allowed autonomously: interrupt/recover >= 25m stalls, drain verified stale t3_queue callbacks, rotate Main Orchestrator only at clean milestone boundary, 0 running children, compacted (confirm successor running via t3_thread_list before settle), cited web research, clean milestone Drive syncs. Forbidden: git push, merge main, release tags, deleting user data/caches, mutating rclone dedupe, relaxing operator-words/licenses, paid APIs.
+- Fast-ship: inner loop <5s (git diff --check, privacy scan, targeted tests, operator-words); heavy audit --strict/doctor --strict/Diataxis/Drive milestone/release; milestone/release/UI L3 blocks ONLY functional bugs/failing tests/silent CPU fallback/unwired/default-OFF/privacy leaks/merge conflicts (never comments/doc phrasing); <=3 disjoint worktrees, clean .cache/briefs/; <= 12-15 lines, Verified against:.
+- 2-turn VIOLATION (--violation <code>, VIOLATION_ESCALATION_REQUIRED); t3_queue targetRunId handled-callback/stale/duplicate; never blind-cancel.`,
+  "orchestrator-goal": `/goal Main Orchestrator <project-id>: coordinate only via overwatch-orchestrator.
+Every spawn (t3_thread_launch/delegate_task/rotation) starts column 0 /goal naming Objective, Target Files, Constraints, Completion Conditions; delegate_task omit role or role: general (non-general prepends text and breaks ^/goal), put role instructions inside /goal, interactionMode: "plan" for read-only; spawning without column-0 /goal = VIOLATION.
 - overwatch.mjs models --repo . --tier <tier> --json -> modelSelection; MODEL_TIER_UNRESOLVED; never guess models or disable providers; --lock-tier/--provider-override/--unlock.
 - Lean Fast-Ship: git diff --check, privacy scan, targeted tests, operator-words; heavy audit --strict/doctor --strict/Diataxis/Drive scans only milestone/release; skip per-branch verifiers <=5 files, doc/comment-only, conflict syncs, R2+ fixups; merge green compiled/targeted tests; task-first L3 milestone/release/UI blocks ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF, privacy/frozen-surface leaks, merge conflicts (never comments/doc phrasing).
 - Worktrees: <=3 disjoint vertical slices; single-owner hotspot config files (package.json, build configs, schemas); dependency-ordered sequential merges; separate frontend/backend remote build locks when multiple queues exist; clean .cache/briefs/; 1 writer/worktree; briefs .cache/briefs/<lane>.md (<1,500); edit: deny.
@@ -1792,13 +1795,11 @@ Use overwatch-orchestrator <project-id>; coordinate only.
 - Steer active timer-loop thread(s) t3_thread_send mode: "steer" (not on launch).
 - t3_queue targetRunId; cancel handled-callback/stale/duplicate only, never blind-cancel; drain STALE_QUEUE_CALLBACKS (session-record --queued-stale 0); 2-turn VIOLATION (--violation <code>, VIOLATION_ESCALATION_REQUIRED). Blocked/PARTIAL/STUB/DEFERRED block done.
 - <= 12-15 lines; Always allow Turn 1.`,
-  "worker-slice": `## Session /goal
-Implement one slice <project-id>: <slice-name> via overwatch-worker; single writer, isolated worktree, disjoint, skeptical; cite RESEARCH_EVIDENCE or RESEARCH_NEEDED:.
+  "worker-slice": `/goal Implement one slice <project-id>: <slice-name> via overwatch-worker; single writer, isolated worktree, disjoint, skeptical; column-0 /goal every spawn; delegate_task omit role or role: general (role prepends text breaks ^/goal); cite RESEARCH_EVIDENCE or RESEARCH_NEEDED:.
 - Routine inner loop: git diff --check, privacy scan, targeted tests touched modules, verbatim operator-words; heavy audit --strict/doctor --strict/Diataxis/Drive workspace scans only explicit milestone/release; merge green compiled/targeted tests without per-branch verifier on <=5 files/doc/comment-only/conflict sync/R2+ fixups; commit atomically; clean .cache/briefs/.
 - Raw artifacts + logs before blaming inputs/environment/hardware; when declared, verify target-host runtime proof (required runtimes, fail closed RUNTIME_CPU_FALLBACK); cancel/pre-stage queued runs on broken builds; cold-start launchability (real end-to-end startup/execution; fresh UI/output when UI exists).
 - Record before/after on runtime paths; targeted tests; report SHA/files/counts + Blocked/PARTIAL/STUB.\n`,
-  "adversarial-verifier": `# Adversarial Verifier (edit: deny)
-Use overwatch-verifier <project-id>; edit: deny read-only; agent-harness gates. Doubt every PASS. Lean Fast-Ship: task-first L3 review milestone/release/UI; block ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF, privacy/frozen-surface leaks, merge conflicts (never comments/doc phrasing); heavy audit --strict/doctor --strict/Diataxis/Drive scans only milestone/release.
+  "adversarial-verifier": `/goal Adversarial Verifier <project-id> (edit: deny; read-only; use overwatch-verifier): column-0 /goal every spawn; delegate_task omit role or role: general (role prepends text breaks ^/goal); agent-harness gates. Doubt every PASS. Lean Fast-Ship: task-first L3 review milestone/release/UI; block ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF, privacy/frozen-surface leaks, merge conflicts (never comments/doc phrasing); heavy audit --strict/doctor --strict/Diataxis/Drive scans only milestone/release.
 1. Inspect git diff.
 2. Omission Audit: docs/reference/requirements/operator-words.md.
 3. Wiring & Default-Path Check: live production wiring, Default-ON production wiring, non-mocked E2E default OFF guards + default-path E2E proof; Fresh-Artifact Check (latest patch commit); Target-Host Runtime Proof (when runtimeProof.hosts/required runtimes declared: every declared host on target, no local/degraded fallback, RUNTIME_PROOF_MISSING/RUNTIME_CPU_FALLBACK); Never-Blame-Input raw artifacts; Cold-Start Launchability (real end-to-end startup/execution, fresh UI/output when UI exists); successor running (--successor-running true).
@@ -1821,8 +1822,8 @@ const PROMPT_POINTER_TEMPLATES = Object.freeze({
   "web-instructions": `# Web AI Custom Instructions pointer
 {{BRIEF}}
 pc-dev-workspace, t3-code-agent, project-drive-sync, supervisor-workflows, web-session-handoff.
-scope lock: pass projectId; allProjects only if asked. operator-words wins.
-15m always-ON single T3-side supervisor (everyMs: 900000, root-bound, freshSession: true supervisor-only), delegate_task, 1x/hour Web, delta-only; skip <=5-file/doc verifier; L3 milestone/release; no polling.
+scope lock: pass projectId; allProjects only if asked. operator-words.
+cron 15m always-ON single T3-side supervisor (everyMs: 900000, root-bound, freshSession: true supervisor-only), delegate_task, 1x/hour Web, delta-only; skip <=5-file/doc verifier; L3 milestone/release; no polling.
 `,
   "web-handoff": `# Web Handoff pointer
 Brief: {{BRIEF}}
@@ -1831,35 +1832,33 @@ Flush decisions/dead ends/research to docs/, research/, raw .md INDEX.md (operat
   "web-schedule": `# Web Supervision Schedule pointer
 Brief: {{BRIEF}}
 scope lock/projectId; allProjects only if asked. Skills: pc-dev-workspace, t3-code-agent, project-drive-sync, supervisor-workflows, web-session-handoff.
-git diff --check, privacy scan, targeted tests, operator-words; skip <=5-file/doc/conflict/R2+ verifier; task-first L3 milestone/release/UI blocks ONLY functional bugs/failing tests/silent CPU fallback/unwired/default-OFF/privacy leaks/conflicts (never doc phrasing); <=3 worktrees, single-owner configs/sequential merges/build locks, clean .cache/briefs/; Always-ON 15m single T3-side supervisor (everyMs: 900000, root-bound, projectId-pinned, /goal wakeup, bindToCurrentThread: true + freshSession: true supervisor-only; never on Main Orchestrator; 1 wakeup=1 turn, ALL_MILESTONES_VERIFIED_IDLE); no mid-wave rotation (drain active wave, confirm successor); zero Start-Sleep/t3_thread_wait polling.
+git diff --check, privacy scan, targeted tests, operator-words; skip <=5-file/doc/conflict/R2+ verifier; task-first L3 milestone/release/UI blocks ONLY functional bugs/failing tests/silent CPU fallback/unwired/default-OFF/privacy leaks/conflicts (never doc phrasing); <=3 worktrees, single-owner configs/sequential merges/build locks, clean .cache/briefs/; Always-ON cron 15m single T3-side supervisor (everyMs: 900000, root-bound, projectId-pinned, /goal wakeup, bindToCurrentThread: true + freshSession: true supervisor-only; never on Main Orchestrator; 1 wakeup=1 turn, ALL_MILESTONES_VERIFIED_IDLE); no mid-wave rotation (drain active wave, confirm successor); zero Start-Sleep/t3_thread_wait polling.
 delegate_task steer: active timer-loop thread(s) t3_thread_send mode: "steer" (not on launch); t3_queue targetRunId handled-callback/stale/duplicate only, never blind-cancel. Fields: QUEUE_CLEANUP, DRIVE_RECEIPT, ORCHESTRATOR_GATE (SESSION_COMPACTED; 1x/hour Web; 15m supervisor), STALL_&_PARALLEL (modelSelection; 25m), EXTERNAL_SEARCH (NO_NEW_WAVE_DELTA).
---successor-running true pre-settle; 2-turn VIOLATION (--violation <code>, VIOLATION_ESCALATION_REQUIRED); delta-only <=12-15; brand-new chat.
+--successor-running true pre-settle; 2-turn VIOLATION (--violation <code>, VIOLATION_ESCALATION_REQUIRED); delta-only <=12-15; Always allow; <=20; brand-new chat
 `,
   "cron-supervisor": `/goal Always-ON Single T3-Side Skeptical Supervisor pointer
-Brief: {{BRIEF}}; state .cache/t3-supervisor/state.json (wakeups, lastWakeupUtc, lastReviewedHead, scheduledTaskId).
-Run every ${DEFAULT_T3_CRON_INTERVAL_MIN}m (everyMs: ${DEFAULT_T3_CRON_INTERVAL_MS}) always-ON, no fixed expiry; one root-bound projectId-pinned supervisor thread per project; schedule on supervisor thread ONLY bindToCurrentThread: true + freshSession: true; never on Main Orchestrator.
-Model lock: 100% bulk (all lanes) OR high-reasoning supervisor-only + 100% bulk coding orchestrators/workers.
-Anti-premature 1 wakeup = 1 turn: never disable/delete/settle schedule autonomously; all milestones verified green -> clean/idle + ALL_MILESTONES_VERIFIED_IDLE.
-No Start-Sleep/t3_thread_wait loops; doubt every PASS; live diffs/tests/target-host/UI/Default-ON/PARTIAL never DONE/operator-words; steer single active Main Orchestrator mode: "steer"; cited web research; milestone-only single-flight Drive sync; end turn.
-Allowed: >=25m stall recovery, stale t3_queue drain, clean-milestone rotate with 0 running children (successor running confirmed), cited research, clean Drive syncs. Forbidden: git push, merge main, tags, delete data/caches, mutate rclone dedupe, relax operator-words/licenses, paid APIs. Delta-only <=12-15; Verified against:.
+Brief: {{BRIEF}}; state .cache/t3-supervisor/state.json.
+Run every ${DEFAULT_T3_CRON_INTERVAL_MIN}m (everyMs: ${DEFAULT_T3_CRON_INTERVAL_MS}) always-ON, no fixed expiry; one root-bound projectId-pinned supervisor thread; schedule on supervisor thread ONLY bindToCurrentThread: true + freshSession: true; never on Main Orchestrator.
+Model lock: 100% bulk OR high-reasoning supervisor-only + 100% bulk coding orchestrators/workers.
+1 wakeup = 1 turn: never disable/delete/settle schedule autonomously; all milestones verified green -> clean/idle + ALL_MILESTONES_VERIFIED_IDLE.
+No Start-Sleep/t3_thread_wait loops; doubt every PASS; live diffs/tests/target-host/UI/Default-ON/PARTIAL never DONE/operator-words; active timer-loop thread(s) t3_thread_send mode: "steer" (not on launch); t3_queue targetRunId handled-callback/stale/duplicate only, never blind-cancel; SESSION_COMPACTED; STALE_QUEUE_CALLBACKS/queuedStaleCount; drive.receipt code/_DRIVE_SYNC_RECEIPT.json; DRIVE_CODE_STALE_HEAD; DRIVE_CODE_RECEIPT_STALE; --successor-running true; VIOLATION_ESCALATION_REQUIRED; 12-15.
+Allowed: >=25m stall recovery, stale t3_queue drain, clean-milestone rotate with 0 running children (successor running confirmed), cited research, clean Drive syncs. Forbidden: git push, merge main, tags, delete data/caches, mutate rclone dedupe, relax operator-words/licenses, paid APIs. Verified against:.
 `,
-  "orchestrator-goal": `Thin coordinator: delegate all slices; SESSION_COMPACTED. {{BRIEF}}
-- Provider-Blip: orchestrator_capabilities + 1 retry.
-- active thread(s): t3_thread_send mode: "steer"; not on launch.
-- t3_queue targetRunId: never blind-cancel.
-- --successor-running true pre-settle; --violation <code>; <=12-15; Always allow.
-- L3 milestone/release; <=3 worktrees; no polling; 15m supervisor (root-bound, freshSession: true supervisor-only).
+  "orchestrator-goal": `/goal Thin coordinator: delegate all slices; SESSION_COMPACTED. {{BRIEF}}
+Provider-Blip Hysteresis orchestrator_capabilities + 1 clean retry.
+active timer-loop thread(s) t3_thread_send mode: "steer"; not on launch.
+t3_queue targetRunId handled-callback/stale/duplicate; never blind-cancel.
+--successor-running true;--violation <code>;<=12-15;Always allow.
+column-0 /goal each spawn; delegate_task role omitted|general; VIOLATION.
 `,
-  "worker-slice": `## Session /goal
-Read {{BRIEF}}.
-- Single writer, isolated worktree, disjoint; skeptical; cite RESEARCH_EVIDENCE or RESEARCH_NEEDED:.
-- Raw artifacts; declared-host runtime proof; cold-start launchability (real startup/execution; fresh UI/output when UI exists); measure before/after.
-- Fast-ship: git diff --check, privacy scan, targeted tests, operator-words; clean .cache/briefs/; commit atomically; Blocked/PARTIAL/STUB.
+  "worker-slice": `/goal Worker slice <project-id>: {{BRIEF}}
+Single writer, isolated worktree, disjoint; cite RESEARCH_EVIDENCE or RESEARCH_NEEDED:.
+Raw artifacts; declared-host runtime proof; cold-start launchability (real startup; fresh UI/output when UI); measure before/after.
+git diff --check, privacy scan, targeted tests, operator-words; Blocked/PARTIAL/STUB.
+column-0 /goal each spawn; delegate_task role omitted|general; VIOLATION.
 `,
-  "adversarial-verifier": `# Verifier (edit: deny)
-{{BRIEF}}
-Omission Audit; Wiring & Default-Path (Default-ON play); Fresh-Artifact; runtimeProof.hosts if declared, no local fallback; Never-Blame-Input; cold-start (real startup; fresh UI/output if UI).
-L3 milestone/release/UI blocks only functional bugs, failing tests, silent CPU fallback, unwired/default-OFF, privacy leaks, conflicts (never doc phrasing).
+  "adversarial-verifier": `/goal Verifier (edit: deny; read-only; role omitted|general; column-0 /goal every spawn; VIOLATION). {{BRIEF}}
+Omission Audit; Wiring & Default-Path (Default-ON play); Fresh-Artifact; runtimeProof.hosts if declared, no local fallback, CPU fallback; Never-Blame-Input; cold-start (real startup; fresh UI/output when UI).
 APPROVE_MERGE/APPROVE_RELEASE/HOLD_FOR_FIX.
 `,
 });
@@ -1895,8 +1894,8 @@ export function buildPromptPointer(kind, briefRef) {
   if (pointer.length >= limit) {
     throw promptError("PROMPT_POINTER_TOO_LONG", `Pointer for ${key} must be under ${limit} chars (got ${pointer.length}). Use a shorter --brief-out path.`);
   }
-  if (key === "worker-slice" && !pointer.startsWith("## Session /goal\n")) {
-    throw promptError("PROMPT_POINTER_INVALID", "The worker-slice pointer must open with a plain ## Session /goal heading.");
+  if (key === "worker-slice" && !pointer.startsWith("/goal ")) {
+    throw promptError("PROMPT_POINTER_INVALID", "The worker-slice pointer must open with column-0 /goal .");
   }
   return pointer;
 }
@@ -3208,7 +3207,8 @@ export function auditCronGovernance(repoRoot = process.cwd()) {
         ((migrationTargets.length > 0 && migrationTargets.every((value) => value <= DEFAULT_T3_CRON_INTERVAL_MS)) ||
           (migrationTargets.length === 0 && /\b(?:15\s*-?\s*min(?:ute)?s?|20\s*-?\s*min(?:ute)?s?|900000|1200000)\b/i.test(migrationMatch[1])));
       if (migration) continue;
-      for (const value of intervalValues) {
+      const valuesToReport = migrationMatch && migrationTargets.length > 0 ? migrationTargets : intervalValues;
+      for (const value of valuesToReport) {
         if (value > DEFAULT_T3_CRON_INTERVAL_MS) {
           findings.push({
             code: "CRON_T3_INTERVAL_TOO_LONG",
@@ -5097,6 +5097,7 @@ function parseArgs(argv) {
       stamp: null,
       write: false,
       exclude: [],
+      strictMtime: false,
     },
     session: {
       reset: false,
@@ -5301,6 +5302,7 @@ function parseArgs(argv) {
     else if (a === "--stamp") opts.freshArtifact.stamp = requireVal(argv, i++, "--stamp");
     else if (a === "--write") opts.freshArtifact.write = true;
     else if (a === "--exclude") opts.freshArtifact.exclude.push(requireVal(argv, i++, "--exclude"));
+    else if (a === "--strict-mtime") opts.freshArtifact.strictMtime = true;
     else if (a === "-h" || a === "--help") opts.help = true;
     else if (!a.startsWith("-") && !opts.commandExplicit) {
       throw new Error(formatUnknownCommandError(a, OVERWATCH_COMMANDS, { binName: "node scripts/agent/overwatch.mjs" }));
@@ -5357,7 +5359,7 @@ export const HELP = [
   "  archive  Living-doc auto-archiver for TODO.md/GOAL.md (dry-run default; --file, --apply, --max-bytes, --watermark-bytes, --json)",
   "           Example: node scripts/agent/overwatch.mjs archive --repo . --file TODO.md --apply",
   "  fresh-artifact  Content-anchored build freshness check (.cache/build-stamp.json; no gitignored walk)",
-  "           Flags: --repo <dir> --artifact <path> [--stamp <path>] [--write] [--exclude <glob>]... [--json] [--redact-paths]",
+  "           Flags: --repo <dir> --artifact <path> [--stamp <path>] [--write] [--exclude <glob>]... [--strict-mtime] [--json] [--redact-paths]",
   "           Example: node scripts/agent/overwatch.mjs fresh-artifact --repo . --artifact <path> --write --json",
   "           Verify:  node scripts/agent/overwatch.mjs fresh-artifact --repo . --artifact <path> --json",
   "  t3       Delegate to t3-ctl.mjs (pass flags after `t3`)",
@@ -5373,7 +5375,7 @@ export const HELP = [
   "  --with-docs --no-docs --with-tests --no-tests --source <dir> --redact-paths --help",
   "  --ag-home <dir> --index <file> --index-max-age-h <n> --yellow <n> --red <n>",
   "  --age-warn-min <n> --active-window-min <n> --timeout-ms <n> --min-free-gib <n> --file <path> --max-bytes <n> --watermark-bytes <n>",
-  "  --artifact <path> --stamp <path> --write --exclude <glob>   Content-anchored fresh-artifact controls",
+  "  --artifact <path> --stamp <path> --write --exclude <glob> --strict-mtime   Content-anchored fresh-artifact controls",
 ].join("\n");
 
 export const FRESH_ARTIFACT_HELP = getSubcommandHelp("fresh-artifact", {
@@ -5610,6 +5612,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
         artifactPath: fa.artifact,
         stampPath: fa.stamp || BUILD_STAMP_REL,
         excludePatterns: Array.isArray(fa.exclude) && fa.exclude.length > 0 ? fa.exclude : undefined,
+        strictMtime: fa.strictMtime === true,
       };
       if (fa.write) {
         const wrote = writeBuildStamp(baseOpts);

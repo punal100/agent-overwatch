@@ -1290,9 +1290,9 @@ test("v1.3.6 P10: sanitized multi-project Web Skills carry every generic delta a
   const t3 = readSkillBundle("orchestrator/skills/t3-code-agent/SKILL.md");
   assertContainsAll("t3-code-agent bundle", t3, [
     "Hard `VIOLATION` List",
-    "> 20m",
+    "> 15m",
     "1-hour",
-    "everyMs: 1200000",
+    "everyMs: 900000",
     "Diataxis",
     "bulk tier",
     "high-reasoning tier",
@@ -1321,9 +1321,9 @@ test("v1.3.6 P10: sanitized multi-project Web Skills carry every generic delta a
   const pc = readSkillBundle("orchestrator/skills/pc-dev-workspace/SKILL.md");
   assertContainsAll("pc-dev-workspace bundle", pc, [
     "Hard `VIOLATION` list",
-    "> 20m",
+    "> 15m",
     "1-hour",
-    "everyMs: 1200000",
+    "everyMs: 900000",
     "visual/UI",
     "Diataxis",
     "bulk tier",
@@ -1491,9 +1491,11 @@ test("v1.3.6 release metadata, release notes, upgrade guide, docs index, README,
   }
 
   const words = readRepoFile("docs/reference/requirements/operator-words.md");
+  const archiveDir = path.join(REPO_ROOT, "docs", "reference", "requirements", "operator-words-archive");
+  const allWords = [words, ...fs.readdirSync(archiveDir).filter((name) => name.endsWith(".md")).sort().map((name) => fs.readFileSync(path.join(archiveDir, name), "utf8"))].join("\n");
   assert.equal(words.includes("_No genuine operator directives recorded yet"), false, "operator-words.md must not retain the stale placeholder above P01");
   for (const marker of ["P01", "P02", "P03", "P04", "P05", "P06", "P07", "P08", "P09", "P10"]) {
-    assert.equal(words.includes(marker), true, `operator-words.md must preserve ${marker}`);
+    assert.equal(allWords.includes(marker), true, `operator-words.md/archive must preserve ${marker}`);
   }
   const scaffold = readRepoFile("harness/templates/docs-scaffold/operator-words.md");
   assert.match(scaffold, /No genuine operator directives recorded yet/, "the docs scaffold must keep the placeholder for fresh repositories");

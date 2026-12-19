@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { DEFAULT_HARNESS_CONFIG, cleanGitEnv } from "../harness/tools/harness-config.mjs";
 import {
+  BUILD_HASH_STREAM_THRESHOLD_BYTES,
   BUILD_STAMP_REL,
   BUILD_STAMP_SCHEMA_VERSION,
   DEFAULT_BUILD_EXCLUDE_PATTERNS,
@@ -255,14 +256,25 @@ test("v1.4.0 fresh-artifact: content-anchored stamp, gitignored immunity, mtime/
     assert.equal(stillFresh.ok, true, JSON.stringify(stillFresh));
     assert.equal(stillFresh.newestSourcePath, "src/a.txt");
 
-    // Tracked source mtime newer than artifact -> SOURCE_NEWER_THAN_ARTIFACT.
+    // Content-identical checkout/rebase mtime reset stays fresh with mtimeDriftOnly advisory.
     setMtime(sourcePath, artifactMtime + 5000);
     const newer = checkFreshArtifact({ repoRoot: repo, artifactPath: artifactRel });
-    assert.equal(newer.ok, false);
-    assert.equal(newer.codes.includes("SOURCE_NEWER_THAN_ARTIFACT"), true);
+    assert.equal(newer.ok, true, JSON.stringify(newer));
+    assert.equal(newer.fresh, true);
+    assert.equal(newer.status, "fresh");
+    assert.deepEqual(newer.codes, ["FRESH_ARTIFACT_OK"]);
+    assert.equal(newer.mtimeDriftOnly, true);
+    assert.equal(newer.advisory.includes("MTIME_DRIFT_ONLY"), true);
+    assert.equal(newer.message.includes("mtime-only drift advisory"), true);
     assert.equal(newer.newestSourcePath, "src/a.txt");
     assert.equal(newer.newestSourceMtimeMs, artifactMtime + 5000);
-    assert.equal(newer.status, "stale");
+    // Explicit strictMtime: true still fails closed on mtime-only drift.
+    const strictNewer = checkFreshArtifact({ repoRoot: repo, artifactPath: artifactRel, strictMtime: true });
+    assert.equal(strictNewer.ok, false);
+    assert.equal(strictNewer.strictMtime, true);
+    assert.equal(strictNewer.mtimeDriftOnly, false);
+    assert.equal(strictNewer.codes.includes("SOURCE_NEWER_THAN_ARTIFACT"), true);
+    assert.equal(strictNewer.status, "stale");
 
     // Dirty content change with unchanged mtime -> INPUT_TREE_CHANGED (content anchored, not HEAD only).
     fs.writeFileSync(sourcePath, "beta!\n", "utf8");
@@ -440,6 +452,148 @@ test("v1.4.0 fresh-artifact: content-anchored stamp, gitignored immunity, mtime/
     assert.equal(overwatchWriteBuildStamp, writeBuildStamp);
     assert.equal(overwatchComputeInputTreeHash, computeInputTreeHash);
     assert.equal(overwatchListTrackedInputFiles, listTrackedInputFiles);
+  });
+});
+
+test("v1.4.0 fresh-artifact hardening: gitlink OID sensitivity, lstat symlink safety, streaming large files, strictMtime", () => {
+  withTemp("v140-fresh-hardening-", (root) => {
+    // (a) content-identical checkout/rebase mtime reset stays fresh; content edit fails stale; strictMtime fails closed.
+    const repoA = path.join(root, "repo-a");
+    initRepo(repoA, { "src/a.txt": "alpha\n" });
+    writeFile(repoA, "dist/app.bin", "binary-v1");
+    const wroteA = writeBuildStamp({ repoRoot: repoA, artifactPath: "dist/app.bin" });
+    assert.equal(wroteA.ok, true);
+    assert.equal(computeInputTreeHash(repoA).inputTreeHash.length, 64);
+    const freshA = checkFreshArtifact({ repoRoot: repoA, artifactPath: "dist/app.bin" });
+    assert.equal(freshA.ok, true);
+    assert.equal(freshA.mtimeDriftOnly, false);
+    const sourcePathA = path.join(repoA, "src", "a.txt");
+    setMtime(sourcePathA, freshA.artifactMtimeMs + 60000);
+    const drift = checkFreshArtifact({ repoRoot: repoA, artifactPath: "dist/app.bin" });
+    assert.equal(drift.ok, true);
+    assert.equal(drift.fresh, true);
+    assert.equal(drift.status, "fresh");
+    assert.equal(drift.mtimeDriftOnly, true);
+    assert.deepEqual(drift.codes, ["FRESH_ARTIFACT_OK"]);
+    assert.match(drift.advisory, /MTIME_DRIFT_ONLY/);
+    assert.match(drift.message, /mtime-only drift advisory/);
+    const strictDrift = checkFreshArtifact({ repoRoot: repoA, artifactPath: "dist/app.bin", strictMtime: true });
+    assert.equal(strictDrift.ok, false);
+    assert.equal(strictDrift.mtimeDriftOnly, false);
+    assert.equal(strictDrift.codes.includes("SOURCE_NEWER_THAN_ARTIFACT"), true);
+    const cliDrift = runNode(OVERWATCH_BIN, ["fresh-artifact", "--repo", repoA, "--artifact", "dist/app.bin", "--strict-mtime", "--json"]);
+    assert.equal(cliDrift.status, 1, cliDrift.stderr || cliDrift.stdout);
+    assert.equal(JSON.parse(cliDrift.stdout).codes.includes("SOURCE_NEWER_THAN_ARTIFACT"), true);
+    writeFile(repoA, "src/a.txt", "beta\n");
+    setMtime(sourcePathA, freshA.artifactMtimeMs - 60000);
+    const edited = checkFreshArtifact({ repoRoot: repoA, artifactPath: "dist/app.bin" });
+    assert.equal(edited.ok, false);
+    assert.equal(edited.mtimeDriftOnly, false);
+    assert.equal(edited.codes.includes("INPUT_TREE_CHANGED"), true);
+
+    // (b) lstatSync symlink safety: tracked-source mtime loop uses lstatSync, never statSync.
+    const repoB = path.join(root, "repo-b");
+    initRepo(repoB, { "src/tracked.txt": "tracked\n" });
+    writeFile(repoB, "dist/app.bin", "binary-b");
+    writeBuildStamp({ repoRoot: repoB, artifactPath: "dist/app.bin" });
+    const trackedPathB = path.join(repoB, "src", "tracked.txt");
+    const origLstat = fs.lstatSync;
+    const origStat = fs.statSync;
+    let lstatTracked = 0;
+    let statTracked = 0;
+    fs.lstatSync = function patchedLstat(target, ...args) {
+      if (path.resolve(String(target)) === path.resolve(trackedPathB)) lstatTracked += 1;
+      return origLstat.call(fs, target, ...args);
+    };
+    fs.statSync = function patchedStat(target, ...args) {
+      if (path.resolve(String(target)) === path.resolve(trackedPathB)) statTracked += 1;
+      return origStat.call(fs, target, ...args);
+    };
+    try {
+      const checkedB = checkFreshArtifact({ repoRoot: repoB, artifactPath: "dist/app.bin" });
+      assert.equal(checkedB.ok, true);
+      assert.equal(lstatTracked >= 1, true, "checkFreshArtifact must inspect tracked sources with lstatSync");
+      assert.equal(statTracked, 0, "checkFreshArtifact must not statSync tracked sources");
+    } finally {
+      fs.lstatSync = origLstat;
+      fs.statSync = origStat;
+    }
+    // When the OS supports symlinks, a tracked symlink pointing at a newer target must not be followed by statSync.
+    try {
+      const repoLink = path.join(root, "repo-link");
+      initRepo(repoLink, {});
+      const targetPath = writeFile(repoLink, "src/real.txt", "real\n");
+      const linkPath = path.join(repoLink, "src", "link.txt");
+      fs.symlinkSync(targetPath, linkPath);
+      gitRun(repoLink, ["add", "src/link.txt", "src/real.txt"]);
+      gitRun(repoLink, ["commit", "-q", "-m", "chore: symlink"]);
+      writeFile(repoLink, "dist/app.bin", "binary-link");
+      writeBuildStamp({ repoRoot: repoLink, artifactPath: "dist/app.bin" });
+      const checkedLink = checkFreshArtifact({ repoRoot: repoLink, artifactPath: "dist/app.bin" });
+      assert.equal(checkedLink.ok, true);
+    } catch (error) {
+      if (!error || !/EPERM|EACCES|ENOSYS/i.test(String(error.code || error.message))) throw error;
+    }
+
+    // (c) gitlink/submodule hash sensitivity from a real gitlink index entry.
+    const repoC = path.join(root, "repo-c");
+    initRepo(repoC, { "file.txt": "one\n" });
+    const firstOid = gitRun(repoC, ["rev-parse", "HEAD"]);
+    writeFile(repoC, "file.txt", "two\n");
+    gitRun(repoC, ["add", "file.txt"]);
+    gitRun(repoC, ["commit", "-q", "-m", "chore: second"]);
+    const secondOid = gitRun(repoC, ["rev-parse", "HEAD"]);
+    assert.notEqual(firstOid, secondOid);
+    gitRun(repoC, ["update-index", "--add", "--cacheinfo", `160000,${firstOid},modules/sub`]);
+    const hash1 = computeInputTreeHash(repoC);
+    gitRun(repoC, ["update-index", "--add", "--cacheinfo", `160000,${secondOid},modules/sub`]);
+    const hash2 = computeInputTreeHash(repoC);
+    assert.notEqual(hash1, hash2, "gitlink OID update must change inputTreeHash");
+    gitRun(repoC, ["update-index", "--add", "--cacheinfo", `160000,${firstOid},modules/sub`]);
+    writeFile(repoC, "dist/app.bin", "binary-c");
+    writeBuildStamp({ repoRoot: repoC, artifactPath: "dist/app.bin" });
+    gitRun(repoC, ["update-index", "--add", "--cacheinfo", `160000,${secondOid},modules/sub`]);
+    const gitlinkStale = checkFreshArtifact({ repoRoot: repoC, artifactPath: "dist/app.bin" });
+    assert.equal(gitlinkStale.ok, false);
+    assert.equal(gitlinkStale.codes.includes("INPUT_TREE_CHANGED"), true);
+
+    // (d) streaming/large file: tracked files above the 4 MiB threshold stream-hash in chunks and detect edits.
+    const repoD = path.join(root, "repo-d");
+    const bigRel = "src/big.bin";
+    const bigContent = Buffer.alloc(BUILD_HASH_STREAM_THRESHOLD_BYTES + 1024, 0x41);
+    initRepo(repoD, {});
+    const bigPath = writeFile(repoD, bigRel, bigContent);
+    gitRun(repoD, ["add", bigRel]);
+    gitRun(repoD, ["commit", "-q", "-m", "chore: big"]);
+    let readFileBig = 0;
+    const origReadFile = fs.readFileSync;
+    fs.readFileSync = function patchedReadFile(target, ...args) {
+      if (path.resolve(String(target)) === path.resolve(bigPath)) readFileBig += 1;
+      return origReadFile.call(fs, target, ...args);
+    };
+    let hashBig;
+    try {
+      hashBig = computeInputTreeHash(repoD);
+    } finally {
+      fs.readFileSync = origReadFile;
+    }
+    assert.equal(hashBig.inputTreeHash.length, 64);
+    assert.equal(readFileBig, 0, "tracked files above 4 MiB must stream-hash instead of readFileSync");
+    writeFile(repoD, "dist/app.bin", "binary-d");
+    writeBuildStamp({ repoRoot: repoD, artifactPath: "dist/app.bin" });
+    setMtime(bigPath, Date.now() + 120000);
+    const bigDrift = checkFreshArtifact({ repoRoot: repoD, artifactPath: "dist/app.bin" });
+    assert.equal(bigDrift.mtimeDriftOnly, true);
+    assert.equal(bigDrift.ok, true);
+    const fd = fs.openSync(bigPath, "r+");
+    try {
+      fs.writeSync(fd, Buffer.from([0x42]), 0, 1, 1000);
+    } finally {
+      fs.closeSync(fd);
+    }
+    const bigEdited = checkFreshArtifact({ repoRoot: repoD, artifactPath: "dist/app.bin" });
+    assert.equal(bigEdited.ok, false);
+    assert.equal(bigEdited.codes.includes("INPUT_TREE_CHANGED"), true);
   });
 });
 
@@ -751,13 +905,26 @@ test("v1.4.0 Lean Fast-Ship prompts preserve caps, ASCII/LF hygiene, privacy, an
 
   const fullByKind = Object.fromEntries(VALID_PROMPT_KINDS.map((kind, index) => [kind, allFull[index]]));
   assert.equal(fullByKind["web-schedule"].split("\n")[0], "# Web Supervision Schedule (generic project)");
-  assert.equal(generatePrompt("worker-slice").startsWith("## Session /goal\n"), true);
-  assert.equal(buildPromptPointer("worker-slice", ref75).startsWith("## Session /goal\n"), true);
+  for (const kind of ["orchestrator-goal", "worker-slice", "adversarial-verifier", "cron-supervisor"]) {
+    assert.equal(generatePrompt(kind).startsWith("/goal "), true, `${kind} full prompt must start with column-0 /goal `);
+    assert.equal(buildPromptPointer(kind, ref75).startsWith("/goal "), true, `${kind} pointer must start with column-0 /goal `);
+    assert.equal(/^[ \t\r\n]+\/goal/.test(generatePrompt(kind)), false, `${kind} full prompt must have zero leading whitespace before /goal`);
+  }
+  for (const kind of ["orchestrator-goal", "worker-slice", "adversarial-verifier"]) {
+    const text = `${generatePrompt(kind)}\n${buildPromptPointer(kind, ref75)}`;
+    assert.equal(/delegate_task/.test(text), true, `${kind} must mention delegate_task`);
+    assert.equal(/role/.test(text), true, `${kind} must document the delegate_task role trap`);
+    assert.equal(/VIOLATION/.test(text), true, `${kind} must flag missing column-0 /goal as VIOLATION`);
+  }
+  assert.equal(generatePrompt("cron-supervisor").includes("role"), true, "cron-supervisor full prompt must mention the delegate_task role trap");
+  assert.equal(generatePrompt("orchestrator-goal").includes("role: general") || generatePrompt("orchestrator-goal").includes('role: "general"') || generatePrompt("orchestrator-goal").includes("role omitted"), true);
+  assert.equal(generatePrompt("orchestrator-goal").includes("Objective, Target Files, Constraints, Completion Conditions"), true);
   assert.match(generatePrompt("web-instructions"), /^\d+\.\s/m);
   assert.equal((generatePrompt("web-instructions").match(/^\d+\.\s/gm) || []).length, 3);
   assert.equal(/\b(chat|tasks?)\b/i.test(generatePrompt("web-instructions")), false);
 
   const pointerAll = VALID_PROMPT_KINDS.map((kind) => buildPromptPointer(kind, ".cache/briefs/example.md")).join("\n");
+  assert.equal(pointerAll.includes("role omitted"), true, "pointers must document omitting non-general delegate_task role");
   assert.equal(pointerAll.includes("delegate_task"), true);
   assert.equal(pointerAll.includes("projectId"), true);
   assert.equal(pointerAll.includes("scope lock"), true);

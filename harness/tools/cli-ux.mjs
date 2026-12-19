@@ -765,13 +765,14 @@ export const SUBCOMMAND_HELP = {
   "fresh-artifact": {
     commandPrefix: "node scripts/agent/overwatch.mjs",
     purpose: "Content-anchored build artifact freshness check: tracked input tree hash + artifact SHA-256 + tracked-source mtime (never walks gitignored paths; never trusts HEAD alone).",
-    usage: "--repo <dir> --artifact <path> [--stamp <path>] [--write] [--exclude <glob>]... [--json] [--redact-paths]",
+    usage: "--repo <dir> --artifact <path> [--stamp <path>] [--write] [--exclude <glob>]... [--strict-mtime] [--json] [--redact-paths]",
     options: [
       ...GLOBAL_OPTIONS,
       { flag: "--artifact <path>", description: "Build artifact to verify or stamp (repo-relative or absolute inside repo; regular files only)." },
       { flag: "--stamp <path>", description: "Build stamp JSON path (default: .cache/build-stamp.json, repo-relative)." },
       { flag: "--write", description: "Create or update the build stamp for --artifact instead of verifying freshness." },
       { flag: "--exclude <glob>", description: "Additional tracked-input exclude glob; repeatable (generated manifests are excluded by default)." },
+      { flag: "--strict-mtime", description: "Fail closed on ANY tracked-source mtime newer than the artifact, even when inputTreeHash and artifact SHA-256 match (disables mtimeDriftOnly tolerance)." },
       { flag: "--redact-paths", description: "Redact local paths and identities from output." },
     ],
     examples: [

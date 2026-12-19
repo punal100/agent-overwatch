@@ -632,7 +632,7 @@ test("v1.1.5 hardening: minimal Remote MCP, seven-part strict raw .md Drive layo
     assert.match(text, /local harness/i, `${label} must assign heavy lifting to the local harness`);
   }
   assert.match(wakeupWf, /dispatch local harness/i, "scheduled wakeup must dispatch local harness jobs");
-  assert.match(driveSkill, /Full-resolution audits:\*\* the local harness runs the multi-image audit/is, "project-drive-sync must assign full-resolution audits to the local harness");
+  assert.match(driveSkill, /Full-resolution audits[^\n]*\*\* local T3\/coding agents[^\n]*inspect full-resolution visual artifacts locally/is, "project-drive-sync must assign full-resolution visual inspection to local T3/coding agents");
   assert.doesNotMatch(pcSkill, /verify full-resolution visual outputs/i, "Web AI must not claim full-resolution visual verification");
   assert.doesNotMatch(driveSkill, /inspect full-resolution pixels directly/i, "Web AI must not inspect full-resolution pixels directly");
   assert.doesNotMatch(superviseDoc, /full-res pixels/i, "Web AI must spot-check images, not run full-resolution pixel audits");
@@ -706,7 +706,7 @@ test("v1.1.5 hardening: minimal Remote MCP, seven-part strict raw .md Drive layo
     assert.equal(text.includes(firstCommitPhrase), true, `${label} must use the exact first-commit parenthetical`);
   }
   assert.match(agentsTpl, /scaffold if missing/i, "AGENTS template must block work when operator-words.md is missing");
-  assert.match(agentsTpl, /operator-words\.md` > project `AGENTS\.md`/i, "AGENTS template must rank operator-words.md first");
+  assert.match(agentsTpl, /operator-words\.md`\s*>\s*(?:project\s*)?`AGENTS\.md`/i, "AGENTS template must rank operator-words.md first");
   assert.doesNotMatch(scaffoldWords, /### P\d+/, "operator-words scaffold must not seed synthetic directives");
   assert.match(scaffoldWords, /No genuine operator directives recorded yet/, "operator-words scaffold must ship a non-authoritative placeholder");
 
@@ -731,7 +731,7 @@ test("v1.1.5 hardening: minimal Remote MCP, seven-part strict raw .md Drive layo
   for (const re of [/single-owner|single-writer/i, /worktree/i]) {
     assert.match(agentsTpl, re, `AGENTS template must keep slim guardrail ${re}`);
   }
-  assert.match(agentsTpl, /never disable (OpenCode )?providers/i, "AGENTS template must keep the no-provider-disabling rule");
+  assert.match(agentsTpl, /never disable (?:OpenCode |model )?providers/i, "AGENTS template must keep the no-provider-disabling rule");
   for (const re of [/planning/i, /research/i, /audit/i, /override/i]) {
     assert.match(ocSkill, re, `opencode-agent must document ${re}`);
   }
@@ -756,7 +756,7 @@ test("v1.1.5 hardening: minimal Remote MCP, seven-part strict raw .md Drive layo
   assert.match(recoveryWf, /operator-words|Freshness Gate|Active Sessions/i, "recovery playbooks must add pre-rotation gates");
 });
 
-test("v1.1.7 hardening: ultra-minimal 3-tool profile, job-quartet removal, 0-1 call-per-turn / no-polling budget, and initial + in-between operator-words archival", () => {
+test("v1.1.7 hardening: standard 2-tool Remote MCP profile (read_image disabled), job-quartet removal, 0-1 call-per-turn / no-polling budget, and initial + in-between operator-words archival", () => {
   const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
   const agentsTpl = read("harness/templates/AGENTS.md");
   const promptTpl = read("harness/templates/PROMPT.template.md");
@@ -769,8 +769,8 @@ test("v1.1.7 hardening: ultra-minimal 3-tool profile, job-quartet removal, 0-1 c
   const readme = read("README.md");
   const releaseNotes = read("docs/releases/v1.1.7.md");
 
-  const coreTools = ["`run_command`", "`read_image`", "`write_file`"];
-  const removedTools = ["`start_job`", "`get_job_output`", "`list_jobs`", "`stop_job`", "`read_file`", "`notify_user`"];
+  const coreTools = ["`run_command`", "`write_file`"];
+  const removedTools = ["`start_job`", "`get_job_output`", "`list_jobs`", "`stop_job`", "`read_image`", "`read_file`", "`notify_user`"];
 
   // Requirement 1: ultra-minimal 3-tool profile with the job quartet and git_* removed.
   for (const [label, text] of [
@@ -782,7 +782,8 @@ test("v1.1.7 hardening: ultra-minimal 3-tool profile, job-quartet removal, 0-1 c
     for (const tool of coreTools) {
       assert.equal(text.includes(tool), true, `${label} must document the core tool ${tool}`);
     }
-    assert.match(text, /3-tool/i, `${label} must name the ultra-minimal 3-tool profile`);
+    assert.match(text, /2-tool/i, `${label} must name the standard 2-tool profile`);
+    assert.match(text, /read_image/i, `${label} must mark read_image disabled/unreliable`);
     assert.match(text, /job quartet/i, `${label} must explain the removed job quartet`);
     assert.match(text, /git_\*/, `${label} must explain the disabled git_* surface`);
     assert.match(text, /single-writer/i, `${label} must preserve single-writer safety`);
@@ -793,7 +794,7 @@ test("v1.1.7 hardening: ultra-minimal 3-tool profile, job-quartet removal, 0-1 c
     ["README.md", readme],
   ]) {
     assert.match(text, /95%/, `${label} must state the ~95% schema-bloat reduction`);
-    assert.match(text, /2-tool/i, `${label} must mention the viable 2-tool variant`);
+    assert.match(text, /read_image/i, `${label} must mention read_image disabled`);
   }
   for (const [label, text, tools] of [
     ["orchestrator/skills/pc-dev-workspace/SKILL.md", pcSkill, removedTools],
@@ -829,7 +830,7 @@ test("v1.1.7 hardening: ultra-minimal 3-tool profile, job-quartet removal, 0-1 c
   assert.match(wakeupWf, /0 Remote MCP calls while planning/, "scheduled wakeup must allow zero calls while drafting");
   assert.match(wakeupWf, /back-to-back polling/, "scheduled wakeup must forbid back-to-back polling");
   assert.match(wakeupWf, /never run both planes in one wakeup/, "scheduled wakeup must forbid dual-plane wakeups");
-  assert.match(recoveryWf, /Ultra-minimal supervision budget/, "recovery playbooks must gate on the ultra-minimal supervision budget");
+  assert.match(recoveryWf, /2-tool Remote MCP supervision budget/, "recovery playbooks must gate on the 2-tool supervision budget");
   assert.match(recoveryWf, /four gates/, "recovery playbooks must enumerate four pre-rotation gates");
   assert.match(recoveryWf, /no standalone `get_system_info` probe/, "recovery playbooks must forbid standalone get_system_info");
   assert.match(recoveryWf, /no immediate or back-to-back polling/i, "recovery playbooks must forbid immediate or back-to-back polling");

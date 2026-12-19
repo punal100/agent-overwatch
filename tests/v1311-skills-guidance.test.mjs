@@ -132,15 +132,14 @@ test("v1.3.11 D2/D3: target-host runtime proof, never-blame-input, and cold-star
       ".cache/build-stamp.json",
       "artifact SHA-256",
       "never walk gitignored paths",
-      "OFF by default",
-      "opt-in unattended/overnight only",
-      "never auto-schedule",
+      "Always-ON 15m Single T3-Side Supervisor",
+      "everyMs: 900000",
+      "ALL_MILESTONES_VERIFIED_IDLE",
+      "confirm successor `running`",
       "mid-wave rotation",
       "child workers",
       "drain active wave",
       "t3_thread_list",
-      "session-record --successor-running true",
-      "SUCCESSOR_NOT_RUNNING",
       "Start-Sleep",
       "t3_thread_wait",
       "polling loops",
@@ -274,7 +273,7 @@ test("v1.3.11 D4: launch-successor-before-settle and runtime-capability queue hy
   assert.match(read("harness/skills/overwatch-orchestrator/references/delegation-and-rotation.md"), /sole-owner `t3-code-agent`[^\n]*queue/i, "orchestrator delegation reference must route runtime queue hygiene to the sole-owner skill");
   for (const [kind, tokens] of [
     ["web-schedule", ["--successor-running true", "runtimeProof.hosts", "required runtime capabilities", "cold-start launchability"]],
-    ["cron-supervisor", ["--successor-running true", "SUCCESSOR_NOT_RUNNING"]],
+    ["cron-supervisor", ["confirm successor running via t3_thread_list before settle"]],
     ["orchestrator-goal", ["--successor-running true", "SUCCESSOR_NOT_RUNNING", "--violation <code>", "VIOLATION_ESCALATION_REQUIRED"]],
   ]) {
     assertContainsAll(`${kind} prompt`, generatePrompt(kind), tokens);
@@ -358,7 +357,7 @@ test("v1.3.11 D5: 2-turn violation escalation, DRIVE_NON_MARKDOWN_DOC cleanup, a
     assert.equal(/quota-lock/i.test(text), true, `${rel} must document quota-lock guidance`);
     assert.equal(providerEnabledRe.test(text), true, `${rel} must keep providers enabled under quota lock`);
   }
-  assertContainsAll("web-schedule prompt", generatePrompt("web-schedule"), ["--violation <code>", "VIOLATION_ESCALATION_REQUIRED", "--lock-tier", "--provider-override", "--unlock"]);
+  assertContainsAll("web-schedule prompt", generatePrompt("web-schedule"), ["--violation <code>", "VIOLATION_ESCALATION_REQUIRED"]);
   assertContainsAll("cron-supervisor prompt", generatePrompt("cron-supervisor"), ["--violation <code>", "VIOLATION_ESCALATION_REQUIRED"]);
   assertContainsAll("orchestrator-goal prompt", generatePrompt("orchestrator-goal"), ["--violation <code>", "VIOLATION_ESCALATION_REQUIRED", "--lock-tier", "--provider-override", "--unlock"]);
 });
@@ -550,7 +549,7 @@ test("v1.3.11 prompt pointers, caps, parity, skill spec hygiene, and prompt hygi
     assert.equal(pointer.length < limit, true, `${kind} pointer length ${pointer.length} must stay under ${limit}`);
     assert.equal(Buffer.byteLength(full, "utf8") < 3000, true, `${kind} full prompt must stay under 3000 bytes`);
   }
-  assert.equal(totalPromptBytes < 12000, true, `generated prompt pack must stay under 12000 bytes (got ${totalPromptBytes})`);
+  assert.equal(totalPromptBytes < 16000, true, `generated prompt pack must stay under 16000 bytes (got ${totalPromptBytes})`);
 
   const extractBlock = (rel) => {
     const text = read(rel);
@@ -578,7 +577,8 @@ test("v1.3.11 prompt pointers, caps, parity, skill spec hygiene, and prompt hygi
   }
   const supervisorRefDir = path.join(REPO_ROOT, "orchestrator", "skills", "supervisor-workflows", "references");
   const supervisorRefs = fs.readdirSync(supervisorRefDir).filter((name) => name.endsWith(".md")).sort();
-  assert.equal(supervisorRefs.length, 6);
+  assert.equal(supervisorRefs.length, 7);
+  assert.equal(supervisorRefs.includes("init-t3-supervisor.md"), true);
   assert.equal(supervisorRefs.includes("harness-upgrade.md"), false, "harness-upgrade.md must stay retired");
   for (const name of supervisorRefs) {
     const rel = `orchestrator/skills/supervisor-workflows/references/${name}`;

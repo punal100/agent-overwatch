@@ -515,21 +515,23 @@ test("v1.3.4 release metadata, docs index, and tests wiring stay in sync", () =>
 test("v1.3.4 preserves verbatim operator words P01-P06, T3 shared MCP + lightweight operational guardrails, 20m T3 cron default, and verifier coverage", () => {
   const words = read("docs/reference/requirements/operator-words.md");
   assert.equal(Buffer.byteLength(words, "utf8") < 15 * 1024, true, "operator-words.md must stay under the 15 KB cap");
+  const archiveDir = path.join(PACKAGE_ROOT, "docs", "reference", "requirements", "operator-words-archive");
+  const allWords = [words, ...fs.readdirSync(archiveDir).filter((name) => name.endsWith(".md")).sort().map((name) => fs.readFileSync(path.join(archiveDir, name), "utf8"))].join("\n");
   for (const marker of ["P01", "P02", "P03", "P04", "P05", "P06"]) {
-    assert.equal(words.includes(marker), true, `operator-words.md must preserve ${marker}`);
+    assert.equal(allWords.includes(marker), true, `operator-words.md/archive must preserve ${marker}`);
   }
   assert.equal(
-    words.includes("the agent-overwatch should state in readme that T3 Should have mcp configured as well because opencode and atnigravity mcp cant be used form t3 relaibely"),
+    allWords.includes("the agent-overwatch should state in readme that T3 Should have mcp configured as well because opencode and atnigravity mcp cant be used form t3 relaibely"),
     true,
     "operator-words.md must preserve verbatim P04 text",
   );
   assert.equal(
-    words.includes("44 tools for `tinyfish` seems a bit too much, just need free stuff only\noption 2 then 1"),
+    allWords.includes("44 tools for `tinyfish` seems a bit too much, just need free stuff only\noption 2 then 1"),
     true,
     "operator-words.md must preserve verbatim P05 text",
   );
   assert.equal(
-    words.includes("`T3 Cron Supervisors` starts every 1 hour? it is supposed to check every 20 minutes, 1 hour is for web\nyes do so 1.3.4 and 1.3.5"),
+    allWords.includes("`T3 Cron Supervisors` starts every 1 hour? it is supposed to check every 20 minutes, 1 hour is for web\nyes do so 1.3.4 and 1.3.5"),
     true,
     "operator-words.md must preserve verbatim P06 text",
   );
@@ -609,21 +611,21 @@ test("v1.3.4 preserves verbatim operator words P01-P06, T3 shared MCP + lightwei
   ]);
 
   // P06: Dedicated T3 Cron defaults to 20m (1200000 ms), distinct from Gemini Web's 1-hour recurring floor.
-  assert.equal(DEFAULT_T3_CRON_INTERVAL_MIN, 20);
-  assert.equal(DEFAULT_T3_CRON_INTERVAL_MS, 1200000);
+  assert.equal(DEFAULT_T3_CRON_INTERVAL_MIN, 15);
+  assert.equal(DEFAULT_T3_CRON_INTERVAL_MS, 900000);
   const cronPrompt = generatePrompt("cron-supervisor");
   const cronPointer = buildPromptPointer("cron-supervisor", ".cache/briefs/cron-supervisor.md");
   assertContainsAll("cron-supervisor prompt", cronPrompt, [
-    "overwatch-cron-sweep",
-    "1200000",
-    "20-minute",
+    "Always-ON Single T3-Side Skeptical Supervisor",
+    "900000",
+    "15m",
     "freshSession: true",
-    "t3_thread_list(includeSubagents=true)",
-    "< 500",
+    "t3_thread_list(projectId=..., includeSubagents=true)",
+    "bindToCurrentThread: true",
     'mode: "steer"',
-    "never Main Orchestrator",
+    "never freshSession: true on Main Orchestrator",
   ]);
-  assertContainsAll("cron-supervisor pointer", cronPointer, ["1200000", "20 minutes"]);
+  assertContainsAll("cron-supervisor pointer", cronPointer, ["900000", "15m"]);
   assert.equal(cronPointer.length < 1500, true, `cron-supervisor pointer must stay under 1500 chars (got ${cronPointer.length})`);
   for (const rel of [
     "docs/how-to/t3-self-rotation-and-cron.md",
@@ -633,17 +635,14 @@ test("v1.3.4 preserves verbatim operator words P01-P06, T3 shared MCP + lightwei
     "harness/templates/AGENTS.md",
     "harness/templates/AGENTS.t3.md",
     "README.md",
-    RELEASE_REL,
-    "CHANGELOG.md",
   ]) {
     const content = readContent(rel);
-    assert.equal(content.includes("1200000"), true, `${rel} must specify 1200000 ms (20m) Dedicated T3 Cron default`);
-    if (rel !== RELEASE_REL && rel !== "CHANGELOG.md") {
-      assert.equal(content.includes("everyMs: 3600000"), false, `${rel} must not prescribe legacy everyMs: 3600000 for Dedicated T3 Cron`);
-    }
+    assert.equal(content.includes("900000"), true, `${rel} must specify 900000 ms (15m) Always-ON T3-Side Supervisor default`);
+    assert.equal(content.includes("everyMs: 3600000"), false, `${rel} must not prescribe legacy everyMs: 3600000 for Dedicated T3 Cron`);
   }
   assert.equal(read("orchestrator/workflows/scheduled-wakeup.md").includes("recurring 1-hour (minimum interval)"), true, "Gemini Web 1-hour recurring floor must remain intact");
   assert.equal(read("docs/how-to/web-supervision-schedule.md").includes("recurring 1-hour (minimum interval)"), true, "Gemini Web 1-hour recurring floor must remain intact");
 
+  assert.equal(read(RELEASE_REL).includes("1200000"), true, "historical v1.3.4 release notes must preserve the original 20m default record");
   assertContainsAll("scripts/verify-release.mjs", read("scripts/verify-release.mjs"), ['"web-handoff"']);
 });

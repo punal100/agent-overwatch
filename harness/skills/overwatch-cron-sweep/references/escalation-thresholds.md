@@ -58,7 +58,7 @@ Route each failure class by its primary symptom and keep the response proportion
 ## Steer Contract (`< 500` Chars)
 
 - One target: name the single active Main Orchestrator thread or lane; never spawn a colliding duplicate.
-- Symptom: state the verified issue in one line; doubt every PASS and cite live diffs, compiled test outputs, declared target-host execution, UI artifacts when UI exists, Default-ON wiring, Anti-Substitution (`PARTIAL`, never `DONE`), and newest `operator-words.md`.
+- Symptom: state the verified issue in one line; doubt every PASS and cite live diffs, compiled test outputs, declared target-host execution, visual/UI artifacts when UI exists, Default-ON wiring, Anti-Substitution (`PARTIAL`, never `DONE`), and newest `operator-words.md`.
 - Evidence: cite the command result or `file:line` that proves it.
 - Single action: give one executable instruction, not a menu.
 - Completion condition: state the observable result that ends the intervention.
@@ -73,3 +73,6 @@ STOP <symptom> at <file:line or command result>. <Single action>. Report <comple
 ## Quiet-Exit Rule
 
 When wakeup is ok, no threshold fired, model verification matches, and the Drive receipt is fresh, doubt every PASS with live evidence, send no steer, and exit with at most a compact delta-only OK receipt (`<= 12-15` lines) while keeping the repo clean/idle and reporting `ALL_MILESTONES_VERIFIED_IDLE` when all milestones verify green. Escalate to the operator only for a hard blocker such as expired auth, exhausted disk headroom, or a repeated failure loop; keep the 15m schedule active (`1 wakeup = 1 turn`).
+
+## Column-0 /goal Spawn Contract
+- EVERY spawned session (t3_thread_launch, delegate_task, rotations, 15m supervisors) starts column-0 `/goal ` (zero attachments/leading whitespace/BOM; pointer <=500 chars, <4,000 max) naming Objective, Target Files, Constraints, Completion Conditions; `delegate_task` omit role or pass role: "general" (non-general prepends `Act as ...` and breaks ^/goal), role rules inside /goal, `interactionMode: "plan"` for read-only; spawn without column-0 /goal = VIOLATION.

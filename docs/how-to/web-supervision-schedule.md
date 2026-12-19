@@ -53,7 +53,7 @@ node scripts/agent/overwatch.mjs prompt --kind web-schedule --repo . --json
 ## 6. Stop Cleanly
 
 1. When the milestone finishes or a human blocker is reached, pause or delete the schedule.
-2. Surface the blocker in the final wakeup reply; the ultra-minimal 3-tool profile has no separate notification tool.
+2. Surface the blocker in the final wakeup reply; the 2-tool Remote MCP profile (`run_command`, `write_file`; `read_image` disabled) has no separate notification tool.
 3. Record the final gate status, the successor handoff pointer, and the next action in `_handoff/HANDOFF.md`. Keep `HANDOFF.md` and (when project uses Drive/rclone) the raw `.md` Drive `INDEX.md` a strict `<=1-page pointer map` (never per-turn/per-release narrative logs) with a mandatory dedicated `docs/` folder, no native Google Docs/`.doc`/`.docx` agent-consumed text docs, no same-stem split formats, no `> 50 KB` monoliths or `> 25`-file research catch-alls, and confirm the read-only `drive-code-sync.mjs --audit-workspace --strict` (`rclone lsjson` only) is clean; route growing history into small single-purpose docs under `docs/releases/`, `docs/decisions/`, `research/<topic>/`, and `results/YYYY-MM-DD-<label>/`; `audit.maxLivingDocBytes` / `audit.livingDocs` flag over-limit docs.
 
 ## Related Guides

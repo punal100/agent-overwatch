@@ -1,6 +1,6 @@
 # Initialize the Always-ON Single T3-Side Supervisor
 
-Use when initializing T3-side supervision for one project. Keep one root-bound projectId-pinned always-ON supervisor thread per project, 15m default cadence, zero duplicates, and leave the Main Orchestrator untouched.
+Load the standing Skills (`pc-dev-workspace`, `t3-code-agent`, `project-drive-sync`, `supervisor-workflows`, `web-session-handoff`) and follow `t3-code-agent` for `mode: "steer"` and safe `t3_queue` drain rules. Use when initializing T3-side supervision for one project. Keep one root-bound projectId-pinned always-ON supervisor thread per project, 15m default cadence, zero duplicates, and leave the Main Orchestrator untouched.
 
 ## Preconditions
 
@@ -10,7 +10,7 @@ Use when initializing T3-side supervision for one project. Keep one root-bound p
 
 ## Procedure
 
-1. **Check for duplicates:** list scheduled tasks and threads in the pinned project. If a schedule already exists on the Main Orchestrator, a stale feature/chore worktree, or `freshSession: true` + `bindToCurrentThread: true` bound to anything except a dedicated root-bound supervisor thread, stop and report the conflict before registering another. Keep at most one always-ON supervisor schedule per project.
+1. **Check for duplicates:** list scheduled tasks and threads in the pinned project. If a schedule already exists on the Main Orchestrator, a stale feature/chore worktree, or `freshSession: true` + `bindToCurrentThread: true` bound to anything except a dedicated root-bound supervisor thread, stop and report the conflict before registering another. Keep at most one always-ON supervisor schedule per project. (never Main Orchestrator)
 2. **Write the standing playbook:** create gitignored `.cache/briefs/t3-supervisor.md` with the full always-ON 15m supervision playbook: root-bound scope, live checks, skeptical verification (doubt every PASS; inspect live diffs, compiled test outputs, real target-host execution when declared, UI/visual artifacts when UI exists, Default-ON wiring, Anti-Substitution `PARTIAL` never `DONE`, newest `operator-words.md`), zero-sleep/non-overlap discipline, allowed/forbidden actions, and anti-premature-completion rule.
 3. **Write minimal tick telemetry:** create gitignored `.cache/t3-supervisor/state.json` with fields `wakeups` (number, start `0`), `lastWakeupUtc` (null), `lastReviewedHead` (null), and `scheduledTaskId` (null). Update these fields every tick so `freshSession: true` has zero context rot; keep live project/thread/task ids out of tracked files.
 4. **Launch ONE root-bound supervisor thread:** call `t3_thread_launch` with pinned `projectId`, scoped title, explicit `modelSelection` matching the flexible lock, `workspaceStrategy: { type: "root" }` (never a stale feature/chore worktree), and a self-contained `/goal` message referencing `.cache/briefs/t3-supervisor.md` and `.cache/t3-supervisor/state.json`. Confirm it is `running` via `t3_thread_list(projectId=..., includeSubagents=true)`.
@@ -35,6 +35,8 @@ Use when initializing T3-side supervision for one project. Keep one root-bound p
 ## Verification Checklist
 
 - Exactly one root-bound, `projectId`-pinned supervisor thread with `workspaceStrategy: { type: "root" }`.
-- 15m interval (`everyMs: 900000`), continuous always-ON, `/goal`-prefixed wakeup prompt, `bindToCurrentThread: true` + `freshSession: true` on the supervisor thread only.
+- 15m interval (`everyMs: 900000`), continuous always-ON, `/goal`-prefixed wakeup prompt, `bindToCurrentThread: true` + `freshSession: true` on the supervisor thread only, never Main Orchestrator.
 - `.cache/briefs/t3-supervisor.md` and `.cache/t3-supervisor/state.json` exist and are gitignored.
 - Main Orchestrator untouched and never bound to `freshSession: true`; zero duplicate schedules; zero `Start-Sleep`/`t3_thread_wait` loops.
+
+- **Column-0 `/goal` on EVERY spawned session:** `t3_thread_launch`, `delegate_task`, rotations, and 15m supervisors must start at column 0 with `/goal ` (zero attachments/leading whitespace; pointer `<= 500` chars, `< 4,000` max) naming Objective, Target Files, Constraints, Completion Conditions; `delegate_task` omit `role` or pass `role: "general"` so T3 does not prepend `Act as the <role> sub-agent...` and break `^/goal`; put role rules inside `/goal`, keep `interactionMode: "plan"` for read-only reviewers; flag spawning without column-0 `/goal ` as `VIOLATION`.

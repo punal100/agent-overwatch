@@ -48,3 +48,6 @@ Use the same command, environment, and sample size for both sides. Keep the tabl
 - Report `status`, `files` created or modified, test commands with exit codes, the optional performance table, fresh-artifact result, commit SHA, and any blockers or residual risks.
 - Keep the handback concise (`<= 12-15` lines in chat, `<= 20`-line handoff in `_handoff/HANDOFF.md`) and link every artifact by repository-relative path.
 - Mention follow-up work explicitly as a recommendation, never as already completed.
+
+## Column-0 /goal Spawn Contract
+- EVERY spawned session (t3_thread_launch, delegate_task, rotations) starts column-0 `/goal ` (zero attachments/leading whitespace/BOM; pointer <=500 chars, <4,000 max) naming Objective, Target Files, Constraints, Completion Conditions; `delegate_task` omit role or pass role: "general" (non-general prepends `Act as ...` and breaks ^/goal), role rules inside /goal; spawn without column-0 /goal = VIOLATION.

@@ -570,11 +570,42 @@ export function verifyReleaseIntegrity({
         "ARTIFACT_SHA_MISMATCH",
         "INPUT_TREE_CHANGED",
         "SOURCE_NEWER_THAN_ARTIFACT",
-        "20m",
-        "everyMs: 1200000",
-        "Dedicated T3 Cron Supervisor",
-        "OFF by default",
-        "opt-in",
+        "P29",
+        "P30",
+        "mtimeDriftOnly",
+        "strictMtime",
+        "--strict-mtime",
+        "gitlink",
+        "submodule",
+        "lstat",
+        "stream-hash",
+        "4 MiB",
+        "HTTP 530",
+        "Error 1033",
+        "cloudflared",
+        "30-60s",
+        "Always-ON Single T3-Side Skeptical Supervisor",
+        "15m",
+        "everyMs: 900000",
+        "seven semantic",
+        "init-t3-supervisor",
+        "column-0 /goal",
+        "delegate_task",
+        "role trap",
+        "role omitted or general",
+        "VIOLATION",
+        "2-tool",
+        "run_command",
+        "write_file",
+        "read_image disabled",
+        "exact image filename(s)",
+        "Drive path(s)",
+        "paste into chat",
+        "never base64-stream",
+        "summary.md",
+        "results/",
+        "operator image-paste",
+        "20-prompt",
         "SESSION_ROTATION_REQUIRED",
         "RESEARCH_STALE",
         "sessionActive",
@@ -598,8 +629,6 @@ export function verifyReleaseIntegrity({
         "overwatch.mjs",
         "agent-harness",
         "supervisor-workflows",
-        "harness-upgrade.md",
-        "six semantic",
         "de-hardcode",
         "runtimeProof",
         "enabled: false",
@@ -669,7 +698,7 @@ export function verifyReleaseIntegrity({
         errors.push(`Undocumented DEFAULT_HARNESS_CONFIG key "${key}" in docs/reference/configuration.md.`);
       }
     }
-    for (const key of ["maxAgentsMdBytes", "maxLivingDocBytes", "livingDocs", "maxSkillLines", "maxSkillBytes", "customChecks", "allowRules", "ignorePathRegexes", "operatorWordsPath", "archiveDir", "requirementDir", "goalPromptsPath", "defaultOnWiring", "include", "exclude", "allowPatterns", "DEFAULT_ON_WIRING_VIOLATION", "default-on-allow", "runtimeProof", "hosts", "requireAccelerator", "requiredRuntimes", "minGpuUtilizationPercent", "proofPath", "maxProofAgeHours", "RUNTIME_PROOF_MISSING", "RUNTIME_PROOF_INVALID", "RUNTIME_PROOF_MISSING_HOST", "RUNTIME_PROOF_STALE", "RUNTIME_ACCELERATOR_UNLINKED", "RUNTIME_GPU_IDLE", "RUNTIME_CPU_FALLBACK", "lockedTier", "providerOverride", "repo-local-lock", "MODEL_TIER_LOCKED", "MODEL_TIER_UNLOCKED", "SUCCESSOR_NOT_RUNNING", "VIOLATION_ESCALATION_REQUIRED", "violationStreak", "violationCode", "buildGateScripts", "cmakeGateScripts", "forbiddenArtifactExts", "deprecated alias", "generic runtime capabilities", "no GPU assumptions", "fresh-artifact", "--artifact", "--stamp", "--write", "--exclude", "FRESH_ARTIFACT_OK", "BUILD_STAMP_MISSING", "BUILD_STAMP_INVALID", "ARTIFACT_MISSING", "ARTIFACT_SHA_MISMATCH", "INPUT_TREE_CHANGED", "SOURCE_NEWER_THAN_ARTIFACT", "FRESH_ARTIFACT_INVALID_ARGS", "FRESH_ARTIFACT_ERROR", ".cache/build-stamp.json", "inputTreeHash", "git ls-files", "tracked-source mtime <= binary mtime", "never walk gitignored paths", "HEAD SHA"]) {
+    for (const key of ["maxAgentsMdBytes", "maxLivingDocBytes", "livingDocs", "maxSkillLines", "maxSkillBytes", "customChecks", "allowRules", "ignorePathRegexes", "operatorWordsPath", "archiveDir", "requirementDir", "goalPromptsPath", "defaultOnWiring", "include", "exclude", "allowPatterns", "DEFAULT_ON_WIRING_VIOLATION", "default-on-allow", "runtimeProof", "hosts", "requireAccelerator", "requiredRuntimes", "minGpuUtilizationPercent", "proofPath", "maxProofAgeHours", "RUNTIME_PROOF_MISSING", "RUNTIME_PROOF_INVALID", "RUNTIME_PROOF_MISSING_HOST", "RUNTIME_PROOF_STALE", "RUNTIME_ACCELERATOR_UNLINKED", "RUNTIME_GPU_IDLE", "RUNTIME_CPU_FALLBACK", "lockedTier", "providerOverride", "repo-local-lock", "MODEL_TIER_LOCKED", "MODEL_TIER_UNLOCKED", "SUCCESSOR_NOT_RUNNING", "VIOLATION_ESCALATION_REQUIRED", "violationStreak", "violationCode", "buildGateScripts", "cmakeGateScripts", "forbiddenArtifactExts", "deprecated alias", "generic runtime capabilities", "no GPU assumptions", "fresh-artifact", "--artifact", "--stamp", "--write", "--exclude", "--strict-mtime", "FRESH_ARTIFACT_OK", "BUILD_STAMP_MISSING", "BUILD_STAMP_INVALID", "ARTIFACT_MISSING", "ARTIFACT_SHA_MISMATCH", "INPUT_TREE_CHANGED", "SOURCE_NEWER_THAN_ARTIFACT", "FRESH_ARTIFACT_INVALID_ARGS", "FRESH_ARTIFACT_ERROR", ".cache/build-stamp.json", "inputTreeHash", "git ls-files", "tracked-source mtime <= binary mtime", "never walk gitignored paths", "HEAD SHA", "mtimeDriftOnly", "strictMtime", "gitlink", "submodule", "lstat", "stream", "4 MiB"]) {
       if (!cfgDoc.includes(key)) {
         errors.push(`Undocumented nested config key "${key}" in docs/reference/configuration.md.`);
       }
@@ -965,9 +994,12 @@ export function verifyReleaseIntegrity({
       if (raw.charCodeAt(0) === 0xFEFF) errors.push(`${rel} contains a UTF-8 BOM.`);
       if (raw.length > 0 && !raw.endsWith("\n")) errors.push(`${rel} missing final newline.`);
       const lines = raw.replace(/\r\n/g, "\n").split("\n");
+      const allowVerbatimTrailingWhitespace = rel === "docs/reference/requirements/operator-words.md";
       for (let i = 0; i < lines.length; i++) {
         if (/[ \t]+$/.test(lines[i])) {
-          errors.push(`${rel}:${i + 1} contains trailing whitespace (.editorconfig violation).`);
+          if (!allowVerbatimTrailingWhitespace) {
+            errors.push(`${rel}:${i + 1} contains trailing whitespace (.editorconfig violation).`);
+          }
           break;
         }
       }

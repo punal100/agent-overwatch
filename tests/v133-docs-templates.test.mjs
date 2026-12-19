@@ -78,11 +78,12 @@ test("v1.3.3 managed AGENTS templates keep valid managed blocks and codify every
     assert.equal(block.version, pkg.version, `${rel} managed block version must track package.json atomically`);
     assert.match(text, /## Project-Specific Rules/, `${rel} must preserve the project-owned section`);
 
-    assert.match(text, /Dedicated T3 Cron Supervisor/, `${rel} must define the Dedicated T3 Cron Supervisor`);
+    assert.match(text, /Always-ON 15m Single T3-Side Supervisor/, `${rel} must define the Always-ON 15m Single T3-Side Supervisor`);
     assert.match(text, /t3_thread_list/, `${rel} must discover the orchestrator with t3_thread_list`);
-    assert.match(text, /everyMs: 1200000/, `${rel} must keep the opt-in 20m cron interval`);
-    assert.match(text, /OFF by default/, `${rel} must keep opt-in cron OFF by default`);
-    assert.match(text, /<= 40/, `${rel} must cap HANDOFF.md at 40 lines`);
+    assert.match(text, /everyMs: 900000/, `${rel} must keep the 15m supervisor interval`);
+    assert.match(text, /never Main Orchestrator/, `${rel} must never bind the supervisor to the Main Orchestrator`);
+    assert.match(text, /ALL_MILESTONES_VERIFIED_IDLE/, `${rel} must report ALL_MILESTONES_VERIFIED_IDLE`);
+    assert.match(text, /column-0 `\/goal `/, `${rel} must mandate column-0 /goal on every spawn`);
     assert.match(text, /modelSelection/, `${rel} must gate explicit modelSelection`);
     assert.match(text, /orchestrator_capabilities/, `${rel} must resolve models from orchestrator_capabilities`);
     assert.match(text, /<=3/, `${rel} must keep the bounded parallel worktree budget`);
@@ -93,8 +94,8 @@ test("v1.3.3 managed AGENTS templates keep valid managed blocks and codify every
     assert.match(text, /STUB/, `${rel} must detect STUB requirement markers`);
     assert.match(text, /DEFERRED/, `${rel} must detect DEFERRED requirement markers`);
     assert.match(text, /prompt --kind/, `${rel} must reference overwatch.mjs prompt --kind`);
-    assert.match(text, /session-record/, `${rel} must reference overwatch.mjs session-record`);
-    assert.match(text, /successor-running true/, `${rel} must confirm successor running before settle`);
+    assert.match(text, /confirm successor `running`/, `${rel} must confirm successor running before settle`);
+    assert.match(text, /before settle/, `${rel} must confirm successor running before settle`);
     assert.match(text, /Start-Sleep/, `${rel} must forbid Start-Sleep polling`);
   }
 
@@ -126,7 +127,7 @@ test("v1.3.3 supervision docs never prescribe bindToCurrentThread + freshSession
       if (!/bindToCurrentThread/.test(fileLines[i])) continue;
       if (!BIND_MARKER_RE.test(fileLines[i])) offenders.push(`${rel}:${i + 1}`);
     }
-    assert.match(text, /Dedicated T3 Cron Supervisor/, `${rel} must point schedule ownership at the Dedicated T3 Cron Supervisor`);
+    assert.match(text, /Always-ON 15m Single T3-Side (?:Supervisor|Skeptical Supervisor)|Always-ON Single T3-Side/i, `${rel} must point schedule ownership at the Always-ON 15m T3-Side Supervisor`);
   }
   assert.deepEqual(offenders, [], `these lines prescribe the forbidden orchestrator binding: ${offenders.join(", ")}`);
 });
@@ -135,14 +136,16 @@ test("v1.3.3 mechanical thresholds, explicit modelSelection, and the 25m watchdo
   for (const rel of ["harness/templates/AGENTS.md", "harness/templates/AGENTS.t3.md"]) {
     const text = readContent(rel);
     for (const token of [
-      "Dedicated T3 Cron Supervisor",
-      "everyMs: 1200000",
-      "OFF by default",
+      "Always-ON 15m Single T3-Side Supervisor",
+      "everyMs: 900000",
+      "never Main Orchestrator",
+      "ALL_MILESTONES_VERIFIED_IDLE",
+      "column-0 `/goal `",
       "t3_thread_list",
       "modelSelection",
       "orchestrator_capabilities",
-      "session-record --successor-running true",
-      "SUCCESSOR_NOT_RUNNING",
+      "confirm successor `running`",
+      "before settle",
       "Start-Sleep",
       "t3_thread_wait",
       "polling loops",
@@ -452,7 +455,7 @@ test("v1.3.3 keeps the release-bump boundary intact for the release stage", () =
   const pkg = JSON.parse(read("package.json"));
   assert.match(pkg.version, /^\d+\.\d+\.\d+$/, "package.json keeps a valid SemVer release version");
   assert.equal(readme.includes(`v${pkg.version}`), true, "README badge/tag must still match the shipped package version");
-  assert.match(readme, /Dedicated T3 Cron Supervisor/, "README must document the Dedicated T3 Cron Supervisor");
+  assert.match(readme, /Always-ON 15m Single T3-Side Supervisor/, "README must document the Always-ON 15m Single T3-Side Supervisor");
   assert.match(readme, /prompt --kind/, "README must document prompt --kind");
   assert.match(read("examples/README.md"), /inbox-watchdog\.mjs/, "examples/README.md must keep the inbox-watchdog compatibility note");
 });

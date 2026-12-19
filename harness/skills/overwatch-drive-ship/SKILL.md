@@ -29,6 +29,10 @@ Use only during explicit milestone/release Drive closeout or sync triage. Never 
 - Classify failures into one of three classes before retrying: quota/rate-limit, auth/config, or transient/network. Match the exact error text and follow the decision matrix in the reference; never merge classes or bare-retry a non-retryable error.
 - Preserve receipts and evidence in the handoff; report head, file count, receipt action, and remaining warnings in a `<= 12-15` line delta without credentials or private paths.
 
+## Column-0 /goal Spawn Contract
+
+- EVERY spawned session (`t3_thread_launch`, `delegate_task`, rotations, 15m supervisors) starts column-0 `/goal ` (zero attachments/leading whitespace; pointer `<= 500` chars, `< 4,000` max) naming Objective, Target Files, Constraints, Completion Conditions; `delegate_task` omit `role` or pass `role: "general"` (non-general prepends `Act as ...` and breaks `^/goal`), role rules inside `/goal`, keep `interactionMode: "plan"` for read-only reviewers; spawn without column-0 `/goal ` = `VIOLATION`.
+
 ## References
 
 - [`references/drive-error-classification.md`](references/drive-error-classification.md) - Contains the 3-way error decision matrix, sync receipt schema, multi-machine lock safety rules, workspace audit finding notes, and milestone-only cold-start/runtime sign-off reminders; load when a sync fails, an audit finding or receipt/dedupe check needs interpretation, or lock contention must be resolved.
