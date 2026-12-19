@@ -32,7 +32,7 @@ Per-session /goal (mandatory)
 - Target Worktree/Files: <WORKTREE_OR_PATHS>
 - Hard Constraints: <CONSTRAINTS>
 - Completion Evidence: <COMMANDS_OR_CHECKS_THAT_MUST_PASS>
-Use native /goal <Instructions> for Antigravity, [/goal](slashCommand;goal) <Instructions> when rotating through ConversationService, and this structured Session /goal block for OpenCode or any provider that does not expand a leading /goal.
+T3 Code natively supports /goal on OpenCode, Codex, and Claude: prefix /goal <pointer> (<=500 chars, <4,000 max) with Objective, Target Files, Constraints, Completion Conditions; keep one run across /goal pause, /goal resume, /goal clear. Antigravity uses native /goal <Instructions>; rotations through ConversationService use [/goal](slashCommand;goal) <Instructions>.
 
 Use @t3-code-agent as the cockpit and @pc-dev-workspace for host-level operations only.
 

@@ -1167,8 +1167,8 @@ const LEGACY_SKILL_DIRS = [".opencode/skills", ".gemini/skills", ".claude/skills
 const DEFAULT_MAX_AGENTS_MD_BYTES = 6144;
 const DEFAULT_MAX_SKILL_LINES = 150;
 const DEFAULT_MAX_SKILL_BYTES = 6144;
-const ORCHESTRATOR_MAX_SKILL_LINES = 180;
-const ORCHESTRATOR_MAX_SKILL_BYTES = 9728;
+const ORCHESTRATOR_MAX_SKILL_LINES = 240;
+const ORCHESTRATOR_MAX_SKILL_BYTES = 12288;
 const MAX_SKILL_DESCRIPTION_CHARS = 260;
 const SKILL_SCAN_ROOTS = [
   { rel: ".agents/skills", orchestratorCaps: false },

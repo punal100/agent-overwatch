@@ -1484,9 +1484,7 @@ test("v1.3.7 templates, workflows, skills, and Diataxis docs stay synced and ven
     assert.equal(text.trim().length > 0, true, `${rel} must stay non-empty`);
     assertContainsAll(rel, text, tokens);
     const lower = text.toLowerCase();
-    const forbiddenForFile = rel === "docs/how-to/upgrade-prompts.md"
-      ? forbiddenSlugs.filter((slug) => slug !== "deepseek")
-      : forbiddenSlugs;
+    const forbiddenForFile = forbiddenSlugs;
     for (const slug of forbiddenForFile) {
       assert.equal(lower.includes(slug), false, `${rel} must not contain vendor/model slug ${slug}`);
     }

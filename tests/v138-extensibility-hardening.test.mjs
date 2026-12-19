@@ -1712,9 +1712,7 @@ test("v1.3.8 supervisor templates, skills, scheduled-wakeup, recovery Scenario 1
       }
     }
     const lower = text.toLowerCase();
-    const forbiddenSlugs = rel === "docs/how-to/upgrade-prompts.md"
-      ? ["neon", "hydrogen", "gemini-4"]
-      : ["neon", "hydrogen", "deepseek", "gemini-4"];
+    const forbiddenSlugs = ["neon", "hydrogen", "deepseek", "gemini-4"];
     for (const slug of forbiddenSlugs) {
       assert.equal(lower.includes(slug), false, `${rel} must not contain vendor/model slug "${slug}"`);
     }

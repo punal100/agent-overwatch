@@ -7,7 +7,7 @@ T3 Code cockpit (`cockpit: "t3"`, `t3.mode: "mcp"`); project rules untouched. St
 
 - Precedence: `docs/reference/requirements/operator-words.md` > project `AGENTS.md` & `<repo>/.agents/skills/` > global `~/.agents/skills/` > generic defaults. Read `operator-words.md`; record human directives verbatim via `record-prompt.mjs`; commit `docs(requirements): record P<NN> verbatim operator directive` before edits; human-only `< 15 KiB`, no AI prose, scaffold if missing; no magic numbers.
 - Models: `node scripts/agent/overwatch.mjs models --repo . --tier <orchestrator|bulk|verifier-high|verifier-bulk|cron> --json` -> `modelSelection` (`MODEL_TIER_UNRESOLVED`; `--verify` -> `MODEL_TIER_MISMATCH`; `OVERWATCH_MODEL_CRON` + untracked `.agent-harness.local.json` override). Never guess models or commit model slugs; `orchestrator_capabilities` = reachability only; never disable model providers.
-- Read `docs/progress/GOAL.md`, `docs/progress/TODO.md`, `_handoff/HANDOFF.md`; `agent-overwatch skills sync` fills `~/.agents/skills/`; `overwatch.mjs prompt --kind <...> --brief-out .cache/briefs/<lane>.md`.
+- Read `docs/progress/GOAL.md`, `docs/progress/TODO.md`, `_handoff/HANDOFF.md`; `agent-overwatch skills sync` fills `~/.agents/skills/`; `overwatch.mjs prompt --kind <...> --brief-out .cache/briefs/<lane>.md`. T3 `/goal` is native on OpenCode/Codex/Claude: prefix `/goal <pointer>` (<=500 chars, <4,000 max; pause/resume/clear); Antigravity rotations use `[/goal](slashCommand;goal) <Instructions>`.
 
 ## Lean Fast-Ship Rules
 
