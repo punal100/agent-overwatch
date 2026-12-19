@@ -7,3 +7,9 @@
 ```text
 Issues i noticed 1. Web Schedule wake up is hyper focused(the prompt inside schedule wake is also outdated) instead of being generic, hence details are lost, None of the Web Skill(there is only 3 Skills it is not that much anyway) not being fully followed 2. session self churning and rotation did not even happen, our custom cron job either is not being used or being ignored 3. parallel sessions multiple work trees and mainly the skeptical, verification, audit etc session Stacks in T3 as well as web are not being Done, batantely ignored this is massive downgrade from the previous 1.2.0 version, the only issue with that version was Flakely juggeling, but it still proved to be much better you follow the Skills now Do multi Stage plan for the next v1.3.3, handoff to the same T3 Session ask it to churn in multi stuff Atlest you follow the Skills
 ```
+
+### P02 (2026-12-14 09:58 UTC) — v1.3.3 anti-parroting & web custom instructions directive
+
+```text
+Add anti-parroting with a MANDATORY PRE-RESPONSE GATE (ZERO-PARROT) and a 1-line `Verified against:` header, plus widened casual-prompt triggers (project/dataset/asset/requirement/status) across all 3 bundled Web skills (`pc-dev-workspace`, `project-drive-sync`, `t3-code-agent`). Add a drop-in vendor-neutral Web AI custom instructions template (`orchestrator/workflows/web-custom-instructions.md` + `overwatch.mjs prompt --kind web-instructions`) with 3 concise numbered rules only: 1. Zero-Parrot/Verify-First with a 1-line `Verified against:` header; 2. Always Load Project Skills on casual project/dataset/requirement/status prompts; 3. Superseded Terms & Hard Violations — newest `operator-words.md` wins, flag violations like `freshSession: true` on Main Orchestrator directly as `VIOLATION`. Omit platform-specific mode names ("Chat/Tasks") to avoid host policy filters.
+```

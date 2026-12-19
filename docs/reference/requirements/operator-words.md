@@ -13,12 +13,6 @@ Rank-1 authority for this repository (`< 15 KB` active cap; older entries auto-a
 
 ## Active Directives
 
-### P02 (2026-12-14 09:58 UTC) — v1.3.3 anti-parroting & web custom instructions directive
-
-```text
-Add anti-parroting with a MANDATORY PRE-RESPONSE GATE (ZERO-PARROT) and a 1-line `Verified against:` header, plus widened casual-prompt triggers (project/dataset/asset/requirement/status) across all 3 bundled Web skills (`pc-dev-workspace`, `project-drive-sync`, `t3-code-agent`). Add a drop-in vendor-neutral Web AI custom instructions template (`orchestrator/workflows/web-custom-instructions.md` + `overwatch.mjs prompt --kind web-instructions`) with 3 concise numbered rules only: 1. Zero-Parrot/Verify-First with a 1-line `Verified against:` header; 2. Always Load Project Skills on casual project/dataset/requirement/status prompts; 3. Superseded Terms & Hard Violations — newest `operator-words.md` wins, flag violations like `freshSession: true` on Main Orchestrator directly as `VIOLATION`. Omit platform-specific mode names ("Chat/Tasks") to avoid host policy filters.
-```
-
 ### P03 (2026-12-14) — v1.3.4 web session handoff directive
 
 ```text
@@ -245,4 +239,19 @@ yes and if required patch the skills here
 check the google docs for the other projects you will get more idea about the new /goal thing and always ON Single supervisor per Project t3 Side, this method is good, see current sessions you wil understand
 yes,
 small note, there wil be no afk session, just supervision session roughly eveyr 15 minutes default, so some skill to initialize it, the /goal prompt it uses is also good, infact great
+```
+
+### P29 (2026-12-19 11:00 UTC) — v1.4.0 P29 mandatory column-0 /goal on every spawned session directive
+
+```text
+i also noticed sessions that were created lacks /goal 
+/goal is most important, to make sure things dont go out of the goal, every session that is spawned should have /goal similar to how the supervision session has /goal
+```
+
+### P30 (2026-12-19 11:00 UTC) — v1.4.0 P30 2-tool Remote MCP profile and operator image-paste workflow directive
+
+```text
+small note
+Read_Image does not work, so i disabled it,
+for the web agent to view images, i need to paste it in the chat, and for that agent has to ask me which images to paste from google drive
 ```
