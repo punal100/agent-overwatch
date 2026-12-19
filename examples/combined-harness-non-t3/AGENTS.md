@@ -15,7 +15,7 @@ Standing instructions for a repository driven by OpenCode plus Antigravity (or a
 
 - Every new, dispatched, companion, audit, or rotated session in either harness opens with its own `/goal`: Objective, Target Worktree/Files, Hard Constraints, and Evidence-Backed Completion Conditions. Never use an open-ended prompt.
 - **Antigravity (interactive or operator-attended):** native `/goal <Instructions>`; when rotating through Antigravity's `ConversationService` helper use `[/goal](slashCommand;goal) <Instructions>`.
-- **OpenCode and other harnesses that do not expand a leading `/goal`:** open with a structured `Session /goal` block (Objective, Scope, Constraints, Completion Evidence), or invoke a registered command through `session.command` when configured.
+- **T3 Code /goal and legacy direct dispatch:** T3 Code natively supports `/goal` on OpenCode, Codex, and Claude with prefix `/goal <pointer>` (<=500 chars, <4,000 max; Objective, Target Files, Constraints, Completion Conditions; `/goal pause|resume|clear`); Antigravity rotations use `[/goal](slashCommand;goal) <Instructions>`. Outside T3, open a structured goal block (Objective, Scope, Constraints, Completion Evidence) or invoke a registered command through `session.command` when configured.
 - Record major numbered goals with `node scripts/agent/record-prompt.mjs --kind goal`. Never mark a `/goal` complete before its verification commands exit `0`.
 
 ## Cross-Harness Packet Bridge

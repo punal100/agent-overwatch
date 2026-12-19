@@ -281,7 +281,7 @@ test("v1.4.0 release metadata: package/version, release notes, changelog, indexe
   assert.equal(upgrade.includes("## v1.4.0 Upgrade Notes"), true);
   assert.equal(upgrade.indexOf("## v1.4.0 Upgrade Notes") < upgrade.indexOf("## v1.3.11 Upgrade Notes"), true);
   for (const token of [
-    "Claude/DeepSeek",
+    "stack-agnostic defaults",
     "runtimeProof",
     "declared hosts",
     "enable it only if",
