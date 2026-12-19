@@ -421,7 +421,7 @@ export const SUBCOMMAND_HELP = {
   },
   wakeup: {
     commandPrefix: "node scripts/agent/overwatch.mjs",
-    purpose: "One-shot supervision status sweep (T3 MCP-first sessions, git, worktrees, disk, docs, Drive, and sessionHealth) for the Dedicated T3 Cron Supervisor.",
+    purpose: "One-shot supervision status sweep (T3 MCP-first sessions, git, worktrees, disk, docs, Drive, and sessionHealth) for the Always-ON 15m Single T3-Side Supervisor.",
     usage: "[--repo|--target <dir>] [--json] [--strict] [--redact-paths] [--min-free-gib <N>]",
     options: [
       ...GLOBAL_OPTIONS,
@@ -456,7 +456,7 @@ export const SUBCOMMAND_HELP = {
       "  web-schedule          Standing Web Supervision Schedule tick checklist",
       "  web-instructions      Vendor-neutral Web AI custom instructions (3 rules)",
       "  web-handoff           Pointer-only manual session handoff prompt (<= 20 lines)",
-      "  cron-supervisor       Dedicated T3 Cron Supervisor thread prompt",
+      "  cron-supervisor       Always-ON 15m Single T3-Side Skeptical Supervisor thread prompt",
       "  orchestrator-goal     Thin Main Orchestrator goal prompt",
       "  worker-slice          Single-writer isolated worktree slice prompt",
       "  adversarial-verifier  Read-only skeptical verifier prompt",
@@ -478,8 +478,8 @@ export const SUBCOMMAND_HELP = {
       { flag: "--started-at <iso>", description: "Session start timestamp (ISO 8601)." },
       { flag: "--run-count <n>", description: "Completed run count." },
       { flag: "--item-count <n>", description: "Consumed item count." },
-      { flag: "--cron-runs <n>", description: "Completed dedicated cron supervisor run count (non-negative integer)." },
-      { flag: "--cron-items <n>", description: "Consumed dedicated cron supervisor item count (non-negative integer)." },
+      { flag: "--cron-runs <n>", description: "Completed single T3-side supervisor run count (non-negative integer)." },
+      { flag: "--cron-items <n>", description: "Consumed single T3-side supervisor item count (non-negative integer)." },
       { flag: "--active-workers <n>", description: "Active worker count." },
       { flag: "--active-verifiers <n>", description: "Active verifier count." },
       { flag: "--worker-idle-min <name:min>", description: "Repeatable or comma-separated worker idle minutes." },

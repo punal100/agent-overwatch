@@ -1,29 +1,39 @@
 ---
 name: overwatch-cron-sweep
-description: Use when running an opted-in dedicated 20-minute cron supervisor sweep for wakeup health, stalls, queue hygiene, model drift, rotation cutoffs, and Drive freshness.
+description: Use when running the Always-ON 15m Single T3-Side Skeptical Supervisor tick for wakeup health, skepticism, stalls, queue hygiene, model drift, rotation, and Drive freshness.
 ---
-# Overwatch Cron Sweep
+# Overwatch Single T3-Side Supervisor
 
-Run one compact Dedicated T3 Cron Supervisor tick from the repository root when the operator has explicitly opted in. The dedicated 20m cron (`everyMs: 1200000`, `freshSession: true`) is OFF by default and enabled only for explicit unattended/overnight opt-in; never auto-schedule it, and never run it on the Main Orchestrator. Keep the recurring prompt a short skill pointer and let this skill own the sweep.
+Run one compact tick of the **Always-ON 15m Single T3-Side Skeptical Supervisor** on its own root-bound thread per project: 15m default (`everyMs: 900000`), always-ON, no fixed expiry unless operator adds one. Keep wakeup a `/goal` skill pointer; this skill owns the tick.
 
-## Sweep Procedure
+## Thread, Schedule & State
 
-- **Cron model tier:** resolve the sweep model with `node scripts/agent/overwatch.mjs models --repo . --tier cron --json` and pass that `modelSelection` verbatim; local overrides live in gitignored `.agent-harness.local.json`. Quota-lock via `models --lock-tier <bulk|...>` / `--provider-override <spec>` / `--unlock`, keeping providers enabled; never commit model slugs. Reserve high-reasoning/xhigh tiers for escalations, UI/visual reviews, and milestone/release audits.
-- **Wakeup & thread discovery:** run `node scripts/agent/overwatch.mjs wakeup --repo . --strict --redact-paths --json`; call `t3_thread_list(projectId=..., includeSubagents=true, limit=20)` once in the locked project (use `allProjects=true` only for an explicit cross-project fleet view). Zero `Start-Sleep`/`t3_thread_wait` polling loops: inspect once, steer once when actionable, and exit.
-- **Frozen telemetry suppression:** when `sessionHealth.sessionActive` is false (`frozenTelemetry: true`), ignore stale local telemetry that would emit false `SESSION_ROTATION_REQUIRED` or `RESEARCH_STALE` warnings because no session is active. Keep actionable warnings such as `STALE_QUEUE_CALLBACKS` and `CRON_HIJACK_RISK`; rotate only when a live session is active.
-- **Model drift:** when `sessionHealth` records `modelTier` and `actualModel`, run `models --repo . --verify --tier <tier> --actual <spec> --json`; resolve `MODEL_TIER_MISMATCH` or `MODEL_TIER_UNRESOLVED` with `models --tier <tier> --json`.
-- **Inner-loop scope:** routine ticks check inner-loop health only (targeted tests green, privacy-clean tree, verbatim `operator-words.md`, `.cache/briefs/` cleanup, fresh receipts). Heavy `audit --strict`, `doctor --strict`, Diataxis, and Drive workspace scans run ONLY at explicit milestone/release, never per tick or per commit.
-- **Telemetry & thresholds:** update with `session-record --repo . --cron-runs <n> --cron-items <n> --json`. Rotate the cron thread at `>= 100` runs or `>= 1,500` items (`CRON_ROTATION_DUE`): write handoff, launch successor, confirm `running` via `t3_thread_list` (`session-record --successor-running true`, `SUCCESSOR_NOT_RUNNING`), recreate the task. Track stall (`>= 25 min`), age `>= 150 min`, `>= 800` items, `>= 30` runs, `SESSION_COMPACTED`, `STALE_QUEUE_CALLBACKS` (`queuedStaleCount > 0`), duplicate writers or stale worktrees, and Drive receipt lag tiers (`DRIVE_CODE_MIDWAVE_LAG` advisory when clean `< 6h`, `DRIVE_CODE_STALE_HEAD` at `>= 6h`, `DRIVE_CODE_RECEIPT_STALE` at `>= 24h`).
-- **No mid-wave rotation:** while child workers are running, drain the active wave first and do not rotate mid-wave. Confirm the successor is `running` before settle, and escalate a same `VIOLATION` across 2 consecutive turns via `session-record --violation <code>` (`VIOLATION_ESCALATION_REQUIRED`) to a bounded cleanup worker instead of re-reporting.
-- **Milestone/release claims only:** verify declared-host runtime proof (`runtimeProof.hosts`/required runtime capabilities, every declared host on target without silent local or degraded fallback, fail closed on `RUNTIME_CPU_FALLBACK`), Never-Blame-Input raw artifacts, and cold-start launchability (real end-to-end startup/execution for the project type; fresh UI/output when UI exists) when a tick touches a milestone/release claim.
+- **One supervisor thread per project:** bind strictly to repo root (`workspaceStrategy: { type: "root" }`, never stale feature/chore worktree); keep one root-bound projectId-pinned thread per project; pin `projectId` on `t3_thread_list(projectId=..., includeSubagents=true)`; keep `allProjects=true` disabled.
+- **Supervisor-thread-only:** `schedule_task` `{ type: "interval", everyMs: 900000 }` with `bindToCurrentThread: true` + `freshSession: true` on the supervisor thread ONLY; never bind `freshSession: true` to the Main Orchestrator. Prefix wakeup prompt with `/goal ...` (`< 4,000` chars; full prompt `< 3,000` bytes) so T3/OpenCode/Codex/Claude keeps one run open across internal tool continuations.
+- **`.cache/` split:** standing playbook `.cache/briefs/t3-supervisor.md`; minimal telemetry `.cache/t3-supervisor/state.json` (`wakeups`, `lastWakeupUtc`, `lastReviewedHead`, `scheduledTaskId`); update every tick; live ids stay untracked.
+- **Flexible model lock:** 100% bulk tier on supervisor+orchestrator+workers OR high-reasoning tier ONLY on the single supervisor with 100% bulk coding orchestrators/workers; resolve via `models --repo . --tier cron --json` (`cron` optional helper) or matching tier; pass `modelSelection` verbatim, keep providers enabled, never commit slugs; quota-lock `--lock-tier`/`--provider-override`/`--unlock`.
+- **Anti-premature `1 wakeup = 1 turn`:** one tick, steer, or milestone closure NEVER completes the always-ON supervision goal; NEVER disable, delete, or settle the recurring schedule autonomously; all milestones verified green -> keep repo clean/idle and report `ALL_MILESTONES_VERIFIED_IDLE` until the operator stops it.
+
+## Tick Procedure
+
+- **Zero-sleep/non-overlap:** zero `Start-Sleep` or back-to-back `t3_thread_wait` loops; run checks and end the turn cleanly for the next 15m tick.
+- **Wakeup & live discovery:** `node scripts/agent/overwatch.mjs wakeup --repo . --strict --redact-paths --json`; call `t3_thread_list(projectId=..., includeSubagents=true)` once; read `Active Sessions & Harness Topology` in `_handoff/HANDOFF.md`; resolve the single active Main Orchestrator; never spawn a colliding duplicate.
+- **Extreme skepticism:** doubt every PASS; inspect live diffs, compiled test outputs, declared target-host execution, visual/UI artifacts when UI exists, Default-ON wiring, Anti-Substitution (PARTIAL, never DONE), and newest `docs/reference/requirements/operator-words.md`.
+- **Frozen telemetry:** when `sessionActive` is false (`frozenTelemetry: true`), ignore false `SESSION_ROTATION_REQUIRED`/`RESEARCH_STALE`; keep `STALE_QUEUE_CALLBACKS` and `CRON_HIJACK_RISK`; rotate only live sessions.
+- **Model drift:** verify recorded `modelTier`/`actualModel` via `models --repo . --verify --tier <tier> --actual <spec> --json`; resolve `MODEL_TIER_MISMATCH`/`MODEL_TIER_UNRESOLVED`.
+- **Inner-loop scope:** routine ticks check inner-loop health only; heavy `audit --strict`, `doctor --strict`, Diataxis, Drive workspace scans run ONLY milestone/release.
+- **Telemetry & thresholds:** `session-record --cron-runs <n> --cron-items <n> --json`; rotate the supervisor thread at `>= 100` runs or `>= 1,500` items (`CRON_ROTATION_DUE`): handoff, root-bound successor, confirm successor `running` via `t3_thread_list` (`--successor-running true`, `SUCCESSOR_NOT_RUNNING`), move 15m schedule. Track `>= 25 min` stall, `>= 150 min` age, `>= 800` items, `>= 30` runs, `SESSION_COMPACTED`, `queuedStaleCount`, duplicate writers/stale worktrees, Drive: `DRIVE_CODE_MIDWAVE_LAG` `< 6h`, `DRIVE_CODE_STALE_HEAD` `>= 6h`, `DRIVE_CODE_RECEIPT_STALE` `>= 24h`.
+- **Allowed autonomously:** interrupt/recover >= 25m stalls, drain verified stale t3_queue callbacks, rotate Main Orchestrator ONLY at clean milestone boundary with 0 running children when compacted/degraded (confirm successor running via t3_thread_list before settle), cited web research, milestone-only single-flight Drive sync. Forbidden: `git push`, merge `main`, release tags, deleting user data/caches, mutating rclone dedupe, relaxing operator-words.md/licenses, paid APIs.
+- **No mid-wave rotation:** while child workers are running, drain the active wave first and confirm successor running via t3_thread_list before settle; 2-turn `VIOLATION` (`session-record --violation <code>`, `VIOLATION_ESCALATION_REQUIRED`) -> bounded cleanup worker.
+- **Milestone/release only:** `runtimeProof.hosts`, `RUNTIME_CPU_FALLBACK`, Never-Blame-Input raw artifacts, cold-start launchability (fresh UI/output when UI exists).
 
 ## Intervene or Exit Quietly
 
-- Healthy tick: when wakeup is ok, no threshold fired, model verification matches, and the Drive receipt is fresh, exit quietly with a compact delta-only receipt (`<= 12-15` lines) and send no steer.
-- Actionable tick: send exactly one `t3_thread_send` message to the active orchestrator or active worker following the sole-owner `t3-code-agent` `mode: "steer"` and safe `t3_queue` drain rules, under `< 500` chars naming symptom, verified evidence, single action, and completion condition.
-- When rotation or thread replacement is required, follow the orchestrator or worker skill's rotation path instead of stacking steers; recommend `1x/hour` Web cadence while the 20m T3 Cron Supervisor is active.
-- Route every failure class through the escalation matrix before drafting the message.
+- **Healthy tick:** wakeup ok, no threshold, model verified, Drive fresh -> doubt every PASS, exit quietly with delta-only `<= 12-15` line receipt, no steer.
+- **Actionable tick:** one `t3_thread_send` `mode: "steer"` to the single active Main Orchestrator per `t3-code-agent` steer/safe `t3_queue` drain rules, `< 500` chars: target, symptom, evidence, single action, completion condition.
+- **Rotation/thread replacement:** follow orchestrator/worker rotation path instead of stacking steers; Web supervision `1x/hour` beside Always-ON 15m Single T3-Side Supervisor, `4x` staggered `15m` Web slots disabled.
+- Route failures through the escalation matrix before drafting any message.
 
 ## References
 
-- [`references/escalation-thresholds.md`](references/escalation-thresholds.md) - Contains the recovery routing matrix, exact threshold table, cron tier/rotation rules, Drive lag tiers, quiet-exit rule, and `< 500`-char steer contract; load when wakeup is not ok, a cutoff or stall triggers, or a steer message must be drafted and validated.
+- [`references/escalation-thresholds.md`](references/escalation-thresholds.md) - Contains recovery routing matrix, thresholds, cadence/state/anti-premature rules, flexible model lock, Drive tiers, quiet-exit rule, `< 500`-char steer contract; load when wakeup is not ok, cutoff/stall triggers, or drafting steer.

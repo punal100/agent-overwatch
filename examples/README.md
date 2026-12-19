@@ -5,14 +5,14 @@ Three ready-to-use starting points. Each set contains a short README, an `AGENTS
 | Example set | Best for | T3 native messaging/scheduling | Inbox boilerplate | Swarm overlay |
 | --- | --- | --- | --- | --- |
 | [`theo-t3-recommended/`](theo-t3-recommended/README.md) | Theo T3 Code as the cockpit (**Recommended**) | Yes: threads, worktrees, cross-session messages, scheduled wakeups, PR watches | **Not needed** | Demand-driven, enabled |
-| [`single-harness-non-t3/`](single-harness-non-t3/README.md) | One local harness without T3 (OpenCode, Antigravity, or any generic CLI) | No | **Required** | Off by default |
+| [`single-harness-non-t3/`](single-harness-non-t3/README.md) | One local harness without T3 (OpenCode, Antigravity, or any generic CLI) | No | **Required** | Disabled unless enabled |
 | [`combined-harness-non-t3/`](combined-harness-non-t3/README.md) | Two or more non-T3 harnesses, e.g. OpenCode + Antigravity | No | **Required** as the cross-harness bridge | Demand-driven, enabled with ToS separation |
 
 ## Recommended: Theo T3 Code
 
 Use [`theo-t3-recommended/`](theo-t3-recommended/README.md) when T3 Code is available. T3 gives the supervisor native threads, server-assigned git worktrees, cross-provider messaging, completion callbacks, context transfer, native schedules, and PR watches. The governance layer stays in `agent-overwatch`: verbatim operator words, single-writer discipline, read-only scouts, verifier gates, privacy scanning, and release checks.
 
-The pure T3 set intentionally has **no blocking `inbox-watchdog.mjs --wait` loop and no `_handoff/inbox/` file-drop polling**. Supervision runs on a **Dedicated T3 Cron Supervisor** thread: the cron discovers the live orchestrator with `t3_thread_list` and `Active Sessions & Harness Topology`, then runs one-shot `node scripts/agent/overwatch.mjs wakeup --repo . --json` against `_handoff/HANDOFF.md` and the operator words. Never call `schedule_task` with `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator - that hijacks the live thread and orphans the schedule after rotation. That replaces the inbox loop for this cockpit.
+The pure T3 set intentionally has **no blocking `inbox-watchdog.mjs --wait` loop and no `_handoff/inbox/` file-drop polling**. Supervision runs on the root-bound **Always-ON 15m Single T3-Side Skeptical Supervisor** thread (own thread, `everyMs: 900000`, `/goal` wakeup, `.cache/briefs/t3-supervisor.md` + `.cache/t3-supervisor/state.json`, `bindToCurrentThread: true` + `freshSession: true` supervisor-only, `1 wakeup = 1 turn` / `ALL_MILESTONES_VERIFIED_IDLE`): it pins `projectId` in `t3_thread_list(projectId=..., includeSubagents=true)` and `Active Sessions & Harness Topology`, runs one-shot `node scripts/agent/overwatch.mjs wakeup --repo . --json` against `_handoff/HANDOFF.md` and the operator words, and ends the tick. Never call `schedule_task` with `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator - that hijacks the live thread and orphans the schedule after rotation. Initialize it via [`init-t3-supervisor`](../orchestrator/skills/supervisor-workflows/references/init-t3-supervisor.md). That replaces the inbox loop for this cockpit.
 
 ## Optional Compatibility Boilerplate
 

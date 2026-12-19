@@ -20,6 +20,9 @@ import {
 } from "../harness/tools/fs-git-safety.mjs";
 import {
   HELP as OVERWATCH_HELP,
+  DEFAULT_T3_CRON_INTERVAL_MIN,
+  DEFAULT_T3_CRON_INTERVAL_MS,
+  auditCronGovernance,
   buildPromptPointer,
   checkFreshArtifact as overwatchCheckFreshArtifact,
   collectWakeup,
@@ -744,7 +747,7 @@ test("v1.4.0 Lean Fast-Ship prompts preserve caps, ASCII/LF hygiene, privacy, an
     assert.equal(pointer.length < cap, true, `${kind} pointer must stay under ${cap} chars (got ${pointer.length})`);
     assert.equal(pointer.includes(ref75), true, `${kind} pointer must carry the brief path`);
   }
-  assert.equal(totalBytes < 12000, true, `generated prompt pack must stay under 12000 bytes (got ${totalBytes})`);
+  assert.equal(totalBytes < 15000, true, `generated prompt pack must stay under 15000 bytes (got ${totalBytes})`);
 
   const fullByKind = Object.fromEntries(VALID_PROMPT_KINDS.map((kind, index) => [kind, allFull[index]]));
   assert.equal(fullByKind["web-schedule"].split("\n")[0], "# Web Supervision Schedule (generic project)");
@@ -781,9 +784,14 @@ test("v1.4.0 Lean Fast-Ship prompts preserve caps, ASCII/LF hygiene, privacy, an
     "privacy/frozen-surface leaks",
     "merge conflicts",
     "never comments/doc phrasing",
-    "20m cron OFF by default",
-    "opt-in unattended/overnight only",
-    "never auto-schedule",
+    "Always-ON",
+    "everyMs: 900000",
+    "root-bound",
+    "bindToCurrentThread: true",
+    "freshSession: true",
+    "ALL_MILESTONES_VERIFIED_IDLE",
+    "t3-supervisor.md",
+    "t3-supervisor/state.json",
     "mid-wave rotation",
     "child workers",
     "drain active wave",
@@ -826,9 +834,18 @@ test("v1.4.0 Lean Fast-Ship prompts preserve caps, ASCII/LF hygiene, privacy, an
     "privacy/frozen-surface leaks",
     "merge conflicts",
     "never comments/doc phrasing",
-    "20m cron OFF by default",
-    "opt-in unattended/overnight only",
-    "never auto-schedule",
+    "Always-ON 15m Single T3-Side Supervisor",
+    "everyMs: 900000",
+    "root-bound",
+    "projectId-pinned",
+    "/goal wakeup",
+    ".cache/briefs/t3-supervisor.md",
+    ".cache/t3-supervisor/state.json",
+    "bindToCurrentThread: true",
+    "freshSession: true",
+    "supervisor-only",
+    "1 wakeup = 1 turn",
+    "ALL_MILESTONES_VERIFIED_IDLE",
     "mid-wave rotation",
     "child workers",
     "drain active wave",
@@ -853,16 +870,97 @@ test("v1.4.0 Lean Fast-Ship prompts preserve caps, ASCII/LF hygiene, privacy, an
   ]) {
     assert.equal(ws.includes(token), true, `web-schedule full prompt missing ${token}`);
   }
-  assert.equal(fullByKind["cron-supervisor"].includes("20-minute"), true);
-  assert.equal(fullByKind["cron-supervisor"].includes("everyMs: 1200000"), true);
-  assert.equal(fullByKind["cron-supervisor"].includes("freshSession: true"), true);
-  assert.equal(fullByKind["cron-supervisor"].includes("No mid-wave rotation while child workers run"), true);
-  assert.equal(fullByKind["cron-supervisor"].includes("t3_thread_wait polling loops"), true);
+  const cronFull = fullByKind["cron-supervisor"];
+  const cronPointer = buildPromptPointer("cron-supervisor", ref75);
+  assert.equal(cronFull.startsWith("/goal "), true, "cron-supervisor full prompt must be /goal-prefixed");
+  assert.equal(cronPointer.startsWith("/goal "), true, "cron-supervisor pointer must be /goal-prefixed");
+  for (const token of [
+    "Always-ON Single T3-Side Skeptical Supervisor",
+    "15m",
+    "everyMs: 900000",
+    "root-bound",
+    "workspaceStrategy: { type: \"root\" }",
+    "projectId",
+    "includeSubagents=true",
+    "never allProjects=true",
+    "bindToCurrentThread: true",
+    "freshSession: true",
+    "Main Orchestrator",
+    "100% bulk tier",
+    "high-reasoning tier ONLY",
+    ".cache/briefs/t3-supervisor.md",
+    ".cache/t3-supervisor/state.json",
+    "wakeups",
+    "lastWakeupUtc",
+    "lastReviewedHead",
+    "scheduledTaskId",
+    "1 wakeup = 1 turn",
+    "ALL_MILESTONES_VERIFIED_IDLE",
+    "never disable/delete/settle schedule autonomously",
+    "Zero-sleep",
+    "Start-Sleep",
+    "t3_thread_wait",
+    "doubt every PASS",
+    "live diffs",
+    "compiled test outputs",
+    "target-host execution",
+    "visual/UI artifacts",
+    "Default-ON wiring",
+    "Anti-Substitution",
+    "PARTIAL",
+    "never DONE",
+    "operator-words.md",
+    "mode: \"steer\"",
+    "never spawn duplicate",
+    "milestone-only single-flight Drive sync",
+    "interrupt/recover >= 25m stalls",
+    "verified stale t3_queue callbacks",
+    "0 running children",
+    "confirm successor running via t3_thread_list before settle",
+    "cited web research",
+    "clean milestone Drive syncs",
+    "git push",
+    "merge main",
+    "release tags",
+    "deleting user data/caches",
+    "mutating rclone dedupe",
+    "relaxing operator-words/licenses",
+    "paid APIs",
+    "Verified against:",
+  ]) {
+    assert.equal(cronFull.includes(token), true, `cron-supervisor full prompt missing "${token}"`);
+  }
+  for (const token of [
+    "Always-ON Single T3-Side Skeptical Supervisor pointer",
+    "15m",
+    "everyMs: 900000",
+    "root-bound",
+    "projectId-pinned",
+    "bindToCurrentThread: true",
+    "freshSession: true",
+    "supervisor-only",
+    "ALL_MILESTONES_VERIFIED_IDLE",
+    "1 wakeup = 1 turn",
+    "never disable/delete/settle schedule autonomously",
+    "doubt every PASS",
+    "mode: \"steer\"",
+    "0 running children",
+    "git push",
+    "merge main",
+    "rclone dedupe",
+    "paid APIs",
+  ]) {
+    assert.equal(cronPointer.includes(token), true, `cron-supervisor pointer missing "${token}"`);
+  }
   assert.equal(fullByKind["worker-slice"].includes("git diff --check"), true);
   assert.equal(fullByKind["worker-slice"].includes("cold-start launchability"), true);
   assert.equal(fullByKind["adversarial-verifier"].includes("task-first L3 review"), true);
   assert.equal(fullByKind["adversarial-verifier"].includes("never comments/doc phrasing"), true);
   assert.equal(fullByKind["orchestrator-goal"].includes("single-owner hotspot config files"), true);
+  assert.equal(fullByKind["orchestrator-goal"].includes("15m Single T3-Side Supervisor"), true);
+  assert.equal(fullByKind["orchestrator-goal"].includes("bindToCurrentThread: true + freshSession: true supervisor-only"), true);
+  assert.equal(fullByKind["orchestrator-goal"].includes("ALL_MILESTONES_VERIFIED_IDLE"), true);
+  assert.equal(fullByKind["orchestrator-goal"].includes("never freshSession: true on Main Orchestrator"), true);
   assert.equal(fullByKind["web-handoff"].includes("git diff --check"), true);
   assert.equal(fullByKind["web-handoff"].includes("raw\n.md Drive INDEX.md"), true);
 
@@ -936,4 +1034,24 @@ test("v1.4.0 de-hardcoded defaults: runtimeProof opt-in, forbidden artifact poli
     const configuredDiff = auditDiff({ repoRoot: repo });
     assert.deepEqual(configuredDiff.forbiddenArtifacts, ["weights.onnx"]);
   });
+});
+
+
+test("v1.4.0 always-ON 15m supervisor defaults and cron governance", () => {
+  assert.equal(DEFAULT_T3_CRON_INTERVAL_MIN, 15);
+  assert.equal(DEFAULT_T3_CRON_INTERVAL_MS, 900000);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "v140-cron-gov-"));
+  try {
+    fs.mkdirSync(path.join(tmp, "harness", "templates"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "AGENTS.md"), "Always-ON 15m Single T3-Side Supervisor: everyMs: 900000.\n", "utf8");
+    const pass = auditCronGovernance(tmp);
+    assert.deepEqual(pass.findings, [], "900000 ms default must not be flagged");
+    fs.writeFileSync(path.join(tmp, "AGENTS.md"), "Always-ON 15m Single T3-Side Supervisor: everyMs: 1200000.\n", "utf8");
+    const fail = auditCronGovernance(tmp);
+    assert.equal(fail.findings.some((finding) => finding.code === "CRON_T3_INTERVAL_TOO_LONG"), true, "1200000 ms interval must fail closed");
+    fs.writeFileSync(path.join(tmp, "AGENTS.md"), "Updated from everyMs: 1200000 to everyMs: 900000.\n", "utf8");
+    assert.deepEqual(auditCronGovernance(tmp).findings, [], "historical 20m -> 15m migration line must be ignored");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

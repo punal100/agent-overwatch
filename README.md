@@ -36,7 +36,7 @@ Long coding-agent sessions fail predictably: context rot before window limits, s
 
 ```text
 ORCHESTRATOR PLANE (orchestrator/ - Web AI + Remote MCP bridge)
-  supervisor-workflows skill + 21-prompt @skill catalog + fallback cards | scheduled wakeups (1h Web floor; 20m T3 cron)
+supervisor-workflows skill + 21-prompt @skill catalog + fallback cards | scheduled wakeups (1h Web; 15m T3 supervisor)
   atomic _handoff/ pointers + optional Drive sync when project uses Drive/rclone (rclone primary, gws fallback visuals) + 11-scenario recovery
         |
         v
@@ -88,7 +88,7 @@ Precedence: `<repo>/.agent-harness.local.json` -> `~/.config/agent-overwatch/loc
 | `overwatch-orchestrator` | Coordinating, pointer dispatch, queue drain, rotation |
 | `overwatch-worker` | Isolated worktree slice with evidence, tests, perf proof, atomic commit |
 | `overwatch-verifier` | Read-only `edit: deny` adversarial verification |
-| `overwatch-cron-sweep` | Dedicated 20-minute T3 Cron Supervisor sweep |
+| `overwatch-cron-sweep` | Always-ON 15m Single T3-Side Supervisor sweep |
 | `overwatch-drive-ship` | Drive closeout, receipts, snapshots, error triage |
 
 Per-project skills live only in `<repo>/.agents/skills/` (`repo-guardrails` plus optional `repo-ui-audit` installed by `init`/`adopt`/`upgrade`). Templates stay `<= 80` lines / `<= 4096` bytes and point to skills with an annotated 1-hop table instead of duplicating rules.
@@ -97,13 +97,13 @@ Per-project skills live only in `<repo>/.agents/skills/` (`repo-guardrails` plus
 
 [`supervisor-workflows`](orchestrator/skills/supervisor-workflows/SKILL.md) is the primary Web supervision path. Use the 21-prompt lean `@skill` catalog (4-part formula + fallback cards < 1,800 chars) in [`orchestrator/workflows/web-supervisor-prompts.md`](orchestrator/workflows/web-supervisor-prompts.md), [`docs/how-to/web-supervisor-prompts.md`](docs/how-to/web-supervisor-prompts.md), and [`docs/how-to/operator-prompting-guide.md`](docs/how-to/operator-prompting-guide.md). Generate with `overwatch.mjs prompt --kind <web-schedule|web-instructions|web-handoff|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier>`; `web-handoff` uses [`web-session-handoff`](orchestrator/skills/web-session-handoff/SKILL.md) and [`web-session-handoff.md`](orchestrator/workflows/web-session-handoff.md). Upgrades: [`docs/how-to/upgrade-prompts.md`](docs/how-to/upgrade-prompts.md).
 
-v1.4.0 delivers Lean Fast-Ship (sub-5s inner loop, `swarmRequireVerifier: false` fast-ship verifiers, content-anchored `fresh-artifact`, 20m cron OFF by default, tool-agnostic Web skills, native `/goal`, and de-hardcoded stack-agnostic defaults). Releases: [v1.4.0](docs/releases/v1.4.0.md), [v1.3.11](docs/releases/v1.3.11.md), [v1.3.10](docs/releases/v1.3.10.md), [v1.3.9](docs/releases/v1.3.9.md), [v1.3.8](docs/releases/v1.3.8.md), [v1.3.7](docs/releases/v1.3.7.md), [v1.3.6](docs/releases/v1.3.6.md), [v1.3.5](docs/releases/v1.3.5.md), [v1.3.4](docs/releases/v1.3.4.md); all: [docs/README.md](docs/README.md).
+v1.4.0 delivers Lean Fast-Ship (sub-5s inner loop, `swarmRequireVerifier: false` fast-ship verifiers, content-anchored `fresh-artifact`, Always-ON 15m Single T3-Side Supervisor, tool-agnostic Web skills, native `/goal`, and de-hardcoded stack-agnostic defaults). Releases: [v1.4.0](docs/releases/v1.4.0.md), [v1.3.11](docs/releases/v1.3.11.md), [v1.3.10](docs/releases/v1.3.10.md), [v1.3.9](docs/releases/v1.3.9.md), [v1.3.8](docs/releases/v1.3.8.md), [v1.3.7](docs/releases/v1.3.7.md), [v1.3.6](docs/releases/v1.3.6.md), [v1.3.5](docs/releases/v1.3.5.md), [v1.3.4](docs/releases/v1.3.4.md); all: [docs/README.md](docs/README.md).
 
 ## Safety, Governance & Invariants
 
-- **Dedicated T3 Cron Supervisor:** schedules run on their own thread at 20 minutes (`everyMs: 1200000`), rediscover the live orchestrator via `t3_thread_list`, and never use `bindToCurrentThread: true` + `freshSession: true` on the Main Orchestrator.
+- **Always-ON 15m Single T3-Side Supervisor:** root-bound `projectId`-pinned thread, `/goal` wakeup, `.cache/briefs/t3-supervisor.md` + `.cache/t3-supervisor/state.json`, `everyMs: 900000`, `bindToCurrentThread: true` + `freshSession: true` supervisor-only, `ALL_MILESTONES_VERIFIED_IDLE`; see `init-t3-supervisor`.
 - **Rotation & recovery:** rotate at `>= 150` minutes, `>= 800` items, `>= 30` runs, `~200K` tokens, or `SESSION_COMPACTED`; write a `<= 40`-line `_handoff/HANDOFF.md`; drain `STALE_QUEUE_CALLBACKS` before `settle`; steer active timer-loop threads with explicit `mode: "steer"`; follow the 11-scenario recovery playbooks.
-- **Verification & lane control:** Lean Fast-Ship runs a sub-5s inner loop (`git diff --check`, privacy scan, targeted tests, verbatim `operator-words.md`) per commit; heavy audit/doctor/Diataxis/Drive scans run only at milestone/release. `swarmRequireVerifier: false` skips per-branch verifiers on `<=5 files`, doc/comment-only, conflict syncs, and R2+ fixups; a single task-first L3 audit (`edit: deny`) blocks only functional bugs, failing tests, silent CPU fallback, unwired code, privacy leaks, or merge conflicts. `fresh-artifact` checks tracked-source mtime <= binary mtime, input tree/dirty hash, and artifact SHA-256; `Blocked`/`PARTIAL`/`STUB`/`DEFERRED` block completion.
+- **Verification & lane control:** Lean Fast-Ship keeps inner loop `<5s` (`git diff --check`, privacy scan, targeted tests, verbatim `operator-words.md`) per commit; heavy scans milestone/release only. `swarmRequireVerifier: false` skips per-branch verifiers on `<=5 files`, doc/comment-only, conflict syncs, R2+ fixups; single task-first L3 audit (`edit: deny`) blocks only functional bugs, failing tests, silent CPU fallback, unwired code, privacy leaks, merge conflicts. `fresh-artifact` checks tracked-source mtime <= binary mtime, input tree/dirty hash, artifact SHA-256; `Blocked`/`PARTIAL`/`STUB`/`DEFERRED` block completion.
 - **Provider-Blip Hysteresis:** verify `orchestrator_capabilities` and spend 1 clean retry before failing a `bulk tier` lane to the `high-reasoning tier`; never write unverified transient outages into `_handoff/HANDOFF.md`.
 - **System-drive floor & privacy:** keep at least `25 GiB` free on the OS drive, redirect heavy caches to data-drive scratch, and never commit personal paths, hostnames, model slugs, private IDs, or secrets.
 
@@ -130,9 +130,9 @@ node scripts/agent/overwatch.mjs audit --repo /path/to/repo --stage all
 Full index: [`docs/README.md`](docs/README.md).
 
 - **Tutorial:** [Quickstart - Onboard a Repository](docs/tutorials/quickstart.md)
-- **How-To:** [T3 MCP & Skills](docs/how-to/unified-t3-mcp-and-skills.md) | [Operator Prompting Guide](docs/how-to/operator-prompting-guide.md) | [Web Supervisor Prompts](docs/how-to/web-supervisor-prompts.md) | [Web Supervision Schedule](docs/how-to/web-supervision-schedule.md) | [T3 Cron Supervisor & Rotation](docs/how-to/t3-self-rotation-and-cron.md) | [Auto-Upgrade Prompts](docs/how-to/upgrade-prompts.md) | [Supervise from a Web AI](docs/how-to/supervise-from-web-ai.md) | [Rotate Sessions Safely](docs/how-to/rotate-sessions-safely.md) | [Opt-In Swarm](docs/how-to/run-an-opt-in-swarm.md)
+- **How-To:** [T3 MCP & Skills](docs/how-to/unified-t3-mcp-and-skills.md) | [Operator Prompting Guide](docs/how-to/operator-prompting-guide.md) | [Web Supervisor Prompts](docs/how-to/web-supervisor-prompts.md) | [Web Supervision Schedule](docs/how-to/web-supervision-schedule.md) | [Always-ON T3 Supervisor & Rotation](docs/how-to/t3-self-rotation-and-cron.md) | [Auto-Upgrade Prompts](docs/how-to/upgrade-prompts.md) | [Supervise from a Web AI](docs/how-to/supervise-from-web-ai.md) | [Rotate Sessions Safely](docs/how-to/rotate-sessions-safely.md) | [Opt-In Swarm](docs/how-to/run-an-opt-in-swarm.md)
 - **Reference:** [CLI Tools Index](docs/reference/cli-tools.md) | [Configuration](docs/reference/configuration.md)
-- **Explanation:** [Why Dedicated Cron Threads & Rotation](docs/explanation/why-dedicated-cron-and-rotation.md) | [Context Engineering](docs/explanation/context-engineering.md) | [Context Architecture & Skills](docs/explanation/context-architecture-and-skills.md) | [Recovery Taxonomy](docs/explanation/recovery-taxonomy.md) | [Multi-Stage Audits & Invariants](docs/explanation/multi-stage-audit-and-invariants.md)
+- **Explanation:** [Why Dedicated Supervisor Threads & Rotation](docs/explanation/why-dedicated-cron-and-rotation.md) | [Context Engineering](docs/explanation/context-engineering.md) | [Context Architecture & Skills](docs/explanation/context-architecture-and-skills.md) | [Recovery Taxonomy](docs/explanation/recovery-taxonomy.md) | [Multi-Stage Audits & Invariants](docs/explanation/multi-stage-audit-and-invariants.md)
 - **Example sets:** [Choose Your Cockpit](examples/README.md) | [Theo T3 Code Recommended](examples/theo-t3-recommended/README.md)
 
 ## Tests
