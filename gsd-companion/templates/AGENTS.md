@@ -43,6 +43,6 @@ Start repo edits through a GSD entry point unless explicitly bypassed: `/gsd-fas
 
 ## Project-Specific Boundaries & Pointers
 
-- `[Replace per project]` **Domain & QA Checklists:** Place detailed fixture, QA, hardware/GPU, and domain checklists in `.planning/codebase/TESTING.md`, `.agents/skills/<domain>/SKILL.md`, and `docs/reference/requirements/` rather than expanding `AGENTS.md`.
+- `[Replace per project]` **Domain & QA Checklists:** Keep durable fixture, QA, and domain specs in `.planning/codebase/TESTING.md` and `docs/reference/requirements/`, and place optional evolving personal convenience checklists in gitignored `.agents/local/` rather than hardcoding tracked checklist skills or expanding `AGENTS.md`.
 - `[Replace per project]` **Hard Boundaries & Contracts:** Runtime/stack invariants, UI design-system contracts, and read-only paths.
 - `[Replace per project]` **Build, Test & GSD Health Commands:** Unit/integration tests, lint/typecheck/build, and `gsd-tools.cjs` (`validate consistency`, `validate health`, `audit-open`, `init manager`).
