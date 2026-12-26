@@ -23,7 +23,7 @@ Open your reply with `Verified against:` listing checked schedule list, paths, c
 - **In Progress / Blocked:** Exact blocker evidence, `stale` verifications with refresh path via `/gsd-execute-phase`, typed deferrals, and open `EXTERNAL` rows recording gate, reason, exact unblock command, and owner. Report `software-complete; release blocked on EXTERNAL rows` whenever all local software gates pass while any `EXTERNAL` row remains open.
 - **Queue & Worktree Hygiene:** Stale `t3_queue` entries cleared and worktree cleanliness.
 - **Drift & Health Verdict:** Findings from `validate consistency`, `validate health`, `audit-open`, and `init manager`.
-- **Next Single Step:** Exact recommended Web prompt ID, matching T3 `/goal` template from `Drive _AI/Prompts/ALL-T3-GOALS.md` when dispatching, and target `modelSelection` from `.agents/models.json`.
+- **Next Single Step:** Exact recommended Web prompt ID, matching T3 `/goal` template from `Drive _AI/Prompts/ALL-T3-GOALS.md` when dispatching, and target `modelSelection` from `.agents/local/models.json` (fallback: global `~/.agents/models.json`).
 
 Done when: active recurring autonomous schedules are paused (`enabled: false`) and re-verified, landed commits, `.planning/STATE.md`, `git log --oneline -15`, cleaned `t3_queue` state, honest `EXTERNAL` status, GSD health verdicts, and one concrete next step are reported under `Verified against:`.
 ```

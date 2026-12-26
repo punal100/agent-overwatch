@@ -1,6 +1,6 @@
 # goal-semi — Semi-Automated GSD Delivery (4 Checkpoints)
 
-**When to use:** Pure 1-click semi-automated `@opengsd/gsd-core` delivery loop in a T3 Code thread pausing strictly at 4 explicit operator decision checkpoints (recommended harness: `opencode` or `antigravity` with explicit `modelSelection` from `.agents/models.json`).
+**When to use:** Pure 1-click semi-automated `@opengsd/gsd-core` delivery loop in a T3 Code thread pausing strictly at 4 explicit operator decision checkpoints (recommended harness: `opencode` or `antigravity` with explicit `modelSelection` from `.agents/local/models.json` or global `~/.agents/models.json`).
 
 ```text
 /goal # Mission — Semi-Automated GSD Delivery

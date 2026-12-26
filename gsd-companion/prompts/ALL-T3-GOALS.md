@@ -17,7 +17,7 @@ Keep secrets, API keys, tokens, `.env` values, SSH private keys, and credential-
 
 ## goal-auto — Automated GSD Delivery
 
-**When to use:** Pure 1-click unattended autonomous `@opengsd/gsd-core` delivery loop in a T3 Code thread (recommended harness: `opencode` with explicit `modelSelection` from `.agents/models.json` and active context monitoring).
+**When to use:** Pure 1-click unattended autonomous `@opengsd/gsd-core` delivery loop in a T3 Code thread (recommended harness: `opencode` with explicit `modelSelection` from `.agents/local/models.json` or global `~/.agents/models.json` and active context monitoring).
 
 ```text
 /goal # Mission — Automated GSD Delivery
@@ -54,7 +54,7 @@ Done when: all requirements verify, visual/GSD/6-point drift gates pass, milesto
 
 ## goal-semi — Semi-Automated GSD Delivery (4 Checkpoints)
 
-**When to use:** Pure 1-click semi-automated `@opengsd/gsd-core` delivery loop in a T3 Code thread pausing strictly at 4 explicit operator decision checkpoints (recommended harness: `opencode` or `antigravity` with explicit `modelSelection` from `.agents/models.json`).
+**When to use:** Pure 1-click semi-automated `@opengsd/gsd-core` delivery loop in a T3 Code thread pausing strictly at 4 explicit operator decision checkpoints (recommended harness: `opencode` or `antigravity` with explicit `modelSelection` from `.agents/local/models.json` or global `~/.agents/models.json`).
 
 ```text
 /goal # Mission — Semi-Automated GSD Delivery
@@ -132,7 +132,7 @@ Done when: Stage 1 is approved at Stage 2, Stage 3 execution/visual/GSD/6-point 
 
 ## goal-plan — Plan-Only GSD Research & Planning
 
-**When to use:** Researching, specifying, and pre-planning upcoming phases or a parallel milestone inside an isolated GSD workstream (edit only Line 2 `Target:` and `Workstream:`) strictly for planning artifacts in a T3 Code thread (recommended harness: `antigravity` or `opencode` with explicit `modelSelection` from `.agents/models.json`).
+**When to use:** Researching, specifying, and pre-planning upcoming phases or a parallel milestone inside an isolated GSD workstream (edit only Line 2 `Target:` and `Workstream:`) strictly for planning artifacts in a T3 Code thread (recommended harness: `antigravity` or `opencode` with explicit `modelSelection` from `.agents/local/models.json` or global `~/.agents/models.json`).
 
 ```text
 /goal # Mission — Research & Patch-Ready Planning Only

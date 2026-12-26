@@ -1,6 +1,6 @@
 # goal-auto — Automated GSD Delivery
 
-**When to use:** Pure 1-click unattended autonomous `@opengsd/gsd-core` delivery loop in a T3 Code thread (recommended harness: `opencode` with explicit `modelSelection` from `.agents/models.json` and active context monitoring).
+**When to use:** Pure 1-click unattended autonomous `@opengsd/gsd-core` delivery loop in a T3 Code thread (recommended harness: `opencode` with explicit `modelSelection` from `.agents/local/models.json` or global `~/.agents/models.json` and active context monitoring).
 
 ```text
 /goal # Mission — Automated GSD Delivery

@@ -16,7 +16,7 @@ Run one batched Windows PowerShell 5.1 read-only check via `run_command` to insp
 2. `.planning/STATE.md`, `.planning/ROADMAP.md`, and recent `docs/research/README.md` entries.
 3. Active requirement source: live `.planning/REQUIREMENTS.md` when present, else the active milestone's archived requirements file under `.planning/milestones/`.
 4. `gsd-tools.cjs` `validate health`, `validate consistency`, `audit-open`, and `init manager`.
-5. Active T3 Code threads, `t3_queue` contents, and `.agents/models.json` entries available for dispatch.
+5. Active T3 Code threads, `t3_queue` contents, and model entries from gitignored `.agents/local/models.json` (fallback: global `~/.agents/models.json`) available for dispatch.
 
 Open your reply with `Verified against:` listing checked paths, commands, and short HEAD SHA, then report concisely:
 - Branch, short HEAD SHA, working-tree cleanliness, and active worktrees.
