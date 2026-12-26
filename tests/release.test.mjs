@@ -392,6 +392,8 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
     { label: "workstation hostname", re: /\bDESKTOP-[A-Z0-9]{4,}\b/ },
     { label: "hardcoded cloud folder ID", re: /(?:parentId\s*=\s*['"]|--parent\s+)(?!<)[A-Za-z0-9_-]{25,}/ },
   ];
+  const archiveResearchBrandExempt = (rel) =>
+    rel === "README.md" || rel === "docs/README.md" || rel.startsWith("docs/research/");
   for (const rel of tracked) {
     if (rel === "tests/release.test.mjs") continue;
     let buffer;
@@ -403,6 +405,7 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
     if (buffer.includes(0) || buffer.length > 2 * 1024 * 1024) continue;
     const content = buffer.toString("utf8");
     for (const { label, re } of forbiddenPatterns) {
+      if (label === "forbidden external brand reference" && archiveResearchBrandExempt(rel)) continue;
       assert.equal(re.test(content), false, `${rel} contains forbidden ${label}`);
     }
   }

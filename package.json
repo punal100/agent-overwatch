@@ -19,6 +19,7 @@
     "orchestrator/",
     "harness/",
     "docs/",
+    "!docs/research/",
     "examples/"
   ],
   "scripts": {

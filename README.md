@@ -9,9 +9,12 @@
   <img alt="Node 20+ zero dependencies" src="https://img.shields.io/badge/node-%3E%3D20.0.0%20%7C%20deps-0-brightgreen">
 </p>
 
+> [!NOTE]
+> **Project Status: Frozen / Archived.** `agent-overwatch` (`v1.4.0`) is frozen as an archival reference; active workflows now use global `@opengsd/gsd-core` with native per-harness MCPs. The evergreen, never-archived research library lives in [`docs/research/README.md`](docs/research/README.md).
+
 ## Quickstart
 
-Commands assume `agent-overwatch` is on your PATH; from a fresh clone use `node bin/agent-overwatch.mjs`, or `node scripts/agent/overwatch.mjs` inside an onboarded repository.
+Use `agent-overwatch` on PATH, `node bin/agent-overwatch.mjs` from a clone, or `node scripts/agent/overwatch.mjs` in an onboarded repo.
 
 | Task | Copy-paste command |
 | --- | --- |
@@ -26,10 +29,10 @@ Run `agent-overwatch --help` for usage and `<command> --help` for focused option
 
 ## Why
 
-Long coding-agent sessions fail predictably: context rot before window limits, self-grading bias when one session writes and reviews its own work, and polling token waste versus pickup lag. Two-plane context engineering and deterministic tooling address all three.
+Long coding-agent sessions fail from context rot, self-grading bias, and polling waste. Two-plane context engineering and deterministic tooling address all three.
 
 - **Orchestrator plane ([`orchestrator/`](orchestrator/README.md)):** progressive-disclosure `SKILL.md` bundles + `references/` ([`supervisor-workflows`](orchestrator/skills/supervisor-workflows/SKILL.md) primary; 20 lean `@skill` prompts + cards). **2-tool** Remote MCP profile (`run_command`, `write_file`; `read_image` disabled/unreliable) removes job quartet, `read_image`, `read_file`, `notify_user`, `git_*`, GUI/browser/Obsidian (about `95%` less schema bloat). Single-flight `rclone` rules (when project uses Drive/rclone: `--transfers 3 --checkers 6 --fast-list --drive-pacer-min-sleep 100ms --tpslimit=8`) avoid `403 userRateLimitExceeded`.
-- **Harness plane ([`harness/`](harness/README.md)):** **18** zero-dependency, 100% harness-agnostic Node `.mjs` CLI tools (16 T3 core tools by default under `cockpit: "t3"`), Thin-Coordinator subagents, five canonical global T3 role skills, managed `_handoff/`/`AGENTS.md` templates with `.agents/skills/` scaffolds, optional adapters for OpenCode, Antigravity, Claude Code, and Kilo, and a generic CLI projection for Codex CLI, Cursor, Windsurf, Kimi CLI.
+- **Harness plane ([`harness/`](harness/README.md)):** **18** zero-dep harness-agnostic Node `.mjs` tools (16 T3 core under `cockpit: "t3"`), Thin-Coordinator subagents, five global T3 role skills, managed `_handoff/`/`AGENTS.md` templates + `.agents/skills/`, optional OpenCode/Antigravity/Claude Code/Kilo adapters, and generic CLI projection (Codex/Cursor/Windsurf/Kimi).
 - **Examples ([`examples/`](examples/README.md)):** [`theo-t3-recommended/`](examples/theo-t3-recommended/README.md) for pure T3 Code, plus `single-harness-non-t3/` and `combined-harness-non-t3/`.
 
 ## Two-Plane Architecture
@@ -49,26 +52,25 @@ HARNESS PLANE (harness/ - T3 Code default; adapters for other harnesses)
 | Path | Role |
 | --- | --- |
 | [`bin/agent-overwatch.mjs`](bin/agent-overwatch.mjs) | CLI (`init`, `adopt`, `upgrade`, `verify`, `audit`, `doctor`, `prompt`, `session-record`, `models`, `skills`, `archive`, `version`) |
-| [`installer/`](installer/install.mjs) | T3-first adoption engine: managed `AGENTS.md` blocks, SHA-256 manifests, Git safety guards, symlink refusal, `--force` backups |
+| [`installer/`](installer/install.mjs) | T3-first adoption: managed `AGENTS.md` blocks, SHA-256 manifests, Git guards, symlink refusal, `--force` backups |
 | [`orchestrator/`](orchestrator/README.md) | Skills (`supervisor-workflows`, `web-session-handoff`, `t3-code-agent`, `pc-dev-workspace`, `opencode-agent`, `antigravity-agent`, `project-drive-sync`), workflows (`web-custom-instructions.md`, `web-session-handoff.md`), 20-prompt `@skill` catalog + fallback cards, 11-scenario recovery playbooks |
-| [`harness/tools/`](harness/README.md) | 18 zero-dependency harness-agnostic `.mjs` CLI helpers (16 T3 core tools installed by default into `<repo>/scripts/agent/`) |
+| [`harness/tools/`](harness/README.md) | 18 zero-dep harness-agnostic `.mjs` CLI helpers (16 T3 core tools installed by default into `<repo>/scripts/agent/`) |
 | [`harness/agents/`](harness/README.md) | Canonical `explorer`, `implementer`, and read-only `verifier` (`edit: deny`) subagent specs |
-| [`harness/adapters/`](harness/README.md) | Optional non-T3 adapters for `opencode`, `antigravity`, `claude-code`, `kilo`, and `generic` |
-| [`harness/skills/`](harness/README.md) | Five canonical global T3 role skills synced opt-in to `~/.agents/skills/` via `agent-overwatch skills sync --apply` |
+| [`harness/adapters/`](harness/README.md) | Optional non-T3 adapters (`opencode`, `antigravity`, `claude-code`, `kilo`, `generic`) |
+| [`harness/skills/`](harness/README.md) | Five global T3 role skills synced opt-in to `~/.agents/skills/` via `skills sync --apply` |
 | [`harness/templates/`](harness/README.md) | Slim managed-block `AGENTS.md` & `AGENTS.t3.md`, `.agent-harness.example.json`, `agentScripts.test.mjs`, `HANDOFF.template.md`, `PROMPT.template.md`, `docs-scaffold/`, and `.agents/skills/` scaffolds (`repo-guardrails`, `repo-ui-audit`) |
-| [`scripts/verify-release.mjs`](scripts/verify-release.mjs) | SemVer, `CHANGELOG.md`, release-notes, and 100% CLI/config documentation coverage gate |
-| [`docs/`](docs/README.md) | Strict Diataxis four-quadrant documentation and [`releases/`](docs/releases/v1.4.0.md) |
+| [`scripts/verify-release.mjs`](scripts/verify-release.mjs) | SemVer, `CHANGELOG.md`, release-notes, and 100% CLI/config doc coverage gate |
+| [`docs/`](docs/README.md) | Diataxis docs, [`releases/`](docs/releases/v1.4.0.md), and evergreen [`research/`](docs/research/README.md) |
 
 ## Unified T3-First MCP & Canonical Skill Roots
 
-T3 Code is the default cockpit: configure shared MCP servers once (`mcpGatewayEnabled: true`), disable duplicate MCPs/plugins in OpenCode (`~/.config/opencode/opencode.json`) and Antigravity (`~/.gemini/config/config.json`, `mcp_config.json`), keep project skills only in `<repo>/.agents/skills/` and global skills in `~/.agents/skills/` (one absolute pointer in `~/.gemini/config/skills.json`), add OpenCode `permission.skill` deny + `permission.read`/`permission.external_directory` allow rules, and clear `~/.t3/caches/{opencode,antigravity}.json`. Verify T3-spawned OpenCode subagents inherit T3 MCPs + both skill roots. Setup: [Unified T3 MCP & Skills](docs/how-to/unified-t3-mcp-and-skills.md).
-
+T3 Code is the default cockpit: configure shared MCP servers once (`mcpGatewayEnabled: true`), disable duplicate MCPs/plugins in OpenCode (`~/.config/opencode/opencode.json`) and Antigravity (`~/.gemini/config/config.json`, `mcp_config.json`), keep project skills only in `<repo>/.agents/skills/` and global skills in `~/.agents/skills/` (one absolute pointer in `~/.gemini/config/skills.json`), add OpenCode `permission.skill` deny + `permission.read`/`permission.external_directory` allow rules, and clear `~/.t3/caches/{opencode,antigravity}.json`. Verify T3-spawned OpenCode subagents inherit T3 MCPs + both skill roots.
 
 Shared MCP: `${ENV_VAR}`, `antigravity-acp`, `t3_mcp_servers_read`; APIs via Context7. **Never disable OpenCode model providers.** Skills/MCP config are recommendations; provider entries stay enabled. Full setup: [Unified T3-First MCP & Canonical Skill-Root Setup](docs/how-to/unified-t3-mcp-and-skills.md).
 
 ## Deterministic Model-Tier Resolver
 
-Rotated orchestrators must not guess providers from the `orchestrator_capabilities` catalog. Resolve every launch from untracked local sources and pass `modelSelection` verbatim:
+Resolve every launch from untracked local sources instead of guessing from `orchestrator_capabilities`; pass `modelSelection` verbatim:
 
 ```bash
 node scripts/agent/overwatch.mjs models --repo . --tier <orchestrator|bulk|cron|verifier-high|verifier-bulk> --json
@@ -80,7 +82,7 @@ Precedence: `<repo>/.agent-harness.local.json` -> `~/.config/agent-overwatch/loc
 
 ## Global T3 Role Skills & Per-Project Skills
 
-`agent-overwatch skills sync` previews the opt-in sync of five lean global T3 role skills to `~/.agents/skills/`; `--apply` writes real files (no symlinks) and records hashes in `.overwatch-skills-manifest.json`:
+`agent-overwatch skills sync` previews syncing five global T3 role skills to `~/.agents/skills/`; `--apply` writes real files (no symlinks) and `.overwatch-skills-manifest.json`:
 
 | Skill | Use when |
 | --- | --- |
@@ -104,8 +106,8 @@ v1.4.0 delivers Lean Fast-Ship, `swarmRequireVerifier: false`, content-anchored 
 - **2-tool Remote MCP profile & 530 recovery:** profile: `run_command`, `write_file`; `read_image` disabled/unreliable. Local T3/coding agents inspect full-resolution visuals locally and archive bundles + `summary.md` to Drive `results/`; Web AI MUST explicitly name and ask the operator which exact image filename(s)/Drive path(s) to paste into chat - never call `read_image` or base64-stream binaries over MCP stdout. After reboot/sleep HTTP 530 (Error 1033): wait 30-60s, retry once, restart only `cloudflared` if local T3 is healthy. Spawned sessions start column-0 `/goal ` (`delegate_task` omit `role` or `general`; violation = `VIOLATION`).
 - **Rotation & recovery:** rotate at `>= 150` minutes, `>= 800` items, `>= 30` runs, `~200K` tokens, or `SESSION_COMPACTED`; write a `<= 40`-line `_handoff/HANDOFF.md`; drain `STALE_QUEUE_CALLBACKS` before `settle`; steer active timer-loop threads with explicit `mode: "steer"`; follow the 11-scenario recovery playbooks.
 - **Verification & lane control:** Lean Fast-Ship keeps inner loop `<5s` (`git diff --check`, privacy scan, targeted tests, verbatim `operator-words.md`) per commit; heavy scans milestone/release only. `swarmRequireVerifier: false` skips per-branch verifiers on `<=5 files`, doc/comment-only, conflict syncs, R2+ fixups; single task-first L3 audit (`edit: deny`) blocks only functional bugs, failing tests, silent CPU fallback, unwired code, privacy leaks, merge conflicts. `fresh-artifact` checks tracked-source mtime <= binary mtime, input tree/dirty hash, artifact SHA-256; `Blocked`/`PARTIAL`/`STUB`/`DEFERRED` block completion.
-- **Provider-Blip Hysteresis:** verify `orchestrator_capabilities` and spend 1 clean retry before failing a `bulk tier` lane to the `high-reasoning tier`; never write unverified transient outages into `_handoff/HANDOFF.md`.
-- **System-drive floor & privacy:** keep at least `25 GiB` free on the OS drive, redirect heavy caches to data-drive scratch, and never commit personal paths, hostnames, model slugs, private IDs, or secrets.
+- **Provider-Blip Hysteresis:** verify `orchestrator_capabilities` + 1 clean retry before failing `bulk tier` to `high-reasoning tier`; never write unverified outages into `_handoff/HANDOFF.md`.
+- **System-drive floor & privacy:** keep `>= 25 GiB` free on the OS drive, place heavy caches on data-drive scratch, and never commit personal paths, hostnames, model slugs, private IDs, or secrets.
 
 ## Living Docs & Anti-Bloat
 

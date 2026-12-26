@@ -1030,7 +1030,7 @@ test("v1.3.9 architecture: active operational docs have zero stale contradiction
       files.add(full);
     }
   };
-  addMarkdownUnder("docs", { exclude: ["docs/releases", "docs/reference/requirements"] });
+  addMarkdownUnder("docs", { exclude: ["docs/releases", "docs/reference/requirements", "docs/research"] });
   addMarkdownUnder("harness/templates");
   addMarkdownUnder("harness/skills");
   addMarkdownUnder("harness/adapters");

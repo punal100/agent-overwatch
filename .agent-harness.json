@@ -1,5 +1,10 @@
 {
   "diataxisEnforce": true,
+  "diataxisAllowedExtraDirs": [
+    "releases",
+    "progress",
+    "research"
+  ],
   "maxOperatorWordsBytes": 15360,
   "archiveHysteresisBytes": 15360,
   "archiveWatermarkBytes": 10752,
