@@ -2,12 +2,17 @@
 
 Documentation follows the four-quadrant layout: **tutorials** walk through setup step-by-step, **how-to guides** solve operational tasks, **reference** specifies exact CLI flags and schemas, and **explanation** covers the context-engineering architecture.
 
+## GSD Companion Kit (`v1.5.0`)
+
+- [GSD Companion Kit (`gsd-companion/README.md`)](../gsd-companion/README.md) - Ultra-lean Web-side companion kit for global `@opengsd/gsd-core` across OpenCode and Antigravity inside T3 Code (`templates/AGENTS.md`, 3 standalone Web skills, 16 two-surface short-ID prompts, Drive project schema, and deterministic compiler/auditor).
+
 ## Evergreen Research Library
 
 - [Evergreen Research Library (`docs/research/README.md`)](research/README.md) - Permanent, never-archived collection of empirical context-engineering studies, forensic supervision audits, prompt-engineering references, and architectural decisions (including the [`@opengsd/gsd-core` adoption & archive note](research/2026-12-26-gsd-core-adoption-and-overwatch-archive.md)).
 
 ## Releases
 
+- [Agent Overwatch v1.5.0 Release Notes](releases/v1.5.0.md)
 - [Agent Overwatch v1.4.0 Release Notes](releases/v1.4.0.md)
 - [Agent Overwatch v1.3.11 Release Notes](releases/v1.3.11.md)
 - [Agent Overwatch v1.3.10 Release Notes](releases/v1.3.10.md)

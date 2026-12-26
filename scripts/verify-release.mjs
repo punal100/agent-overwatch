@@ -15,7 +15,7 @@ const MAX_SKILL_REFERENCE_LINES = 120;
 const MAX_SKILL_REFERENCE_BYTES = 8192;
 const MAX_GLOBAL_SKILL_LINES = 150;
 const MAX_GLOBAL_SKILL_BYTES = 6144;
-const CURRENT_RELEASE_VERSION = "1.4.0";
+const CURRENT_RELEASE_VERSION = "1.5.0";
 const V1310_RELEASE_DOC_REL = "docs/releases/v1.3.10.md";
 const V1310_PROMPT_GUIDE_REL = "docs/how-to/operator-prompting-guide.md";
 const V1310_TEST_SUITE_REL = "tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs";
@@ -30,6 +30,8 @@ const V140_TEST_SUITES = [
   "tests/v140-web-skills.test.mjs",
   "tests/v140-release.test.mjs",
 ];
+const V150_RELEASE_DOC_REL = "docs/releases/v1.5.0.md";
+const V150_TEST_SUITE_REL = "tests/v150-gsd-companion.test.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
@@ -321,6 +323,11 @@ export function verifyReleaseIntegrity({
       errors.push('package.json "files" must ship "orchestrator/" so skill references are packaged.');
     }
     for (const err of collectSkillBundleErrors(repoRoot)) errors.push(err);
+  }
+  if (fs.existsSync(path.join(repoRoot, "gsd-companion"))) {
+    if (!(pkg.files || []).includes("gsd-companion/")) {
+      errors.push('package.json "files" must ship "gsd-companion/" so the lean GSD companion kit is packaged.');
+    }
   }
   if (fs.existsSync(path.join(repoRoot, "harness", "skills"))) {
     if (!(pkg.files || []).includes("harness/")) {
@@ -684,6 +691,50 @@ export function verifyReleaseIntegrity({
           errors.push(`package.json scripts.test must include "${rel}".`);
         }
       }
+    }
+
+    for (const [rel, label] of [
+      [V150_RELEASE_DOC_REL, "v1.5.0 curated release notes"],
+      [V150_TEST_SUITE_REL, "v1.5.0 GSD companion test suite"],
+    ]) {
+      if (!fs.existsSync(path.join(repoRoot, rel))) {
+        errors.push(`Missing ${label} at "${rel}".`);
+      }
+    }
+    const v150ReleasePath = path.join(repoRoot, V150_RELEASE_DOC_REL);
+    if (fs.existsSync(v150ReleasePath)) {
+      const notes = fs.readFileSync(v150ReleasePath, "utf8");
+      for (const requiredSection of [
+        "## Release Highlights",
+        "## Install & Quickstart",
+        "## Architecture & Subsystem Notes",
+        "## Safety, Governance & Invariants",
+        "## Compatibility & Verification Matrix",
+      ]) {
+        if (!notes.includes(requiredSection)) {
+          errors.push(`${V150_RELEASE_DOC_REL} missing required section "${requiredSection}".`);
+        }
+      }
+      for (const token of [
+        "gsd-companion/",
+        "@opengsd/gsd-core",
+        "build-and-check.mjs",
+        "3,600",
+        "4,000",
+        "t3_queue",
+        "tests/v150-gsd-companion.test.mjs",
+        "verify-release.mjs --tag v1.5.0 --allow-untagged",
+      ]) {
+        if (!notes.includes(token)) errors.push(`${V150_RELEASE_DOC_REL} missing required token "${token}".`);
+      }
+    }
+    const v150TestPath = path.join(repoRoot, V150_TEST_SUITE_REL);
+    if (fs.existsSync(v150TestPath)) {
+      const suite = fs.readFileSync(v150TestPath, "utf8");
+      if (!suite.includes('from "node:test"')) errors.push(`${V150_TEST_SUITE_REL} must be a node:test suite.`);
+    }
+    if (!pkg.scripts || typeof pkg.scripts.test !== "string" || !pkg.scripts.test.includes(V150_TEST_SUITE_REL)) {
+      errors.push(`package.json scripts.test must include "${V150_TEST_SUITE_REL}".`);
     }
   }
 

@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-27
+
+Full release notes: [`docs/releases/v1.5.0.md`](docs/releases/v1.5.0.md)
+
+### Added
+- **GSD Companion Kit (`gsd-companion/`):** Unfreezes `agent-overwatch` into **v1.5.0 GSD Companion Edition** shipping the ultra-lean Web-side companion kit for global `@opengsd/gsd-core` across OpenCode and Antigravity inside T3 Code: link-mode `templates/AGENTS.md` (`<= 60` lines), 3 standalone Web skills (`gsd-t3-cockpit`, `drive-research-sync`, `visual-ui-audit`) plus `INSTRUCTIONS-FOR-GEMINI.md`, 16 two-surface short-ID prompts (11 Gemini Web prompts in `prompts/web/` + `ALL-WEB-PROMPTS.md`; 5 column-0 T3 `/goal` prompts in `prompts/t3/` + `ALL-T3-GOALS.md`; auto-compiled `prompts/INDEX.md`), `docs/gdrive-project-schema.md`, and zero-dependency compiler/22-check auditor `scripts/build-and-check.mjs`.
+- **Under-3,600-Char T3 `/goal` Caps & T3 Interrupt/Force-Send Unstick Rule (`gsd-companion/scripts/build-and-check.mjs`, `gsd-companion/templates/AGENTS.md`, `gsd-companion/web-skills/gsd-t3-cockpit/SKILL.md`, `gsd-companion/prompts/`):** Enforces a `3,600`-char hard cap on all T3 `/goal` blocks (all 5 shipped `/goal` prompts strictly `<= 3,500` chars) and mandates keeping dispatched T3 `/goal` messages strictly under `4,000` chars while interrupting/force-sending or launching a fresh file-disjoint T3 session on busy/wedged threads instead of stacking passive queued steers in `t3_queue`.
+- **v1.5.0 Release Metadata, Docs & Test Suite (`package.json`, `.agent-harness.json`, `AGENTS.md`, `README.md`, `docs/README.md`, `docs/releases/v1.5.0.md`, `CHANGELOG.md`, `docs/reference/cli/installer-and-lifecycle.md`, `harness/templates/AGENTS*.md`, `examples/theo-t3-recommended/AGENTS.md`, `scripts/verify-release.mjs`, `tests/v150-gsd-companion.test.mjs`):** Bumps to `1.5.0`, packages `gsd-companion/`, scans `gsd-companion` in `docScanDirs`, adds `docs/releases/v1.5.0.md` to `standingPureDocs`, unfreezes `README.md`, updates managed markers to `version="1.5.0"`, and adds `tests/v150-gsd-companion.test.mjs` while keeping all legacy `v1.3.x`/`v1.4.0` suites passing.
+
+### Changed
+- **Active Repository Positioning (`README.md`, `AGENTS.md`, `docs/README.md`):** Replaces the v1.4.0 frozen/archived banner with active v1.5.0 GSD Companion Edition guidance leading with `gsd-companion/` while preserving the complete legacy `orchestrator/`, `harness/`, `examples/`, and evergreen `docs/research/` surfaces.
+
 ## [1.4.0] - 2026-12-19
 
 Full release notes: [`docs/releases/v1.4.0.md`](docs/releases/v1.4.0.md)
@@ -433,7 +445,8 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.5.0
 [1.4.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.4.0
 [1.3.11]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.11
 [1.3.10]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.10

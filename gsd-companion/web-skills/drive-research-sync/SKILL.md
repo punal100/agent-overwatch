@@ -1,0 +1,59 @@
+---
+name: drive-research-sync
+description: Run single-flight additive Google Drive mirrors aligned to the GSD project schema and persist cited official-docs-first live Web research in evergreen docs/research/.
+---
+
+# Drive & Research Sync
+
+## 1. Single-Flight Additive `rclone` Protocol
+
+Follow this exact sequence for every Google Drive transfer on Windows PowerShell 5.1:
+
+1. **Pre-flight single-flight check:** Confirm zero `rclone` processes are running before starting:
+   ```powershell
+   (Get-Process rclone -ErrorAction SilentlyContinue).Count
+   ```
+   Proceed only when the count is `0`.
+2. **Additive transfer with Drive pacing flags:** Run `rclone copy` with:
+   `--drive-pacer-min-sleep 100ms --tpslimit=8 --drive-stop-on-upload-limit`
+   Exclude `.env`, `.env.*`, `*.key`, `*.pem`, `node_modules/**`, and `.cache/**`.
+3. **Atomic `_COMPLETE.json` marker:** For every `results/<run-id>/` upload, copy all payload artifacts first, then write and copy `_COMPLETE.json` as the final file.
+4. **Post-transfer parity check:** Verify every copied tree with:
+   ```powershell
+   rclone check '<LOCAL_SRC>' '<REMOTE>:<DRIVE_ROOT>/<project>/<subdir>' --one-way --size-only
+   ```
+   Confirm exit code `0` (`0` differences).
+5. **Post-flight single-flight check:** Re-run `(Get-Process rclone -ErrorAction SilentlyContinue).Count` and confirm `0`.
+
+## 2. Canonical GSD-Aligned Drive Per-Project Layout
+
+Mirror every repository under `<DRIVE_ROOT>/<project>/` following `Drive _AI/gdrive-project-schema.md`:
+
+- `INDEX.md` — concise project card (HEAD SHA, active milestone, UTC sync timestamp).
+- `planning/` — 1:1 mirror of `.planning/` Markdown/JSON state and phase artifacts.
+- `docs/` — project docs tree containing evergreen `docs/research/` (1:1 mirror of dated reports and `README.md`, permanently retained).
+- `results/` — run outputs, benchmarks, and UI capture bundles with `_COMPLETE.json` copied last.
+- `snapshots/` — milestone release exports and tagged checkpoints.
+- `data/` — untracked datasets and large fixtures.
+- `archive/` — superseded non-research files rotated from active folders.
+
+## 3. Web vs T3 Research Hierarchy & Evergreen Workflow
+
+Apply this live-source hierarchy during Gemini Web chat research (zero `Context7` tool calls in Web chat; reserve `Context7` MCP strictly for local T3 Code sessions running OpenCode or Antigravity):
+
+1. **Official documentation and changelogs first (via live Web search):** Search primary vendor documentation, release notes, migration guides, and specifications first.
+2. **Ecosystem benchmarks, advisories, and issue trackers second (via live Web search):** Survey production patterns, performance measurements, advisories, and upstream issue trackers next.
+
+Treat training weights as a hypothesis to verify against live sources, verify negative claims against official docs before asserting them, and resolve researchable technical questions autonomously before escalating.
+
+Persist every investigation using this pipeline:
+
+1. **Write a dated, cited report:** Save findings to `docs/research/YYYY-MM-DD-<topic-slug>.md` with questions answered, target version/date, verified citations/URLs, tradeoff comparison, and concrete recommendation.
+2. **Update the index:** Append a one-line dated summary entry to `docs/research/README.md`.
+3. **Preserve permanently:** Keep `docs/research/` evergreen across every milestone close and cleanup pass; retain all dated reports in place.
+4. **Scope `/gsd-docs-update` runs:** Run `--verify-only` or scope edits strictly to canonical docs (`README.md`, `docs/architecture/`, `docs/guides/`), keeping evergreen `docs/research/` and verbatim `docs/reference/requirements/` read-only.
+5. **Mirror 1:1 to Drive & commit atomically:** Copy `docs/research/` to `<DRIVE_ROOT>/<project>/docs/research/` via Section 1 (`rclone copy` + `rclone check --one-way --size-only`), stage explicit paths (`git add <paths>`), commit atomically, and verify clean working-tree state via `git status --short`.
+
+## 4. Safety Boundary
+
+Never run destructive Drive commands (`rclone sync`, `rclone delete`, `rclone purge`) or copy `.env` files, tokens, keys, or secrets onto Google Drive.

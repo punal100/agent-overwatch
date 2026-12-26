@@ -273,9 +273,9 @@ function assertContainsAll(label, text, tokens) {
 }
 
 test("v1.4.0 release metadata: package/version, release notes, changelog, indexes, managed markers, docs, and verify-release parity", () => {
-  assert.equal(PACKAGE_VERSION, "1.4.0");
+  assert.equal(PACKAGE_VERSION, "1.5.0");
   const pkg = JSON.parse(readRepoFile("package.json"));
-  assert.equal(pkg.version, "1.4.0");
+  assert.equal(pkg.version, "1.5.0");
   for (const rel of V140_TEST_SUITES) {
     assert.equal(pkg.scripts.test.includes(rel), true, `npm test must run ${rel}`);
     assert.equal(pkg.scripts.test.split(rel).length - 1, 1, `${rel} must appear once in scripts.test`);
@@ -311,7 +311,7 @@ test("v1.4.0 release metadata: package/version, release notes, changelog, indexe
 
   const changelog = readRepoFile("CHANGELOG.md");
   assert.match(changelog, /^## \[1\.4\.0\] - 2026-12-19$/m);
-  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.4.0...HEAD"), true);
+  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.5.0...HEAD"), true);
   assert.equal(changelog.includes("[1.4.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.4.0"), true);
   assert.equal(changelog.includes("docs/releases/v1.4.0.md"), true);
   assert.equal(changelog.includes("tests/v140-*.test.mjs"), true);
@@ -421,7 +421,7 @@ test("v1.4.0 release metadata: package/version, release notes, changelog, indexe
     "harness/templates/AGENTS.t3.md",
     "examples/theo-t3-recommended/AGENTS.md",
   ]) {
-    assert.equal(readRepoFile(rel).split("\n")[0], '<!-- overwatch:managed:start version="1.4.0" -->', `${rel} managed marker must be 1.4.0`);
+    assert.equal(readRepoFile(rel).split("\n")[0], '<!-- overwatch:managed:start version="1.5.0" -->', `${rel} managed marker must be 1.5.0`);
   }
 
   const harnessCfg = JSON.parse(readRepoFile(".agent-harness.json"));
@@ -433,10 +433,11 @@ test("v1.4.0 release metadata: package/version, release notes, changelog, indexe
   const readme = readRepoFile("README.md");
   assert.equal(Buffer.byteLength(readme, "utf8") <= 15360, true, `README.md must stay <= 15360 B (got ${Buffer.byteLength(readme, "utf8")} B)`);
   for (const token of [
-    "releases/tag/v1.4.0",
-    "Release v1.4.0",
-    "git clone --branch v1.4.0 ",
-    "verify-release.mjs --tag v1.4.0",
+    "releases/tag/v1.5.0",
+    "Release v1.5.0",
+    "git clone --branch v1.5.0 ",
+    "verify-release.mjs --tag v1.5.0",
+    "docs/releases/v1.5.0.md",
     "docs/releases/v1.4.0.md",
     "docs/releases/v1.3.11.md",
     "docs/releases/v1.3.10.md",
@@ -505,15 +506,15 @@ test("v1.4.0 release metadata: package/version, release notes, changelog, indexe
 
   const integrity = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, allowUntagged: true });
   assert.equal(integrity.ok, true, `verify-release failed: ${integrity.errors.join("; ")}`);
-  assert.equal(integrity.version, "1.4.0");
-  assert.equal(integrity.releaseNoteRel, "docs/releases/v1.4.0.md");
+  assert.equal(integrity.version, "1.5.0");
+  assert.equal(integrity.releaseNoteRel, "docs/releases/v1.5.0.md");
   assert.equal(integrity.privacy.findings.length, 0);
   assert.equal(integrity.privacy.truncated, false);
   assert.equal(integrity.diataxis && integrity.diataxis.ok, true);
-  const tagged = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: "v1.4.0", allowUntagged: true });
-  assert.equal(tagged.ok, true, `verify-release --tag v1.4.0 failed: ${tagged.errors.join("; ")}`);
+  const tagged = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: "v1.5.0", allowUntagged: true });
+  assert.equal(tagged.ok, true, `verify-release --tag v1.5.0 failed: ${tagged.errors.join("; ")}`);
   const verifySource = readRepoFile("scripts/verify-release.mjs");
-  assert.equal(verifySource.includes('const CURRENT_RELEASE_VERSION = "1.4.0";'), true);
+  assert.equal(verifySource.includes('const CURRENT_RELEASE_VERSION = "1.5.0";'), true);
   assert.equal(verifySource.includes('const V140_RELEASE_DOC_REL = "docs/releases/v1.4.0.md";'), true);
   assert.equal(verifySource.includes('const V140_TEST_SUITE_REL = "tests/v140-release.test.mjs";'), true);
 });
@@ -643,7 +644,7 @@ test("v1.4.0 native /goal and de-hardcode requirement tokens across release note
   ]);
   for (const rel of ["harness/templates/AGENTS.md", "harness/templates/AGENTS.t3.md", "examples/theo-t3-recommended/AGENTS.md"]) {
     const text = readRepoFile(rel);
-    assert.equal(text.split("\n")[0], '<!-- overwatch:managed:start version="1.4.0" -->', `${rel} managed marker must be 1.4.0`);
+    assert.equal(text.split("\n")[0], '<!-- overwatch:managed:start version="1.5.0" -->', `${rel} managed marker must be 1.5.0`);
     assert.equal(/[^\x00-\x7F]/.test(text), false, `${rel} must stay pure ASCII`);
     assert.equal(text.includes("\r"), false, `${rel} must use LF line endings`);
   }

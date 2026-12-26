@@ -34,7 +34,7 @@ function createUntaggedReleaseRepo() {
       version: PACKAGE_VERSION,
       description: "Isolated untagged release verification fixture.",
       engines: { node: ">=20.0.0" },
-      scripts: { test: "node --test tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs tests/v1311-release.test.mjs tests/v140-core.test.mjs tests/v140-templates-skills.test.mjs tests/v140-web-skills.test.mjs tests/v140-release.test.mjs" },
+      scripts: { test: "node --test tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs tests/v1311-release.test.mjs tests/v140-core.test.mjs tests/v140-templates-skills.test.mjs tests/v140-web-skills.test.mjs tests/v140-release.test.mjs tests/v150-gsd-companion.test.mjs" },
       files: [],
     }, null, 2)}\n`,
     "utf8",
@@ -63,10 +63,12 @@ function createUntaggedReleaseRepo() {
     "docs/reference/cli-tools.md",
     "docs/how-to/operator-prompting-guide.md",
     `docs/releases/v${PACKAGE_VERSION}.md`,
+    "docs/releases/v1.4.0.md",
     "docs/releases/v1.3.11.md",
     "tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs",
     "tests/v1311-release.test.mjs",
     "tests/v140-release.test.mjs",
+    "tests/v150-gsd-companion.test.mjs",
     "harness/templates/.agent-harness.example.json",
   ]) {
     fs.copyFileSync(path.join(REPO_ROOT, rel), path.join(dir, rel));
@@ -82,7 +84,7 @@ function createUntaggedReleaseRepo() {
 }
 
 test("release integrity, SemVer tag parity, 100% CLI/config documentation coverage, and tracked-tree privacy pass", () => {
-  assert.equal(PACKAGE_VERSION, "1.4.0");
+  assert.equal(PACKAGE_VERSION, "1.5.0");
   const okRes = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: `v${PACKAGE_VERSION}` });
   assert.equal(okRes.ok, true, `release errors: ${okRes.errors.join("; ")}`);
   assert.equal(okRes.privacy.findings.length, 0);
@@ -93,7 +95,7 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
   assert.equal(untaggedRes.ok, true, `allowUntagged errors: ${untaggedRes.errors.join("; ")}`);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
-  assert.equal(pkg.version, "1.4.0");
+  assert.equal(pkg.version, "1.5.0");
   assert.equal(pkg.files.includes("examples/"), true, "package files must ship the example sets");
   assert.equal(pkg.files.includes("orchestrator/"), true, "package files must ship orchestrator skills and references");
 
@@ -393,7 +395,17 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
     { label: "hardcoded cloud folder ID", re: /(?:parentId\s*=\s*['"]|--parent\s+)(?!<)[A-Za-z0-9_-]{25,}/ },
   ];
   const archiveResearchBrandExempt = (rel) =>
-    rel === "README.md" || rel === "docs/README.md" || rel.startsWith("docs/research/");
+    rel === "README.md" ||
+    rel === "docs/README.md" ||
+    rel.startsWith("docs/research/") ||
+    rel.startsWith("gsd-companion/") ||
+    rel === "docs/releases/v1.5.0.md" ||
+    rel === "CHANGELOG.md" ||
+    rel === "AGENTS.md" ||
+    rel === "package.json" ||
+    rel === ".agent-harness.json" ||
+    rel === "scripts/verify-release.mjs" ||
+    /^tests\/v150-.*\.test\.mjs$/.test(rel);
   for (const rel of tracked) {
     if (rel === "tests/release.test.mjs") continue;
     let buffer;

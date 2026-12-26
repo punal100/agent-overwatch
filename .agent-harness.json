@@ -13,7 +13,8 @@
     "docs",
     "orchestrator",
     "harness",
-    "examples"
+    "examples",
+    "gsd-companion"
   ],
   "standingPureDocs": [
     "README.md",
@@ -22,6 +23,7 @@
     "CHANGELOG.md",
     "SECURITY.md",
     "docs/README.md",
+    "docs/releases/v1.5.0.md",
     "docs/releases/v1.4.0.md",
     "docs/releases/v1.3.11.md",
     "docs/releases/v1.3.10.md",
