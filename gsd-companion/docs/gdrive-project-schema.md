@@ -10,7 +10,7 @@ Keep companion Web assets in a dedicated shared folder alongside per-project fol
 <DRIVE_ROOT>/
 |-- _AI/
 |   |-- Web-Skills/                # 1:1 mirror of agent-harness/web-skills/
-|   |-- Prompts/                   # 1:1 mirror of agent-harness/prompts/ (INDEX.md, ALL-WEB-PROMPTS.md [16], ALL-T3-GOALS.md [7], web/, t3/)
+|   |-- Prompts/                   # 1:1 mirror of agent-harness/prompts/ (INDEX.md, ALL-WEB-PROMPTS.md [19], ALL-T3-GOALS.md [7], web/, t3/)
 |   |-- templates/                 # 1:1 mirror of agent-harness/templates/
 |   |-- DO-AND-DONT.md             # 1:1 mirror of agent-harness/DO-AND-DONT.md
 |   |-- gdrive-project-schema.md   # 1:1 mirror of agent-harness/docs/gdrive-project-schema.md

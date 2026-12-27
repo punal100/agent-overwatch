@@ -4,7 +4,7 @@
 
 ```text
 /goal # Mission — Planning-Drift Audit & Milestone Close
-Audit `.planning/` against disk, repair drift atomically, and run safe Milestone Close once phases verify. Follow `AGENTS.md` Layer-1 rules (Thin-Coordinator, parallel `/gsd-workstreams`, `1` writer, atomic commits, `W019`, `EXTERNAL`/deferrals, secrets) and `.agents/local/checklist.md`.
+Audit `.planning/` against disk, repair drift atomically, and run safe Milestone Close once phases verify. Follow `AGENTS.md` Layer-1 rules and `.agents/local/checklist.md`.
 
 # Step 0 — Workstream, Resume & Dirty-Tree Guard
 - Cold resume from `.planning/STATE.md` (or stream `STATE.md`) + `git log --oneline -15`; active reqs = live `.planning/REQUIREMENTS.md` (else `.planning/milestones/`); read `.agents/local/{checklist.md,models.json}` via root pointer; scratch in `.cache/`.
@@ -17,7 +17,7 @@ Verify all 6 points against disk and commit repairs atomically before Part 2:
 2. **ROADMAP/STATE:** Disk counts match `ROADMAP.md`/Progress/`STATE.md`, every `### Phase N:` in h1-h3 window.
 3. **Plan-Summary, YAML & `fails_when`:** `*-PLAN.md` pairs with `*-SUMMARY.md`/typed gap; `VERIFICATION.md` has YAML `status:` (`passed`/`gaps_found`/`human_needed`); automated checks pass `check verify-failure-directions` (`fails_when`).
 4. **Milestones & paths:** Honest `MILESTONES.md`; `.planning/` paths exist; `npx @opengsd/gsd-core@latest --opencode --global` (or `/gsd-update`) parity after `model_overrides`.
-5. **Traceability:** Disk coverage matches executed phases (zero `Pending` on executed phases).
+5. **Traceability & Tests:** Disk coverage matches executed phases (zero `Pending` on executed phases), `0` ungraduated `.cache/` tests & all `tests/*` wired in runner/CI.
 6. **GSD CLI:** `gsd-tools.cjs` (`state.validate --strict` checking `valid === true` + `scope === "complete"`, `validate consistency`/`health`, `audit-open`, `init manager`, `check`) clean.
 
 # Part 2 — Safe Milestone Close (All Phases Verified)

@@ -1,6 +1,6 @@
 # Operator words -- verbatim (active part 2)
 
-Rank-1 authority continuation shard for [`operator-words.md`](operator-words.md) (`P31`-`P40`). Active shards roll to a new active part (`operator-words-part-3.md`, ...) around `14 KB`; entries move into `operator-words-archive/` strictly on explicit operator command (zero automatic archiving). Whenever active operator words change, commit atomically and mirror single-flight to Google Drive `docs/reference/requirements/` in the same turn.
+Rank-1 authority continuation shard for [`operator-words.md`](operator-words.md) (`P31`-`P42`). Active shards roll to a new active part (`operator-words-part-3.md`, ...) around `14 KB`; entries move into `operator-words-archive/` strictly on explicit operator command (zero automatic archiving). Whenever active operator words change, commit atomically and mirror single-flight to Google Drive `docs/reference/requirements/` in the same turn.
 
 Redaction note: personal names, private project names (`<PROJECT_A>`, `<PROJECT_B>`), local paths (`<REPO_DOCS>`, `<OPERATOR_PROMPT_ARCHIVE>`, `<LOCAL_GSD_CORE>`, `<TEMP_GSD_CORE>`, `<STAGING_PROMPTS>`, `<CHAT_LOGS>`), Google Drive URLs (`<DRIVE_URL>`, `<DRIVE_RESEARCH_URL>`), and search-wrapper vendor names (`<WEBSEARCH_WRAPPER>`) are redacted for public privacy while preserving operator wording verbatim.
 
@@ -9,7 +9,7 @@ Redaction note: personal names, private project names (`<PROJECT_A>`, `<PROJECT_
 | Shard | Entries | Status |
 | --- | --- | --- |
 | [`operator-words.md`](operator-words.md) | `P03`-`P30` | Active |
-| `operator-words-part-2.md` (this file) | `P31`-`P40` | Active (current append target) |
+| `operator-words-part-2.md` (this file) | `P31`-`P42` | Active (current append target) |
 
 ---
 
@@ -90,4 +90,16 @@ approved, but carefully check the memory, i think it is outdated and against the
 
 ```text
 ok i discovered something major v1.5.1 why is this in skill and prompts? this is totally against our coding standards we just established ... yes do that [add mechanical version-tag-hits gate to build-and-check.mjs]
+```
+
+### P41 (2026-12-28) -- Add test-cache-audit prompt for ungraduated .cache/ scripts and unwired tests/* suites + check remaining companion gaps
+
+```text
+add a test-cache-audit prompt to audit ungraduated .cache/ test/proof scripts (650 found in <PROJECT_A>/.cache/ alongside tracked tests/e2e/ and tests/ui-e2e/ unwired from package.json) and check what else is required across our prompts, skills, and AGENTS.md template
+```
+
+### P42 (2026-12-28) -- Release version-tag-hits gate, test-cache-audit, fresh-pc-readiness, code-cleanup, and Rule 7 graduation kit upgrade as v1.5.3
+
+```text
+v1.5.3
 ```

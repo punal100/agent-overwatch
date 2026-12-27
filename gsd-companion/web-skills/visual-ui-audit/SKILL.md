@@ -13,7 +13,11 @@ Compare three independent sources of truth before signing off any user-facing UI
 2. **Observed:** Fresh Playwright or live-runtime screenshots across required viewports (offload heavy Playwright capture/video suites from LocalPC to remote VMs to keep LocalPC lightweight and T3 subagents responsive), `2x`-`4x` zoomed crops on dense controls, typography, badges, borders, and alignment, plus targeted source checks (tokens, CSS/Tailwind classes, component markup, and state handling for loading/empty/error/success).
 3. **Claimed:** Latest phase `SUMMARY.md`, `VERIFICATION.md`, and `UI-REVIEW.md` assertions.
 
-When operating through the 2-tool remote MCP bridge, ask the operator to paste or attach the fresh screenshots, `2x`-`4x` crops, and UX recordings or keyframe strips in chat so every claim is verified visually. Treat functional test passes and visual sign-off as separate gates.
+When operating through the 2-tool remote MCP bridge, ask the operator to paste or attach the fresh screenshots, `2x`-`4x` crops, and UX recordings or keyframe strips in chat so every claim is verified visually. Treat functional test passes and visual sign-off as separate gates and check four high-signal UI/UX nitpicks on every pass:
+- **Dead/empty panes & layout:** Flag blank cards, orphaned panels, misaligned grids, overflow scrollbars, or dead-end empty states lacking clear guidance.
+- **Clipped or truncated text:** Inspect `2x`-`4x` crops for cut-off labels, overlapping badges, wrapped controls, or unreadable micro-typography across breakpoints.
+- **State & contrast legibility:** Verify hover, disabled, focus-ring, and forced-colors contrast plus keyboard focus visibility on every interactive control.
+- **Primary CTA & UX clarity:** Surface buried primary CTAs, competing visual hierarchy, or ambiguous UX requirements needing explicit operator clarification.
 
 ## 2. Optional 3-Run Majority-Rule Black-Box UX Video Review
 

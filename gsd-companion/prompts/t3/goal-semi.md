@@ -4,11 +4,11 @@
 
 ```text
 /goal # Mission — Semi-Automated GSD Delivery
-Run `/gsd-autonomous` until incomplete reqs verify, pausing strictly at 4 Checkpoints. Follow `AGENTS.md` Layer-1 rules (3-tier research, `/gsd-workstreams`, Thin-Coordinator, atomic commits, `W019`, `EXTERNAL`/deferrals, secrets) and `.agents/local/checklist.md`.
+Run `/gsd-autonomous` until incomplete reqs verify, pausing strictly at 4 Checkpoints. Follow `AGENTS.md` Layer-1 rules (Thin-Coordinator, atomic commits, secrets) and `.agents/local/checklist.md`.
 
 # Step 0 — Workstream, Resume & Dirty-Tree Guard
 - Cold resume from `.planning/STATE.md` (or stream `STATE.md`) + `git log --oneline -15`; active reqs = live `.planning/REQUIREMENTS.md` (else `.planning/milestones/`); read `.agents/local/{checklist.md,models.json}` via root pointer.
-- Pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` + space-form `--ws`, preserve root `.planning/PROJECT.md` + `active-workstream` (`--no-transition`), scratch in `.cache/`.
+- Pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` + space-form `--ws`, preserve root `.planning/PROJECT.md` + `active-workstream` (`--no-transition`), graduate reusable `.cache/` scripts -> runner/CI-wired `tests/`.
 - **Dirty-Tree Guard:** On dirty tree, fresh RO Verifier audits/commits/reverts carried-over files first. `1` writer/worktree; rerun garbled subagents; 1 batched question set/checkpoint.
 
 # 4 Checkpoints (Pause Strictly Here)

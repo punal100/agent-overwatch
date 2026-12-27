@@ -2,9 +2,9 @@
 
 Documentation follows the four-quadrant layout: **tutorials** walk through setup step-by-step, **how-to guides** solve operational tasks, **reference** specifies exact CLI flags and schemas, and **explanation** covers the context-engineering architecture.
 
-## GSD Companion Kit (`v1.5.2`)
+## GSD Companion Kit (`v1.5.3`)
 
-- [GSD Companion Kit (`gsd-companion/README.md`)](../gsd-companion/README.md) - Ultra-lean Web-side companion kit for global `@opengsd/gsd-core` across parallel OpenCode and Antigravity sessions inside T3 Code (`templates/AGENTS.md`, 3 standalone Web skills, 23 two-surface short-ID prompts [16 Web / 7 T3], Drive project schema, and deterministic compiler/auditor).
+- [GSD Companion Kit (`gsd-companion/README.md`)](../gsd-companion/README.md) - Ultra-lean Web-side companion kit for global `@opengsd/gsd-core` across parallel OpenCode and Antigravity sessions inside T3 Code (`templates/AGENTS.md`, 3 standalone Web skills, 26 two-surface short-ID prompts [19 Web / 7 T3], Drive project schema, and deterministic compiler/auditor).
 - [What to Do and What Not to Do Playbook (`gsd-companion/DO-AND-DONT.md`)](../gsd-companion/DO-AND-DONT.md) - Positive-framed engineering and prompt-design reference for global `@opengsd/gsd-core`, link-mode `AGENTS.md`, per-surface research, T3 thread lifecycle, evergreen `docs/research/`, `EXTERNAL` verification, `gsd-tools.cjs` quirks, and single-flight Drive sync.
 
 ## Evergreen Research Library
@@ -15,6 +15,7 @@ Documentation follows the four-quadrant layout: **tutorials** walk through setup
 
 ## Releases
 
+- [Agent Overwatch v1.5.3 Release Notes](releases/v1.5.3.md)
 - [Agent Overwatch v1.5.2 Release Notes](releases/v1.5.2.md)
 - [Agent Overwatch v1.5.1 Release Notes](releases/v1.5.1.md)
 - [Agent Overwatch v1.5.0 Release Notes](releases/v1.5.0.md)

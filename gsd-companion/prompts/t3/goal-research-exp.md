@@ -6,7 +6,7 @@
 /goal # Mission — Autonomous Iterative R&D & Experimentation Loop
 Workstream: [exp-topic] | Hypothesis: [HYPOTHESIS_OR_GAP] | Metric: [TARGET_METRIC]
 
-Run an iterative `@opengsd/gsd-core` R&D loop for Line-2 hypothesis in Line-2 `exp-` stream until metric verifies or budget ends. Follow `AGENTS.md` Layer-1 rules (3-tier research, Thin-Coordinator, atomic commits, `W019`, `EXTERNAL`/deferrals, secrets) and `.agents/local/checklist.md`.
+Run an iterative `@opengsd/gsd-core` R&D loop for Line-2 hypothesis in Line-2 `exp-` stream until metric verifies or budget ends. Follow `AGENTS.md` Layer-1 rules and `.agents/local/checklist.md`.
 
 # Step 0 — Isolation, Resume & Dirty-Tree Guard
 - Cold resume from stream `STATE.md` + `git log --oneline -15`; read `.agents/local/{checklist.md,models.json}` via root pointer.
@@ -25,7 +25,7 @@ Run 3-tier research (`Context7`/`ctx7` -> docs -> `websearch`), record baseline 
 3. Grade via fresh RO Verifier: YAML `status:` (`stale`/`human_needed` -> `/gsd-verify-work`, `missing` -> `/gsd-execute-phase`), `state.validate --strict` (`valid === true` + `scope === "complete"`), honest `EXTERNAL` rows; `npx @opengsd/gsd-core@latest --opencode --global` (or `/gsd-update`) after `model_overrides`. **2-Fail Breaker:** fresh Planner after 2-3 failures.
 
 # Phase D — Keep / Revert / Iterate
-1. Revert losers via `/gsd-undo --phase` with `--ws`; commit winners atomically (`git add` explicit paths; clean `git status --short`).
+1. Revert losers via `/gsd-undo --phase` with `--ws`; graduate winning `.cache/` scripts -> runner/CI-wired `tests/`; commit winners atomically (`git add` explicit paths; clean `git status --short`).
 2. Log verified numbers, citations, and dead ends in evergreen `docs/research/` (update `docs/research/README.md`), emit patch-ready `PLAN.md` + next hypothesis, loop until metric verifies or budget ends.
 3. Mark winning branch ready for `/gsd-pr-branch` (`planning.pr_strict: true`) or `main` merge (hold `git push` and default-branch merge for approval).
 

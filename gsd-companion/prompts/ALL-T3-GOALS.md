@@ -23,11 +23,11 @@ Keep secrets, API keys, tokens, `.env` values, SSH private keys, and credential-
 
 ```text
 /goal # Mission — Automated GSD Delivery
-Run `/gsd-autonomous` until incomplete reqs verify. Follow `AGENTS.md` Layer-1 rules (3-tier research, parallel `/gsd-workstreams`, Thin-Coordinator, atomic commits, `W019`, `EXTERNAL`/deferrals, secrets) and `.agents/local/checklist.md`.
+Run `/gsd-autonomous` until incomplete reqs verify. Follow `AGENTS.md` Layer-1 rules (parallel `/gsd-workstreams`, Thin-Coordinator, atomic commits, secrets) and `.agents/local/checklist.md`.
 
 # Step 0 — Workstream, Resume & Dirty-Tree Guard
 - Cold resume from `.planning/STATE.md` (or stream `STATE.md`) + `git log --oneline -15`; active reqs = live `.planning/REQUIREMENTS.md` (else `.planning/milestones/`); read `.agents/local/{checklist.md,models.json}` via root pointer.
-- Inside a stream, pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` + space-form `--ws`, preserve root `.planning/PROJECT.md` + `active-workstream` (`--no-transition`), keep scratch in `.cache/`.
+- Inside a stream, pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` + space-form `--ws`, preserve root `.planning/PROJECT.md` + `active-workstream` (`--no-transition`), graduate reusable `.cache/` scripts -> runner/CI-wired `tests/`.
 - **Dirty-Tree Guard:** On dirty tree, fresh RO Verifier audits/commits/reverts carried-over files first. Keep `1` writer/worktree; rerun garbled subagents; pause solely on structural gates.
 
 # Per-Phase Loop (`/gsd-mvp-phase` + `--chunked`)
@@ -59,11 +59,11 @@ Done when: reqs verify (`valid === true` + `scope === "complete"`, YAML `status:
 
 ```text
 /goal # Mission — Semi-Automated GSD Delivery
-Run `/gsd-autonomous` until incomplete reqs verify, pausing strictly at 4 Checkpoints. Follow `AGENTS.md` Layer-1 rules (3-tier research, `/gsd-workstreams`, Thin-Coordinator, atomic commits, `W019`, `EXTERNAL`/deferrals, secrets) and `.agents/local/checklist.md`.
+Run `/gsd-autonomous` until incomplete reqs verify, pausing strictly at 4 Checkpoints. Follow `AGENTS.md` Layer-1 rules (Thin-Coordinator, atomic commits, secrets) and `.agents/local/checklist.md`.
 
 # Step 0 — Workstream, Resume & Dirty-Tree Guard
 - Cold resume from `.planning/STATE.md` (or stream `STATE.md`) + `git log --oneline -15`; active reqs = live `.planning/REQUIREMENTS.md` (else `.planning/milestones/`); read `.agents/local/{checklist.md,models.json}` via root pointer.
-- Pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` + space-form `--ws`, preserve root `.planning/PROJECT.md` + `active-workstream` (`--no-transition`), scratch in `.cache/`.
+- Pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` + space-form `--ws`, preserve root `.planning/PROJECT.md` + `active-workstream` (`--no-transition`), graduate reusable `.cache/` scripts -> runner/CI-wired `tests/`.
 - **Dirty-Tree Guard:** On dirty tree, fresh RO Verifier audits/commits/reverts carried-over files first. `1` writer/worktree; rerun garbled subagents; 1 batched question set/checkpoint.
 
 # 4 Checkpoints (Pause Strictly Here)
@@ -97,11 +97,11 @@ Done when: reqs verify (`valid === true` + `scope === "complete"`, YAML `status:
 /goal # Mission — Ask-First GSD Delivery
 Target: [PHASES_OR_MILESTONE] | Gate: [visual | assets | architecture]
 
-Deliver Line-2 target in 3 stages: research + Line-2 gate package, pause as awaited checkpoint for sign-off, then execute + verify post-approval. Follow `AGENTS.md` Layer-1 rules (3-tier research, `/gsd-workstreams`, Thin-Coordinator, atomic commits, `W019`, `EXTERNAL`/deferrals, secrets) and `.agents/local/checklist.md`.
+Deliver Line-2 target in 3 stages: research + Line-2 gate package, pause as awaited checkpoint for sign-off, then execute + verify post-approval. Follow `AGENTS.md` Layer-1 rules (Thin-Coordinator, atomic commits, secrets) and `.agents/local/checklist.md`.
 
 # Step 0 — Workstream, Resume & Dirty-Tree Guard
 - Cold resume from `.planning/STATE.md` (or stream `STATE.md`) + `git log --oneline -15`; active reqs = live `.planning/REQUIREMENTS.md` (else `.planning/milestones/`); read `.agents/local/{checklist.md,models.json}` via root pointer.
-- Inside a stream, pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` + space-form `--ws`, preserve root `.planning/PROJECT.md` + `active-workstream` (`--no-transition`), scratch in `.cache/`.
+- Inside a stream, pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` + space-form `--ws`, preserve root `.planning/PROJECT.md` + `active-workstream` (`--no-transition`), graduate reusable `.cache/` scripts -> runner/CI-wired `tests/`.
 - **Dirty-Tree Guard:** On dirty tree, fresh RO Verifier audits/commits/reverts carried-over files before Stage 1. `1` writer/worktree; rerun garbled subagents.
 
 # Stage 1 — Research, Spec & Gate Package (Planning Only)
@@ -171,7 +171,7 @@ Done when: phases have committed `CONTEXT.md`, `RESEARCH.md`, `UI-SPEC.md`/refs,
 /goal # Mission — Autonomous Iterative R&D & Experimentation Loop
 Workstream: [exp-topic] | Hypothesis: [HYPOTHESIS_OR_GAP] | Metric: [TARGET_METRIC]
 
-Run an iterative `@opengsd/gsd-core` R&D loop for Line-2 hypothesis in Line-2 `exp-` stream until metric verifies or budget ends. Follow `AGENTS.md` Layer-1 rules (3-tier research, Thin-Coordinator, atomic commits, `W019`, `EXTERNAL`/deferrals, secrets) and `.agents/local/checklist.md`.
+Run an iterative `@opengsd/gsd-core` R&D loop for Line-2 hypothesis in Line-2 `exp-` stream until metric verifies or budget ends. Follow `AGENTS.md` Layer-1 rules and `.agents/local/checklist.md`.
 
 # Step 0 — Isolation, Resume & Dirty-Tree Guard
 - Cold resume from stream `STATE.md` + `git log --oneline -15`; read `.agents/local/{checklist.md,models.json}` via root pointer.
@@ -190,7 +190,7 @@ Run 3-tier research (`Context7`/`ctx7` -> docs -> `websearch`), record baseline 
 3. Grade via fresh RO Verifier: YAML `status:` (`stale`/`human_needed` -> `/gsd-verify-work`, `missing` -> `/gsd-execute-phase`), `state.validate --strict` (`valid === true` + `scope === "complete"`), honest `EXTERNAL` rows; `npx @opengsd/gsd-core@latest --opencode --global` (or `/gsd-update`) after `model_overrides`. **2-Fail Breaker:** fresh Planner after 2-3 failures.
 
 # Phase D — Keep / Revert / Iterate
-1. Revert losers via `/gsd-undo --phase` with `--ws`; commit winners atomically (`git add` explicit paths; clean `git status --short`).
+1. Revert losers via `/gsd-undo --phase` with `--ws`; graduate winning `.cache/` scripts -> runner/CI-wired `tests/`; commit winners atomically (`git add` explicit paths; clean `git status --short`).
 2. Log verified numbers, citations, and dead ends in evergreen `docs/research/` (update `docs/research/README.md`), emit patch-ready `PLAN.md` + next hypothesis, loop until metric verifies or budget ends.
 3. Mark winning branch ready for `/gsd-pr-branch` (`planning.pr_strict: true`) or `main` merge (hold `git push` and default-branch merge for approval).
 
@@ -244,7 +244,7 @@ Done when: `workstream.create --migrate-name`, `git mv` preserving `NN` + in-fli
 
 ```text
 /goal # Mission — Planning-Drift Audit & Milestone Close
-Audit `.planning/` against disk, repair drift atomically, and run safe Milestone Close once phases verify. Follow `AGENTS.md` Layer-1 rules (Thin-Coordinator, parallel `/gsd-workstreams`, `1` writer, atomic commits, `W019`, `EXTERNAL`/deferrals, secrets) and `.agents/local/checklist.md`.
+Audit `.planning/` against disk, repair drift atomically, and run safe Milestone Close once phases verify. Follow `AGENTS.md` Layer-1 rules and `.agents/local/checklist.md`.
 
 # Step 0 — Workstream, Resume & Dirty-Tree Guard
 - Cold resume from `.planning/STATE.md` (or stream `STATE.md`) + `git log --oneline -15`; active reqs = live `.planning/REQUIREMENTS.md` (else `.planning/milestones/`); read `.agents/local/{checklist.md,models.json}` via root pointer; scratch in `.cache/`.
@@ -257,7 +257,7 @@ Verify all 6 points against disk and commit repairs atomically before Part 2:
 2. **ROADMAP/STATE:** Disk counts match `ROADMAP.md`/Progress/`STATE.md`, every `### Phase N:` in h1-h3 window.
 3. **Plan-Summary, YAML & `fails_when`:** `*-PLAN.md` pairs with `*-SUMMARY.md`/typed gap; `VERIFICATION.md` has YAML `status:` (`passed`/`gaps_found`/`human_needed`); automated checks pass `check verify-failure-directions` (`fails_when`).
 4. **Milestones & paths:** Honest `MILESTONES.md`; `.planning/` paths exist; `npx @opengsd/gsd-core@latest --opencode --global` (or `/gsd-update`) parity after `model_overrides`.
-5. **Traceability:** Disk coverage matches executed phases (zero `Pending` on executed phases).
+5. **Traceability & Tests:** Disk coverage matches executed phases (zero `Pending` on executed phases), `0` ungraduated `.cache/` tests & all `tests/*` wired in runner/CI.
 6. **GSD CLI:** `gsd-tools.cjs` (`state.validate --strict` checking `valid === true` + `scope === "complete"`, `validate consistency`/`health`, `audit-open`, `init manager`, `check`) clean.
 
 # Part 2 — Safe Milestone Close (All Phases Verified)

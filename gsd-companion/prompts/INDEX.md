@@ -1,11 +1,11 @@
 <!-- Generated deterministically by scripts/build-and-check.mjs -->
 # Prompt Index (`prompts/`)
 
-23 short-ID copy-paste prompts cleanly separated across two dedicated surfaces: 16 Gemini Web supervisor prompts under [`web/`](ALL-WEB-PROMPTS.md) and 7 T3 Code `/goal` prompts under [`t3/`](ALL-T3-GOALS.md). Every fenced prompt is either pure 1-click copy-paste (zero placeholders) or Line-2-only editable (zero placeholders on Line 3+).
+26 short-ID copy-paste prompts cleanly separated across two dedicated surfaces: 19 Gemini Web supervisor prompts under [`web/`](ALL-WEB-PROMPTS.md) and 7 T3 Code `/goal` prompts under [`t3/`](ALL-T3-GOALS.md). Every fenced prompt is either pure 1-click copy-paste (zero placeholders) or Line-2-only editable (zero placeholders on Line 3+).
 
 ## 1. Paste into Gemini Web (`ALL-WEB-PROMPTS.md`)
 
-Paste these 16 prompts into a Gemini Web supervisor chat. Single-page sheet: [`ALL-WEB-PROMPTS.md`](ALL-WEB-PROMPTS.md).
+Paste these 19 prompts into a Gemini Web supervisor chat. Single-page sheet: [`ALL-WEB-PROMPTS.md`](ALL-WEB-PROMPTS.md).
 
 | Prompt ID & Title | When to Use |
 | :--- | :--- |
@@ -22,6 +22,9 @@ Paste these 16 prompts into a Gemini Web supervisor chat. Single-page sheet: [`A
 | [`debrief` — Return Debrief, Queue Cleanup & Read-Only Audit](web/debrief.md) | Pure 1-click return debrief after an autonomous or unattended run to pause active recurring schedules first, inspect landed work, audit operator-words Drive parity and parallel workstream/GPU saturation, flag completed threads for `thread-cleanup`, clear stale `t3_queue` items, and audit GSD health before dispatching the next step. |
 | [`fleet-rotate` — Rebalance T3 Fleet/GPUs & Rotate Aging Threads](web/fleet-rotate.md) | Pure 1-click fleet audit across active T3 Code threads and remote GPU/SSH hosts to settle completed AI threads promptly, rotate aging threads with `< 3,500`-char successor prompts, clear stale `t3_queue` items, prune merged `W027` worktrees, and saturate idle GPUs and R&D workstreams. |
 | [`thread-cleanup` — Audit, Settle & Archive Completed Threads + Prune Merged Worktrees](web/thread-cleanup.md) | Auditing completed, done, rotated, or retired AI-owned T3 Code threads for unlogged directives or findings, settling and archiving safe candidates via T3 MCP, draining `t3_queue`, and pruning cleanly merged stale `W027` worktrees (edit only Line 2 `Repo:` and `Mode:`). |
+| [`test-cache-audit` — Test Suite, .cache/ Graduation & Runner Wiring Audit](web/test-cache-audit.md) | Auditing `.cache/` and non-`tests/` paths for ungraduated test/proof/parity/audit scripts plus auditing tracked `tests/` for orphaned suites unwired from primary test runners or CI, Nyquist/coverage gaps, missing `fails_when`, OS-portability leaks, and weak oracles, then optionally graduating and wiring fixes via formal `@opengsd/gsd-core` gap plans (edit only Line 2 `Repo:` and `Mode:`). |
+| [`fresh-pc-readiness` — Clean-Room Fresh-PC Cold-Start & Installer Readiness](web/fresh-pc-readiness.md) | Auditing whether a repository installs, bootstraps, and passes real populated end-to-end launch smoke cleanly on a brand-new workstation without developer paths, hidden state, or stub bypasses, and optionally hardening gaps through formal `@opengsd/gsd-core` plans (edit only Line 2 `Repo:` and `Mode:`). |
+| [`code-cleanup` — Repo-Wide Dead Code, Shadow Script & Hygiene Cleanup](web/code-cleanup.md) | Sweeping tracked repository source, scripts, and configs for dead code, unreachable files, superseded shadow copies, magic numbers, internal IDs, oversized monoliths, and lint/type/encoding drift (beyond `.planning/phases/` archival by `/gsd-cleanup`), then optionally cleaning up via formal `@opengsd/gsd-core` plans (edit only Line 2 `Repo:` and `Mode:`). |
 | [`web-research` — Cited Research to Evergreen docs/research/ & Drive](web/web-research.md) | Running authoritative live Web research (edit only Line 2 `Topic:`) with official documentation and changelogs first, persisting a dated report under `docs/research/`, and mirroring 1:1 to Google Drive. |
 | [`drive-sync` — GSD-Aligned Google Drive Mirror & Parity Check](web/drive-sync.md) | Mirroring `.planning/`, multi-part active `docs/reference/requirements/` (`operator-words*.md`), evergreen `docs/research/`, and run `results/` to the canonical Google Drive project tree in single-flight additive mode (edit only Line 2 `Scope:` to `all`, `planning`, `research`, `requirements`, or `results`). |
 | [`visual-audit` — Screenshot-First Visual & UI Audit](web/visual-audit.md) | Running a Gemini Web screenshot-first three-way disagreement visual audit (edit only Line 2 `Surface:`) with optional 3-run majority-rule black-box UX video review to emit raw findings and 100%-mapped root-cause fix proposals with binary pass/fail oracles. |
@@ -42,7 +45,7 @@ Paste these 7 column-0 `/goal` prompts directly into a T3 Code OpenCode or Antig
 
 ## Related Links
 
-- [`ALL-WEB-PROMPTS.md`](ALL-WEB-PROMPTS.md) — Web-chat-only copy-paste sheet (16 prompts).
+- [`ALL-WEB-PROMPTS.md`](ALL-WEB-PROMPTS.md) — Web-chat-only copy-paste sheet (19 prompts).
 - [`ALL-T3-GOALS.md`](ALL-T3-GOALS.md) — T3 Code `/goal`-only copy-paste sheet (7 prompts).
 - [`../web-skills/README.md`](../web-skills/README.md) — The 3 lean Web skills.
 - [`../README.md`](../README.md) — Repository overview.

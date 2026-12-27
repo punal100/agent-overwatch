@@ -15,7 +15,7 @@ const MAX_SKILL_REFERENCE_LINES = 120;
 const MAX_SKILL_REFERENCE_BYTES = 8192;
 const MAX_GLOBAL_SKILL_LINES = 150;
 const MAX_GLOBAL_SKILL_BYTES = 6144;
-const CURRENT_RELEASE_VERSION = "1.5.2";
+const CURRENT_RELEASE_VERSION = "1.5.3";
 const V1310_RELEASE_DOC_REL = "docs/releases/v1.3.10.md";
 const V1310_PROMPT_GUIDE_REL = "docs/how-to/operator-prompting-guide.md";
 const V1310_TEST_SUITE_REL = "tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs";
@@ -33,6 +33,7 @@ const V140_TEST_SUITES = [
 const V150_RELEASE_DOC_REL = "docs/releases/v1.5.0.md";
 const V151_RELEASE_DOC_REL = "docs/releases/v1.5.1.md";
 const V152_RELEASE_DOC_REL = "docs/releases/v1.5.2.md";
+const V153_RELEASE_DOC_REL = "docs/releases/v1.5.3.md";
 const V150_TEST_SUITE_REL = "tests/v150-gsd-companion.test.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -699,10 +700,14 @@ export function verifyReleaseIntegrity({
       [V150_RELEASE_DOC_REL, "v1.5.0 curated release notes"],
       [V151_RELEASE_DOC_REL, "v1.5.1 curated release notes"],
       [V152_RELEASE_DOC_REL, "v1.5.2 curated release notes"],
-      [V150_TEST_SUITE_REL, "v1.5.2 GSD companion test suite"],
+      [V153_RELEASE_DOC_REL, "v1.5.3 curated release notes"],
+      [V150_TEST_SUITE_REL, "v1.5.3 GSD companion test suite"],
       ["docs/reference/maintainer-coding-standard.md", "v1.5.1 repository maintainer coding standard"],
       ["gsd-companion/DO-AND-DONT.md", "v1.5.1 GSD companion playbook"],
       ["docs/reference/requirements/operator-words-part-2.md", "v1.5.1 active operator-words part 2 shard"],
+      ["gsd-companion/prompts/web/test-cache-audit.md", "v1.5.3 test-cache-audit Web prompt"],
+      ["gsd-companion/prompts/web/fresh-pc-readiness.md", "v1.5.3 fresh-pc-readiness Web prompt"],
+      ["gsd-companion/prompts/web/code-cleanup.md", "v1.5.3 code-cleanup Web prompt"],
       ["gsd-companion/prompts/web/approve-exec.md", "v1.5.2 approve-exec Web prompt"],
       ["gsd-companion/prompts/web/thread-cleanup.md", "v1.5.1 thread-cleanup Web prompt"],
       ["gsd-companion/prompts/web/experiment-launch.md", "v1.5.1 experiment-launch Web prompt"],
@@ -715,6 +720,37 @@ export function verifyReleaseIntegrity({
     ]) {
       if (!fs.existsSync(path.join(repoRoot, rel))) {
         errors.push(`Missing ${label} at "${rel}".`);
+      }
+    }
+    const v153ReleasePath = path.join(repoRoot, V153_RELEASE_DOC_REL);
+    if (fs.existsSync(v153ReleasePath)) {
+      const notes = fs.readFileSync(v153ReleasePath, "utf8");
+      for (const requiredSection of [
+        "## Release Highlights",
+        "## Install & Quickstart",
+        "## Architecture & Subsystem Notes",
+        "## Safety, Governance & Invariants",
+        "## Compatibility & Verification Matrix",
+      ]) {
+        if (!notes.includes(requiredSection)) {
+          errors.push(`${V153_RELEASE_DOC_REL} missing required section "${requiredSection}".`);
+        }
+      }
+      for (const token of [
+        "version-tag-hits",
+        "test-cache-audit",
+        "fresh-pc-readiness",
+        "code-cleanup",
+        "gsd-companion/prompts/web/test-cache-audit.md",
+        "gsd-companion/prompts/web/fresh-pc-readiness.md",
+        "gsd-companion/prompts/web/code-cleanup.md",
+        "Test Graduation & Runner/CI Wiring",
+        "operator-words-part-2.md",
+        "P40",
+        "P42",
+        "verify-release.mjs --tag v1.5.3 --allow-untagged",
+      ]) {
+        if (!notes.includes(token)) errors.push(`${V153_RELEASE_DOC_REL} missing required token "${token}".`);
       }
     }
     const v152ReleasePath = path.join(repoRoot, V152_RELEASE_DOC_REL);

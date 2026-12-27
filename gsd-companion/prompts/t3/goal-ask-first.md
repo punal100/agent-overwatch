@@ -6,11 +6,11 @@
 /goal # Mission — Ask-First GSD Delivery
 Target: [PHASES_OR_MILESTONE] | Gate: [visual | assets | architecture]
 
-Deliver Line-2 target in 3 stages: research + Line-2 gate package, pause as awaited checkpoint for sign-off, then execute + verify post-approval. Follow `AGENTS.md` Layer-1 rules (3-tier research, `/gsd-workstreams`, Thin-Coordinator, atomic commits, `W019`, `EXTERNAL`/deferrals, secrets) and `.agents/local/checklist.md`.
+Deliver Line-2 target in 3 stages: research + Line-2 gate package, pause as awaited checkpoint for sign-off, then execute + verify post-approval. Follow `AGENTS.md` Layer-1 rules (Thin-Coordinator, atomic commits, secrets) and `.agents/local/checklist.md`.
 
 # Step 0 — Workstream, Resume & Dirty-Tree Guard
 - Cold resume from `.planning/STATE.md` (or stream `STATE.md`) + `git log --oneline -15`; active reqs = live `.planning/REQUIREMENTS.md` (else `.planning/milestones/`); read `.agents/local/{checklist.md,models.json}` via root pointer.
-- Inside a stream, pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` + space-form `--ws`, preserve root `.planning/PROJECT.md` + `active-workstream` (`--no-transition`), scratch in `.cache/`.
+- Inside a stream, pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` + space-form `--ws`, preserve root `.planning/PROJECT.md` + `active-workstream` (`--no-transition`), graduate reusable `.cache/` scripts -> runner/CI-wired `tests/`.
 - **Dirty-Tree Guard:** On dirty tree, fresh RO Verifier audits/commits/reverts carried-over files before Stage 1. `1` writer/worktree; rerun garbled subagents.
 
 # Stage 1 — Research, Spec & Gate Package (Planning Only)

@@ -1,7 +1,7 @@
 <!-- Generated deterministically by scripts/build-and-check.mjs -->
 # All Gemini Web Supervisor Prompts
 
-Web-chat-only copy-paste sheet (16 prompts) compiled from [`INDEX.md`](INDEX.md). Paste these into Gemini Web chat only (pure 1-click or edit Line 2 only); for T3 Code `/goal` threads, open [`ALL-T3-GOALS.md`](ALL-T3-GOALS.md).
+Web-chat-only copy-paste sheet (19 prompts) compiled from [`INDEX.md`](INDEX.md). Paste these into Gemini Web chat only (pure 1-click or edit Line 2 only); for T3 Code `/goal` threads, open [`ALL-T3-GOALS.md`](ALL-T3-GOALS.md).
 
 Keep secrets, API keys, tokens, `.env` values, SSH private keys, and credential-bearing URLs redacted and excluded from output and commits.
 
@@ -20,6 +20,9 @@ Keep secrets, API keys, tokens, `.env` values, SSH private keys, and credential-
 - [`debrief` — Return Debrief, Queue Cleanup & Read-Only Audit](#debrief--return-debrief-queue-cleanup--read-only-audit)
 - [`fleet-rotate` — Rebalance T3 Fleet/GPUs & Rotate Aging Threads](#fleet-rotate--rebalance-t3-fleetgpus--rotate-aging-threads)
 - [`thread-cleanup` — Audit, Settle & Archive Completed Threads + Prune Merged Worktrees](#thread-cleanup--audit-settle--archive-completed-threads--prune-merged-worktrees)
+- [`test-cache-audit` — Test Suite, .cache/ Graduation & Runner Wiring Audit](#test-cache-audit--test-suite-cache-graduation--runner-wiring-audit)
+- [`fresh-pc-readiness` — Clean-Room Fresh-PC Cold-Start & Installer Readiness](#fresh-pc-readiness--clean-room-fresh-pc-cold-start--installer-readiness)
+- [`code-cleanup` — Repo-Wide Dead Code, Shadow Script & Hygiene Cleanup](#code-cleanup--repo-wide-dead-code-shadow-script--hygiene-cleanup)
 - [`web-research` — Cited Research to Evergreen docs/research/ & Drive](#web-research--cited-research-to-evergreen-docsresearch--drive)
 - [`drive-sync` — GSD-Aligned Google Drive Mirror & Parity Check](#drive-sync--gsd-aligned-google-drive-mirror--parity-check)
 - [`visual-audit` — Screenshot-First Visual & UI Audit](#visual-audit--screenshot-first-visual--ui-audit)
@@ -70,7 +73,7 @@ Include only compact pointers inside the `<= 20`-line handoff block:
 - Exact `.planning/STATE.md`, `.planning/workstreams/`, and `docs/research/` paths for the fresh chat to inspect alongside `git log --oneline -15`.
 - Active T3 Code threads (full untruncated IDs), worktrees, confirmed-clean `t3_queue`, and any completed threads pending `thread-cleanup`.
 - Open operator decisions, typed deferrals, or `EXTERNAL` rows recording gate, reason, exact unblock command, and owner.
-- Single next operational Web prompt ID to run after takeover (status-steer, approve-exec, debrief, dispatch-goal, unattended-launch, fleet-rotate, thread-cleanup, experiment-launch, workstream-split, gsd-upgrade, drive-sync, or visual-audit -- omit takeover itself).
+- Single next operational Web prompt ID to run after takeover (status-steer, approve-exec, debrief, dispatch-goal, unattended-launch, fleet-rotate, thread-cleanup, test-cache-audit, fresh-pc-readiness, code-cleanup, experiment-launch, workstream-split, gsd-upgrade, drive-sync, or visual-audit -- omit takeover itself).
 Keep full logs and file contents on disk so the starter handoff stays compact and pointer-only.
 
 Done when: a ready-to-paste `<= 20`-line pointer handoff starting on Line 1 with leading at-sign mentions for LocalPC, T3 Code, gsd-t3-cockpit, and drive-research-sync is emitted under `Verified against:`.
@@ -118,15 +121,15 @@ Keep this turn strictly read-only: hold all repository edits, T3 steers or threa
 Run 1-2 batched Windows PowerShell 5.1 read-only calls via `run_command`, keeping bulk reads and raw logs summarized in `<= 20` lines via Thin-Coordinator isolation, to inspect:
 1. Git, repo rules & verification artifacts: `git branch --show-current`, `git status --short`, `git log --oneline -15`, `git worktree list`, `AGENTS.md`, gitignored `.agents/local/checklist.md`, and latest test/verification summaries on disk (including valid YAML `status:` on `VERIFICATION.md`).
 2. GSD & operator requirements: `.planning/STATE.md`, `.planning/ROADMAP.md`, `.planning/workstreams/`, active requirement source (live `.planning/REQUIREMENTS.md` when present, else archived milestone requirements), active `docs/reference/requirements/operator-words*.md` shards when present, and `gsd-tools.cjs` (`state.validate --strict` verifying BOTH `valid === true` AND `scope === "complete"`, `validate consistency`, `validate health`, `audit-open`, `init manager`).
-3. T3 fleet, queues & remote GPUs: active and completed/rotated T3 threads by full untruncated ID, `t3_queue` items, worktree state, and when active one batched `ssh` probe per host alias for `nvidia-smi` SM%/live compute PIDs, all `/tmp/*gpu*.lock` files, disk space, and live workers.
+3. T3 fleet, queues & remote GPUs: active and completed/rotated T3 threads by full untruncated ID, user-owned T3 threads for unrecorded operator directives, `t3_queue` items, worktree state, and when active one batched `ssh` probe per host alias for `nvidia-smi` SM%/live compute PIDs, all `/tmp/*gpu*.lock` files, disk space, and live workers.
 4. Docs, research & read-only Drive parity: canonical docs, `docs/research/README.md`, and read-only `rclone check --one-way --size-only` solely when `(Get-Process rclone -ErrorAction SilentlyContinue).Count -eq 0`.
 
 Open your reply with `Verified against:` listing checked paths, commands, short HEAD SHA, full untruncated thread IDs, and rclone/SSH exit codes, then deliver this exact 5-section ground-truth inventory:
-1. **Verified Bugs, Regressions & Unwired Gaps:** Real runtime, wiring, test, or UI defects and unverified items first.
+1. **Verified Bugs, Regressions & Unwired Gaps:** Real runtime, wiring, test, or UI defects and unverified items first (downgrading hollow passes, mocked-only checks, ungraduated `.cache/` tests, or unwired `tests/*` suites to open gaps).
 2. **`.planning/` & `operator-words*.md` Coverage:** Validated vs open vs drifted requirements, `state.validate --strict` (`valid` + `scope`), YAML `status:` (`stale`/`human_needed` -> `/gsd-verify-work` vs `missing` -> `/gsd-execute-phase`), typed deferrals, and any unaddressed items across active `operator-words*.md` shards.
 3. **Active Fleet, Worktrees & GPU Health:** Active and completed/rotated T3 threads (full IDs), `t3_queue` items, worktree cleanliness, and remote GPU PIDs/locks/SSH status.
 4. **Docs, Tests & Drive Parity:** Test freshness, canonical doc and evergreen `docs/research/` coverage, and read-only Drive parity status.
-5. **Open `EXTERNAL` Gates & Recommended Next Actions:** Every open `EXTERNAL` row recording gate, reason, exact unblock command, and owner (reporting `software-complete; release blocked on EXTERNAL rows` when applicable) and prioritized next actions awaiting approval (ready to run via `approve-exec` once agreed).
+5. **Open `EXTERNAL` Gates & Recommended Next Actions:** Every open `EXTERNAL` row recording gate, reason, exact unblock command, and owner (reporting `software-complete; release blocked on EXTERNAL rows` when applicable) and prioritized next actions awaiting approval (`test-cache-audit`, `fresh-pc-readiness`, `code-cleanup`, or `approve-exec`).
 
 Done when: all 5 ground-truth sections are verified from live repo, `AGENTS.md`, GSD (`valid` + `scope`), fleet/GPU PIDs, and Drive state with zero repo edits, zero T3 steers/launches, and zero Drive writes under `Verified against:`.
 ```
@@ -289,7 +292,7 @@ Upgrade & Migration Steps:
 1. **Batched pre-flight:** Run 1 PowerShell 5.1 check via `run_command`: `gsd-tools runtime-identity`, `git branch --show-current`, `git status --short`, `git log --oneline -15`, `.planning/` vs `.gsd/`, `AGENTS.md`, `opencode --version`, `~/.gemini/config/{skills,agents,hooks.json}`, and T3 threads (full IDs). Hold `git push`, tags, deletes, and paid spend for approval; emit an exact mutation ledger on a tool-call cap.
 2. **Execute Line-2 mode:**
    - `runtime-upgrade`: confirm `gsd-tools runtime-identity` reports `@opengsd/gsd-core` (flag stale `get-shit-done-cc` or `@gsd-build/sdk` globals for removal); run `/gsd-update` (`--sync`, `--reapply --interactive=exceptions`) or `npx @opengsd/gsd-core@latest --opencode --global` and `--antigravity --global` (covering OpenCode 2.x Migration 011 `--no-prompts` and Antigravity `#3738` Migration 010 canonizing `~/.gemini/config/{skills,agents,hooks.json}` while retiring legacy `~/.gemini/antigravity/` `gsd-*` copies); run `restore-custom-files --apply` where backups exist; inspect `W028` shadows; tune tokens via `/gsd-surface` or `--profile`; apply `--relative-includes` or `--portable-hooks` where needed.
-   - `project-upgrade`: migrate legacy `.gsd/` via `/gsd-import --from-gsd2` or brownfield docs via `/gsd-onboard` -> `/gsd-map-codebase` -> `/gsd-ingest-docs`; preview bracket IDs via `roadmap upgrade --convention bracket` (dry-run then `--apply` on clean tree); refresh link-mode `AGENTS.md` via `gsd-tools.cjs query generate-claude-md --auto`; run `/gsd-health --repair --backfill` (`W018`/`W030`), `state.validate --strict` verifying BOTH `valid === true` AND `scope === "complete"` + `state sync --verify` -> `state sync`; fix `VERIFICATION.md` YAML `status:` (`passed`, `gaps_found`, `human_needed`; `stale`/`human_needed` -> `/gsd-verify-work`, `missing` -> `/gsd-execute-phase`); run `check verify-failure-directions` (`fails_when`); route flat monoliths to `workstream-split`; commit explicit paths atomically and sync `planning/` single-flight to Drive (`rclone check --one-way --size-only` exit `0`).
+   - `project-upgrade`: migrate legacy `.gsd/` via `/gsd-import --from-gsd2` or brownfield docs via `/gsd-onboard` -> `/gsd-map-codebase` -> `/gsd-ingest-docs`; preview bracket IDs via `roadmap upgrade --convention bracket` (dry-run then `--apply` on clean tree); refresh link-mode `AGENTS.md` via `gsd-tools.cjs query generate-claude-md --auto`, verifying Layer-1 rules parity against `Drive _AI/templates/AGENTS.md` and `.gitignore` entries for `.agents/local/`, `.planning/active-workstream`, and `.cache/`; run `/gsd-health --repair --backfill` (`W018`/`W030`), `state.validate --strict` verifying BOTH `valid === true` AND `scope === "complete"` + `state sync --verify` -> `state sync`; fix `VERIFICATION.md` YAML `status:` (`passed`, `gaps_found`, `human_needed`; `stale`/`human_needed` -> `/gsd-verify-work`, `missing` -> `/gsd-execute-phase`); run `check verify-failure-directions` (`fails_when`); route flat monoliths to `workstream-split`; commit explicit paths atomically and sync `planning/` single-flight to Drive (`rclone check --one-way --size-only` exit `0`).
 
 Open your reply with `Verified against:` listing checked paths, commands, `runtime-identity` version, and short HEAD SHA, then report pre-flight/actions completed or held, `W018`/`W028`/`W030`, `state.validate --strict` (`valid` + `scope`), `verify-failure-directions`, Drive parity, and next single prompt ID (`approve-exec`, `workstream-split`, `dispatch-goal`, `fleet-rotate`, or `debrief`).
 
@@ -307,13 +310,13 @@ Done when: `runtime-identity` and Line-2 upgrade/migration checks pass with `val
 
 Assume the active locked project and its Google Drive mirror. Keep repo source and `.planning/` read-only during this debrief, using Thin-Coordinator isolation (`<= 20`-line summaries). On a tool-call cap, emit an exact mutation ledger of executed schedule pauses and queue cleanups.
 
-Step 1 -- **Pause active recurring autonomous schedules first:** Inspect active recurring schedules, set every autonomous watchdog/recurring schedule to `enabled: false`, and re-verify zero autonomous watchdogs remain firing before auditing the repo.
+Step 1 -- **Pause recurring schedules first:** Inspect active recurring schedules, set every autonomous watchdog to `enabled: false`, and confirm zero autonomous watchdogs remain active before auditing.
 
 Step 2 -- Run 1 batched PowerShell 5.1 inspection via `run_command`:
 1. Git, repo rules & operator-words parity: `git branch --show-current`, `git status --short`, `git log --oneline -15`, `git worktree list`, `git branch --merged`, `AGENTS.md`, gitignored `.agents/local/checklist.md`, active `docs/reference/requirements/operator-words*.md` shards, and read-only `rclone check --one-way --size-only` when `rclone` count is `0`.
 2. GSD state & integrity: read `.planning/STATE.md` and `.planning/workstreams/`, check YAML `status:` on new `VERIFICATION.md` files, and run `gsd-tools.cjs` (`state.validate --strict` verifying BOTH `valid === true` AND `scope === "complete"`, `validate consistency`, `validate health`, `audit-open`, `init manager`).
 3. Active requirement source: read live `.planning/REQUIREMENTS.md` (else archived milestone reqs), cross-checked against latest phase `SUMMARY.md`, `VERIFICATION.md`, and `UI-REVIEW.md`.
-4. T3 threads & `t3_queue`: list active and completed/rotated threads by full untruncated ID, clear stale `t3_queue`, and flag completed AI threads or merged `W027` worktrees ready for `thread-cleanup`.
+4. T3 threads & `t3_queue`: list active and completed/rotated threads by full ID, clear stale `t3_queue`, and flag completed AI threads or merged `W027` worktrees for `thread-cleanup`.
 5. Remote GPU/SSH & R&D saturation when active: 1 batched `ssh` probe per host (`nvidia-smi` SM%, live PIDs, `/tmp/*gpu*.lock`, disk) plus `exp-` R&D status.
 
 Open your reply with `Verified against:` listing schedule list, paths, commands, full untruncated thread IDs, and short HEAD SHA, then deliver:
@@ -322,7 +325,7 @@ Open your reply with `Verified against:` listing schedule list, paths, commands,
 - **In Progress / Blocked:** Blocker evidence, `stale`/`human_needed` (`/gsd-verify-work`) vs `missing` (`/gsd-execute-phase`), typed deferrals, and open `EXTERNAL` rows (`software-complete; release blocked on EXTERNAL rows` while open).
 - **Queue, Settling, Worktree & Parity Hygiene:** Cleared `t3_queue`, completed AI threads/merged `W027` worktrees for `thread-cleanup`, operator-words Drive parity, and GPU/R&D saturation.
 - **Drift & Health Verdict:** `state.validate --strict` (`valid` + `scope`), `validate consistency`, `validate health`, `audit-open`, and `init manager`.
-- **Next Single Step:** Exact Web prompt ID (`approve-exec`, `thread-cleanup`, `dispatch-goal`, `workstream-split`, `gsd-upgrade`, `experiment-launch`, `unattended-launch`, `drive-sync`, or `fleet-rotate`), matching `/goal` from `Drive _AI/Prompts/ALL-T3-GOALS.md`, and `modelSelection` from `.agents/local/models.json`.
+- **Next Single Step:** Exact Web prompt ID (`approve-exec`, `thread-cleanup`, `test-cache-audit`, `fresh-pc-readiness`, `code-cleanup`, `dispatch-goal`, `workstream-split`, `gsd-upgrade`, `experiment-launch`, `unattended-launch`, `drive-sync`, or `fleet-rotate`), matching `/goal` from `Drive _AI/Prompts/ALL-T3-GOALS.md`, and `modelSelection` from `.agents/local/models.json`.
 
 Done when: recurring autonomous schedules are paused (`enabled: false`), landed commits, `AGENTS.md`/`.planning/STATE.md`, `state.validate --strict` (`valid` + `scope`), cleaned `t3_queue`, operator-words Drive parity, `thread-cleanup` flags, honest `EXTERNAL` status, and one next step are reported under `Verified against:`.
 ```
@@ -372,6 +375,85 @@ Thread Cleanup & Worktree Hygiene Steps:
 Open your reply with `Verified against:` listing checked paths, full thread IDs, rclone exit code when synced, and short HEAD SHA, then report candidate table (plus mutation ledger on cap), extracted items + Drive parity, and queue/worktree/permanent-delete boundary.
 
 Done when: candidate AI threads are classified by full ID, Line-2 actions (table or extraction, Drive sync, `state.validate --strict` if `.planning/` touched, `t3_queue` drain, soft `t3_thread_organize`, merged `W027` pruning) complete with operator threads, active worktrees, and permanent deletes preserved under `Verified against:`.
+```
+
+---
+
+## test-cache-audit — Test Suite, .cache/ Graduation & Runner Wiring Audit
+
+**When to use:** Auditing `.cache/` and non-`tests/` paths for ungraduated test/proof/parity/audit scripts plus auditing tracked `tests/` for orphaned suites unwired from primary test runners or CI, Nyquist/coverage gaps, missing `fails_when`, OS-portability leaks, and weak oracles, then optionally graduating and wiring fixes via formal `@opengsd/gsd-core` gap plans (edit only Line 2 `Repo:` and `Mode:`).
+
+```text
+@gsd-t3-cockpit @drive-research-sync
+Repo: [REPO_ROOT] | Mode: [ro-audit | graduate]
+
+Audit Line-2 repo root (`AGENTS.md`, `.agents/local/checklist.md`, `.planning/workstreams/`, test runners), running Line-2 mode (`ro-audit`: inventory, counts, classification table, pause for `approve-exec`; `graduate`: formal `@opengsd/gsd-core` gap plans in owning `/gsd-workstreams` + isolated T3 worktrees).
+
+Steps:
+1. **Inventory `.cache/` & non-`tests/` paths:** Run 1-2 batched PowerShell 5.1 calls (`run_command`, `<= 20`-line Thin-Coordinator summaries) checking `git branch --show-current`, `git status --short`, `git log --oneline -15`, `git worktree list`, `AGENTS.md`, `.agents/local/checklist.md`, T3 threads (full untruncated IDs), and `gsd-tools.cjs` `state.validate --strict` (`valid === true` AND `scope === "complete"`). Enumerate `.cache/` (excluding third-party vendor caches and critic exports) and paths outside `tests/` for untracked `.py`/`.mjs`/`.js`/`.ts`/`.ps1`/`.sh` test, proof, parity, leak, and audit scripts left ungraduated after one-off runs.
+2. **Audit tracked `tests/` & runner wiring:** Inspect tracked `tests/` (`tests/e2e/`, `tests/ui-e2e/`, `tests/integration/`, `tests/scenarios/`, `tests/README.md`, `docs/reference/testing/`) for: orphaned tracked suites unwired from primary runners (`package.json` scripts, CTest/`CMakeLists.txt`, `pytest`/`pyproject.toml`, `go test`, `cargo test`, CI workflows); missing requirement/entrypoint coverage vs `.planning/workstreams/*/REQUIREMENTS.md` + `AGENTS.md` + `.agents/local/checklist.md`; Nyquist `/gsd-validate-phase` gaps; missing `fails_when` (`check verify-failure-directions`); OS-portability leaks (hardcoded hostnames, IPs, local paths, host-named subdirs, internal wave/prompt IDs); and vacuous, mocked, or threshold-relaxed oracles.
+3. **Classify every item:** Assign one verdict + owning `/gsd-workstreams`: `Graduate to tracked tests/` | `Wire orphaned tracked test into runner/CI` | `Missing coverage / weak oracle` | `One-off scratch (hold delete for approval)`.
+4. **Execute Line-2 mode:**
+   - `ro-audit`: report full inventory, `.cache/` vs `tests/` counts, classification table, and owning `/gsd-workstreams`; hold edits/launches/deletes; pause for `approve-exec`.
+   - `graduate`: dispatch formal `@opengsd/gsd-core` gap plans in owning `/gsd-workstreams` + isolated T3 worktrees pinned with `GSD_WORKSTREAM`, `GSD_SESSION_KEY`, space-form `--ws`, root `.agents/local/` pointer, verbatim `modelSelection`, and `< 3,500`-char `/goal ` from `Drive _AI/Prompts/ALL-T3-GOALS.md`; keep root `PROJECT.md` untouched (`--no-transition`, `workflow.use_worktrees: false`), verify `state.validate --strict` (`valid === true` + `scope === "complete"`), YAML `status:` on `VERIFICATION.md`, and `fails_when`; keep LocalPC lightweight via VM offload; hold deletes, `git push`, and default-branch merges for approval. Emit an exact mutation ledger on a tool-call cap.
+
+Open your reply with `Verified against:` listing checked paths, commands, full T3 IDs, short HEAD SHA, and `.cache/` vs `tests/` counts, then deliver the classification table, owning `/gsd-workstreams`, and executed actions or holds (plus mutation ledger on cap).
+
+Done when: `.cache/` scripts and tracked `tests/` runner/CI wiring, Nyquist/coverage, `fails_when`, portability, and oracle quality are audited, Line-2 actions complete with holds intact, and evidence appears under `Verified against:`.
+```
+
+---
+
+## fresh-pc-readiness — Clean-Room Fresh-PC Cold-Start & Installer Readiness
+
+**When to use:** Auditing whether a repository installs, bootstraps, and passes real populated end-to-end launch smoke cleanly on a brand-new workstation without developer paths, hidden state, or stub bypasses, and optionally hardening gaps through formal `@opengsd/gsd-core` plans (edit only Line 2 `Repo:` and `Mode:`).
+
+```text
+@gsd-t3-cockpit @drive-research-sync
+Repo: [REPO_ROOT] | Mode: [ro-audit | harden]
+
+Audit clean-room fresh-PC readiness at Line-2 repo root (`AGENTS.md`, `.agents/local/checklist.md`, `.planning/` workstreams, bootstrap/launch scripts, installers, lockfiles, packaging manifests, quickstart docs), applying Line-2 mode (`ro-audit`: pass/fail readiness matrix mapped to owning `/gsd-workstreams`, pause for `approve-exec`; `harden`: formal `@opengsd/gsd-core` gap plans in owning `/gsd-workstreams` + isolated T3 worktrees).
+
+Steps:
+1. **Ground in repo, GSD & launch surface:** Run 1-2 batched PowerShell 5.1 calls (`run_command`, `<= 20`-line Thin-Coordinator summaries) checking `git branch --show-current`, `git status --short`, `git log --oneline -15`, `git worktree list`, `AGENTS.md`, `.agents/local/checklist.md`, `.planning/STATE.md`, `.planning/workstreams/`, T3 threads (full untruncated IDs), `gsd-tools.cjs` `state.validate --strict` (`valid === true` AND `scope === "complete"`, `validate health`, `audit-open`), launch scripts (`run.ps1`, `run.sh`), installers, lockfiles, packaging manifests, and docs quickstart.
+2. **Audit clean-room readiness gates:** Verify against real files and commands:
+   - **Bootstrap & cold-start install parity:** Single-command bootstrap works from a fresh checkout across documented OS targets, matching quickstart docs and exit codes.
+   - **Lockfile & dependency determinism:** Pinned lockfiles, runtime/engine constraints, and reproducible installs with zero unpinned drift.
+   - **Zero developer leaks:** Zero hardcoded developer paths, hostnames, IPs, private model slugs, personal tokens, or untracked local-only fixtures required on startup.
+   - **CPU-only fallback & populated E2E smoke:** Graceful CPU-only fallback alongside GPU paths, plus real populated E2E launch smoke with zero empty-state or stub bypasses.
+   - **Honest `EXTERNAL` hardware gates:** Classify hardware/remote gates as `EXTERNAL` (gate, reason, exact unblock command, owner) and report `software-complete; release blocked on EXTERNAL rows` while any external gate stays open.
+3. **Execute Line-2 mode:**
+   - `ro-audit`: emit exact pass/fail readiness matrix with file/command evidence and owning `/gsd-workstreams`; hold edits/dispatches; pause for `approve-exec`.
+   - `harden`: dispatch formal `@opengsd/gsd-core` gap plans in owning `/gsd-workstreams` + isolated T3 worktrees pinned with `GSD_WORKSTREAM`, `GSD_SESSION_KEY`, space-form `--ws`, root `.agents/local/` pointer, verbatim `modelSelection`, and `< 3,500`-char `/goal ` from `Drive _AI/Prompts/ALL-T3-GOALS.md`; keep root `PROJECT.md` untouched (`--no-transition`, `workflow.use_worktrees: false`), verify `state.validate --strict` (`valid === true` + `scope === "complete"`), YAML `status:` on `VERIFICATION.md`, and `fails_when`; keep LocalPC lightweight via VM offload; hold pushes, tags, deletes, and default-branch merges for approval. Emit an exact mutation ledger on a tool-call cap.
+
+Open your reply with `Verified against:` listing checked paths, commands, full T3 IDs, and short HEAD SHA, then deliver the pass/fail readiness matrix, open `EXTERNAL` rows, owning `/gsd-workstreams`, and actions or holds (plus mutation ledger on cap).
+
+Done when: all clean-room fresh-PC readiness gates and `EXTERNAL` classifications are verified, Line-2 actions complete with pushes/tags/deletes/merges held, and evidence appears under `Verified against:`.
+```
+
+---
+
+## code-cleanup — Repo-Wide Dead Code, Shadow Script & Hygiene Cleanup
+
+**When to use:** Sweeping tracked repository source, scripts, and configs for dead code, unreachable files, superseded shadow copies, magic numbers, internal IDs, oversized monoliths, and lint/type/encoding drift (beyond `.planning/phases/` archival by `/gsd-cleanup`), then optionally cleaning up via formal `@opengsd/gsd-core` plans (edit only Line 2 `Repo:` and `Mode:`).
+
+```text
+@gsd-t3-cockpit @drive-research-sync
+Repo: [REPO_ROOT] | Mode: [ro-audit | cleanup]
+
+Audit Line-2 repo root (`AGENTS.md`, `.agents/local/checklist.md`, `.planning/` workstreams, tracked source/scripts/configs), noting `/gsd-cleanup` archives `.planning/phases/` solely while this sweeps repo-wide code hygiene. Apply Line-2 mode (`ro-audit`: file-backed candidate table holding edits/launches for `approve-exec`; `cleanup`: formal `@opengsd/gsd-core` cleanup plans in owning `/gsd-workstreams` + isolated T3 worktrees).
+
+Steps:
+1. **Ground in repo & GSD state:** Run 1-2 batched PowerShell 5.1 calls (`run_command`, `<= 20`-line Thin-Coordinator summaries) checking `git branch --show-current`, `git status --short`, `git log --oneline -15`, `git worktree list`, `AGENTS.md`, `.agents/local/checklist.md`, `.planning/STATE.md`, `.planning/workstreams/`, T3 threads (full untruncated IDs), and `gsd-tools.cjs` `state.validate --strict` (`valid === true` AND `scope === "complete"`, `validate consistency`, `validate health`).
+2. **Sweep tracked source, scripts & configs:** Inspect tracked code, CLI helpers, scripts, and configs for dead code, unused exports/files, superseded shadow copies, unexplained magic numbers, internal prompt/wave IDs, oversized monoliths needing clean decomposition, and lint/type/CRLF/BOM/encoding drift. Preserve live runtime contracts, active entrypoints, verbatim `docs/reference/requirements/operator-words*.md` shards, and evergreen `docs/research/` reports intact.
+3. **Classify every candidate:** Emit a file-backed table mapping each item to `Safe-to-Remove` | `Refactor` | `Keep-Wired` with file path, caller/reference evidence, risk, and owning `/gsd-workstreams`.
+4. **Execute Line-2 mode:**
+   - `ro-audit`: present the candidate table mapped to owning `/gsd-workstreams`; hold all edits, removals, and launches; pause for `approve-exec`.
+   - `cleanup`: dispatch formal `@opengsd/gsd-core` cleanup plans in owning `/gsd-workstreams` + isolated T3 worktrees pinned with `GSD_WORKSTREAM`, `GSD_SESSION_KEY`, space-form `--ws`, root `.agents/local/` pointer, verbatim `modelSelection`, and `< 3,500`-char `/goal ` from `Drive _AI/Prompts/ALL-T3-GOALS.md`; keep root `PROJECT.md` untouched (`--no-transition`, `workflow.use_worktrees: false`); require full test verification with `fails_when` (`check verify-failure-directions`), YAML `status:` on `VERIFICATION.md`, `state.validate --strict` (`valid === true` + `scope === "complete"`), and zero silent test or threshold weakening; keep LocalPC lightweight via VM offload; hold destructive deletes of user data, `git push`, tags, and default-branch merges for approval. Emit an exact mutation ledger on a tool-call cap.
+
+Open your reply with `Verified against:` listing checked paths, commands, full T3 IDs, and short HEAD SHA, then deliver the candidate table, owning `/gsd-workstreams`, and executed actions or holds (plus mutation ledger on cap).
+
+Done when: dead code, shadow copies, magic numbers, monoliths, and hygiene drift are classified with live contracts and `docs/research/` preserved, Line-2 actions verify cleanly with full tests and holds intact, and evidence appears under `Verified against:`.
 ```
 
 ---

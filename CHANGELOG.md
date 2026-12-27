@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.5.3] - 2026-12-28
+
+Full release notes: [`docs/releases/v1.5.3.md`](docs/releases/v1.5.3.md)
+
+### Added
+- **Mechanical `version-tag-hits` Gate & Positive-Control Test (`gsd-companion/scripts/build-and-check.mjs`, `tests/v150-gsd-companion.test.mjs`):** Adds the 27th deterministic audit check (`version-tag-hits`) catching semver (`\bv\d+\.\d+(?:\.\d+)?\b`) and generation (`\bv1[0-9]\b`) version tags across every `gsd-companion/**/*.md` file (`27/27` checks = `0`), backed by a real `mkdtempSync` RED/GREEN positive-control test in `tests/v150-gsd-companion.test.mjs`.
+- **3 New High-ROI Gemini Web Prompts (`gsd-companion/prompts/web/{test-cache-audit,fresh-pc-readiness,code-cleanup}.md`, `gsd-companion/scripts/build-and-check.mjs`):** Expands the companion kit to `26` prompts (`19` Web + `7` T3 `/goal`, all `27` fenced blocks `<= 3,492` chars): `test-cache-audit` (`.cache/` graduation + orphaned tracked `tests/*` runner/CI wiring), `fresh-pc-readiness` (clean-room cold-start, lockfiles, zero leaks, CPU-only fallback, populated E2E smoke, honest `EXTERNAL` gates), and `code-cleanup` (repo-wide dead code, shadow scripts, magic numbers, monoliths, hygiene).
+- **Upstream `.cache/` Graduation & Runner/CI-Wiring Prevention (`gsd-companion/templates/AGENTS.md`, `gsd-companion/web-skills/gsd-t3-cockpit/SKILL.md`, `gsd-companion/DO-AND-DONT.md`, `gsd-companion/prompts/t3/{goal-auto,goal-semi,goal-ask-first,goal-research-exp,drift-close}.md`):** Adds Rule 7 (`Test Graduation & Runner/CI Wiring`, `49/60` lines) to `templates/AGENTS.md`, adds `/gsd-debug` + `git bisect` and hygiene prompt routing to `gsd-t3-cockpit/SKILL.md` (`62/100` lines), updates `DO-AND-DONT.md` Section 8, and threads char-neutral micro-hooks across the 5 execution/R&D/close T3 `/goal` prompts.
+- **Verbatim Directives `P40`-`P42` (`docs/reference/requirements/operator-words-part-2.md`):** Records redacted verbatim `P40`-`P42` (`< 14 KB`, pure 7-bit ASCII, `0` leaks) with same-turn single-flight Google Drive sync (`0` diffs, `0` deletes).
+
+### Changed
+- **3 Legacy Folds & `39/39` Mirror Parity (`gsd-companion/prompts/web/{truth-ro,gsd-upgrade}.md`, `gsd-companion/web-skills/visual-ui-audit/SKILL.md`):** Folds `02b` (user-owned T3 thread directive check + hollow-pass / ungraduated `.cache/` / unwired `tests/*` downgrade into `truth-ro.md`), `11b` (4-line UI/UX nitpick checklist into `visual-ui-audit/SKILL.md`, `60/90` lines), and `20` (Layer-1 `AGENTS.md` + `.gitignore` parity check into `gsd-upgrade.md`), maintaining `39/39` SHA-256 byte-for-byte parity with `agent-harness/`.
+- **v1.5.3 Release Metadata & Tests (`package.json`, `.agent-harness.json`, `README.md`, `docs/README.md`, `docs/research/README.md`, `docs/releases/v1.5.3.md`, `docs/reference/cli/installer-and-lifecycle.md`, `harness/templates/AGENTS*.md`, `examples/theo-t3-recommended/AGENTS.md`, `scripts/verify-release.mjs`, `tests/*.test.mjs`):** Bumps live version metadata and managed markers to `1.5.3`, extends `verify-release.mjs` and all 8 version test suites for `v1.5.3` / `26`-prompt / `version-tag-hits` invariants, and keeps all historical release notes and test suites passing intact.
+
 ## [1.5.2] - 2026-12-27
 
 Full release notes: [`docs/releases/v1.5.2.md`](docs/releases/v1.5.2.md)
@@ -472,7 +486,8 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.5.2...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.5.3...HEAD
+[1.5.3]: https://github.com/punal100/agent-overwatch/releases/tag/v1.5.3
 [1.5.2]: https://github.com/punal100/agent-overwatch/releases/tag/v1.5.2
 [1.5.1]: https://github.com/punal100/agent-overwatch/releases/tag/v1.5.1
 [1.5.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.5.0

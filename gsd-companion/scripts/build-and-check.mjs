@@ -37,6 +37,9 @@ const WEB_PROMPT_ORDER = [
   'debrief',
   'fleet-rotate',
   'thread-cleanup',
+  'test-cache-audit',
+  'fresh-pc-readiness',
+  'code-cleanup',
   'web-research',
   'drive-sync',
   'visual-audit',
@@ -84,6 +87,12 @@ const PARAMETERIZED_LINE2 = {
     'Repo: [REPO_ROOT] | Mode: [runtime-upgrade | project-upgrade]',
   'prompts/web/thread-cleanup.md#1':
     'Repo: [REPO_ROOT] | Mode: [ro-audit | settle-and-archive]',
+  'prompts/web/test-cache-audit.md#1':
+    'Repo: [REPO_ROOT] | Mode: [ro-audit | graduate]',
+  'prompts/web/fresh-pc-readiness.md#1':
+    'Repo: [REPO_ROOT] | Mode: [ro-audit | harden]',
+  'prompts/web/code-cleanup.md#1':
+    'Repo: [REPO_ROOT] | Mode: [ro-audit | cleanup]',
   'prompts/web/web-research.md#1': 'Topic: [TOPIC]',
   'prompts/web/drive-sync.md#1':
     'Scope: [all | planning | research | requirements | results]',

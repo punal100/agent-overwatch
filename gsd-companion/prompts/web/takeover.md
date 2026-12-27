@@ -42,7 +42,7 @@ Include only compact pointers inside the `<= 20`-line handoff block:
 - Exact `.planning/STATE.md`, `.planning/workstreams/`, and `docs/research/` paths for the fresh chat to inspect alongside `git log --oneline -15`.
 - Active T3 Code threads (full untruncated IDs), worktrees, confirmed-clean `t3_queue`, and any completed threads pending `thread-cleanup`.
 - Open operator decisions, typed deferrals, or `EXTERNAL` rows recording gate, reason, exact unblock command, and owner.
-- Single next operational Web prompt ID to run after takeover (status-steer, approve-exec, debrief, dispatch-goal, unattended-launch, fleet-rotate, thread-cleanup, experiment-launch, workstream-split, gsd-upgrade, drive-sync, or visual-audit -- omit takeover itself).
+- Single next operational Web prompt ID to run after takeover (status-steer, approve-exec, debrief, dispatch-goal, unattended-launch, fleet-rotate, thread-cleanup, test-cache-audit, fresh-pc-readiness, code-cleanup, experiment-launch, workstream-split, gsd-upgrade, drive-sync, or visual-audit -- omit takeover itself).
 Keep full logs and file contents on disk so the starter handoff stays compact and pointer-only.
 
 Done when: a ready-to-paste `<= 20`-line pointer handoff starting on Line 1 with leading at-sign mentions for LocalPC, T3 Code, gsd-t3-cockpit, and drive-research-sync is emitted under `Verified against:`.
