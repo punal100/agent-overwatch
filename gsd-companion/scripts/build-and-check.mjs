@@ -30,8 +30,12 @@ const WEB_PROMPT_ORDER = [
   'discuss-ro',
   'dispatch-goal',
   'unattended-launch',
+  'experiment-launch',
+  'workstream-split',
+  'gsd-upgrade',
   'debrief',
   'fleet-rotate',
+  'thread-cleanup',
   'web-research',
   'drive-sync',
   'visual-audit',
@@ -42,6 +46,8 @@ const T3_PROMPT_ORDER = [
   'goal-semi',
   'goal-ask-first',
   'goal-plan',
+  'goal-research-exp',
+  'goal-workstream-split',
   'drift-close',
 ];
 
@@ -62,16 +68,29 @@ const PARAMETERIZED_LINE2 = {
   'prompts/web/takeover.md#1': 'Project: [PROJECT_NAME]',
   'prompts/web/discuss-ro.md#1': 'Topic: [TOPIC]',
   'prompts/web/dispatch-goal.md#1':
-    'Goal: [goal-auto | goal-semi | goal-ask-first | goal-plan | drift-close] | Focus: [SCOPE]',
+    'Goal: [goal-auto | goal-semi | goal-ask-first | goal-plan | goal-research-exp | goal-workstream-split | drift-close] | Focus: [SCOPE]',
   'prompts/web/unattended-launch.md#1':
     'Window: [DURATION] | Mode: [plan-first | direct] | Focus: [SCOPE]',
+  'prompts/web/experiment-launch.md#1':
+    'Repo: [REPO_ROOT] | Slug: [EXP_SLUG] | Hypothesis: [HYPOTHESIS_OR_GAP]',
+  'prompts/web/workstream-split.md#1':
+    'Repo: [REPO_ROOT] | Mode: [plan-only | execute-split]',
+  'prompts/web/gsd-upgrade.md#1':
+    'Repo: [REPO_ROOT] | Mode: [runtime-upgrade | project-upgrade]',
+  'prompts/web/thread-cleanup.md#1':
+    'Repo: [REPO_ROOT] | Mode: [ro-audit | settle-and-archive]',
   'prompts/web/web-research.md#1': 'Topic: [TOPIC]',
-  'prompts/web/drive-sync.md#1': 'Scope: [all | planning | research | results]',
+  'prompts/web/drive-sync.md#1':
+    'Scope: [all | planning | research | requirements | results]',
   'prompts/web/visual-audit.md#1': 'Surface: [PHASE_OR_SURFACE]',
   'prompts/t3/goal-ask-first.md#1':
     'Target: [PHASES_OR_MILESTONE] | Gate: [visual | assets | architecture]',
   'prompts/t3/goal-plan.md#1':
     'Target: [PHASES_OR_MILESTONE] | Workstream: [none | workstream-name]',
+  'prompts/t3/goal-research-exp.md#1':
+    'Workstream: [exp-topic] | Hypothesis: [HYPOTHESIS_OR_GAP] | Metric: [TARGET_METRIC]',
+  'prompts/t3/goal-workstream-split.md#1':
+    'Origin: [ORIG_STREAM] | Partition: [PARTITION_PLAN_OR_AUTO]',
 };
 
 const ANGLE_TAG_RE = /<\/?[A-Za-z][^>]*>/g;
@@ -262,7 +281,7 @@ function compilePrompts() {
     '<!-- Generated deterministically by scripts/build-and-check.mjs -->',
     '# All T3 Code `/goal` Prompts',
     '',
-    `T3 Code \`/goal\`-only copy-paste sheet (${t3Prompts.length} prompts) compiled from [\`INDEX.md\`](INDEX.md). Every prompt starts at column 0 with \`/goal \` for direct paste into an OpenCode or Antigravity thread (pure 1-click for \`goal-auto\`, \`goal-semi\`, and \`drift-close\`; edit Line 2 only for \`goal-ask-first\` and \`goal-plan\`). For Gemini Web chat prompts, open [\`ALL-WEB-PROMPTS.md\`](ALL-WEB-PROMPTS.md).`,
+    `T3 Code \`/goal\`-only copy-paste sheet (${t3Prompts.length} prompts) compiled from [\`INDEX.md\`](INDEX.md). Every prompt starts at column 0 with \`/goal \` for direct paste into an OpenCode or Antigravity thread (pure 1-click for \`goal-auto\`, \`goal-semi\`, and \`drift-close\`; edit Line 2 only for \`goal-ask-first\`, \`goal-plan\`, \`goal-research-exp\`, and \`goal-workstream-split\`). For Gemini Web chat prompts, open [\`ALL-WEB-PROMPTS.md\`](ALL-WEB-PROMPTS.md).`,
     '',
     'Keep secrets, API keys, tokens, `.env` values, SSH private keys, and credential-bearing URLs redacted and excluded from output and commits.',
     '',

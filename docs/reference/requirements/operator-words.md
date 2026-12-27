@@ -1,6 +1,13 @@
 # Operator words — verbatim (active)
 
-Rank-1 authority for this repository (`< 15 KB` active cap; older entries auto-archive via `node scripts/agent/record-prompt.mjs --kind operator`).
+Rank-1 authority for this repository (multi-part active sharding around `14 KB`; archive into `operator-words-archive/` strictly on explicit operator command).
+
+## Active shards
+
+| Shard | Entries | Status |
+| --- | --- | --- |
+| `operator-words.md` (this file) | `P03`-`P30` | Active |
+| [`operator-words-part-2.md`](operator-words-part-2.md) | `P31+` | Active (current append target) |
 
 ## Archive shards
 

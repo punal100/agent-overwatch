@@ -15,7 +15,7 @@ const MAX_SKILL_REFERENCE_LINES = 120;
 const MAX_SKILL_REFERENCE_BYTES = 8192;
 const MAX_GLOBAL_SKILL_LINES = 150;
 const MAX_GLOBAL_SKILL_BYTES = 6144;
-const CURRENT_RELEASE_VERSION = "1.5.0";
+const CURRENT_RELEASE_VERSION = "1.5.1";
 const V1310_RELEASE_DOC_REL = "docs/releases/v1.3.10.md";
 const V1310_PROMPT_GUIDE_REL = "docs/how-to/operator-prompting-guide.md";
 const V1310_TEST_SUITE_REL = "tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs";
@@ -31,6 +31,7 @@ const V140_TEST_SUITES = [
   "tests/v140-release.test.mjs",
 ];
 const V150_RELEASE_DOC_REL = "docs/releases/v1.5.0.md";
+const V151_RELEASE_DOC_REL = "docs/releases/v1.5.1.md";
 const V150_TEST_SUITE_REL = "tests/v150-gsd-companion.test.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -695,10 +696,53 @@ export function verifyReleaseIntegrity({
 
     for (const [rel, label] of [
       [V150_RELEASE_DOC_REL, "v1.5.0 curated release notes"],
-      [V150_TEST_SUITE_REL, "v1.5.0 GSD companion test suite"],
+      [V151_RELEASE_DOC_REL, "v1.5.1 curated release notes"],
+      [V150_TEST_SUITE_REL, "v1.5.1 GSD companion test suite"],
+      ["docs/reference/maintainer-coding-standard.md", "v1.5.1 repository maintainer coding standard"],
+      ["gsd-companion/DO-AND-DONT.md", "v1.5.1 GSD companion playbook"],
+      ["docs/reference/requirements/operator-words-part-2.md", "v1.5.1 active operator-words part 2 shard"],
+      ["gsd-companion/prompts/web/thread-cleanup.md", "v1.5.1 thread-cleanup Web prompt"],
+      ["gsd-companion/prompts/web/experiment-launch.md", "v1.5.1 experiment-launch Web prompt"],
+      ["gsd-companion/prompts/web/workstream-split.md", "v1.5.1 workstream-split Web prompt"],
+      ["gsd-companion/prompts/web/gsd-upgrade.md", "v1.5.1 gsd-upgrade Web prompt"],
+      ["gsd-companion/prompts/t3/goal-research-exp.md", "v1.5.1 goal-research-exp T3 prompt"],
+      ["gsd-companion/prompts/t3/goal-workstream-split.md", "v1.5.1 goal-workstream-split T3 prompt"],
+      ["docs/research/2026-12-27-operator-goal-prompts-sanitized-archive.md", "v1.5.1 sanitized operator prompt archive"],
+      ["docs/research/2026-12-27-gsd-core-prompting-verification-and-agent-contracts.md", "v1.5.1 gsd-core prompting & upgrade guideline"],
     ]) {
       if (!fs.existsSync(path.join(repoRoot, rel))) {
         errors.push(`Missing ${label} at "${rel}".`);
+      }
+    }
+    const v151ReleasePath = path.join(repoRoot, V151_RELEASE_DOC_REL);
+    if (fs.existsSync(v151ReleasePath)) {
+      const notes = fs.readFileSync(v151ReleasePath, "utf8");
+      for (const requiredSection of [
+        "## Release Highlights",
+        "## Install & Quickstart",
+        "## Architecture & Subsystem Notes",
+        "## Safety, Governance & Invariants",
+        "## Compatibility & Verification Matrix",
+      ]) {
+        if (!notes.includes(requiredSection)) {
+          errors.push(`${V151_RELEASE_DOC_REL} missing required section "${requiredSection}".`);
+        }
+      }
+      for (const token of [
+        "docs/reference/maintainer-coding-standard.md",
+        "gsd-companion/DO-AND-DONT.md",
+        "operator-words-part-2.md",
+        "thread-cleanup",
+        "experiment-launch",
+        "workstream-split",
+        "gsd-upgrade",
+        "goal-research-exp",
+        "goal-workstream-split",
+        "2026-12-27-operator-goal-prompts-sanitized-archive.md",
+        "2026-12-27-gsd-core-prompting-verification-and-agent-contracts.md",
+        "verify-release.mjs --tag v1.5.1 --allow-untagged",
+      ]) {
+        if (!notes.includes(token)) errors.push(`${V151_RELEASE_DOC_REL} missing required token "${token}".`);
       }
     }
     const v150ReleasePath = path.join(repoRoot, V150_RELEASE_DOC_REL);

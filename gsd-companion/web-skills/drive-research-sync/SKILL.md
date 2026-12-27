@@ -1,11 +1,11 @@
 ---
 name: drive-research-sync
-description: Run single-flight additive Google Drive mirrors aligned to the GSD project schema and persist cited official-docs-first live Web research in evergreen docs/research/.
+description: Run single-flight additive Google Drive mirrors aligned to the GSD project schema (including same-turn operator-words shards) and persist cited official-docs-first live Web research in evergreen docs/research/.
 ---
 
 # Drive & Research Sync
 
-## 1. Single-Flight Additive `rclone` Protocol
+## 1. Single-Flight Additive `rclone` Protocol & Same-Turn Batching
 
 Follow this exact sequence for every Google Drive transfer on Windows PowerShell 5.1:
 
@@ -24,18 +24,20 @@ Follow this exact sequence for every Google Drive transfer on Windows PowerShell
    ```
    Confirm exit code `0` (`0` differences).
 5. **Post-flight single-flight check:** Re-run `(Get-Process rclone -ErrorAction SilentlyContinue).Count` and confirm `0`.
+6. **Same-turn batched operator-words sync:** Whenever substantive operator directives update `docs/reference/requirements/`, batch explicit-path `git add`, `git commit`, pre-flight `rclone` count check, `rclone copy` to `<REMOTE>:<DRIVE_ROOT>/<project>/docs/reference/requirements/`, `rclone check --one-way --size-only`, and post-flight count check into **1 compound PowerShell 5.1 command** in the same turn to conserve Web tool-call budget.
 
 ## 2. Canonical GSD-Aligned Drive Per-Project Layout
 
 Mirror every repository under `<DRIVE_ROOT>/<project>/` following `Drive _AI/gdrive-project-schema.md`:
 
-- `INDEX.md` — concise project card (HEAD SHA, active milestone, UTC sync timestamp).
-- `planning/` — 1:1 mirror of `.planning/` Markdown/JSON state and phase artifacts.
-- `docs/` — project docs tree containing evergreen `docs/research/` (1:1 mirror of dated reports and `README.md`, permanently retained).
-- `results/` — run outputs, benchmarks, and UI capture bundles with `_COMPLETE.json` copied last.
-- `snapshots/` — milestone release exports and tagged checkpoints.
-- `data/` — untracked datasets and large fixtures.
-- `archive/` — superseded non-research files rotated from active folders.
+- `INDEX.md` -- concise project card (HEAD SHA, active milestone, UTC sync timestamp).
+- `planning/` -- 1:1 mirror of `.planning/` Markdown/JSON state and phase artifacts.
+- `docs/reference/requirements/` -- 1:1 mirror of multi-part active `operator-words*.md` shards (`operator-words.md`, rolling to new active shards `operator-words-part-2.md`, ... around `14 KB`; `operator-words-archive/` archived strictly on explicit operator command).
+- `docs/research/` -- 1:1 mirror of evergreen dated research reports and `README.md` (permanently retained).
+- `results/` -- run outputs, benchmarks, and UI capture bundles with `_COMPLETE.json` copied last.
+- `snapshots/` -- milestone release exports and tagged checkpoints.
+- `data/` -- untracked datasets and large fixtures.
+- `archive/` -- superseded non-research files rotated from active folders.
 
 ## 3. Web vs T3 Research Hierarchy & Evergreen Workflow
 
@@ -52,7 +54,7 @@ Persist every investigation using this pipeline:
 2. **Update the index:** Append a one-line dated summary entry to `docs/research/README.md`.
 3. **Preserve permanently:** Keep `docs/research/` evergreen across every milestone close and cleanup pass; retain all dated reports in place.
 4. **Scope `/gsd-docs-update` runs:** Run `--verify-only` or scope edits strictly to canonical docs (`README.md`, `docs/architecture/`, `docs/guides/`), keeping evergreen `docs/research/` and verbatim `docs/reference/requirements/` read-only.
-5. **Mirror 1:1 to Drive & commit atomically:** Copy `docs/research/` to `<DRIVE_ROOT>/<project>/docs/research/` via Section 1 (`rclone copy` + `rclone check --one-way --size-only`), stage explicit paths (`git add <paths>`), commit atomically, and verify clean working-tree state via `git status --short`.
+5. **Mirror 1:1 to Drive & commit atomically:** Batch explicit-path `git add`/`git commit` with Section 1 `rclone copy` + `rclone check --one-way --size-only` to `<DRIVE_ROOT>/<project>/docs/research/`, and confirm clean `git status --short`.
 
 ## 4. Safety Boundary
 

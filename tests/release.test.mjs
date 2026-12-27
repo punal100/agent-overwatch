@@ -24,7 +24,16 @@ function runGit(cwd, args) {
 // local-tag gate can fail, never the surrounding release invariants.
 function createUntaggedReleaseRepo() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "overwatch-release-untagged-"));
-  for (const rel of ["docs/releases", "docs/reference", "docs/how-to", "harness/templates", "tests"]) {
+  for (const rel of [
+    "docs/releases",
+    "docs/reference/requirements",
+    "docs/research",
+    "docs/how-to",
+    "gsd-companion/prompts/web",
+    "gsd-companion/prompts/t3",
+    "harness/templates",
+    "tests",
+  ]) {
     fs.mkdirSync(path.join(dir, rel), { recursive: true });
   }
   fs.writeFileSync(
@@ -35,7 +44,7 @@ function createUntaggedReleaseRepo() {
       description: "Isolated untagged release verification fixture.",
       engines: { node: ">=20.0.0" },
       scripts: { test: "node --test tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs tests/v1311-release.test.mjs tests/v140-core.test.mjs tests/v140-templates-skills.test.mjs tests/v140-web-skills.test.mjs tests/v140-release.test.mjs tests/v150-gsd-companion.test.mjs" },
-      files: [],
+      files: ["gsd-companion/"],
     }, null, 2)}\n`,
     "utf8",
   );
@@ -61,10 +70,22 @@ function createUntaggedReleaseRepo() {
   for (const rel of [
     "docs/reference/configuration.md",
     "docs/reference/cli-tools.md",
+    "docs/reference/maintainer-coding-standard.md",
+    "docs/reference/requirements/operator-words-part-2.md",
+    "docs/research/2026-12-27-operator-goal-prompts-sanitized-archive.md",
+    "docs/research/2026-12-27-gsd-core-prompting-verification-and-agent-contracts.md",
     "docs/how-to/operator-prompting-guide.md",
     `docs/releases/v${PACKAGE_VERSION}.md`,
+    "docs/releases/v1.5.0.md",
     "docs/releases/v1.4.0.md",
     "docs/releases/v1.3.11.md",
+    "gsd-companion/DO-AND-DONT.md",
+    "gsd-companion/prompts/web/thread-cleanup.md",
+    "gsd-companion/prompts/web/experiment-launch.md",
+    "gsd-companion/prompts/web/workstream-split.md",
+    "gsd-companion/prompts/web/gsd-upgrade.md",
+    "gsd-companion/prompts/t3/goal-research-exp.md",
+    "gsd-companion/prompts/t3/goal-workstream-split.md",
     "tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs",
     "tests/v1311-release.test.mjs",
     "tests/v140-release.test.mjs",
@@ -84,7 +105,7 @@ function createUntaggedReleaseRepo() {
 }
 
 test("release integrity, SemVer tag parity, 100% CLI/config documentation coverage, and tracked-tree privacy pass", () => {
-  assert.equal(PACKAGE_VERSION, "1.5.0");
+  assert.equal(PACKAGE_VERSION, "1.5.1");
   const okRes = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: `v${PACKAGE_VERSION}` });
   assert.equal(okRes.ok, true, `release errors: ${okRes.errors.join("; ")}`);
   assert.equal(okRes.privacy.findings.length, 0);
@@ -95,7 +116,7 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
   assert.equal(untaggedRes.ok, true, `allowUntagged errors: ${untaggedRes.errors.join("; ")}`);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
-  assert.equal(pkg.version, "1.5.0");
+  assert.equal(pkg.version, "1.5.1");
   assert.equal(pkg.files.includes("examples/"), true, "package files must ship the example sets");
   assert.equal(pkg.files.includes("orchestrator/"), true, "package files must ship orchestrator skills and references");
 
@@ -396,16 +417,21 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
   ];
   const archiveResearchBrandExempt = (rel) =>
     rel === "README.md" ||
+    rel === "CONTRIBUTING.md" ||
+    rel === ".github/pull_request_template.md" ||
     rel === "docs/README.md" ||
+    rel === "docs/reference/maintainer-coding-standard.md" ||
+    rel.startsWith("docs/reference/requirements/") ||
     rel.startsWith("docs/research/") ||
     rel.startsWith("gsd-companion/") ||
+    rel === "docs/releases/v1.5.1.md" ||
     rel === "docs/releases/v1.5.0.md" ||
     rel === "CHANGELOG.md" ||
     rel === "AGENTS.md" ||
     rel === "package.json" ||
     rel === ".agent-harness.json" ||
     rel === "scripts/verify-release.mjs" ||
-    /^tests\/v150-.*\.test\.mjs$/.test(rel);
+    /^tests\/v15\d+-.*\.test\.mjs$/.test(rel);
   for (const rel of tracked) {
     if (rel === "tests/release.test.mjs") continue;
     let buffer;

@@ -1,7 +1,7 @@
 # Operator Trusted Goal Prompts Reference (Sanitized Archive)
 
 - **Captured:** `2026-12-25 17:04 UTC`
-- **Source:** Sanitized pattern archive derived from operator-trusted `/goal` prompts (`prompt.md`), redacted for public archival reference (zero secrets, IPs, credentials, private paths, or sibling project identifiers).
+- **Source:** Sanitized pattern archive derived from operator-trusted `/goal` prompts (`prompt.md`), redacted for public archival reference (zero secrets, IPs, credentials, private paths, or sibling project identifiers). For the full verbatim sanitized archive of every prompt section, see [`2026-12-27-operator-goal-prompts-sanitized-archive.md`](./2026-12-27-operator-goal-prompts-sanitized-archive.md).
 - **Operator Context:** *"I trusted this goal for a session, because it automatically started and managed seperate sessions as well as many subagents, got the work done, but it was for gsd-core type work flow"*
 - **Redactions Applied Before Archival (Zero Secrets Policy):**
   - Live dynamic DNS token -> `<REDACTED_DNS_TOKEN>`

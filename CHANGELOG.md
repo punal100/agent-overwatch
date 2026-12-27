@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-27
+
+Full release notes: [`docs/releases/v1.5.1.md`](docs/releases/v1.5.1.md)
+
+### Added
+- **Repository Maintainer Coding Standard & Version-Update Checklist (`docs/reference/maintainer-coding-standard.md`, `AGENTS.md`, `CONTRIBUTING.md`, `docs/README.md`, `README.md`, `.agent-harness.json`, `.github/pull_request_template.md`, `tests/release.test.mjs`):** Adds the 7-pillar Diataxis reference coding standard and copy-free 11-step `vX.Y.Z` release checklist for `agent-overwatch` itself, wired prominently across maintainer entry points and distinct from the downstream companion playbook (`gsd-companion/DO-AND-DONT.md`).
+- **Positive-Framed Playbook & Expanded Evergreen Guidelines (`gsd-companion/DO-AND-DONT.md`, `docs/research/2026-12-27-operator-goal-prompts-sanitized-archive.md`, `docs/research/2026-12-27-gsd-core-prompting-verification-and-agent-contracts.md`):** Adds the self-checked positive-framed downstream playbook (`DO-AND-DONT.md`), tightens redactions in the sanitized operator goal-prompts archive, and expands the `@opengsd/gsd-core` `v1.26.0` reference with Section 6 (upgrading `@opengsd/gsd-core` runtimes & legacy/old-GSD projects) and Section 7 (splitting phases/plans/milestones & advanced verification/exit contracts).
+- **6 New Companion Prompts (`22` Total: `15` Web + `7` T3 `/goal`, All `<= 3,500` Chars) (`gsd-companion/prompts/`, `gsd-companion/scripts/build-and-check.mjs`, `gsd-companion/web-skills/gsd-t3-cockpit/SKILL.md`):** Adds Gemini Web prompts `thread-cleanup`, `experiment-launch`, `workstream-split`, and `gsd-upgrade` plus column-0 T3 `/goal` prompts `goal-research-exp` and `goal-workstream-split`, enforcing `<= 3,500` chars across all 22 prompts (`<= 3,600` checked cap), verified `npx @opengsd/gsd-core@latest --opencode --global` / `/gsd-update` upgrade flows, `valid === true` AND `scope === "complete"` checks on `state validate --strict`, `/gsd-verify-work` for `stale`/`human_needed` vs `/gsd-execute-phase` for `missing`, outer `.planning/.gsd-allow-shrink` `W019` cleanup, Antigravity `#3738` Migration `010`, lightweight LocalPC + VM failover, and reversible soft `t3_thread_organize` settle/archive vs permanent UI delete.
+- **Default Parallel `/gsd-workstreams` Fleet & Verbatim Multi-Part Active `operator-words*.md` Same-Turn Drive Sync (`gsd-companion/templates/AGENTS.md`, `gsd-companion/web-skills/`, `gsd-companion/docs/gdrive-project-schema.md`, `docs/reference/requirements/operator-words-part-2.md`):** Codifies parallel `/gsd-workstreams` + isolated T3 worktrees (`10-20` concurrent tracks), zero-idle GPU/R&D saturation, redacted verbatim operator-words sharding (`operator-words-part-2.md`, recording `P31`-`P37`, operator-explicit-only archiving), and same-turn single-flight Drive mirroring of `docs/reference/requirements/`.
+
+### Changed
+- **Companion Polish & v1.5.1 Release Metadata (`gsd-companion/prompts/web/{takeover,debrief,truth-ro,dispatch-goal,unattended-launch,fleet-rotate}.md`, `gsd-companion/prompts/t3/*.md`, `docs/research/README.md`, `package.json`, `.agent-harness.json`, `README.md`, `docs/README.md`, `docs/releases/v1.5.1.md`, `docs/reference/cli/installer-and-lifecycle.md`, `harness/templates/AGENTS*.md`, `examples/theo-t3-recommended/AGENTS.md`, `scripts/verify-release.mjs`, `tests/*.test.mjs`):** Aligns all prompts and release checks to `22` prompts (`15` Web + `7` T3, all `<= 3,500` chars), strengthens `verify-release.mjs` and `tests/v150-gsd-companion.test.mjs` to enforce disk presence and invariants for every `v1.5.1` artifact, maintains 35/35 SHA-256 parity with `agent-harness/`, and preserves `docs/releases/v1.5.0.md` and all historical test suites intact.
+
 ## [1.5.0] - 2026-12-27
 
 Full release notes: [`docs/releases/v1.5.0.md`](docs/releases/v1.5.0.md)
@@ -445,7 +458,8 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.5.1...HEAD
+[1.5.1]: https://github.com/punal100/agent-overwatch/releases/tag/v1.5.1
 [1.5.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.5.0
 [1.4.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.4.0
 [1.3.11]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.11

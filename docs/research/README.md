@@ -1,20 +1,26 @@
 # Evergreen Research Library — `agent-overwatch`
 
-- **Updated (UTC):** `2026-12-26`
-- **Archival Policy:** **`docs/research/` is evergreen and never archived.** While the `agent-overwatch` codebase is frozen at `v1.4.0` as an archival reference, this directory preserves the complete sanitized body of empirical context-engineering research, dual-harness forensic supervision audits, prompt-engineering studies, and standing architectural decisions for permanent reuse across future projects.
+- **Updated (UTC):** `2026-12-27`
+- **Archival Policy:** **`docs/research/` is evergreen and never archived.** Alongside active `v1.5.1` GSD Companion Edition maintenance (`gsd-companion/`), this directory preserves the complete sanitized body of empirical context-engineering research, dual-harness forensic supervision audits, prompt-engineering studies, and standing architectural decisions for permanent reuse across future projects.
 
 ## Executive Summary
 
-Between `2026-12-11` and `2026-12-26`, multi-project supervision trials and literature reviews across coding-agent harnesses produced `19` verified research briefs and architectural decision notes covering:
+Between `2026-12-11` and `2026-12-27`, multi-project supervision trials, `@opengsd/gsd-core` corpus reviews, and literature studies across coding-agent harnesses produced `21` verified research briefs, engineering guidelines, and architectural decision notes covering:
 
 1. **Empirical Context & Prompt Engineering:** Why lean, human-written `AGENTS.md` files (`<= 80` lines), progressive single-hop skill disclosure, positive workflow framing (avoiding "Pink Elephant" negation bloat), and `rg`/LSP just-in-time retrieval consistently beat static code-graph middleware and bloated instruction walls.
 2. **Mechanical Gates Over Prose Rules:** Forensic audits across `405+` supervision turns and `370` T3 Code threads showed that prose-only policies drift under long contexts, whereas fast (`< 5 s`), zero-dependency mechanical checks, positive-control tests, thin coordinators (`<= 20`-line subagent summaries), and quantitative visual/UI nitpick rubrics catch real failures before merge.
 3. **Final Architectural Outcome (`2026-12-26`):** Active workflows transitioned from custom `agent-overwatch` harness expansion to global **`@opengsd/gsd-core`** across **Antigravity** and **OpenCode** inside **T3 Code**, paired with lean native per-harness MCPs (`context7`, `gsd`, and `tinyfish` for OpenCode; native `search_web`, `context7`, and `gsd` for Antigravity). See [`2026-12-26-gsd-core-adoption-and-overwatch-archive.md`](2026-12-26-gsd-core-adoption-and-overwatch-archive.md).
 
-## Complete Research & Decisions Index (`19` Documents)
+> **Core Guidelines (`2026-12-27`):** Start here for evergreen prompting, upgrade, splitting, verification, and agent-contract references:
+> - [`2026-12-27-gsd-core-prompting-verification-and-agent-contracts.md`](2026-12-27-gsd-core-prompting-verification-and-agent-contracts.md) -- Distilled `@opengsd/gsd-core` `v1.26.0` reference covering research hierarchy + `ctx7` fallback, Comment-Text Discipline, untrusted-input defense, context-budget scaling & Pre-Phase MCP Audit, 4-level/honest/convergence verification, Nyquist compliance, failure surfacing, formal agent contracts, bounded revision loops, fail-closed dispatch isolation, runtime/project upgrading (Section 6), and phase/plan/milestone splitting + advanced exit contracts (Section 7).
+> - [`2026-12-27-operator-goal-prompts-sanitized-archive.md`](2026-12-27-operator-goal-prompts-sanitized-archive.md) -- Full verbatim sanitized historical archive of operator goal prompts (`V1`–`V5`, thin-coordinator non-GSD goals, POCs, Ask-First, dirty-tree reconciliation, multi-session isolation, and patch-ready Plan-Only scheduling).
+
+## Complete Research & Decisions Index (`21` Documents)
 
 | Date | Type | Document | Focus |
 | --- | --- | --- | --- |
+| `2026-12-27` | Guideline | [`2026-12-27-gsd-core-prompting-verification-and-agent-contracts.md`](2026-12-27-gsd-core-prompting-verification-and-agent-contracts.md) | Distilled `@opengsd/gsd-core` `v1.26.0` prompting, research hierarchy, context budget, verification honesty, Nyquist compliance, failure surfacing, completion contracts, and fail-closed isolation guideline |
+| `2026-12-27` | Guideline | [`2026-12-27-operator-goal-prompts-sanitized-archive.md`](2026-12-27-operator-goal-prompts-sanitized-archive.md) | Complete verbatim sanitized archive of the operator's historical goal prompts (Quick Prompts, VM Deploy Template, Goal V1–V5, Non-GSD `INITIAL-IMPL`, POCs, Ask-First/Auto, Multi-Session & Patch-Ready Plan-Only) |
 | `2026-12-26` | Decision | [`2026-12-26-gsd-core-adoption-and-overwatch-archive.md`](2026-12-26-gsd-core-adoption-and-overwatch-archive.md) | Closing decision freezing `agent-overwatch` at `v1.4.0` in favor of global `@opengsd/gsd-core` across Antigravity + OpenCode inside T3 Code with native per-harness MCPs and evergreen `docs/research/` |
 | `2026-12-26` | Decision | [`2026-12-26-clean-web-skills-and-simple-model-catalogue.md`](2026-12-26-clean-web-skills-and-simple-model-catalogue.md) | Standing decisions on gitignored `.agents/models.json` catalogues, clean positive-framed version-free Web skills, optional parallel TODO planning, and repo parking boundary |
 | `2026-12-26` | Research | [`2026-12-26-web-skills-positive-prompt-engineering-refactor.md`](2026-12-26-web-skills-positive-prompt-engineering-refactor.md) | Full `P01`–`P52` and literature audit rebuilding all 5 Web skills from 32 bloated files into 15 clean positive-framed, version-free, single-owner files (`67.4 KB`) |
