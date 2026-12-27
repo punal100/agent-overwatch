@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-12-27
+
+Full release notes: [`docs/releases/v1.5.2.md`](docs/releases/v1.5.2.md)
+
+### Added
+- **Drop-In `approve-exec` Gemini Web Prompt (`gsd-companion/prompts/web/approve-exec.md`, `gsd-companion/scripts/build-and-check.mjs`):** Adds the 16th Gemini Web prompt (`23` total: `16` Web + `7` T3 `/goal`, all `<= 3,500` chars) with Line-2 `Note: [OPTIONAL_ADDITION_OR_NONE]` to execute an agreed plan strictly through repo `AGENTS.md`, gitignored `.agents/local/checklist.md`, and formal `@opengsd/gsd-core` commands inside owning `/gsd-workstreams` with same-turn single-flight Drive sync on directive updates, `state.validate --strict` (`valid === true` + `scope === "complete"`), YAML `status:`, `fails_when`, honest `EXTERNAL` gates, and mutation ledgers on cap.
+- **Mechanical `build-and-check.mjs` Hygiene Ratchets (`gsd-companion/scripts/build-and-check.mjs`):** Adds dynamically assembled Comment-Text Discipline (`#429`) checks across all `gsd-companion/**/*.md` files for zero equals-form workstream flags (`ws-equals-hits`, enforcing space-form `--ws <stream>`) and zero nonexistent runtime-install shorthands (`bad-opencode-install`), plus Saved Info guardrails (`saved-info-angle-tag-hits` for zero angle tags and `saved-info-over-cap` enforcing `<= 650` chars/entry and `<= 1,800` chars total), expanding the auditor from `22` to `26` deterministic checks.
+- **Verbatim Directives `P38`-`P39` (`docs/reference/requirements/operator-words-part-2.md`):** Records redacted verbatim `P38` and `P39` (`2026-12-27`) under `14 KB` with pure 7-bit ASCII, zero leaks, and same-turn single-flight Google Drive sync.
+
+### Changed
+- **Atomic Coding-Standard Gemini Saved Info Refactor (`gsd-companion/web-skills/INSTRUCTIONS-FOR-GEMINI.md`):** Rewrites the 3 Gemini Saved Info entries to eliminate Skill Leakage, angle-bracket tags, inline example lists, and indirect negations while adding the untrusted external-data guard (`[A20]`), cutting Saved Info size by `~44%` (`2,608` -> `1,473` chars; entries `395` / `472` / `606`, each strictly `<= 650` chars and mechanically enforced by `build-and-check.mjs`).
+- **Full 31-File `gsd-companion/` Audit Closure (`gsd-companion/templates/AGENTS.md`, `gsd-companion/web-skills/**`, `gsd-companion/prompts/**`, `gsd-companion/DO-AND-DONT.md`, `gsd-companion/README.md`, `gsd-companion/docs/gdrive-project-schema.md`):** Closes all 13 P0/P1/P2 audit findings: fixes the root planning manifest filename to `{PROJECT.md,STATE.md,config.json}`, wires `AGENTS.md` + `.agents/local/checklist.md` grounding, `state.validate --strict` (`valid === true` + `scope === "complete"`), `fails_when` (`check verify-failure-directions`), tool-call-cap mutation ledgers, untrusted-input data-only boundaries, `/decisions/**` and `/releases/**` Drive doc-sync excludes, batched `web-research.md` commit+sync, Lightweight LocalPC + VM offload/failover cues, and 4 stray en-dash ASCII fixes across all `23` prompts (`16` Web + `7` T3, all `<= 3,500` chars), mirrored `36/36` SHA-256 byte-identical to `agent-harness/`.
+- **v1.5.2 Release Metadata & Tests (`package.json`, `.agent-harness.json`, `README.md`, `docs/README.md`, `docs/research/README.md`, `docs/releases/v1.5.2.md`, `docs/reference/cli/installer-and-lifecycle.md`, `harness/templates/AGENTS*.md`, `examples/theo-t3-recommended/AGENTS.md`, `scripts/verify-release.mjs`, `tests/*.test.mjs`):** Bumps live version metadata and managed markers to `1.5.2`, extends `verify-release.mjs` and `tests/v150-gsd-companion.test.mjs` for `v1.5.2` / `approve-exec` / `23`-prompt invariants, and keeps all historical release notes and test suites passing intact.
+
 ## [1.5.1] - 2026-12-27
 
 Full release notes: [`docs/releases/v1.5.1.md`](docs/releases/v1.5.1.md)
@@ -458,7 +472,8 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.5.1...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.5.2...HEAD
+[1.5.2]: https://github.com/punal100/agent-overwatch/releases/tag/v1.5.2
 [1.5.1]: https://github.com/punal100/agent-overwatch/releases/tag/v1.5.1
 [1.5.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.5.0
 [1.4.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.4.0

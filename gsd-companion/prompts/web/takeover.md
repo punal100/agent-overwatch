@@ -12,11 +12,11 @@ Lock this chat exclusively to the project named on Line 2, resolving its local r
 Resume strictly from live disk truth using Thin-Coordinator isolation, keeping bulk source reads, full diffs, and raw logs inside subagents or T3 workers returning compact `<= 20`-line summaries.
 
 Run one batched Windows PowerShell 5.1 read-only check via `run_command` to inspect:
-1. `git branch --show-current`, `git status --short`, `git log --oneline -15`, `git worktree list`, and `git branch --merged`.
+1. `git branch --show-current`, `git status --short`, `git log --oneline -15`, `git worktree list`, `git branch --merged`, repo `AGENTS.md`, and gitignored `.agents/local/checklist.md`.
 2. `.planning/STATE.md`, `.planning/ROADMAP.md`, `.planning/workstreams/`, recent `docs/research/README.md` entries, active `docs/reference/requirements/operator-words*.md` shards, and Drive parity for `docs/reference/requirements/` when `rclone` count is `0`.
 3. Active requirement source: live `.planning/REQUIREMENTS.md` when present, else the active milestone's archived requirements file under `.planning/milestones/`.
-4. `gsd-tools.cjs` (`validate health`, `validate consistency`, `audit-open`, `init manager`).
-5. Active and completed T3 Code threads (full untruncated thread IDs), `t3_queue` contents, remote GPU/R&D saturation when active, and model entries from gitignored `.agents/local/models.json` (fallback: global `~/.agents/models.json`).
+4. `gsd-tools.cjs` (`state.validate --strict` verifying BOTH `valid === true` AND `scope === "complete"`, `validate health`, `validate consistency`, `audit-open`, `init manager`) plus valid YAML `status:` frontmatter on `VERIFICATION.md` (`W030` guard).
+5. Active and completed T3 Code threads (full untruncated thread IDs), `t3_queue` contents, remote GPU/R&D saturation (`nvidia-smi` live compute PIDs + all `/tmp/*gpu*.lock` files) when active, and model entries from gitignored `.agents/local/models.json` (fallback: global `~/.agents/models.json`).
 
 Open your reply with `Verified against:` listing checked paths, commands, full untruncated thread IDs, and short HEAD SHA, then report concisely:
 - Branch, short HEAD SHA, working-tree cleanliness, active workstreams/worktrees, and operator-words Drive parity.
@@ -42,7 +42,7 @@ Include only compact pointers inside the `<= 20`-line handoff block:
 - Exact `.planning/STATE.md`, `.planning/workstreams/`, and `docs/research/` paths for the fresh chat to inspect alongside `git log --oneline -15`.
 - Active T3 Code threads (full untruncated IDs), worktrees, confirmed-clean `t3_queue`, and any completed threads pending `thread-cleanup`.
 - Open operator decisions, typed deferrals, or `EXTERNAL` rows recording gate, reason, exact unblock command, and owner.
-- Single next operational Web prompt ID to run after takeover (status-steer, debrief, dispatch-goal, unattended-launch, fleet-rotate, thread-cleanup, experiment-launch, workstream-split, gsd-upgrade, drive-sync, or visual-audit -- omit takeover itself).
+- Single next operational Web prompt ID to run after takeover (status-steer, approve-exec, debrief, dispatch-goal, unattended-launch, fleet-rotate, thread-cleanup, experiment-launch, workstream-split, gsd-upgrade, drive-sync, or visual-audit -- omit takeover itself).
 Keep full logs and file contents on disk so the starter handoff stays compact and pointer-only.
 
 Done when: a ready-to-paste `<= 20`-line pointer handoff starting on Line 1 with leading at-sign mentions for LocalPC, T3 Code, gsd-t3-cockpit, and drive-research-sync is emitted under `Verified against:`.

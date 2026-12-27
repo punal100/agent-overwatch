@@ -6,11 +6,11 @@
 @drive-research-sync
 Scope: [all | planning | research | requirements | results]
 
-Assume the active locked project and align every destination path under its Google Drive mirror with `Drive _AI/gdrive-project-schema.md` for the Line-2 scope, batching transfer and parity steps into minimal compound Windows PowerShell 5.1 commands to preserve Web tool-call budget.
+Assume the active locked project and align every destination path under its Google Drive mirror with `Drive _AI/gdrive-project-schema.md` for the Line-2 scope, batching transfer and parity steps into minimal compound Windows PowerShell 5.1 commands to preserve Web tool-call budget. On a tool-call cap, emit an exact mutation ledger of already-executed copies and parity checks.
 
 Single-Flight Additive Procedure (Windows PowerShell 5.1):
 1. **Pre-flight single-flight gate:** Check `(Get-Process rclone -ErrorAction SilentlyContinue).Count`. Proceed solely when count equals `0`.
-2. **Additive copy with Drive pacing flags:** Run `rclone copy` using `--drive-pacer-min-sleep 100ms --tpslimit=8 --drive-stop-on-upload-limit`, excluding `.env`, `.env.*`, `*.key`, `*.pem`, `node_modules/**`, and `.cache/**`. Keep every transfer strictly additive (`rclone copy` only) so existing Drive history remains intact:
+2. **Additive copy with Drive pacing flags:** Run `rclone copy` using `--drive-pacer-min-sleep 100ms --tpslimit=8 --drive-stop-on-upload-limit`, excluding `.env`, `.env.*`, `*.key`, `*.pem`, `node_modules/**`, `.cache/**`, plus `/decisions/**` and `/releases/**` on code-side doc syncs so operator-authored Drive decision and release memos remain untouched. Keep every transfer strictly additive (`rclone copy` only) so existing Drive history remains intact:
    - Mirror `.planning/` to the project's Drive `planning/` folder when scope includes `planning` or `all`.
    - Mirror `docs/reference/requirements/` (multi-part active `operator-words*.md` shards rolled around `14 KB` plus operator-explicit-only `operator-words-archive/`) to the project's Drive `docs/reference/requirements/` folder when scope includes `requirements` or `all`.
    - Mirror `docs/research/` to the project's Drive `docs/research/` folder (evergreen, permanently retained) when scope includes `research` or `all`.

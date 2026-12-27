@@ -5,7 +5,7 @@ Ultra-lean Web-side companion kit for repositories running global `@opengsd/gsd-
 ## Why This Exists
 
 - **Global coding harness & link-mode `AGENTS.md` template:** Install `@opengsd/gsd-core` once per workstation and drop [`templates/AGENTS.md`](templates/AGENTS.md) (`<= 60` lines, `claude_md_assembly.mode: "link"` with native `<!-- GSD:* -->` markers refreshed via `gsd-tools.cjs query generate-claude-md --auto`) into any repo alongside `.planning/`, multi-part `docs/reference/requirements/operator-words*.md` shards, and evergreen `docs/research/`. Standing Layer-1 discipline (including parallel `/gsd-workstreams`, zero-idle GPU/R&D tracks, immediate thread settling, and same-turn Drive sync) lives once in `AGENTS.md` so every dispatched T3 `/goal` prompt stays strictly under `4,000` chars (`<= 3,600` checked cap).
-- **Thin Web cockpit & 1-click / Line-2-only prompt ergonomics:** Your Web supervisor (Gemini or another Web LLM connected through a minimal 2-tool MCP bridge) carries 3 focused standalone skills and 22 short-ID copy-paste prompts split cleanly into 15 Gemini Web chat prompts (`prompts/web/`) and 7 T3 Code `/goal` prompts (`prompts/t3/`). Eight prompt blocks are pure 1-click copy-paste (zero placeholders anywhere) and fifteen expose a single editable Line 2 directly under Line 1 (zero placeholders or inline examples on Line 3+).
+- **Thin Web cockpit & 1-click / Line-2-only prompt ergonomics:** Your Web supervisor (Gemini or another Web LLM connected through a minimal 2-tool MCP bridge) carries 3 focused standalone skills and 23 short-ID copy-paste prompts split cleanly into 16 Gemini Web chat prompts (`prompts/web/`) and 7 T3 Code `/goal` prompts (`prompts/t3/`). Eight prompt blocks are pure 1-click copy-paste (zero placeholders anywhere) and sixteen expose a single editable Line 2 directly under Line 1 (zero placeholders or inline examples on Line 3+).
 - **Deterministic hygiene:** One zero-dependency Node.js `>= 20` script compiles the prompt index and two dedicated copy-paste sheets (`ALL-WEB-PROMPTS.md` and `ALL-T3-GOALS.md`) and verifies links, standalone skill safety, `@skill` Line-1 headers, zero Line-3+ body placeholders, zero inline examples inside fenced prompt blocks, `<= 3,600`-char T3 `/goal` block caps, `Done when:` exit criteria, positive framing, surface separation, line limits (including `templates/AGENTS.md`), encoding, and zero secret/path leaks.
 
 ## Quick Setup
@@ -31,8 +31,8 @@ Ultra-lean Web-side companion kit for repositories running global `@opengsd/gsd-
 - [`web-skills/visual-ui-audit/SKILL.md`](web-skills/visual-ui-audit/SKILL.md) -- Screenshot-first three-way disagreement visual/UX audit plus optional 3-run majority-rule black-box UX video review with 100%-mapped root-cause fix proposals and binary oracles.
 
 ### Prompts (`prompts/`)
-- [`prompts/INDEX.md`](prompts/INDEX.md) -- Auto-generated two-surface index of all 22 short-ID prompts.
-- [`prompts/ALL-WEB-PROMPTS.md`](prompts/ALL-WEB-PROMPTS.md) -- Auto-generated Web-chat-only copy-paste sheet (15 prompts).
+- [`prompts/INDEX.md`](prompts/INDEX.md) -- Auto-generated two-surface index of all 23 short-ID prompts.
+- [`prompts/ALL-WEB-PROMPTS.md`](prompts/ALL-WEB-PROMPTS.md) -- Auto-generated Web-chat-only copy-paste sheet (16 prompts).
 - [`prompts/ALL-T3-GOALS.md`](prompts/ALL-T3-GOALS.md) -- Auto-generated T3 Code `/goal`-only copy-paste sheet (7 prompts).
 
 #### Gemini Web Chat Prompts (`prompts/web/`)
@@ -40,6 +40,7 @@ Ultra-lean Web-side companion kit for repositories running global `@opengsd/gsd-
 - [`prompts/web/status-steer.md`](prompts/web/status-steer.md) -- `status-steer -- Interactive Status, Realistic ETAs & Safe Steer`
 - [`prompts/web/truth-ro.md`](prompts/web/truth-ro.md) -- `truth-ro -- Strict Read-Only Ground-Truth Inventory`
 - [`prompts/web/discuss-ro.md`](prompts/web/discuss-ro.md) -- `discuss-ro -- Grounded Read-Only Discussion Until Approved`
+- [`prompts/web/approve-exec.md`](prompts/web/approve-exec.md) -- `approve-exec -- Approve & Execute Agreed Plan Through GSD`
 - [`prompts/web/dispatch-goal.md`](prompts/web/dispatch-goal.md) -- `dispatch-goal -- Dispatch a T3 Code GSD Goal from Web`
 - [`prompts/web/unattended-launch.md`](prompts/web/unattended-launch.md) -- `unattended-launch -- Pre-Autonomous Sweep & Unattended Window Launch`
 - [`prompts/web/experiment-launch.md`](prompts/web/experiment-launch.md) -- `experiment-launch -- Launch Parallel Autonomous R&D & Experimentation Workstream`
@@ -72,4 +73,4 @@ Run from the repository root with Node.js `>= 20`:
 node scripts/build-and-check.mjs
 ```
 
-The script deterministically rebuilds `prompts/INDEX.md`, `prompts/ALL-WEB-PROMPTS.md`, and `prompts/ALL-T3-GOALS.md`, then confirms strict two-sheet surface separation, zero `Context7` MCP invocations in Gemini Web prompts, zero `../../` links inside standalone skills, strict `@skill` Line-1 Web headers and column-0 `/goal ` T3 headers, `<= 3,600`-char caps on all T3 `/goal` blocks, zero Line-3+ body placeholders (allowing Line-2 placeholders strictly in the 15 parameterized blocks), zero inline examples inside fenced prompt blocks, `Done when:` exit criteria across all prompts, zero off-policy terms, zero leaks, zero broken links, LF line endings, and strict line caps on skills and `templates/AGENTS.md`.
+The script deterministically rebuilds `prompts/INDEX.md`, `prompts/ALL-WEB-PROMPTS.md`, and `prompts/ALL-T3-GOALS.md`, then confirms strict two-sheet surface separation, zero `Context7` MCP invocations in Gemini Web prompts, zero `../../` links inside standalone skills, strict `@skill` Line-1 Web headers and column-0 `/goal ` T3 headers, `<= 3,600`-char caps on all T3 `/goal` blocks, atomic `<= 650`-char Gemini Saved Info entries (`<= 1,800` chars total, zero angle tags), zero Line-3+ body placeholders (allowing Line-2 placeholders strictly in the 16 parameterized blocks), zero inline examples inside fenced prompt blocks, `Done when:` exit criteria across all prompts, zero off-policy terms, zero equals-form workstream flags, zero nonexistent install shorthands, zero leaks, zero broken links, LF line endings, and strict line caps on skills and `templates/AGENTS.md`.

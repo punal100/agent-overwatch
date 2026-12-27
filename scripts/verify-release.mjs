@@ -15,7 +15,7 @@ const MAX_SKILL_REFERENCE_LINES = 120;
 const MAX_SKILL_REFERENCE_BYTES = 8192;
 const MAX_GLOBAL_SKILL_LINES = 150;
 const MAX_GLOBAL_SKILL_BYTES = 6144;
-const CURRENT_RELEASE_VERSION = "1.5.1";
+const CURRENT_RELEASE_VERSION = "1.5.2";
 const V1310_RELEASE_DOC_REL = "docs/releases/v1.3.10.md";
 const V1310_PROMPT_GUIDE_REL = "docs/how-to/operator-prompting-guide.md";
 const V1310_TEST_SUITE_REL = "tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs";
@@ -32,6 +32,7 @@ const V140_TEST_SUITES = [
 ];
 const V150_RELEASE_DOC_REL = "docs/releases/v1.5.0.md";
 const V151_RELEASE_DOC_REL = "docs/releases/v1.5.1.md";
+const V152_RELEASE_DOC_REL = "docs/releases/v1.5.2.md";
 const V150_TEST_SUITE_REL = "tests/v150-gsd-companion.test.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -697,10 +698,12 @@ export function verifyReleaseIntegrity({
     for (const [rel, label] of [
       [V150_RELEASE_DOC_REL, "v1.5.0 curated release notes"],
       [V151_RELEASE_DOC_REL, "v1.5.1 curated release notes"],
-      [V150_TEST_SUITE_REL, "v1.5.1 GSD companion test suite"],
+      [V152_RELEASE_DOC_REL, "v1.5.2 curated release notes"],
+      [V150_TEST_SUITE_REL, "v1.5.2 GSD companion test suite"],
       ["docs/reference/maintainer-coding-standard.md", "v1.5.1 repository maintainer coding standard"],
       ["gsd-companion/DO-AND-DONT.md", "v1.5.1 GSD companion playbook"],
       ["docs/reference/requirements/operator-words-part-2.md", "v1.5.1 active operator-words part 2 shard"],
+      ["gsd-companion/prompts/web/approve-exec.md", "v1.5.2 approve-exec Web prompt"],
       ["gsd-companion/prompts/web/thread-cleanup.md", "v1.5.1 thread-cleanup Web prompt"],
       ["gsd-companion/prompts/web/experiment-launch.md", "v1.5.1 experiment-launch Web prompt"],
       ["gsd-companion/prompts/web/workstream-split.md", "v1.5.1 workstream-split Web prompt"],
@@ -712,6 +715,36 @@ export function verifyReleaseIntegrity({
     ]) {
       if (!fs.existsSync(path.join(repoRoot, rel))) {
         errors.push(`Missing ${label} at "${rel}".`);
+      }
+    }
+    const v152ReleasePath = path.join(repoRoot, V152_RELEASE_DOC_REL);
+    if (fs.existsSync(v152ReleasePath)) {
+      const notes = fs.readFileSync(v152ReleasePath, "utf8");
+      for (const requiredSection of [
+        "## Release Highlights",
+        "## Install & Quickstart",
+        "## Architecture & Subsystem Notes",
+        "## Safety, Governance & Invariants",
+        "## Compatibility & Verification Matrix",
+      ]) {
+        if (!notes.includes(requiredSection)) {
+          errors.push(`${V152_RELEASE_DOC_REL} missing required section "${requiredSection}".`);
+        }
+      }
+      for (const token of [
+        "approve-exec",
+        "gsd-companion/prompts/web/approve-exec.md",
+        "state.validate --strict",
+        'scope === "complete"',
+        "fails_when",
+        "{PROJECT.md,STATE.md,config.json}",
+        "ws-equals-hits",
+        "bad-opencode-install",
+        "operator-words-part-2.md",
+        "P38",
+        "verify-release.mjs --tag v1.5.2 --allow-untagged",
+      ]) {
+        if (!notes.includes(token)) errors.push(`${V152_RELEASE_DOC_REL} missing required token "${token}".`);
       }
     }
     const v151ReleasePath = path.join(repoRoot, V151_RELEASE_DOC_REL);

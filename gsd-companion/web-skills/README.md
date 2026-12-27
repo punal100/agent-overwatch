@@ -20,6 +20,6 @@ Three ultra-lean operational skills for a Web-based AI supervisor (Gemini or ano
 
 - [`../README.md`](../README.md) -- Repository overview and quick start.
 - [`../docs/gdrive-project-schema.md`](../docs/gdrive-project-schema.md) -- Canonical Drive layout and `rclone` flags.
-- [`../prompts/ALL-WEB-PROMPTS.md`](../prompts/ALL-WEB-PROMPTS.md) -- Copy-paste sheet for all 15 Gemini Web supervisor prompts.
+- [`../prompts/ALL-WEB-PROMPTS.md`](../prompts/ALL-WEB-PROMPTS.md) -- Copy-paste sheet for all 16 Gemini Web supervisor prompts.
 - [`../prompts/ALL-T3-GOALS.md`](../prompts/ALL-T3-GOALS.md) -- Copy-paste sheet for all 7 T3 Code `/goal` prompts.
-- [`../prompts/INDEX.md`](../prompts/INDEX.md) -- Two-surface index of all 22 short-ID prompts.
+- [`../prompts/INDEX.md`](../prompts/INDEX.md) -- Two-surface index of all 23 short-ID prompts.

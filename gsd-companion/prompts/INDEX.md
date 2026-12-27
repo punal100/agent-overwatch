@@ -1,11 +1,11 @@
 <!-- Generated deterministically by scripts/build-and-check.mjs -->
 # Prompt Index (`prompts/`)
 
-22 short-ID copy-paste prompts cleanly separated across two dedicated surfaces: 15 Gemini Web supervisor prompts under [`web/`](ALL-WEB-PROMPTS.md) and 7 T3 Code `/goal` prompts under [`t3/`](ALL-T3-GOALS.md). Every fenced prompt is either pure 1-click copy-paste (zero placeholders) or Line-2-only editable (zero placeholders on Line 3+).
+23 short-ID copy-paste prompts cleanly separated across two dedicated surfaces: 16 Gemini Web supervisor prompts under [`web/`](ALL-WEB-PROMPTS.md) and 7 T3 Code `/goal` prompts under [`t3/`](ALL-T3-GOALS.md). Every fenced prompt is either pure 1-click copy-paste (zero placeholders) or Line-2-only editable (zero placeholders on Line 3+).
 
 ## 1. Paste into Gemini Web (`ALL-WEB-PROMPTS.md`)
 
-Paste these 15 prompts into a Gemini Web supervisor chat. Single-page sheet: [`ALL-WEB-PROMPTS.md`](ALL-WEB-PROMPTS.md).
+Paste these 16 prompts into a Gemini Web supervisor chat. Single-page sheet: [`ALL-WEB-PROMPTS.md`](ALL-WEB-PROMPTS.md).
 
 | Prompt ID & Title | When to Use |
 | :--- | :--- |
@@ -13,6 +13,7 @@ Paste these 15 prompts into a Gemini Web supervisor chat. Single-page sheet: [`A
 | [`status-steer` — Interactive Status, Realistic ETAs & Safe Steer](web/status-steer.md) | Everyday 1-click check-in (paste as-is, optionally appending a brief steer note underneath) to inspect repo HEAD, GSD health, operator-words Drive parity, parallel workstream and GPU saturation, active and completed T3 threads, receive grounded ETAs, and execute safe reversible steers while holding irreversible actions for approval. |
 | [`truth-ro` — Strict Read-Only Ground-Truth Inventory](web/truth-ro.md) | Pure 1-click read-only 5-section ground-truth inventory across bugs/gaps, `.planning/` + active `operator-words*.md` shards, T3 fleet/GPUs, docs/tests/Drive parity, and `EXTERNAL` gates while holding all edits, T3 launches, and Drive writes until approved. |
 | [`discuss-ro` — Grounded Read-Only Discussion Until Approved](web/discuss-ro.md) | Exploring an architecture, product, requirement, or workflow question (edit only Line 2 `Topic:`) grounded in live repo code, `.planning/`, `docs/research/`, and official docs via Web search while holding all edits, T3 launches, and Drive writes until approved. |
+| [`approve-exec` — Approve & Execute Agreed Plan Through GSD](web/approve-exec.md) | Approving and executing the plan agreed in the immediately preceding turn strictly per repo `AGENTS.md`, gitignored `.agents/local/checklist.md`, and formal `@opengsd/gsd-core` workflows inside owning `/gsd-workstreams` (edit only Line 2 `Note:` to add an instruction, or leave as `none`). |
 | [`dispatch-goal` — Dispatch a T3 Code GSD Goal from Web](web/dispatch-goal.md) | Launching any of the 7 T3 Code `/goal` templates (`goal-auto`, `goal-semi`, `goal-ask-first`, `goal-plan`, `goal-research-exp`, `goal-workstream-split`, `drift-close`) onto a dedicated `--ws` workstream and isolated T3 worktree (or clean root checkout for `goal-workstream-split`) from Gemini Web (edit only Line 2 `Goal:` and `Focus:`). |
 | [`unattended-launch` — Pre-Autonomous Sweep & Unattended Window Launch](web/unattended-launch.md) | Running a pre-flight sweep and launching a parallel multi-workstream unattended autonomous T3 Code fleet (edit only Line 2 `Window:`, `Mode:`, and `Focus:` -- choosing `plan-first` to pause for `go` or `direct` to launch immediately). |
 | [`experiment-launch` — Launch Parallel Autonomous R&D & Experimentation Workstream](web/experiment-launch.md) | Spinning up an isolated parallel `exp-` GSD workstream and T3 worktree running the autonomous `goal-research-exp` R&D loop concurrently alongside main coding and GPU tracks (edit only Line 2 `Repo:`, `Slug:`, and `Hypothesis:`). |
@@ -41,7 +42,7 @@ Paste these 7 column-0 `/goal` prompts directly into a T3 Code OpenCode or Antig
 
 ## Related Links
 
-- [`ALL-WEB-PROMPTS.md`](ALL-WEB-PROMPTS.md) — Web-chat-only copy-paste sheet (15 prompts).
+- [`ALL-WEB-PROMPTS.md`](ALL-WEB-PROMPTS.md) — Web-chat-only copy-paste sheet (16 prompts).
 - [`ALL-T3-GOALS.md`](ALL-T3-GOALS.md) — T3 Code `/goal`-only copy-paste sheet (7 prompts).
 - [`../web-skills/README.md`](../web-skills/README.md) — The 3 lean Web skills.
 - [`../README.md`](../README.md) — Repository overview.

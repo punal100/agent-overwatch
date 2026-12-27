@@ -10,7 +10,7 @@ Keep companion Web assets in a dedicated shared folder alongside per-project fol
 <DRIVE_ROOT>/
 |-- _AI/
 |   |-- Web-Skills/                # 1:1 mirror of agent-harness/web-skills/
-|   |-- Prompts/                   # 1:1 mirror of agent-harness/prompts/ (INDEX.md, ALL-WEB-PROMPTS.md [15], ALL-T3-GOALS.md [7], web/, t3/)
+|   |-- Prompts/                   # 1:1 mirror of agent-harness/prompts/ (INDEX.md, ALL-WEB-PROMPTS.md [16], ALL-T3-GOALS.md [7], web/, t3/)
 |   |-- templates/                 # 1:1 mirror of agent-harness/templates/
 |   |-- DO-AND-DONT.md             # 1:1 mirror of agent-harness/DO-AND-DONT.md
 |   |-- gdrive-project-schema.md   # 1:1 mirror of agent-harness/docs/gdrive-project-schema.md
@@ -72,7 +72,7 @@ Run all Drive transfers from Windows PowerShell 5.1 using one active `rclone` pr
    $running = @(Get-Process rclone -ErrorAction SilentlyContinue).Count
    if ($running -ne 0) { throw "Active rclone process detected ($running). Wait for completion." }
    ```
-2. **Additive transfer with rate-limit protection:** Use `rclone copy` with conservative Drive pacing flags:
+2. **Additive transfer with rate-limit protection:** Use `rclone copy` with conservative Drive pacing flags (append `'--exclude', '/decisions/**', '--exclude', '/releases/**'` on code-side doc syncs so operator-authored Drive decision and release memos stay intact):
    ```powershell
    $flags = @(
      '--drive-pacer-min-sleep', '100ms',
@@ -85,6 +85,7 @@ Run all Drive transfers from Windows PowerShell 5.1 using one active `rclone` pr
      '--exclude', 'node_modules/**',
      '--exclude', '.cache/**'
    )
+   # On code-side doc syncs, also append: '--exclude', '/decisions/**', '--exclude', '/releases/**'
    rclone copy '<LOCAL_SRC>' '<REMOTE>:<DRIVE_ROOT>/<project>/<subdir>' @flags
    ```
 3. **Same-turn batched operator-words sync:** Combine explicit-path `git add`, `git commit`, single-flight `rclone copy` for `docs/reference/requirements/`, and `rclone check --one-way --size-only` into one compound PowerShell 5.1 call (`;` + `$LASTEXITCODE` checks) to preserve Web tool-call budget.

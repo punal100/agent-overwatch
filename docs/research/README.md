@@ -1,7 +1,7 @@
 # Evergreen Research Library — `agent-overwatch`
 
 - **Updated (UTC):** `2026-12-27`
-- **Archival Policy:** **`docs/research/` is evergreen and never archived.** Alongside active `v1.5.1` GSD Companion Edition maintenance (`gsd-companion/`), this directory preserves the complete sanitized body of empirical context-engineering research, dual-harness forensic supervision audits, prompt-engineering studies, and standing architectural decisions for permanent reuse across future projects.
+- **Archival Policy:** **`docs/research/` is evergreen and never archived.** Alongside active `v1.5.2` GSD Companion Edition maintenance (`gsd-companion/`), this directory preserves the complete sanitized body of empirical context-engineering research, dual-harness forensic supervision audits, prompt-engineering studies, and standing architectural decisions for permanent reuse across future projects.
 
 ## Executive Summary
 

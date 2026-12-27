@@ -28,6 +28,7 @@ const WEB_PROMPT_ORDER = [
   'status-steer',
   'truth-ro',
   'discuss-ro',
+  'approve-exec',
   'dispatch-goal',
   'unattended-launch',
   'experiment-launch',
@@ -52,6 +53,9 @@ const T3_PROMPT_ORDER = [
 ];
 
 const T3_GOAL_CHAR_CAP = 3600;
+const SAVED_INFO_REL = 'web-skills/INSTRUCTIONS-FOR-GEMINI.md';
+const SAVED_INFO_ENTRY_CHAR_CAP = 650;
+const SAVED_INFO_TOTAL_CHAR_CAP = 1800;
 
 const FILE_LINE_CAPS = {
   'web-skills/gsd-t3-cockpit/SKILL.md': 100,
@@ -67,6 +71,7 @@ const REQUIRED_TEMPLATE_FILES = [
 const PARAMETERIZED_LINE2 = {
   'prompts/web/takeover.md#1': 'Project: [PROJECT_NAME]',
   'prompts/web/discuss-ro.md#1': 'Topic: [TOPIC]',
+  'prompts/web/approve-exec.md#1': 'Note: [OPTIONAL_ADDITION_OR_NONE]',
   'prompts/web/dispatch-goal.md#1':
     'Goal: [goal-auto | goal-semi | goal-ask-first | goal-plan | goal-research-exp | goal-workstream-split | drift-close] | Focus: [SCOPE]',
   'prompts/web/unattended-launch.md#1':
@@ -329,9 +334,13 @@ function buildAuditMatchers() {
     ['codex-', 'everywhere/'].join(''),
     ['oc', 'g/'].join(''),
   ];
+  const wsEqualsFlag = ['--', 'ws', '='].join('');
+  const badOpencodeInstall = ['gsd', 'install', '--opencode'].join('\\s+');
 
   return {
     tinyBrandRe: new RegExp(tinyBrand, 'gi'),
+    wsEqualsRe: new RegExp(wsEqualsFlag, 'g'),
+    badOpencodeInstallRe: new RegExp(badOpencodeInstall, 'gi'),
     magicIdRes: [
       /\b0[1-9][A-Za-z]?-/g,
       /\b1[0-9][A-Za-z]-/g,
@@ -434,6 +443,10 @@ function auditRepository() {
     midBodyAtChipErrors: 0,
     inlineExampleErrors: 0,
     goalCharCapErrors: 0,
+    wsEqualsHits: 0,
+    badOpencodeInstallHits: 0,
+    savedInfoAngleTagHits: 0,
+    savedInfoOverCap: 0,
   };
   const issues = [];
   const seenParameterizedBlocks = new Set();
@@ -551,6 +564,18 @@ function auditRepository() {
       issues.push(`${rel}: banned vendor term (${tinyMatches.length} hit(s))`);
     }
 
+    const wsEqualsMatches = text.match(matchers.wsEqualsRe);
+    if (wsEqualsMatches) {
+      counts.wsEqualsHits += wsEqualsMatches.length;
+      issues.push(`${rel}: equals-form workstream flag (${wsEqualsMatches.length} hit(s)); use space-form "--ws <stream>"`);
+    }
+
+    const badOpencodeInstallMatches = text.match(matchers.badOpencodeInstallRe);
+    if (badOpencodeInstallMatches) {
+      counts.badOpencodeInstallHits += badOpencodeInstallMatches.length;
+      issues.push(`${rel}: nonexistent runtime-install shorthand (${badOpencodeInstallMatches.length} hit(s))`);
+    }
+
     for (const re of matchers.magicIdRes) {
       const m = text.match(re);
       if (m) {
@@ -586,6 +611,37 @@ function auditRepository() {
       if (m) {
         counts.mojibake += m.length;
         issues.push(`${rel}: mojibake / encoding corruption (${m.length} hit(s))`);
+      }
+    }
+
+    if (rel === SAVED_INFO_REL) {
+      const blocks = extractFencedBlocks(text);
+      if (blocks.length === 0) {
+        counts.savedInfoOverCap += 1;
+        issues.push(`${rel}: missing fenced Saved Info entries`);
+      }
+      let totalChars = 0;
+      blocks.forEach((block, idx) => {
+        totalChars += block.length;
+        const angleHits = block.match(ANGLE_TAG_RE);
+        if (angleHits) {
+          counts.savedInfoAngleTagHits += angleHits.length;
+          issues.push(
+            `${rel}: Saved Info entry #${idx + 1} contains angle-bracket tag(s): ${angleHits.join(', ')}`
+          );
+        }
+        if (block.length > SAVED_INFO_ENTRY_CHAR_CAP) {
+          counts.savedInfoOverCap += 1;
+          issues.push(
+            `${rel}: Saved Info entry #${idx + 1} is ${block.length} chars (exceeds cap ${SAVED_INFO_ENTRY_CHAR_CAP})`
+          );
+        }
+      });
+      if (totalChars > SAVED_INFO_TOTAL_CHAR_CAP) {
+        counts.savedInfoOverCap += 1;
+        issues.push(
+          `${rel}: total Saved Info length is ${totalChars} chars (exceeds cap ${SAVED_INFO_TOTAL_CHAR_CAP})`
+        );
       }
     }
 
@@ -833,6 +889,10 @@ function main() {
   console.log(`  mid-body-at-chip-errors:${' '}${counts.midBodyAtChipErrors}`);
   console.log(`  inline-example-errors:  ${counts.inlineExampleErrors}`);
   console.log(`  goal-char-cap-errors:   ${counts.goalCharCapErrors}`);
+  console.log(`  ws-equals-hits:         ${counts.wsEqualsHits}`);
+  console.log(`  bad-opencode-install:   ${counts.badOpencodeInstallHits}`);
+  console.log(`  saved-info-angle-tag-hits:${' '}${counts.savedInfoAngleTagHits}`);
+  console.log(`  saved-info-over-cap:    ${counts.savedInfoOverCap}`);
 
   if (issues.length > 0) {
     console.error('\nFAILED checks:');

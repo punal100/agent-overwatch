@@ -1,6 +1,6 @@
 # Operator words -- verbatim (active part 2)
 
-Rank-1 authority continuation shard for [`operator-words.md`](operator-words.md) (`P31`-`P37`). Active shards roll to a new active part (`operator-words-part-3.md`, ...) around `14 KB`; entries move into `operator-words-archive/` strictly on explicit operator command (zero automatic archiving). Whenever active operator words change, commit atomically and mirror single-flight to Google Drive `docs/reference/requirements/` in the same turn.
+Rank-1 authority continuation shard for [`operator-words.md`](operator-words.md) (`P31`-`P39`). Active shards roll to a new active part (`operator-words-part-3.md`, ...) around `14 KB`; entries move into `operator-words-archive/` strictly on explicit operator command (zero automatic archiving). Whenever active operator words change, commit atomically and mirror single-flight to Google Drive `docs/reference/requirements/` in the same turn.
 
 Redaction note: personal names, private project names (`<PROJECT_A>`, `<PROJECT_B>`), local paths (`<REPO_DOCS>`, `<OPERATOR_PROMPT_ARCHIVE>`, `<LOCAL_GSD_CORE>`, `<TEMP_GSD_CORE>`, `<STAGING_PROMPTS>`, `<CHAT_LOGS>`), Google Drive URLs (`<DRIVE_URL>`, `<DRIVE_RESEARCH_URL>`), and search-wrapper vendor names (`<WEBSEARCH_WRAPPER>`) are redacted for public privacy while preserving operator wording verbatim.
 
@@ -9,7 +9,7 @@ Redaction note: personal names, private project names (`<PROJECT_A>`, `<PROJECT_
 | Shard | Entries | Status |
 | --- | --- | --- |
 | [`operator-words.md`](operator-words.md) | `P03`-`P30` | Active |
-| `operator-words-part-2.md` (this file) | `P31`-`P37` | Active (current append target) |
+| `operator-words-part-2.md` (this file) | `P31`-`P39` | Active (current append target) |
 
 ---
 
@@ -72,4 +72,16 @@ this release version lets have it as version 1.5.1; also need some extra utility
 
 ```text
 careful check the 4 prompts i sent you earlier, check if you did what i asked; audit the changes you made fully everything from git diff to changes; mainly check <TEMP_GSD_CORE>/docs/how-to for more info especially on upgrading gsd-core and upgrading the projects that used old gsd-core -- this might also be helpful for splitting already created phases, plans, milestones; also when i said DO-AND-DONT i meant for this agent-overwatch project, a coding standard basically a checklist for whenever we make changes, so i do not have to copy paste same do and dont for updating to another version of agent-overwatch; check the research we did in gdrive you will get an idea; record my operator prompt locally and to gdrive as well
+```
+
+### P38 (2026-12-27) -- Drop-in approve-exec prompt (optional note line) & full v1.5.2 audit of all prompts/skills against AGENTS.md and GSD-Core
+
+```text
+we need one more drop-in prompt for approving and executing the agreed plan strictly per AGENTS.md and GSD-Core with an optional editable note line at the top so I can approve and add a quick note in one paste; audit all prompts and web skills thoroughly against AGENTS.md and GSD-Core, close every gap, and release cleanly as v1.5.2
+```
+
+### P39 (2026-12-27) -- Saved Info memory coding-standard audit & release approval
+
+```text
+approved, but carefully check the memory, i think it is outdated and against the coding standards
 ```

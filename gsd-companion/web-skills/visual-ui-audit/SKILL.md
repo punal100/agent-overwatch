@@ -9,11 +9,11 @@ description: Perform a screenshot-first three-way disagreement visual/UX and req
 
 Compare three independent sources of truth before signing off any user-facing UI surface:
 
-1. **Asked:** Active requirements (`.planning/REQUIREMENTS.md` or `.planning/milestones/vX.Y-REQUIREMENTS.md`), phase `UI-SPEC.md`, design-token contract, and approved prototype/generated visual references (prototype refs = content/layout truth; generated refs = visual-quality target).
-2. **Observed:** Fresh Playwright or live-runtime screenshots across required viewports, `2x`–`4x` zoomed crops on dense controls, typography, badges, borders, and alignment, plus targeted source checks (tokens, CSS/Tailwind classes, component markup, and state handling for loading/empty/error/success).
+1. **Asked:** Repo `AGENTS.md`, gitignored `.agents/local/checklist.md`, active requirements (`.planning/REQUIREMENTS.md` or `.planning/milestones/vX.Y-REQUIREMENTS.md`), phase `UI-SPEC.md`, design-token contract, and approved prototype/generated visual references (prototype refs = content/layout truth; generated refs = visual-quality target).
+2. **Observed:** Fresh Playwright or live-runtime screenshots across required viewports (offload heavy Playwright capture/video suites from LocalPC to remote VMs to keep LocalPC lightweight and T3 subagents responsive), `2x`-`4x` zoomed crops on dense controls, typography, badges, borders, and alignment, plus targeted source checks (tokens, CSS/Tailwind classes, component markup, and state handling for loading/empty/error/success).
 3. **Claimed:** Latest phase `SUMMARY.md`, `VERIFICATION.md`, and `UI-REVIEW.md` assertions.
 
-When operating through the 2-tool remote MCP bridge, ask the operator to paste or attach the fresh screenshots, `2x`–`4x` crops, and UX recordings or keyframe strips in chat so every claim is verified visually. Treat functional test passes and visual sign-off as separate gates.
+When operating through the 2-tool remote MCP bridge, ask the operator to paste or attach the fresh screenshots, `2x`-`4x` crops, and UX recordings or keyframe strips in chat so every claim is verified visually. Treat functional test passes and visual sign-off as separate gates.
 
 ## 2. Optional 3-Run Majority-Rule Black-Box UX Video Review
 
@@ -28,7 +28,7 @@ For interactive workflows, multi-step flows, modals, drag/drop, or animations, c
 - **Tracked Markdown reports:** Write raw findings and fix proposals into:
   - `.planning/ui-reviews/YYYY-MM-DD-<scope>/FINDINGS.md`
   - `.planning/ui-reviews/YYYY-MM-DD-<scope>/FIX-PROPOSALS.md`
-- **Untracked PNG & video captures:** Keep raw screenshots, `2x`–`4x` crops, and `.webm`/`.mp4` recordings untracked in `.cache/ui-reviews/YYYY-MM-DD-<scope>/` locally or mirrored to Drive `<DRIVE_ROOT>/<project>/results/ui-reviews/YYYY-MM-DD-<scope>/` with `_COMPLETE.json` uploaded last.
+- **Untracked PNG & video captures:** Keep raw screenshots, `2x`-`4x` crops, and `.webm`/`.mp4` recordings untracked in `.cache/ui-reviews/YYYY-MM-DD-<scope>/` locally or mirrored to Drive `<DRIVE_ROOT>/<project>/results/ui-reviews/YYYY-MM-DD-<scope>/` with `_COMPLETE.json` uploaded last.
 - **Git cleanliness check:** After writing tracked `.planning/ui-reviews/YYYY-MM-DD-<scope>/{FINDINGS,FIX-PROPOSALS}.md`, run `git status --short` to confirm only the tracked Markdown reports are modified or staged and zero binary PNGs or video files appear as tracked files.
 - Reference exact capture filenames, crop coordinates, and video timestamps inside `FINDINGS.md` so every observation stays reproducible.
 
