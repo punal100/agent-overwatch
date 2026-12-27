@@ -1,6 +1,6 @@
 # Operator words -- verbatim (active part 2)
 
-Rank-1 authority continuation shard for [`operator-words.md`](operator-words.md) (`P31`-`P39`). Active shards roll to a new active part (`operator-words-part-3.md`, ...) around `14 KB`; entries move into `operator-words-archive/` strictly on explicit operator command (zero automatic archiving). Whenever active operator words change, commit atomically and mirror single-flight to Google Drive `docs/reference/requirements/` in the same turn.
+Rank-1 authority continuation shard for [`operator-words.md`](operator-words.md) (`P31`-`P40`). Active shards roll to a new active part (`operator-words-part-3.md`, ...) around `14 KB`; entries move into `operator-words-archive/` strictly on explicit operator command (zero automatic archiving). Whenever active operator words change, commit atomically and mirror single-flight to Google Drive `docs/reference/requirements/` in the same turn.
 
 Redaction note: personal names, private project names (`<PROJECT_A>`, `<PROJECT_B>`), local paths (`<REPO_DOCS>`, `<OPERATOR_PROMPT_ARCHIVE>`, `<LOCAL_GSD_CORE>`, `<TEMP_GSD_CORE>`, `<STAGING_PROMPTS>`, `<CHAT_LOGS>`), Google Drive URLs (`<DRIVE_URL>`, `<DRIVE_RESEARCH_URL>`), and search-wrapper vendor names (`<WEBSEARCH_WRAPPER>`) are redacted for public privacy while preserving operator wording verbatim.
 
@@ -9,7 +9,7 @@ Redaction note: personal names, private project names (`<PROJECT_A>`, `<PROJECT_
 | Shard | Entries | Status |
 | --- | --- | --- |
 | [`operator-words.md`](operator-words.md) | `P03`-`P30` | Active |
-| `operator-words-part-2.md` (this file) | `P31`-`P39` | Active (current append target) |
+| `operator-words-part-2.md` (this file) | `P31`-`P40` | Active (current append target) |
 
 ---
 
@@ -84,4 +84,10 @@ we need one more drop-in prompt for approving and executing the agreed plan stri
 
 ```text
 approved, but carefully check the memory, i think it is outdated and against the coding standards
+```
+
+### P40 (2026-12-27) -- Zero hardcoded version tags in companion skills/prompts & mechanical version-tag-hits gate
+
+```text
+ok i discovered something major v1.5.1 why is this in skill and prompts? this is totally against our coding standards we just established ... yes do that [add mechanical version-tag-hits gate to build-and-check.mjs]
 ```

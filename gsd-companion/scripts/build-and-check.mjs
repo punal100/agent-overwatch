@@ -341,6 +341,10 @@ function buildAuditMatchers() {
     tinyBrandRe: new RegExp(tinyBrand, 'gi'),
     wsEqualsRe: new RegExp(wsEqualsFlag, 'g'),
     badOpencodeInstallRe: new RegExp(badOpencodeInstall, 'gi'),
+    versionTagRes: [
+      /\bv\d+\.\d+(?:\.\d+)?\b/gi,
+      /\bv1[0-9]\b/gi,
+    ],
     magicIdRes: [
       /\b0[1-9][A-Za-z]?-/g,
       /\b1[0-9][A-Za-z]-/g,
@@ -447,6 +451,7 @@ function auditRepository() {
     badOpencodeInstallHits: 0,
     savedInfoAngleTagHits: 0,
     savedInfoOverCap: 0,
+    versionTags: 0,
   };
   const issues = [];
   const seenParameterizedBlocks = new Set();
@@ -574,6 +579,14 @@ function auditRepository() {
     if (badOpencodeInstallMatches) {
       counts.badOpencodeInstallHits += badOpencodeInstallMatches.length;
       issues.push(`${rel}: nonexistent runtime-install shorthand (${badOpencodeInstallMatches.length} hit(s))`);
+    }
+
+    for (const re of matchers.versionTagRes) {
+      const m = text.match(re);
+      if (m) {
+        counts.versionTags += m.length;
+        issues.push(`${rel}: version tag match(es): ${m.join(', ')}`);
+      }
     }
 
     for (const re of matchers.magicIdRes) {
@@ -893,6 +906,7 @@ function main() {
   console.log(`  bad-opencode-install:   ${counts.badOpencodeInstallHits}`);
   console.log(`  saved-info-angle-tag-hits:${' '}${counts.savedInfoAngleTagHits}`);
   console.log(`  saved-info-over-cap:    ${counts.savedInfoOverCap}`);
+  console.log(`  version-tag-hits:       ${counts.versionTags}`);
 
   if (issues.length > 0) {
     console.error('\nFAILED checks:');

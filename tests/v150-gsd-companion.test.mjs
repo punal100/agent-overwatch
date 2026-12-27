@@ -56,6 +56,7 @@ test("v1.5.2 gsd-companion build-and-check passes deterministically with 0 findi
   assert.match(run1.stdout, /bad-opencode-install:\s+0/);
   assert.match(run1.stdout, /saved-info-angle-tag-hits:\s+0/);
   assert.match(run1.stdout, /saved-info-over-cap:\s+0/);
+  assert.match(run1.stdout, /version-tag-hits:\s+0/);
 
   const savedInfo = readRepoFile("gsd-companion/web-skills/INSTRUCTIONS-FOR-GEMINI.md");
   const savedInfoBlocks = extractFencedBlocks(savedInfo);
@@ -175,7 +176,7 @@ test("v1.5.2 gsd-companion build-and-check passes deterministically with 0 findi
   const owPart2 = readRepoFile("docs/reference/requirements/operator-words-part-2.md");
   assert.equal(Buffer.byteLength(owPart2, "utf8") < 14336, true, "operator-words-part-2.md must stay < 14 KB");
   assert.equal(/[^\x00-\x7F]/.test(owPart2), false, "operator-words-part-2.md must stay pure 7-bit ASCII");
-  for (const pid of ["P31", "P32", "P33", "P34", "P35", "P36", "P37", "P38", "P39"]) {
+  for (const pid of ["P31", "P32", "P33", "P34", "P35", "P36", "P37", "P38", "P39", "P40"]) {
     assert.equal(owPart2.includes(`### ${pid} (2026-12-27)`), true, `operator-words-part-2.md must record ${pid}`);
   }
   assert.equal(owPart2.includes("\r"), false, "operator-words-part-2.md must use LF line endings");
@@ -391,6 +392,57 @@ test("v1.5.2 build-and-check Saved Info guardrails fail closed on angle tags and
     assert.equal(run.status, 1, "build-and-check.mjs must fail closed on Saved Info angle tags and cap violations");
     assert.match(run.stdout, /saved-info-angle-tag-hits:\s+[1-9]/);
     assert.match(run.stdout, /saved-info-over-cap:\s+[1-9]/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("v1.5.2 build-and-check version-tag-hits gate fails closed on semver and generation version tags (positive control)", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ao-version-tag-ctrl-"));
+  try {
+    fs.cpSync(path.join(REPO_ROOT, "gsd-companion"), tmpDir, { recursive: true });
+    const skillPath = path.join(tmpDir, "web-skills", "gsd-t3-cockpit", "SKILL.md");
+    const promptPath = path.join(tmpDir, "prompts", "web", "status-steer.md");
+    const skillOrig = fs.readFileSync(skillPath, "utf8");
+    const promptOrig = fs.readFileSync(promptPath, "utf8");
+
+    const semverTag = ["v", "1", ".", "5", ".", "1"].join("");
+    const genTag = ["v", "1", "4"].join("");
+    const skillMutated = skillOrig.replace(
+      "Operate cleanly through the 2 available remote workstation tools:",
+      `Operate cleanly through the 2 available remote workstation tools (${semverTag}):`
+    );
+    const promptMutated = promptOrig.replace(
+      "Everyday 1-click check-in",
+      `Everyday ${genTag} 1-click check-in`
+    );
+    assert.notEqual(skillMutated, skillOrig, "positive-control mutation must alter SKILL.md");
+    assert.notEqual(promptMutated, promptOrig, "positive-control mutation must alter status-steer.md");
+    fs.writeFileSync(skillPath, skillMutated, "utf8");
+    fs.writeFileSync(promptPath, promptMutated, "utf8");
+
+    const redRun = spawnSync(process.execPath, [path.join(tmpDir, "scripts", "build-and-check.mjs")], {
+      cwd: tmpDir,
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 60000,
+    });
+    assert.equal(redRun.status, 1, "build-and-check.mjs must fail closed on injected version tags");
+    assert.match(redRun.stdout, /version-tag-hits:\s+[1-9]/);
+    assert.match(redRun.stderr, /version tag match/);
+
+    fs.writeFileSync(skillPath, skillOrig, "utf8");
+    fs.writeFileSync(promptPath, promptOrig, "utf8");
+
+    const greenRun = spawnSync(process.execPath, [path.join(tmpDir, "scripts", "build-and-check.mjs")], {
+      cwd: tmpDir,
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 60000,
+    });
+    assert.equal(greenRun.status, 0, `build-and-check.mjs must recover cleanly after removing version tags:\n${greenRun.stdout}\n${greenRun.stderr}`);
+    assert.match(greenRun.stdout, /version-tag-hits:\s+0/);
+    assert.match(greenRun.stdout, /PASS: 0 findings across all checks\./);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
