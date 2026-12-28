@@ -1,33 +1,30 @@
 # goal-workstream-split — Convert Flat Planned Phases to Separated Workstreams
 
-**When to use:** Atomically migrating an already-planned flat `.planning/phases/` monolith into strictly file-disjoint `/gsd-workstreams` on a clean default-branch root checkout ready for immediate `N`-way parallel T3 worktree fan-out (edit only Line 2 `Origin:` and `Partition:`).
+**When to use:** Atomically migrating flat or monolithic `.planning/phases/` into strictly file-disjoint `/gsd-workstreams` (`--ws <name>` space-form) on a clean default branch while preserving `SPEC.md`/`CONTEXT.md` provenance and unique `NN` phase numbers (edit only Line 2).
 
 ```text
-/goal # Mission — Convert Flat Planned Phases to Separated Workstreams
-Origin: [ORIG_STREAM] | Partition: [PARTITION_PLAN_OR_AUTO]
+/goal # Mission -- Convert Flat Planned Phases to Separated Workstreams
+Phases: [PHASE_RANGE_OR_ALL] | TargetWorkstreams: [WS_LIST_OR_AUTO]
 
-Migrate flat `.planning/phases/` into `N` file-disjoint `/gsd-workstreams` on clean default branch via `@opengsd/gsd-core`. Follow `AGENTS.md` Layer-1 rules (`1` writer, atomic commit, `W019`, `EXTERNAL`/deferrals, secrets) and `.agents/local/checklist.md` via `AGENTS.md`.
+Migrate Line-2 phases from flat `.planning/phases/` into strictly file-disjoint `/gsd-workstreams` on a clean default-branch checkout ready for `N`-way worktree fan-out. Follow repo `AGENTS.md`, `gsd-local-orchestrator`, and `.agents/local/checklist.md`.
 
-# Step 1 — Pre-Flight, 3-Dimension Overlap & Partition
-- Confirm clean default branch (`git status --short`; `git log --oneline -15`) and via `git worktree list` that flat worktrees merged/settled (`blocked` if any remain; `/gsd-workspace --new` for separate multi-repo `.planning/` roots).
-- Gitignore `.planning/active-workstream` (`.gitignore` or `.git/info/exclude`).
-- Run `/gsd-manager --analyze-deps` (file, API/schema, data flow) + `/gsd-phase` CRUD (`--insert`/`--sibling`/`--remove`/`--edit`) or `/gsd-mvp-phase` SPIDR if phases bundle tracks. Inspect `ROADMAP.md`, `STATE.md`, active reqs, `phases/NN-slug/*-PLAN.md`. Apply Line-2 partition (or optimal `N`-way on `auto`): keep baseline in origin, lock file-disjoint 1:1 phase/req coverage (`none` code-reserved; `milestones` convention-reserved).
+# Step 1 -- Pre-Flight, Overlap & Partition
+- Confirm clean default branch (`git status --short`; `git log --oneline -15`) and confirm via `git worktree list` that prior flat worktrees are merged and settled (return `blocked` if any remain; use `/gsd-workspace --new` for separate multi-repo `.planning/` roots).
+- Ensure `.planning/active-workstream` is gitignored (`.gitignore` or `.git/info/exclude`).
+- Run `/gsd-manager --analyze-deps` (file overlap, API/schema deps, data flow) plus `/gsd-phase` CRUD or `/gsd-mvp-phase` SPIDR if phases bundle tracks. Partition Line-2 phases across Line-2 streams (or optimal `N`-way split on `auto`), keeping completed baseline in origin and reserving `none` and `milestones`.
 
-# Step 2 — Migrate & Create Streams
-- Run `gsd-tools.cjs query workstream.create` for first new stream with `--migrate-name` set to Line-2 origin (moves flat `ROADMAP.md`, `STATE.md`, `REQUIREMENTS.md`, `phases/` under `.planning/workstreams/`, keeping root `PROJECT.md`, `config.json`, `codebase/`, `milestones/`, `research/`, leaving `ui-reviews/`, `onboarding/`, `research-exp/` untouched).
-- Run `gsd-tools.cjs query workstream.create` for remaining streams.
+# Step 2 -- Migrate & Move Phases Preserving `SPEC.md`/`CONTEXT.md`
+- Run `gsd-tools.cjs query workstream.create` for the first new stream with `--migrate-name` for origin, then create remaining streams.
+- Move each stream's `phases/NN-slug/` via `git mv` preserving unique `NN` numbers plus in-flight `SPEC.md`, `CONTEXT.md`, `DISCUSSION-LOG.md`, `SUMMARY.md`, `VERIFICATION.md`, and receipt files (leaving root `ui-reviews/`, `onboarding/`, and `research-exp/` intact).
+- Split `ROADMAP.md` and `REQUIREMENTS.md` 1:1 across streams. Arm outer `.planning/.gsd-allow-shrink` ONLY right before a `> 60%` shrink of `>= 40`-line `ROADMAP.md`/`STATE.md`, and delete it immediately afterward if unconsumed (`0` `W019`).
 
-# Step 3 — Move Phases (`git mv`) & Partition Docs
-- Move each stream's `phases/NN-slug/` via `git mv` keeping unique `NN` numbers + `SUMMARY.md`, `VERIFICATION.md`, `*-RECEIPT.md` (unique `/gsd-undo` scopes; prevents `PHASE_DIR_REUSED`).
-- Split `ROADMAP.md` and `REQUIREMENTS.md` 1:1. Arm outer `.planning/.gsd-allow-shrink` (target path line 1, single-use, 15m TTL) solely before `>60%` shrink of `>= 40`-line `ROADMAP.md`/`STATE.md`; remove if unconsumed (`0` `W019`).
+# Step 3 -- Reconcile `STATE.md`, Config & Active Pointer
+- Sync each stream's `STATE.md` (`workstream`, existing `current_phase`, synced frontmatter/body, true plan counts, `YYYY-MM-DD` `last_activity`).
+- Keep `workflow.use_worktrees: false`, `skip_discuss: false`, and root-only hooks in root `.planning/config.json`; put stream overrides in stream `config.json`; run `gsd-tools.cjs query workstream.set --clear`.
 
-# Step 4 — `STATE.md`, Config & Pointer
-- Set each stream `STATE.md`: `workstream`, existing `current_phase` (`S004`), synced frontmatter/body (`S003`), `total_plans_in_phase` (`S005`), `YYYY-MM-DD` `last_activity` (`S008`), true counts.
-- Keep root `workflow.use_worktrees: false` + root-only `hooks.context_*` in root `config.json`; put stream overrides in stream `config.json` (`C001` advisory). Run `gsd-tools.cjs query workstream.set --clear`.
+# Step 4 -- Validate All Streams, Commit & Report
+- Verify every stream via space-form `--ws`: `ambiguous_matches` = `0`, `state.validate --strict --ws` (`valid === true && scope === "complete"`), `validate.consistency --ws`, `validate.health --ws`, and `workstream.progress` (`0` errors, `0` `W019`).
+- Stage explicit paths (`git add`), verify clean `git status --short`, land `1` atomic commit ready for `N`-way fan-out (hold `git push`, tags, deletes), and submit `goal_report` `complete`.
 
-# Step 5 — Validate, Commit & `goal_report`
-- Verify every stream using space-form `--ws`: `ambiguous_matches` = `0`, `state.validate --strict --ws` (`valid === true` + `scope === "complete"`), `validate.consistency --ws`, `validate.health --ws`, `workstream.progress` (`0` errors; `0` `W019`/`W006`/`W007`/`C002`/`C003`/`C004`; `C001` advisory).
-- Stage explicit paths (`git add`), confirm clean `git status --short`, land 1 atomic commit ready for `N`-way fan-out (hold `git push`, tags, deletes), submit `goal_report` `complete` (`blocked` solely on unsettled flat worktrees/external blockers).
-
-Done when: `workstream.create --migrate-name`, `git mv` preserving `NN` + in-flight files, 1:1 split (`0` `W019`), `workstream.set --clear`, space-form `--ws` (`valid === true` + `scope === "complete"`), 1 commit, and `goal_report` pass.
+Done when: `workstream.create --migrate-name`, `git mv` preserving `NN` + `SPEC.md`/`CONTEXT.md`, 1:1 split (`0` `W019`), `workstream.set --clear`, space-form `--ws` (`valid === true && scope === "complete"`), `1` commit, and `goal_report` pass.
 ```

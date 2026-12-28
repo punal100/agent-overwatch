@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "description": "Gitignored local model routing map. Copy to .agents/local/models.json (or global ~/.agents/models.json) and replace placeholders with real provider/model slugs.",
+  "bulkVariantPolicy": "max",
+  "sessionCaps": {
+    "maxActiveFrontierSessions": 1,
+    "frontierReservedFor": [
+      "live-e2e",
+      "visual-verification"
+    ],
+    "defaultImplementationTier": "bulk",
+    "bulkVariant": "max",
+    "notes": "Reserve at most 1 active frontier-tier session strictly for live E2E and visual verification; route implementation, debugging, and documentation workstreams to bulk-tier max by default."
+  },
+  "models": {
+    "coordinator": {
+      "modelSelection": "<PROVIDER>/<MODEL>",
+      "tier": "high-reasoning",
+      "notes": "Thin-coordinator supervision, architecture tradeoffs, and final sign-off."
+    },
+    "planner": {
+      "modelSelection": "<PROVIDER>/<MODEL>",
+      "tier": "high-reasoning",
+      "notes": "Runs /gsd-spec-phase, /gsd-discuss-phase, /gsd-plan-phase, and gsd-plan-checker."
+    },
+    "executor": {
+      "modelSelection": "<PROVIDER>/<MODEL>",
+      "tier": "high-reasoning",
+      "notes": "Single-writer implementation slices, /gsd-execute-phase, and /gsd-quick --discuss."
+    },
+    "bulk": {
+      "modelSelection": "<PROVIDER>/<MODEL>",
+      "tier": "bulk",
+      "variant": "max",
+      "notes": "High-volume parallel scouts, bounded /gsd-fast tasks, and bulk scans using bulkVariantPolicy=max."
+    },
+    "verifier": {
+      "modelSelection": "<PROVIDER>/<MODEL>",
+      "tier": "high-reasoning",
+      "notes": "Independent read-only verification (edit: deny), /gsd-verify-work, and /gsd-code-review."
+    },
+    "researcher": {
+      "modelSelection": "<PROVIDER>/<MODEL>",
+      "tier": "high-reasoning",
+      "notes": "3-tier research (Context7 -> official docs -> websearch) and /gsd-debug --diagnose."
+    }
+  },
+  "failoverPolicy": {
+    "providerBlipRetries": 1,
+    "checkCapabilitiesBeforeFailover": true,
+    "escalateAfterConsecutiveFailures": 2
+  }
+}

@@ -55,9 +55,9 @@ const CLI_DOC_TOKENS = [
 ];
 
 test("v1.3.11 release metadata: package/version, release notes, changelog, indexes, managed markers, docs, and verify-release parity", () => {
-  assert.equal(PACKAGE_VERSION, "1.5.3");
+  assert.equal(PACKAGE_VERSION, "1.6.0");
   const pkg = JSON.parse(readRepoFile("package.json"));
-  assert.equal(pkg.version, "1.5.3");
+  assert.equal(pkg.version, "1.6.0");
   for (const rel of [
     "tests/v1311-default-on-wiring.test.mjs",
     "tests/v1311-model-lock.test.mjs",
@@ -143,7 +143,7 @@ test("v1.3.11 release metadata: package/version, release notes, changelog, index
 
   const changelog = readRepoFile("CHANGELOG.md");
   assert.match(changelog, /^## \[1\.3\.11\] - 2026-12-18$/m);
-  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.5.3...HEAD"), true);
+  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.6.0...HEAD"), true);
   assert.equal(changelog.includes("[1.3.11]: https://github.com/punal100/agent-overwatch/releases/tag/v1.3.11"), true);
   assert.equal(changelog.includes("docs/releases/v1.3.11.md"), true);
   assert.equal(changelog.indexOf("## [1.3.11] - 2026-12-18") < changelog.indexOf("## [1.3.10] - 2026-12-16"), true);
@@ -162,7 +162,7 @@ test("v1.3.11 release metadata: package/version, release notes, changelog, index
     "harness/templates/AGENTS.t3.md",
     "examples/theo-t3-recommended/AGENTS.md",
   ]) {
-    assert.equal(readRepoFile(rel).split("\n")[0], '<!-- overwatch:managed:start version="1.5.3" -->', `${rel} managed marker must be 1.5.3`);
+    assert.equal(readRepoFile(rel).split("\n")[0], '<!-- overwatch:managed:start version="1.6.0" -->', `${rel} managed marker must be 1.6.0`);
   }
 
   const harnessCfg = JSON.parse(readRepoFile(".agent-harness.json"));
@@ -177,10 +177,11 @@ test("v1.3.11 release metadata: package/version, release notes, changelog, index
   const readme = readRepoFile("README.md");
   assert.equal(Buffer.byteLength(readme, "utf8") <= 15360, true, `README.md must stay <= 15360 B (got ${Buffer.byteLength(readme, "utf8")} B)`);
   for (const token of [
-    "releases/tag/v1.5.3",
-    "Release v1.5.3",
-    "git clone --branch v1.5.3 ",
-    "verify-release.mjs --tag v1.5.3",
+    "releases/tag/v1.6.0",
+    "Release v1.6.0",
+    "git clone --branch v1.6.0 ",
+    "verify-release.mjs --tag v1.6.0",
+    "docs/releases/v1.6.0.md",
     "docs/releases/v1.5.3.md",
     "docs/releases/v1.5.2.md",
     "docs/releases/v1.5.1.md",
@@ -240,8 +241,8 @@ test("v1.3.11 release metadata: package/version, release notes, changelog, index
 
   const integrity = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, allowUntagged: true });
   assert.equal(integrity.ok, true, `verify-release failed: ${integrity.errors.join("; ")}`);
-  assert.equal(integrity.version, "1.5.3");
-  assert.equal(integrity.releaseNoteRel, "docs/releases/v1.5.3.md");
+  assert.equal(integrity.version, "1.6.0");
+  assert.equal(integrity.releaseNoteRel, "docs/releases/v1.6.0.md");
   assert.equal(integrity.privacy.findings.length, 0);
   assert.equal(integrity.privacy.truncated, false);
   assert.equal(integrity.diataxis && integrity.diataxis.ok, true);

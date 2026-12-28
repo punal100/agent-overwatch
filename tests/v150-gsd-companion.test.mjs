@@ -1,7 +1,6 @@
-// v1.5.3 GSD Companion Edition: mechanical version-tag-hits gate, test-cache-audit,
-// fresh-pc-readiness, and code-cleanup prompts (26 prompts = 19 Web + 7 T3 = 27 fenced
-// blocks, all <= 3,500 chars / <= 3,600 cap), AGENTS.md Rule 7 test graduation & runner
-// wiring, verbatim operator-words sharding (P40-P42), and release integrity parity.
+// v1.6.0 GSD Companion Edition: mechanical 39-check auditor, 31 prompts (22 Web + 9 T3
+// = 32 fenced blocks, all <= 3,500 chars / <= 3,600 cap), AGENTS.md Rule 7 anti-evasion
+// & runner wiring, verbatim operator-words sharding, and release integrity parity.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -38,7 +37,7 @@ function extractFencedBlocks(text) {
   return blocks;
 }
 
-test("v1.5.3 gsd-companion build-and-check passes deterministically with 0 findings and all 26 prompts (27 blocks) <= 3,500 chars", () => {
+test("v1.6.0 gsd-companion build-and-check passes deterministically with 0 findings and all 31 prompts (32 blocks) <= 3,500 chars", () => {
   const scriptPath = path.join(REPO_ROOT, "gsd-companion", "scripts", "build-and-check.mjs");
   const scriptSrc = readRepoFile("gsd-companion/scripts/build-and-check.mjs");
   assert.equal(scriptSrc.includes("const T3_GOAL_CHAR_CAP = 3600;"), true, "build-and-check.mjs must enforce T3_GOAL_CHAR_CAP = 3600");
@@ -50,7 +49,7 @@ test("v1.5.3 gsd-companion build-and-check passes deterministically with 0 findi
     timeout: 60000,
   });
   assert.equal(run1.status, 0, `build-and-check.mjs failed:\n${run1.stdout}\n${run1.stderr}`);
-  assert.match(run1.stdout, /Compiled 26 prompts \(19 web, 7 t3\)/);
+  assert.match(run1.stdout, /Compiled 31 prompts \(22 web, 9 t3\)/);
   assert.match(run1.stdout, /PASS: 0 findings across all checks\./);
   assert.match(run1.stdout, /goal-char-cap-errors:\s+0/);
   assert.match(run1.stdout, /ws-equals-hits:\s+0/);
@@ -58,8 +57,12 @@ test("v1.5.3 gsd-companion build-and-check passes deterministically with 0 findi
   assert.match(run1.stdout, /saved-info-angle-tag-hits:\s+0/);
   assert.match(run1.stdout, /saved-info-over-cap:\s+0/);
   assert.match(run1.stdout, /version-tag-hits:\s+0/);
+  assert.match(run1.stdout, /authentic-e2e-standard-errors:\s+0/);
+  assert.match(run1.stdout, /fitment-audit-coverage-errors:\s+0/);
+  assert.match(run1.stdout, /session-cap-governance-errors:\s+0/);
+  assert.match(run1.stdout, /dropin-e2e-nitpick-kit-errors:\s+0/);
 
-  const savedInfo = readRepoFile("gsd-companion/web-skills/INSTRUCTIONS-FOR-GEMINI.md");
+  const savedInfo = readRepoFile("gsd-companion/skills/INSTRUCTIONS-FOR-GEMINI.md");
   const savedInfoBlocks = extractFencedBlocks(savedInfo);
   assert.equal(savedInfoBlocks.length, 3, "INSTRUCTIONS-FOR-GEMINI.md must contain exactly 3 fenced Saved Info blocks");
   let savedInfoTotalChars = 0;
@@ -81,8 +84,10 @@ test("v1.5.3 gsd-companion build-and-check passes deterministically with 0 findi
     "gsd-companion/prompts/t3/goal-research-exp.md",
     "gsd-companion/prompts/t3/goal-workstream-split.md",
     "gsd-companion/prompts/t3/drift-close.md",
+    "gsd-companion/prompts/t3/goal-e2e-triage.md",
+    "gsd-companion/prompts/t3/goal-fitment-audit.md",
   ];
-  assert.equal(t3GoalFiles.length, 7);
+  assert.equal(t3GoalFiles.length, 9);
   let totalPromptBlocks = 0;
   for (const rel of t3GoalFiles) {
     const text = readRepoFile(rel);
@@ -102,13 +107,16 @@ test("v1.5.3 gsd-companion build-and-check passes deterministically with 0 findi
 
   const webDir = path.join(REPO_ROOT, "gsd-companion", "prompts", "web");
   const webFiles = fs.readdirSync(webDir).filter((f) => f.endsWith(".md")).sort();
-  assert.equal(webFiles.length, 19, `expected 19 Web prompts, found ${webFiles.length}`);
+  assert.equal(webFiles.length, 22, `expected 22 Web prompts, found ${webFiles.length}`);
   for (const requiredWeb of [
     "approve-exec.md",
     "gsd-upgrade.md",
     "test-cache-audit.md",
     "fresh-pc-readiness.md",
     "code-cleanup.md",
+    "e2e-probe-triage.md",
+    "req-reconstruct.md",
+    "codebase-fitment-audit.md",
   ]) {
     assert.equal(webFiles.includes(requiredWeb), true, `prompts/web/${requiredWeb} must exist`);
   }
@@ -122,25 +130,32 @@ test("v1.5.3 gsd-companion build-and-check passes deterministically with 0 findi
       assert.equal(block.length <= 3500, true, `${rel} block #${idx + 1} is ${block.length} chars (must be <= 3500)`);
     }
   }
-  assert.equal(totalPromptBlocks, 27, `expected 27 total fenced prompt blocks (20 Web + 7 T3), found ${totalPromptBlocks}`);
+  assert.equal(totalPromptBlocks, 32, `expected 32 total fenced prompt blocks (23 Web + 9 T3), found ${totalPromptBlocks}`);
 
   const templateAgents = readRepoFile("gsd-companion/templates/AGENTS.md");
-  assert.equal(templateAgents.includes("7. **Test Graduation & Runner/CI Wiring:**"), true, "templates/AGENTS.md must include Rule 7 Test Graduation & Runner/CI Wiring");
-  assert.equal(templateAgents.includes("primary test runner"), true, "templates/AGENTS.md Rule 7 must mandate wiring tests/* into primary test runner");
+  assert.equal(templateAgents.includes("7. **Anti-Evasion Hygiene, Launcher Staleness & CI Packaging Parity:**"), true, "templates/AGENTS.md must include Rule 7 Anti-Evasion Hygiene, Launcher Staleness & CI Packaging Parity");
+  assert.equal(templateAgents.includes("runner/CI"), true, "templates/AGENTS.md Rule 7 must mandate runner/CI test wiring");
+
+  const dispatchGoal = readRepoFile("gsd-companion/prompts/web/dispatch-goal.md");
+  assert.equal(
+    dispatchGoal.includes("Prompt: [goal-auto | goal-semi | goal-ask-first | goal-plan | goal-research-exp | goal-workstream-split | goal-e2e-triage | goal-fitment-audit | drift-close] | Workstream: [WS_OR_PHASE] | Scope: [ONE_LINE_GOAL]"),
+    true,
+    "dispatch-goal.md must include goal-fitment-audit in its Line-2 Prompt slot"
+  );
 
   const testCacheAudit = readRepoFile("gsd-companion/prompts/web/test-cache-audit.md");
-  assert.equal(testCacheAudit.includes("Repo: [REPO_ROOT] | Mode: [ro-audit | graduate]"), true, "test-cache-audit.md must expose Line-2 Repo and Mode slot");
-  assert.equal(testCacheAudit.includes("tests/ui-e2e/"), true, "test-cache-audit.md must audit tracked tests/ui-e2e/ runner wiring");
+  assert.equal(testCacheAudit.includes("Scope: [CACHE_AND_TESTS_OR_SUBDIR]"), true, "test-cache-audit.md must expose Line-2 Scope slot");
+  assert.equal(testCacheAudit.includes("tests/"), true, "test-cache-audit.md must audit tracked tests/ runner wiring");
   assert.equal(testCacheAudit.includes("fails_when"), true, "test-cache-audit.md must enforce fails_when");
   const freshPcReadiness = readRepoFile("gsd-companion/prompts/web/fresh-pc-readiness.md");
-  assert.equal(freshPcReadiness.includes("Repo: [REPO_ROOT] | Mode: [ro-audit | harden]"), true, "fresh-pc-readiness.md must expose Line-2 Repo and Mode slot");
+  assert.equal(freshPcReadiness.includes("Target: [OS_OR_LAUNCHER]"), true, "fresh-pc-readiness.md must expose Line-2 Target slot");
   assert.equal(freshPcReadiness.includes("EXTERNAL"), true, "fresh-pc-readiness.md must enforce honest EXTERNAL classification");
   const codeCleanup = readRepoFile("gsd-companion/prompts/web/code-cleanup.md");
-  assert.equal(codeCleanup.includes("Repo: [REPO_ROOT] | Mode: [ro-audit | cleanup]"), true, "code-cleanup.md must expose Line-2 Repo and Mode slot");
+  assert.equal(codeCleanup.includes("Scope: [SUBDIR_OR_FULL_REPO]"), true, "code-cleanup.md must expose Line-2 Scope slot");
   assert.equal(codeCleanup.includes("Safe-to-Remove"), true, "code-cleanup.md must classify Safe-to-Remove candidates");
 
   const approveExec = readRepoFile("gsd-companion/prompts/web/approve-exec.md");
-  assert.equal(approveExec.includes("Note: [OPTIONAL_ADDITION_OR_NONE]"), true, "approve-exec.md must expose Line-2 optional Note slot");
+  assert.equal(approveExec.includes("Note (optional): [SCOPE_OR_LEAVE_BLANK]"), true, "approve-exec.md must expose Line-2 optional Note slot");
   assert.equal(approveExec.includes("AGENTS.md"), true, "approve-exec.md must ground AGENTS.md");
   assert.equal(approveExec.includes(".agents/local/checklist.md"), true, "approve-exec.md must ground .agents/local/checklist.md");
   assert.equal(approveExec.includes("state.validate --strict"), true, "approve-exec.md must enforce state.validate --strict");
@@ -149,9 +164,9 @@ test("v1.5.3 gsd-companion build-and-check passes deterministically with 0 findi
   assert.equal(approveExec.includes("mutation ledger"), true, "approve-exec.md must enforce tool-call-cap mutation ledger");
 
   const indexMd = readRepoFile("gsd-companion/prompts/INDEX.md");
-  assert.equal(indexMd.includes("26 short-ID copy-paste prompts"), true, "INDEX.md must list 26 prompts");
-  assert.equal(indexMd.includes("19 Gemini Web supervisor prompts"), true, "INDEX.md must list 19 Web prompts");
-  assert.equal(indexMd.includes("7 T3 Code `/goal` prompts"), true, "INDEX.md must list 7 T3 prompts");
+  assert.equal(indexMd.includes("31 short-ID copy-paste prompts"), true, "INDEX.md must list 31 prompts");
+  assert.equal(indexMd.includes("22 Gemini Web supervisor prompts"), true, "INDEX.md must list 22 Web prompts");
+  assert.equal(indexMd.includes("9 T3 Code `/goal` prompts"), true, "INDEX.md must list 9 T3 prompts");
   for (const id of [
     "approve-exec",
     "thread-cleanup",
@@ -161,8 +176,13 @@ test("v1.5.3 gsd-companion build-and-check passes deterministically with 0 findi
     "experiment-launch",
     "workstream-split",
     "gsd-upgrade",
+    "e2e-probe-triage",
+    "req-reconstruct",
+    "codebase-fitment-audit",
     "goal-research-exp",
     "goal-workstream-split",
+    "goal-e2e-triage",
+    "goal-fitment-audit",
   ]) {
     assert.equal(indexMd.includes(id), true, `INDEX.md must link ${id}`);
   }
@@ -173,9 +193,9 @@ test("v1.5.3 gsd-companion build-and-check passes deterministically with 0 findi
   for (const rel of [
     "gsd-companion/templates/AGENTS.md",
     "gsd-companion/DO-AND-DONT.md",
-    "gsd-companion/web-skills/gsd-t3-cockpit/SKILL.md",
-    "gsd-companion/web-skills/drive-research-sync/SKILL.md",
-    "gsd-companion/web-skills/visual-ui-audit/SKILL.md",
+    "gsd-companion/skills/gsd-t3-cockpit/SKILL.md",
+    "gsd-companion/skills/drive-research-sync/SKILL.md",
+    "gsd-companion/skills/visual-ui-audit/SKILL.md",
     "gsd-companion/prompts/ALL-WEB-PROMPTS.md",
     "gsd-companion/prompts/ALL-T3-GOALS.md",
   ]) {
@@ -186,7 +206,7 @@ test("v1.5.3 gsd-companion build-and-check passes deterministically with 0 findi
   for (const rel of [
     "gsd-companion/templates/AGENTS.md",
     "gsd-companion/DO-AND-DONT.md",
-    "gsd-companion/web-skills/gsd-t3-cockpit/SKILL.md",
+    "gsd-companion/skills/gsd-t3-cockpit/SKILL.md",
   ]) {
     assert.equal(readRepoFile(rel).includes("{PROJECT.md,STATE.md,config.json}"), true, `${rel} must use {PROJECT.md,STATE.md,config.json}`);
   }
@@ -217,7 +237,7 @@ test("v1.5.3 gsd-companion build-and-check passes deterministically with 0 findi
 
   for (const rel of [
     "gsd-companion/templates/AGENTS.md",
-    "gsd-companion/web-skills/gsd-t3-cockpit/SKILL.md",
+    "gsd-companion/skills/gsd-t3-cockpit/SKILL.md",
     "gsd-companion/prompts/web/approve-exec.md",
     "gsd-companion/prompts/web/dispatch-goal.md",
     "gsd-companion/prompts/web/status-steer.md",
@@ -229,16 +249,17 @@ test("v1.5.3 gsd-companion build-and-check passes deterministically with 0 findi
     assert.match(text, /interrupt and force-send/i, `${rel} must document interrupt and force-send unstick`);
   }
 
-  // Ensure the nonexistent legacy runtime-install subcommand is absent across active v1.5.3 surfaces.
+  // Ensure the nonexistent legacy runtime-install subcommand is absent across active v1.6.0 surfaces.
   const nonexistentCmd = ["gsd", "install", "--opencode"].join(" ");
   for (const rel of [
     "gsd-companion/DO-AND-DONT.md",
     "gsd-companion/templates/AGENTS.md",
-    "gsd-companion/web-skills/gsd-t3-cockpit/SKILL.md",
+    "gsd-companion/skills/gsd-t3-cockpit/SKILL.md",
     "gsd-companion/prompts/web/fleet-rotate.md",
     "gsd-companion/prompts/web/unattended-launch.md",
     "gsd-companion/prompts/ALL-WEB-PROMPTS.md",
     "gsd-companion/prompts/ALL-T3-GOALS.md",
+    "docs/releases/v1.6.0.md",
     "docs/releases/v1.5.3.md",
     "docs/releases/v1.5.2.md",
     "docs/releases/v1.5.1.md",
@@ -247,13 +268,15 @@ test("v1.5.3 gsd-companion build-and-check passes deterministically with 0 findi
   }
 });
 
-test("v1.5.3 maintainer coding standard, release metadata, unfrozen README, docs index, CHANGELOG, and verify-release parity", () => {
-  assert.equal(PACKAGE_VERSION, "1.5.3");
+test("v1.6.0 maintainer coding standard, release metadata, unfrozen README, docs index, CHANGELOG, and verify-release parity", () => {
+  assert.equal(PACKAGE_VERSION, "1.6.0");
   const pkg = JSON.parse(readRepoFile("package.json"));
-  assert.equal(pkg.version, "1.5.3");
+  assert.equal(pkg.version, "1.6.0");
   assert.equal(pkg.files.includes("gsd-companion/"), true, 'package.json "files" must include "gsd-companion/"');
   assert.equal(pkg.scripts.test.includes("tests/v150-gsd-companion.test.mjs"), true);
   assert.equal(pkg.scripts.test.split("tests/v150-gsd-companion.test.mjs").length - 1, 1);
+  assert.equal(pkg.scripts.test.includes("tests/v160-remediation-tracks.test.mjs"), true);
+  assert.equal(pkg.scripts.test.split("tests/v160-remediation-tracks.test.mjs").length - 1, 1);
 
   const mcsRel = "docs/reference/maintainer-coding-standard.md";
   assert.equal(fs.existsSync(path.join(REPO_ROOT, ...mcsRel.split("/"))), true, `${mcsRel} must exist`);
@@ -267,15 +290,18 @@ test("v1.5.3 maintainer coding standard, release metadata, unfrozen README, docs
   const harnessCfg = JSON.parse(readRepoFile(".agent-harness.json"));
   assert.equal(harnessCfg.docScanDirs.includes("gsd-companion"), true, ".agent-harness.json docScanDirs must include gsd-companion");
   assert.equal(harnessCfg.standingPureDocs.includes(mcsRel), true, "standingPureDocs must include docs/reference/maintainer-coding-standard.md");
+  const v160Idx = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.6.0.md");
   const v153Idx = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.5.3.md");
   const v152Idx = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.5.2.md");
   const v151Idx = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.5.1.md");
   const v150Idx = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.5.0.md");
   const v140Idx = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.4.0.md");
+  assert.equal(v160Idx >= 0, true, "standingPureDocs must include docs/releases/v1.6.0.md");
   assert.equal(v153Idx >= 0, true, "standingPureDocs must include docs/releases/v1.5.3.md");
   assert.equal(v152Idx >= 0, true, "standingPureDocs must include docs/releases/v1.5.2.md");
   assert.equal(v151Idx >= 0, true, "standingPureDocs must include docs/releases/v1.5.1.md");
   assert.equal(v150Idx >= 0, true, "standingPureDocs must include docs/releases/v1.5.0.md");
+  assert.equal(v160Idx, v153Idx - 1, "docs/releases/v1.6.0.md must sit directly above docs/releases/v1.5.3.md");
   assert.equal(v153Idx, v152Idx - 1, "docs/releases/v1.5.3.md must sit directly above docs/releases/v1.5.2.md");
   assert.equal(v152Idx, v151Idx - 1, "docs/releases/v1.5.2.md must sit directly above docs/releases/v1.5.1.md");
   assert.equal(v151Idx, v150Idx - 1, "docs/releases/v1.5.1.md must sit directly above docs/releases/v1.5.0.md");
@@ -290,6 +316,7 @@ test("v1.5.3 maintainer coding standard, release metadata, unfrozen README, docs
   assert.equal(contributingMd.includes(mcsRel), true, "CONTRIBUTING.md must link docs/reference/maintainer-coding-standard.md");
 
   for (const [ver, rel, date] of [
+    ["1.6.0", "docs/releases/v1.6.0.md", "2026-12-28"],
     ["1.5.3", "docs/releases/v1.5.3.md", "2026-12-28"],
     ["1.5.2", "docs/releases/v1.5.2.md", "2026-12-27"],
     ["1.5.1", "docs/releases/v1.5.1.md", "2026-12-27"],
@@ -315,25 +342,30 @@ test("v1.5.3 maintainer coding standard, release metadata, unfrozen README, docs
   }
 
   const changelog = readRepoFile("CHANGELOG.md");
+  assert.match(changelog, /^## \[1\.6\.0\] - 2026-12-28$/m);
   assert.match(changelog, /^## \[1\.5\.3\] - 2026-12-28$/m);
   assert.match(changelog, /^## \[1\.5\.2\] - 2026-12-27$/m);
   assert.match(changelog, /^## \[1\.5\.1\] - 2026-12-27$/m);
   assert.match(changelog, /^## \[1\.5\.0\] - 2026-12-27$/m);
-  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.5.3...HEAD"), true);
+  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.6.0...HEAD"), true);
+  assert.equal(changelog.includes("[1.6.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.6.0"), true);
   assert.equal(changelog.includes("[1.5.3]: https://github.com/punal100/agent-overwatch/releases/tag/v1.5.3"), true);
   assert.equal(changelog.includes("[1.5.2]: https://github.com/punal100/agent-overwatch/releases/tag/v1.5.2"), true);
   assert.equal(changelog.includes("[1.5.1]: https://github.com/punal100/agent-overwatch/releases/tag/v1.5.1"), true);
   assert.equal(changelog.includes("[1.5.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.5.0"), true);
+  assert.equal(changelog.indexOf("## [1.6.0] - 2026-12-28") < changelog.indexOf("## [1.5.3] - 2026-12-28"), true);
   assert.equal(changelog.indexOf("## [1.5.3] - 2026-12-28") < changelog.indexOf("## [1.5.2] - 2026-12-27"), true);
   assert.equal(changelog.indexOf("## [1.5.2] - 2026-12-27") < changelog.indexOf("## [1.5.1] - 2026-12-27"), true);
   assert.equal(changelog.indexOf("## [1.5.1] - 2026-12-27") < changelog.indexOf("## [1.5.0] - 2026-12-27"), true);
   assert.equal(changelog.indexOf("## [1.5.0] - 2026-12-27") < changelog.indexOf("## [1.4.0] - 2026-12-19"), true);
 
   const docsReadme = readRepoFile("docs/README.md");
+  assert.equal(docsReadme.includes("- [Agent Overwatch v1.6.0 Release Notes](releases/v1.6.0.md)"), true);
   assert.equal(docsReadme.includes("- [Agent Overwatch v1.5.3 Release Notes](releases/v1.5.3.md)"), true);
   assert.equal(docsReadme.includes("- [Agent Overwatch v1.5.2 Release Notes](releases/v1.5.2.md)"), true);
   assert.equal(docsReadme.includes("- [Agent Overwatch v1.5.1 Release Notes](releases/v1.5.1.md)"), true);
   assert.equal(docsReadme.includes("- [Agent Overwatch v1.5.0 Release Notes](releases/v1.5.0.md)"), true);
+  assert.equal(docsReadme.indexOf("releases/v1.6.0.md") < docsReadme.indexOf("releases/v1.5.3.md"), true);
   assert.equal(docsReadme.indexOf("releases/v1.5.3.md") < docsReadme.indexOf("releases/v1.5.2.md"), true);
   assert.equal(docsReadme.indexOf("releases/v1.5.2.md") < docsReadme.indexOf("releases/v1.5.1.md"), true);
   assert.equal(docsReadme.indexOf("releases/v1.5.1.md") < docsReadme.indexOf("releases/v1.5.0.md"), true);
@@ -343,7 +375,8 @@ test("v1.5.3 maintainer coding standard, release metadata, unfrozen README, docs
   assert.equal(docsReadme.includes("reference/maintainer-coding-standard.md"), true, "docs/README.md must index reference/maintainer-coding-standard.md");
 
   const researchReadme = readRepoFile("docs/research/README.md");
-  assert.equal(researchReadme.includes("v1.5.3"), true, "docs/research/README.md must reflect active v1.5.3 maintenance");
+  assert.equal(researchReadme.includes("v1.6.0"), true, "docs/research/README.md must reflect active v1.6.0 maintenance");
+  assert.equal(researchReadme.includes("v1.5.3"), true, "docs/research/README.md must preserve historical v1.5.3 audit note");
   assert.equal(researchReadme.includes("codebase is frozen at `v1.4.0`"), false, "docs/research/README.md must not claim frozen at v1.4.0");
   for (const rel of [
     "docs/research/2026-12-27-operator-goal-prompts-sanitized-archive.md",
@@ -373,22 +406,23 @@ test("v1.5.3 maintainer coding standard, release metadata, unfrozen README, docs
   assert.equal(Buffer.byteLength(readme, "utf8") <= 15360, true, `README.md must stay <= 15360 B (got ${Buffer.byteLength(readme, "utf8")} B)`);
   assert.equal(/[^\x00-\x7F]/.test(readme), false, "README.md must stay pure 7-bit ASCII");
   assert.equal(readme.includes("\r"), false, "README.md must use LF line endings");
-  assert.equal(readme.includes("Project Status: Frozen / Archived"), false, "README.md must be unfrozen for v1.5.3");
+  assert.equal(readme.includes("Project Status: Frozen / Archived"), false, "README.md must be unfrozen for v1.6.0");
   for (const token of [
-    "v1.5.3 GSD Companion Edition",
+    "v1.6.0 GSD Companion Edition",
     "gsd-companion/README.md",
     "gsd-companion/DO-AND-DONT.md",
     "gsd-companion/templates/AGENTS.md",
     "gsd-companion/prompts/INDEX.md",
     "docs/reference/maintainer-coding-standard.md",
     "node gsd-companion/scripts/build-and-check.mjs",
-    "releases/tag/v1.5.3",
+    "releases/tag/v1.6.0",
+    "docs/releases/v1.6.0.md",
     "docs/releases/v1.5.3.md",
     "docs/releases/v1.5.2.md",
     "docs/releases/v1.5.1.md",
     "docs/releases/v1.5.0.md",
   ]) {
-    assert.equal(readme.includes(token), true, `README.md missing v1.5.3 token "${token}"`);
+    assert.equal(readme.includes(token), true, `README.md missing v1.6.0 token "${token}"`);
   }
 
   for (const rel of [
@@ -396,26 +430,26 @@ test("v1.5.3 maintainer coding standard, release metadata, unfrozen README, docs
     "harness/templates/AGENTS.t3.md",
     "examples/theo-t3-recommended/AGENTS.md",
   ]) {
-    assert.equal(readRepoFile(rel).split("\n")[0], '<!-- overwatch:managed:start version="1.5.3" -->', `${rel} must carry version="1.5.3"`);
+    assert.equal(readRepoFile(rel).split("\n")[0], '<!-- overwatch:managed:start version="1.6.0" -->', `${rel} must carry version="1.6.0"`);
   }
 
   const integrity = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, allowUntagged: true });
   assert.equal(integrity.ok, true, `verifyReleaseIntegrity failed: ${integrity.errors.join("; ")}`);
-  assert.equal(integrity.version, "1.5.3");
-  assert.equal(integrity.releaseNoteRel, "docs/releases/v1.5.3.md");
+  assert.equal(integrity.version, "1.6.0");
+  assert.equal(integrity.releaseNoteRel, "docs/releases/v1.6.0.md");
   assert.equal(integrity.privacy.findings.length, 0);
   assert.equal(integrity.privacy.truncated, false);
   assert.equal(integrity.diataxis && integrity.diataxis.ok, true);
 
-  const tagged = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: "v1.5.3", allowUntagged: true });
-  assert.equal(tagged.ok, true, `verifyReleaseIntegrity(--tag v1.5.3) failed: ${tagged.errors.join("; ")}`);
+  const tagged = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: "v1.6.0", allowUntagged: true });
+  assert.equal(tagged.ok, true, `verifyReleaseIntegrity(--tag v1.6.0) failed: ${tagged.errors.join("; ")}`);
 });
 
 test("v1.5.3 build-and-check Saved Info guardrails fail closed on angle tags and >650-char entries (positive control)", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ao-saved-info-ctrl-"));
   try {
     fs.cpSync(path.join(REPO_ROOT, "gsd-companion"), tmpDir, { recursive: true });
-    const savedInfoPath = path.join(tmpDir, "web-skills", "INSTRUCTIONS-FOR-GEMINI.md");
+    const savedInfoPath = path.join(tmpDir, "skills", "INSTRUCTIONS-FOR-GEMINI.md");
     const orig = fs.readFileSync(savedInfoPath, "utf8");
     const badTag = "<" + "LIVE_SOURCES>";
     const bloat = "X".repeat(660);
@@ -444,7 +478,7 @@ test("v1.5.3 build-and-check version-tag-hits gate fails closed on semver and ge
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ao-version-tag-ctrl-"));
   try {
     fs.cpSync(path.join(REPO_ROOT, "gsd-companion"), tmpDir, { recursive: true });
-    const skillPath = path.join(tmpDir, "web-skills", "gsd-t3-cockpit", "SKILL.md");
+    const skillPath = path.join(tmpDir, "skills", "gsd-t3-cockpit", "SKILL.md");
     const promptPath = path.join(tmpDir, "prompts", "web", "status-steer.md");
     const skillOrig = fs.readFileSync(skillPath, "utf8");
     const promptOrig = fs.readFileSync(promptPath, "utf8");

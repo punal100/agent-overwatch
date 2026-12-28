@@ -1,4 +1,4 @@
-<!-- overwatch:managed:start version="1.5.3" -->
+<!-- overwatch:managed:start version="1.6.0" -->
 # Repository Instructions for Coding Agents
 
 T3 cockpit (`cockpit: "t3"`, `t3.mode: "mcp"`); static first; stable prefix

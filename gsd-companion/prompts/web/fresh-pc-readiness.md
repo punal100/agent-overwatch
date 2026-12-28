@@ -1,26 +1,25 @@
 # fresh-pc-readiness — Clean-Room Fresh-PC Cold-Start & Installer Readiness
 
-**When to use:** Auditing whether a repository installs, bootstraps, and passes real populated end-to-end launch smoke cleanly on a brand-new workstation without developer paths, hidden state, or stub bypasses, and optionally hardening gaps through formal `@opengsd/gsd-core` plans (edit only Line 2 `Repo:` and `Mode:`).
+**When to use:** Auditing clean-workstation bootstrap (`run.ps1`/`run.sh` or equivalent), automatic stale-binary detection and rebuild, checksum-verified asset fetch, pinned CI dependencies, green-baseline build/test, and folder-wide docs freshness (edit only Line 2).
 
 ```text
 @gsd-t3-cockpit @drive-research-sync
-Repo: [REPO_ROOT] | Mode: [ro-audit | harden]
+Target: [OS_OR_LAUNCHER]
 
-Audit clean-room fresh-PC readiness at Line-2 repo root (`AGENTS.md`, `.agents/local/checklist.md`, `.planning/` workstreams, bootstrap/launch scripts, installers, lockfiles, packaging manifests, quickstart docs), applying Line-2 mode (`ro-audit`: pass/fail readiness matrix mapped to owning `/gsd-workstreams`, pause for `approve-exec`; `harden`: formal `@opengsd/gsd-core` gap plans in owning `/gsd-workstreams` + isolated T3 worktrees).
+Assume the active locked project (`AGENTS.md`, `.agents/local/checklist.md`, `.planning/` workstreams). Audit clean-workstation cold-start readiness for the Line-2 target against live files and commands; report the pass/fail readiness matrix and hold hardening edits until approved via `approve-exec`.
 
-Steps:
-1. **Ground in repo, GSD & launch surface:** Run 1-2 batched PowerShell 5.1 calls (`run_command`, `<= 20`-line Thin-Coordinator summaries) checking `git branch --show-current`, `git status --short`, `git log --oneline -15`, `git worktree list`, `AGENTS.md`, `.agents/local/checklist.md`, `.planning/STATE.md`, `.planning/workstreams/`, T3 threads (full untruncated IDs), `gsd-tools.cjs` `state.validate --strict` (`valid === true` AND `scope === "complete"`, `validate health`, `audit-open`), launch scripts (`run.ps1`, `run.sh`), installers, lockfiles, packaging manifests, and docs quickstart.
-2. **Audit clean-room readiness gates:** Verify against real files and commands:
-   - **Bootstrap & cold-start install parity:** Single-command bootstrap works from a fresh checkout across documented OS targets, matching quickstart docs and exit codes.
-   - **Lockfile & dependency determinism:** Pinned lockfiles, runtime/engine constraints, and reproducible installs with zero unpinned drift.
-   - **Zero developer leaks:** Zero hardcoded developer paths, hostnames, IPs, private model slugs, personal tokens, or untracked local-only fixtures required on startup.
-   - **CPU-only fallback & populated E2E smoke:** Graceful CPU-only fallback alongside GPU paths, plus real populated E2E launch smoke with zero empty-state or stub bypasses.
-   - **Honest `EXTERNAL` hardware gates:** Classify hardware/remote gates as `EXTERNAL` (gate, reason, exact unblock command, owner) and report `software-complete; release blocked on EXTERNAL rows` while any external gate stays open.
-3. **Execute Line-2 mode:**
-   - `ro-audit`: emit exact pass/fail readiness matrix with file/command evidence and owning `/gsd-workstreams`; hold edits/dispatches; pause for `approve-exec`.
-   - `harden`: dispatch formal `@opengsd/gsd-core` gap plans in owning `/gsd-workstreams` + isolated T3 worktrees pinned with `GSD_WORKSTREAM`, `GSD_SESSION_KEY`, space-form `--ws`, root `.agents/local/` pointer, verbatim `modelSelection`, and `< 3,500`-char `/goal ` from `Drive _AI/Prompts/ALL-T3-GOALS.md`; keep root `PROJECT.md` untouched (`--no-transition`, `workflow.use_worktrees: false`), verify `state.validate --strict` (`valid === true` + `scope === "complete"`), YAML `status:` on `VERIFICATION.md`, and `fails_when`; keep LocalPC lightweight via VM offload; hold pushes, tags, deletes, and default-branch merges for approval. Emit an exact mutation ledger on a tool-call cap.
+Clean-Workstation Readiness Audit Steps:
+1. **Ground in bootstrap & packaging surface:** Run 1-2 batched read-only checks (`run_command`, `<= 20`-line summaries) inspecting `git branch --show-current`, `git status --short`, `git log --oneline -15`, `AGENTS.md`, `.agents/local/checklist.md`, `state.validate --strict` (`valid === true && scope === "complete"`), launchers (`run.ps1`, `run.sh`, or repo entry scripts), installers, lockfiles, CI workflow definitions, and quickstart docs.
+2. **Verify all 6 clean-room readiness gates:**
+   - **Single-command bootstrap & quickstart parity:** Confirm a fresh checkout bootstraps cleanly on the Line-2 OS/launcher matching documented commands and exit codes with zero developer-only paths, hostnames, LAN IPs, or untracked local fixtures.
+   - **Source-mtime stale-binary detection & rebuild:** Verify local launchers compare source and lockfile mtimes against built artifacts (rather than existence-only checks) and rebuild stale binaries cleanly from source.
+   - **Checksum-verified asset fetch & secondary-config parity:** Verify downloaded models, binaries, or fixtures check cryptographic hashes (SHA-256) and fail closed on mismatch, and confirm secondary deployment, container, and installer configs plus deploy-bundle helpers stay in CI-verified parity with primary dev defaults.
+   - **Pinned CI & lockfile determinism:** Verify reproducible lockfiles, pinned CI runner/action/runtime versions, and zero floating unpinned build dependencies.
+   - **Green-baseline build, typecheck & populated E2E smoke:** Confirm full typecheck, build, primary test runner, and populated end-to-end launch smoke pass on live `HEAD` with graceful fallback when optional accelerators are absent.
+   - **Mandatory testing docs & folder-wide docs freshness:** Verify `docs/how-to/testing-and-verification/` (landing `README.md`, Primary vs Secondary split, Operator-Word Verification Methods, Honesty Boundary table, script/CI inventory), landing `README.md`, quickstart, and sibling install guides match live scripts and pass link checks (`broken = 0`).
+3. **Classify `EXTERNAL` hardware/service gates honestly:** Record any truly non-local hardware or credential requirement as an `EXTERNAL` row (gate, reason unrunnable locally, exact unblock command, owner; report `software-complete; release blocked on EXTERNAL rows` strictly when local gates pass). Map every failing gate to its owning `/gsd-workstreams` and GSD tier; hold edits, `git push`, tags, and deletes for approval.
 
-Open your reply with `Verified against:` listing checked paths, commands, full T3 IDs, and short HEAD SHA, then deliver the pass/fail readiness matrix, open `EXTERNAL` rows, owning `/gsd-workstreams`, and actions or holds (plus mutation ledger on cap).
+Open your reply with `Verified against:` listing checked scripts, lockfiles, CI configs, commands, and short HEAD SHA, then present the gaps-first pass/fail readiness matrix, open `EXTERNAL` rows, and recommended hardening plan (`approve-exec`).
 
-Done when: all clean-room fresh-PC readiness gates and `EXTERNAL` classifications are verified, Line-2 actions complete with pushes/tags/deletes/merges held, and evidence appears under `Verified against:`.
+Done when: all 6 clean-workstation readiness gates and honest `EXTERNAL` classifications are verified against live files/commands with holds intact under `Verified against:`.
 ```

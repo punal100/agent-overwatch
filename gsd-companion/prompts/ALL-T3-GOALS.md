@@ -1,273 +1,296 @@
 <!-- Generated deterministically by scripts/build-and-check.mjs -->
 # All T3 Code `/goal` Prompts
 
-T3 Code `/goal`-only copy-paste sheet (7 prompts) compiled from [`INDEX.md`](INDEX.md). Every prompt starts at column 0 with `/goal ` for direct paste into an OpenCode or Antigravity thread (pure 1-click for `goal-auto`, `goal-semi`, and `drift-close`; edit Line 2 only for `goal-ask-first`, `goal-plan`, `goal-research-exp`, and `goal-workstream-split`). For Gemini Web chat prompts, open [`ALL-WEB-PROMPTS.md`](ALL-WEB-PROMPTS.md).
+T3 Code `/goal`-only copy-paste sheet (9 prompts) compiled from [`INDEX.md`](INDEX.md). Every prompt starts at column 0 with `/goal ` for direct paste into an OpenCode or Antigravity thread (pure 1-click for `goal-auto`, `goal-semi`, and `drift-close`; edit Line 2 only for `goal-ask-first`, `goal-plan`, `goal-research-exp`, `goal-workstream-split`, `goal-e2e-triage`, and `goal-fitment-audit`). For Gemini Web chat prompts, open [`ALL-WEB-PROMPTS.md`](ALL-WEB-PROMPTS.md).
 
-Keep secrets, API keys, tokens, `.env` values, SSH private keys, and credential-bearing URLs redacted and excluded from output and commits.
+Keep secrets, API keys, tokens, `.env` values, private keys, and credential-bearing URLs redacted and excluded from output and commits.
 
 ## Quick Jump
 
 - [`goal-auto` — Automated GSD Delivery](#goal-auto--automated-gsd-delivery)
-- [`goal-semi` — Semi-Automated GSD Delivery (4 Checkpoints)](#goal-semi--semi-automated-gsd-delivery-4-checkpoints)
-- [`goal-ask-first` — Asset & Visual-Gated GSD Delivery](#goal-ask-first--asset--visual-gated-gsd-delivery)
-- [`goal-plan` — Plan-Only GSD Research & Planning](#goal-plan--plan-only-gsd-research--planning)
-- [`goal-research-exp` — Autonomous Iterative R&D & Experimentation Loop](#goal-research-exp--autonomous-iterative-rd--experimentation-loop)
+- [`goal-semi` — Semi-Automated GSD Delivery (Decision & EXTERNAL Checkpoints)](#goal-semi--semi-automated-gsd-delivery-decision--external-checkpoints)
+- [`goal-ask-first` — Research-First Spec & Discussion Before Editing](#goal-ask-first--research-first-spec--discussion-before-editing)
+- [`goal-plan` — Plan-Only GSD Research, Spec, Discussion & Plan Check](#goal-plan--plan-only-gsd-research-spec-discussion--plan-check)
+- [`goal-research-exp` — Autonomous Time-Boxed R&D & Experimentation Loop](#goal-research-exp--autonomous-time-boxed-rd--experimentation-loop)
 - [`goal-workstream-split` — Convert Flat Planned Phases to Separated Workstreams](#goal-workstream-split--convert-flat-planned-phases-to-separated-workstreams)
-- [`drift-close` — Planning-Drift Audit & Safe Milestone Close](#drift-close--planning-drift-audit--safe-milestone-close)
+- [`drift-close` — Verification Drift Audit, 3-Tier Gap Closure & Milestone Close](#drift-close--verification-drift-audit-3-tier-gap-closure--milestone-close)
+- [`goal-e2e-triage` — Live Primary 1-to-N E2E Probing & 3-Tier GSD Triage](#goal-e2e-triage--live-primary-1-to-n-e2e-probing--3-tier-gsd-triage)
+- [`goal-fitment-audit` — 5-Archetype Codebase Fitment, Live Wiring & Testing Docs Audit](#goal-fitment-audit--5-archetype-codebase-fitment-live-wiring--testing-docs-audit)
 
 ---
 
 ## goal-auto — Automated GSD Delivery
 
-**When to use:** Pure 1-click unattended autonomous `@opengsd/gsd-core` delivery loop in a workstream-isolated T3 Code thread (recommended harness: `opencode` with explicit `modelSelection` from `.agents/local/models.json` or global `~/.agents/models.json` and active context monitoring).
+**When to use:** Pure 1-click full autonomous `@opengsd/gsd-core` phase delivery inside a workstream-isolated T3 Code thread running the complete spec -> discuss -> plan -> execute -> verify lifecycle with live probing and continuous merge readiness.
 
 ```text
-/goal # Mission — Automated GSD Delivery
-Run `/gsd-autonomous` until incomplete reqs verify. Follow `AGENTS.md` Layer-1 rules (parallel `/gsd-workstreams`, Thin-Coordinator, atomic commits, secrets) and `.agents/local/checklist.md`.
+/goal # Mission -- Automated GSD Delivery
+Deliver incomplete requirements end-to-end through native `@opengsd/gsd-core` workflows following repo `AGENTS.md`, `gsd-local-orchestrator`, and gitignored `.agents/local/checklist.md` (`<= 6 KB`).
 
-# Step 0 — Workstream, Resume & Dirty-Tree Guard
-- Cold resume from `.planning/STATE.md` (or stream `STATE.md`) + `git log --oneline -15`; active reqs = live `.planning/REQUIREMENTS.md` (else `.planning/milestones/`); read `.agents/local/{checklist.md,models.json}` via root pointer.
-- Inside a stream, pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` + space-form `--ws`, preserve root `.planning/PROJECT.md` + `active-workstream` (`--no-transition`), graduate reusable `.cache/` scripts -> runner/CI-wired `tests/`.
-- **Dirty-Tree Guard:** On dirty tree, fresh RO Verifier audits/commits/reverts carried-over files first. Keep `1` writer/worktree; rerun garbled subagents; pause solely on structural gates.
+# Step 0 -- Resume, Workstream Pinning & Dirty-Tree Guard
+- Cold resume from stream `STATE.md` (or `.planning/STATE.md`) + `git log --oneline -15`; read `.agents/local/{checklist.md,models.json}` via root repo pointer in worktrees.
+- Pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` + space-form `--ws` inside a workstream; keep root `.planning/{PROJECT.md,STATE.md,config.json}` and `.planning/active-workstream` untouched on feature branches (`workflow.use_worktrees: false`).
+- On a dirty tree, run a fresh read-only verifier to audit, commit, or revert carried-over edits before starting. Keep `1` writer per worktree and absorb bulk reads in subagents (`<= 20`-line summaries).
 
-# Per-Phase Loop (`/gsd-mvp-phase` + `--chunked`)
-1. Subagent reads + 3-tier research (`Context7`/`ctx7` -> docs -> `websearch`) -> `CONTEXT.md` + `PLAN.md` (binary criteria + `fails_when` per `check verify-failure-directions`).
-2. **UI Phases:** Load `ui-ux-pro-max`, `frontend-design`, `webapp-testing`; tokens + Tailwind v4 (`@theme inline`)/shadcn (`components/ui/`); `UI-SPEC.md`; Image Gen/Edit MCP refs solely for new/changed surfaces (prototype = layout; generated = visual target); close Playwright diff gaps.
-3. Execute (`1` writer), fresh RO Verifier (YAML `status:`, security/Nyquist/UI; `npx @opengsd/gsd-core@latest --opencode --global` or `/gsd-update` after `model_overrides`), close gaps (`/gsd-plan-phase --gaps`), refresh `stale`/`human_needed` (`/gsd-verify-work`) or `missing` (`/gsd-execute-phase`).
-4. **2-Fail Breaker:** After 2-3 failures on one issue, escalate to fresh Planner.
-5. Advance solely after verification, visual diff, 6-Point Drift Audit, clean `git status --short`.
+# Step 1 -- Full Native GSD Lifecycle (Zero Bypass)
+Confirm `.planning/config.json` enables `deep_verify`, `deep_verify_all_phases`, `live_dom_uat`, and `ui_interaction_capture` with `skip_discuss: false` and `claude_md_assembly.mode: "link"`. For each incomplete phase (`/gsd-mvp-phase` + `--chunked` for oversized slices):
+1. Run `/gsd-spec-phase` (ambiguity `<= 0.20`, Step `5.5` edge + Step `5.6` must-NOT exclusions).
+2. Run `/gsd-discuss-phase` locking `D-NN` decisions, canonical refs, `## Deferred Ideas`, and `DISCUSSION-LOG.md`.
+3. Run `/gsd-plan-phase` using `Context7`/`ctx7` -> official docs -> `websearch` (binary verify commands + falsifiable `fails_when`) and require `gsd-plan-checker` (Dims `7`/`7b`/`11`) to pass with zero blockers.
+4. Run `/gsd-execute-phase` (`1` writer, atomic explicit-path commits, live production wiring with zero closure-only shortcuts, graduating `.cache/` checks into primary-runner and CI-wired `tests/`).
+5. Run `/gsd-verify-work` + live Primary `1 -> N` E2E and exploratory probing where user-facing (`0 P0 / 0 P1` continuous-merge readiness, max `2` visual-critic rounds, local `.cache/e2e-media/` captures untracked). Close gaps via `/gsd-plan-phase --gaps` -> `/gsd-execute-phase --gaps-only`; after 2 failed attempts on one issue, bisect diff and escalate to a fresh Planner.
 
-# 6-Point Drift Audit & Milestone Close
-Audit every advance/close: (1) `NN-slug` (`git mv` + ref rewrite) & `W019`; (2) `ROADMAP.md`/Progress/`STATE.md` match disk + h1-h3 window; (3) `*-PLAN.md`/`*-SUMMARY.md` parity; (4) honest `MILESTONES.md`/paths; (5) traceability; (6) `gsd-tools.cjs` (`state.validate --strict` checking `valid === true` + `scope === "complete"`, `validate consistency`/`health`, `check verify-failure-directions`, `audit-open`, `init manager`) clean.
-Close verified milestones (`workstream.complete` on `main` post-merge):
-1. `/gsd-audit-milestone` + `init manager`; pause on `stale`/unverified (`/gsd-verify-work` or `/gsd-execute-phase`, else `audit-open acknowledge --category ... --milestone ...` + target flag).
-2. Confirm `STATE.milestone`; run `/gsd-complete-milestone` (`--dry-run` -> `--confirm`; `--archive-quick`).
-3. **4 GSD Quirks:** restore `REQUIREMENTS.md`/split archives; re-derive roadmap; arm/remove `.planning/.gsd-allow-shrink` solely before `>60%` `ROADMAP.md` shrink; enrich `MILESTONES.md`/repair `STATE.md`.
-4. Tag if `git.create_tag`; `/gsd-new-milestone` commit; revert fixture noise.
+# Step 2 -- Drift Audit, Checklist Refresh & `goal_report`
+Confirm YAML `status:` on `VERIFICATION.md`, `check verify-failure-directions` (`fails_when`), `state.validate --strict` returning `valid === true && scope === "complete"`, clean `git status --short`, and refreshed `<= 6 KB` `.agents/local/checklist.md`. Record non-local hardware/service gates honestly as `EXTERNAL` (`software-complete; release blocked on EXTERNAL rows` while open). Submit `goal_report` `complete` with exact commit SHAs, test outputs, and `EXTERNAL` rows (`blocked` solely on external blockers).
 
-# `goal_report`
-Re-invoke `/gsd-autonomous` until done. Call `goal_report` `complete` with honest `EXTERNAL` (`software-complete; release blocked on EXTERNAL rows`) + deferrals; `blocked` solely on external blockers.
-
-Done when: reqs verify (`valid === true` + `scope === "complete"`, YAML `status:`, `fails_when`), visual/GSD/6-point drift pass, milestones close, and `goal_report` is submitted.
+Done when: `/gsd-spec-phase` -> `/gsd-discuss-phase` -> `/gsd-plan-phase` (`gsd-plan-checker` green) -> `/gsd-execute-phase` -> `/gsd-verify-work`, live wiring + Primary `1 -> N` E2E proof, `state.validate --strict` (`valid === true && scope === "complete"`), `fails_when`, `<= 6 KB` checklist refresh, clean `git status --short`, and `goal_report` pass on current `HEAD`.
 ```
 
 ---
 
-## goal-semi — Semi-Automated GSD Delivery (4 Checkpoints)
+## goal-semi — Semi-Automated GSD Delivery (Decision & EXTERNAL Checkpoints)
 
-**When to use:** Pure 1-click semi-automated `@opengsd/gsd-core` delivery loop in a workstream-isolated T3 Code thread pausing strictly at 4 explicit operator decision checkpoints (recommended harness: `opencode` or `antigravity` with explicit `modelSelection` from `.agents/local/models.json` or global `~/.agents/models.json`).
+**When to use:** Pure 1-click semi-automated `@opengsd/gsd-core` delivery inside a workstream-isolated T3 Code thread that pauses cleanly at `/gsd-spec-phase` / `/gsd-discuss-phase` approvals, scope-shifting gaps, milestone closes, and `EXTERNAL` gates.
 
 ```text
-/goal # Mission — Semi-Automated GSD Delivery
-Run `/gsd-autonomous` until incomplete reqs verify, pausing strictly at 4 Checkpoints. Follow `AGENTS.md` Layer-1 rules (Thin-Coordinator, atomic commits, secrets) and `.agents/local/checklist.md`.
+/goal # Mission -- Semi-Automated GSD Delivery
+Deliver incomplete requirements through native `@opengsd/gsd-core` workflows while pausing cleanly at explicit operator decision and `EXTERNAL` checkpoints. Follow repo `AGENTS.md`, `gsd-local-orchestrator`, and `.agents/local/checklist.md` (`<= 6 KB`).
 
-# Step 0 — Workstream, Resume & Dirty-Tree Guard
-- Cold resume from `.planning/STATE.md` (or stream `STATE.md`) + `git log --oneline -15`; active reqs = live `.planning/REQUIREMENTS.md` (else `.planning/milestones/`); read `.agents/local/{checklist.md,models.json}` via root pointer.
-- Pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` + space-form `--ws`, preserve root `.planning/PROJECT.md` + `active-workstream` (`--no-transition`), graduate reusable `.cache/` scripts -> runner/CI-wired `tests/`.
-- **Dirty-Tree Guard:** On dirty tree, fresh RO Verifier audits/commits/reverts carried-over files first. `1` writer/worktree; rerun garbled subagents; 1 batched question set/checkpoint.
+# Step 0 -- Resume, Pinning & Dirty-Tree Guard
+- Cold resume from stream `STATE.md` (or `.planning/STATE.md`) + `git log --oneline -15`; read `.agents/local/{checklist.md,models.json}` via root repo pointer in worktrees.
+- Pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` + space-form `--ws` inside a stream; keep root `.planning/{PROJECT.md,STATE.md,config.json}` and `.planning/active-workstream` untouched on feature branches (`workflow.use_worktrees: false`).
+- On a dirty tree, run a fresh read-only verifier to audit, commit, or revert carried-over edits before starting. Keep `1` writer per worktree and batch checkpoint questions into one crisp decision block.
 
-# 4 Checkpoints (Pause Strictly Here)
-1. **True User Decision:** Scope/req change, multi-winner UX, owner tradeoff (cost/license/breaking/irreversible), conflicting reqs.
-2. **Scope-Shifting Gap:** Verification gap alters scope, reqs, or design.
-3. **Milestone Close Gate:** Present `/gsd-audit-milestone` + `init manager` before `/gsd-complete-milestone`.
-4. **Operator Deferral:** Typed deferral via `audit-open acknowledge --category ... --milestone ...` + target flag, then continue.
+# Explicit Operator Checkpoints (Pause Here)
+1. **Spec & Discussion Sign-Off:** After `/gsd-spec-phase` (ambiguity `<= 0.20`, Step `5.5` edge + Step `5.6` must-NOT probes) and `/gsd-discuss-phase` (`D-NN` decisions, `## Deferred Ideas`), pause for approval whenever unresolved product, architecture, cost, or breaking tradeoffs exist.
+2. **Scope-Shifting Verification Gap:** Pause if `/gsd-verify-work` uncovers a gap requiring scope, contract, or priority changes.
+3. **Milestone Close & Typed Deferral:** Present `/gsd-audit-milestone` + `init manager` before `/gsd-complete-milestone`, registering approved deferrals via `audit-open acknowledge --category ... --milestone ...` plus required target flag.
+4. **`EXTERNAL` Hardware/Service Gate:** Pause and classify unrunnable non-local gates honestly as `EXTERNAL` (gate, reason, exact unblock command, owner).
 
-# Per-Phase Loop & UI (`/gsd-mvp-phase` + `--chunked`)
-1. Subagent reads + 3-tier research (`Context7`/`ctx7` -> docs -> `websearch`) -> `CONTEXT.md` + `PLAN.md` (binary criteria + `fails_when`).
-2. **UI Phases:** `ui-ux-pro-max`, `frontend-design`, `webapp-testing`; tokens + Tailwind v4 (`@theme inline`)/shadcn (`components/ui/`); `UI-SPEC.md`; Image Gen/Edit refs solely for new/changed surfaces (prototype = layout; generated = target); close Playwright diffs.
-3. Execute (`1` writer), fresh RO Verifier (YAML `status:`, security/Nyquist/UI; `npx @opengsd/gsd-core@latest --opencode --global` or `/gsd-update` after `model_overrides`), close gaps (`/gsd-plan-phase --gaps`; Checkpoint 2 if scope shifts), refresh `stale`/`human_needed` (`/gsd-verify-work`) or `missing` (`/gsd-execute-phase`). **2-Fail Breaker:** fresh Planner after 2-3 failures.
+# Per-Phase Execution & Truthful Verification
+1. Run `/gsd-plan-phase` using `Context7`/`ctx7` -> official docs -> `websearch`, locking binary verify commands and falsifiable `fails_when` (`check verify-failure-directions`), and require `gsd-plan-checker` (Dims `7`/`7b`/`11`) to pass.
+2. Run `/gsd-execute-phase` (`1` writer, live production wiring, graduating `.cache/` checks into primary-runner and CI-wired `tests/`).
+3. Run `/gsd-verify-work` with native probing (`deep_verify`, `deep_verify_all_phases`, `live_dom_uat`, `ui_interaction_capture`, `skip_discuss: false`), valid YAML `status:` on `VERIFICATION.md`, and `state.validate --strict` returning `valid === true && scope === "complete"`. After 2 failed fix attempts on one issue, bisect diff and escalate to a fresh Planner.
+4. Refresh `<= 6 KB` `.agents/local/checklist.md`, confirm clean `git status --short`, and submit `goal_report` `complete` with exact commit SHAs, verified outputs, and honest `EXTERNAL` rows (`blocked` solely on external blockers).
 
-# 6-Point Drift Audit & Milestone Close
-Audit every advance/close: (1) `NN-slug` & `W019`; (2) `ROADMAP.md`/Progress/`STATE.md` match disk + h1-h3; (3) Plan/Summary parity; (4) honest `MILESTONES.md`/paths; (5) traceability; (6) `gsd-tools.cjs` (`state.validate --strict` (`valid === true` + `scope === "complete"`), `validate consistency`/`health`, `check verify-failure-directions`, `audit-open`, `init manager`) clean.
-Post-Checkpoint 3: confirm `STATE.milestone`, `/gsd-complete-milestone` (`--dry-run` -> `--confirm`; `--archive-quick`; `workstream.complete` on `main`), 4 quirks (restore `REQUIREMENTS.md`/split archives, re-derive roadmap, arm/remove `.gsd-allow-shrink` on `>60%` shrink, enrich `MILESTONES.md`/repair `STATE.md`), tag if `git.create_tag`, revert noise.
-
-# `goal_report`
-Re-invoke `/gsd-autonomous` until done/checkpoint. Submit `goal_report` `complete` with honest `EXTERNAL` (`software-complete; release blocked on EXTERNAL rows`) + deferrals; `blocked` solely on external blockers.
-
-Done when: reqs verify (`valid === true` + `scope === "complete"`, YAML `status:`, `fails_when`), checkpoints resolve, visual/GSD/6-point drift pass, milestones close, and `goal_report` submitted.
+Done when: checkpoints resolve cleanly, `/gsd-spec-phase` -> `/gsd-discuss-phase` -> `/gsd-plan-phase` -> `/gsd-execute-phase` -> `/gsd-verify-work` pass with `state.validate --strict` (`valid === true && scope === "complete"`) and `fails_when`, checklist is refreshed, and `goal_report` is submitted.
 ```
 
 ---
 
-## goal-ask-first — Asset & Visual-Gated GSD Delivery
+## goal-ask-first — Research-First Spec & Discussion Before Editing
 
-**When to use:** Visual-, asset-, or architecture-gated `@opengsd/gsd-core` delivery in a workstream-isolated T3 Code thread (edit only Line 2 `Target:` and `Gate:`) that completes research, specs, and visual/asset previews first, pauses cleanly for explicit operator sign-off, and then executes and verifies once approved.
+**When to use:** Running research-first (`Context7` -> official docs -> `websearch`) upfront `/gsd-spec-phase` and `/gsd-discuss-phase` to lock boundaries, must-NOT exclusions, and `D-NN` decisions before any planning or code edits begin (edit only Line 2).
 
 ```text
-/goal # Mission — Ask-First GSD Delivery
-Target: [PHASES_OR_MILESTONE] | Gate: [visual | assets | architecture]
+/goal # Mission -- Research-First Spec & Discussion Gate
+Goal: [FEATURE_OR_FIX_SCOPE] | Workstream: [WS_OR_MAIN]
 
-Deliver Line-2 target in 3 stages: research + Line-2 gate package, pause as awaited checkpoint for sign-off, then execute + verify post-approval. Follow `AGENTS.md` Layer-1 rules (Thin-Coordinator, atomic commits, secrets) and `.agents/local/checklist.md`.
+Run research-first specification and discussion for the Line-2 goal inside the Line-2 workstream, pausing cleanly for operator sign-off before planning or implementation edits begin. Follow repo `AGENTS.md`, `gsd-local-orchestrator`, and `.agents/local/checklist.md`.
 
-# Step 0 — Workstream, Resume & Dirty-Tree Guard
-- Cold resume from `.planning/STATE.md` (or stream `STATE.md`) + `git log --oneline -15`; active reqs = live `.planning/REQUIREMENTS.md` (else `.planning/milestones/`); read `.agents/local/{checklist.md,models.json}` via root pointer.
-- Inside a stream, pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` + space-form `--ws`, preserve root `.planning/PROJECT.md` + `active-workstream` (`--no-transition`), graduate reusable `.cache/` scripts -> runner/CI-wired `tests/`.
-- **Dirty-Tree Guard:** On dirty tree, fresh RO Verifier audits/commits/reverts carried-over files before Stage 1. `1` writer/worktree; rerun garbled subagents.
+# Step 0 -- Resume, Pinning & Read-Only Guard
+- Cold resume from stream `STATE.md` (or `.planning/STATE.md`) + `git log --oneline -15`; read `.agents/local/{checklist.md,models.json}` via root repo pointer in worktrees.
+- Pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` + space-form `--ws` when Line 2 names a workstream (keep root `.planning/{PROJECT.md,STATE.md,config.json}` and `.planning/active-workstream` untouched on parallel branches).
+- Keep all production source files strictly read-only during this gate; commit solely spec, research, and discussion artifacts once verified.
 
-# Stage 1 — Research, Spec & Gate Package (Planning Only)
-Restrict Stage 1 to specs, plans, previews (`/gsd-mvp-phase` + `--chunked`):
-1. Subagent reads + 3-tier research (`Context7`/`ctx7` -> docs -> `websearch`) -> `CONTEXT.md` + `PLAN.md` (`fails_when` + `gsd-plan-checker`).
-2. Build Line-2 `Gate` package:
-   - `visual`: `ui-ux-pro-max`, `frontend-design`, `webapp-testing`; tokens + Tailwind v4 (`@theme inline`)/shadcn (`components/ui/`); `UI-SPEC.md`; Image Gen/Edit refs solely for new/changed surfaces (prototype = layout; generated = visual target); Playwright diff criteria.
-   - `assets`: manifest (sources, formats, licenses, provenance, sizes, paths, previews) before acquiring/wiring.
-   - `architecture`: boundaries, contracts, schema/migration tradeoffs, rollback options.
-3. Commit Stage 1 atomically (`git add` explicit paths; clean `git status --short`).
+# Step 1 -- 3-Tier Research & Feasibility Verification
+1. Inspect affected codebase entrypoints, active `REQUIREMENTS.md`, active `docs/reference/requirements/operator-words*.md` shards, and relevant `docs/research/` reports via compact read-only scouts (`<= 20`-line summaries).
+2. Run 3-tier local research: `Context7` MCP (or pre-installed global `ctx7` CLI fallback) -> official docs and changelogs -> `websearch`, checking explicit counter-evidence and runtime constraints. Treat training weights strictly as a hypothesis and wrap quoted external excerpts in fresh random 8-char `DATA_RAND_START` / `DATA_RAND_END` delimiters.
 
-# Stage 2 — Sign-Off (Awaited Checkpoint)
-Present committed specs/previews, options, and approval prompt; pause strictly as an **awaited checkpoint** (`goal_report` `blocked` solely for external blockers). Revise Stage 1 if requested.
+# Step 2 -- Native `/gsd-spec-phase` & `/gsd-discuss-phase`
+1. Execute `/gsd-spec-phase` scoring Goal (`35%`), Boundary (`25%`), Constraint (`20%`), and Acceptance (`20%`) until ambiguity is `<= 0.20`; complete Step `5.5` edge-case probes and Step `5.6` must-NOT exclusion probes explicitly ruling out impossible targets or unrequested redesigns, plus falsifiable `fails_when` acceptance signals.
+2. Execute `/gsd-discuss-phase` authoring genuine `CONTEXT.md` (`D-NN` numbered decisions, canonical refs, `## Deferred Ideas`) and `DISCUSSION-LOG.md` while keeping `workflow.skip_discuss: false`.
+3. Validate via `gsd-tools.cjs query state.validate --strict` confirming `valid === true && scope === "complete"`, commit spec and discussion artifacts atomically (`git add` explicit paths), and pause cleanly as an awaited checkpoint presenting options, tradeoffs, and locked `D-NN` decisions before any planning or code edits.
 
-# Stage 3 — Approved Execution, Verification & Close
-Once approved:
-1. Execute `PLAN.md` (`1` writer); fresh RO Verifier (YAML `status:`, security/Nyquist/UI; `npx @opengsd/gsd-core@latest --opencode --global` or `/gsd-update` after `model_overrides`) + Playwright diff.
-2. **2-Fail Breaker:** fresh Planner after 2-3 failures; close gaps (`/gsd-plan-phase --gaps`); refresh `stale`/`human_needed` (`/gsd-verify-work`) or `missing` (`/gsd-execute-phase`).
-3. Pass **6-Point Drift Audit** (`NN-slug` + `W019`, disk-matched `ROADMAP.md`/`STATE.md` + h1-h3 window, Plan-Summary parity, honest `MILESTONES.md`/paths, traceability, clean `gsd-tools.cjs`: `state.validate --strict` (`valid === true` + `scope === "complete"`) & `check verify-failure-directions`; deferrals via `audit-open acknowledge --category ... --milestone ...` + target flag). Close via `/gsd-complete-milestone` (`--dry-run` -> `--confirm`) + 4 quirks.
-
-# `goal_report`
-Submit `goal_report` `complete` with honest `EXTERNAL` (`software-complete; release blocked on EXTERNAL rows`) + deferrals; `blocked` solely on external blockers.
-
-Done when: Stage 1 approved at Stage 2, Stage 3 execution/visual/GSD (`valid === true` + `scope === "complete"`, YAML `status:`, `fails_when`)/6-point drift pass, clean `git status --short`, and `goal_report` submitted.
+Done when: 3-tier research, `SPEC.md` (`ambiguity <= 0.20`, edge + must-NOT probes, `fails_when`), `CONTEXT.md` (`D-NN` + `## Deferred Ideas`), `DISCUSSION-LOG.md`, `state.validate --strict` (`valid === true && scope === "complete"`), zero code edits, atomic commit, and awaited-checkpoint `goal_report` complete.
 ```
 
 ---
 
-## goal-plan — Plan-Only GSD Research & Planning
+## goal-plan — Plan-Only GSD Research, Spec, Discussion & Plan Check
 
-**When to use:** Researching, specifying, and pre-planning upcoming phases or a parallel milestone inside an isolated GSD workstream (edit only Line 2 `Target:` and `Workstream:`) strictly for planning artifacts in a T3 Code thread (recommended harness: `antigravity` or `opencode` with explicit `modelSelection` from `.agents/local/models.json` or global `~/.agents/models.json`).
+**When to use:** Running a strict plan-only `@opengsd/gsd-core` pass invoking `/gsd-spec-phase` -> `/gsd-discuss-phase` -> `/gsd-plan-phase` -> `gsd-plan-checker` (Dimensions `7`/`7b`/`11`) with zero implementation edits and `skip_discuss: false` (edit only Line 2).
 
 ```text
-/goal # Mission — Research & Patch-Ready Planning Only
-Target: [PHASES_OR_MILESTONE] | Workstream: [none | workstream-name]
+/goal # Mission -- Plan-Only GSD Spec, Discuss & Plan Check
+Phase / Scope: [PHASE_OR_SCOPE] | Workstream: [WS_OR_MAIN]
 
-Produce plan-checked `CONTEXT.md`, `RESEARCH.md`, `PLAN.md`, and (for UI) `UI-SPEC.md` + refs for Line-2 target. Follow `AGENTS.md` Layer-1 rules (3-tier research, parallel `/gsd-workstreams`, Thin-Coordinator, atomic commits, `W019`, `EXTERNAL`/deferrals, secrets) and `.agents/local/checklist.md`. Keep strictly plan-only -- reserve code edits, builds, tests, servers, and `/gsd-execute-phase`/`/gsd-autonomous` for execution goals.
+Produce verified, plan-checked `SPEC.md`, `CONTEXT.md`, `RESEARCH.md`, and `PLAN.md` for the Line-2 phase/scope inside the Line-2 workstream with strictly zero implementation edits. Follow repo `AGENTS.md`, `gsd-local-orchestrator`, and `.agents/local/checklist.md`.
 
-# Step 0 — Workstream, Resume & Dirty-Tree Guard
-- Cold resume from `.planning/STATE.md` (or stream `STATE.md`) + `git log --oneline -15`; read `.agents/local/{checklist.md,models.json}` via root pointer; scratch in `.cache/`.
-- **Dirty-Tree Guard:** On dirty tree, fresh RO Verifier audits/commits/reverts carried-over files first. `1` writer/worktree; rerun garbled subagents.
-- If Line 2 names a stream, pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY`, write solely under `.planning/workstreams/`, pass space-form `--ws` to every GSD call (flat `.planning/`, `PROJECT.md`, `active-workstream`, sibling streams read-only; disjoint phase band; stream `config.json`). If `none`, omit `--ws`; active reqs = live `.planning/REQUIREMENTS.md` (else `.planning/milestones/`).
-- Split oversized phases (`/gsd-mvp-phase` + `--chunked`); run `/gsd-plan-phase` (`--research`, `--reviews`, `--gaps`), separating researcher, planner, checker.
+# Step 0 -- Resume, Pinning & Plan-Only Boundary
+- Cold resume from stream `STATE.md` (or `.planning/STATE.md`) + `git log --oneline -15`; read `.agents/local/{checklist.md,models.json}` via root repo pointer in worktrees; keep scratch inside `.cache/`.
+- Pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` + space-form `--ws` when Line 2 names a workstream (keep root `.planning/{PROJECT.md,STATE.md,config.json}`, `.planning/active-workstream`, and sibling streams read-only).
+- Keep all production source files, builds, test runs, and `/gsd-execute-phase` strictly out of scope for this plan-only goal; confirm `workflow.skip_discuss: false` in `.planning/config.json`.
 
-# Per-Phase Planning Loop
-For each targeted incomplete phase in order:
-1. Reconcile `ROADMAP.md`, active reqs, `STATE.md`, artifacts, source, research; verify disk paths & 6-Point Drift/`W019` (`NN-slug`, h1-h3 window, clean `gsd-tools.cjs`: `state.validate --strict` checking `valid === true` + `scope === "complete"`, `validate consistency`/`health`, `check verify-failure-directions`, `audit-open`, `init manager`; deferrals via `audit-open acknowledge --category ... --milestone ...` + target flag).
-2. Refresh `RESEARCH.md` via 3-tier research (`Context7`/`ctx7` -> docs -> `websearch`) + `gsd-phase-researcher`; verify reference repos against official docs.
-3. Author `CONTEXT.md` + patch-ready `PLAN.md` (target files, anchors, types/contracts, logic, verify cmds + `fails_when` + binary evidence, YAML `status:` `VERIFICATION.md`, rollback points, overlap risks, honest `EXTERNAL` rows).
-4. **UI Phases:** `ui-ux-pro-max`, `frontend-design`, `webapp-testing`; tokens + Tailwind v4 (`@theme inline`)/shadcn (`components/ui/`); `UI-SPEC.md`; Image Gen/Edit refs solely for new/changed surfaces (prototype = layout; generated = visual target); embed Playwright diff steps.
-5. Loop `gsd-plan-checker` to zero gaps (`/gsd-plan-phase --gaps` plan-only); **2-Fail Breaker** after 2-3 failures via fresh Planner.
-6. Commit planning files atomically per phase (`git add` explicit paths; clean `git status --short`; sibling streams untouched).
+# Step 1 -- Full Planning Pipeline (Zero Bypass)
+Split oversized phases via `/gsd-mvp-phase` + `--chunked` (`2-3` tasks per plan targeting `~50%` context). For each targeted phase in order:
+1. Reconcile `ROADMAP.md`, active `REQUIREMENTS.md`, `STATE.md`, and active `operator-words*.md` shards via compact read-only scouts (`<= 20`-line summaries).
+2. Run `/gsd-spec-phase` confirming ambiguity `<= 0.20` plus Step `5.5` edge-case probes and Step `5.6` must-NOT exclusions.
+3. Run `/gsd-discuss-phase` locking genuine `CONTEXT.md` (`D-NN` decisions, canonical refs, `## Deferred Ideas`) and `DISCUSSION-LOG.md`.
+4. Run `/gsd-plan-phase` (`--research`) using `Context7`/`ctx7` -> official docs -> `websearch` to author `RESEARCH.md` and patch-ready `PLAN.md` (target files, symbol anchors, live production wiring, permanent primary-runner/CI test coverage, falsifiable `fails_when` criteria, YAML `status:` verification plan, rollback points, and honest `EXTERNAL` rows).
+5. Run `gsd-plan-checker` enforcing Dimensions `7` (Context Compliance), `7b` (Scope Reduction), and `11` (Research Resolution) to zero blockers (max `3` bounded revision rounds; escalate locked clashes via `REVISION_CONFLICT`).
 
-# Deliverable & `goal_report`
-Report plans, `gsd-plan-checker` verdicts, critical path/parallelizable slices, and `EXTERNAL`/deferrals. Submit `goal_report` `complete` (`blocked` solely on external blockers).
+# Step 2 -- Validate, Commit & Report
+Run `state.validate --strict` (`valid === true && scope === "complete"`), `validate consistency`, `validate health`, and `check verify-failure-directions` (`fails_when`). Commit planning files atomically per phase (`git add` explicit paths, zero source changes, clean `git status --short`), and submit `goal_report` `complete` with `gsd-plan-checker` verdicts and critical-path slice order.
 
-Done when: phases have committed `CONTEXT.md`, `RESEARCH.md`, `UI-SPEC.md`/refs, `fails_when`-complete `PLAN.md`, `state.validate --strict` (`valid === true` + `scope === "complete"`), passing `gsd-plan-checker`, clean `git status --short`, sibling streams untouched, and `goal_report` submitted.
+Done when: committed `SPEC.md`, `CONTEXT.md`, `RESEARCH.md`, and `fails_when`-complete `PLAN.md` pass `gsd-plan-checker` (Dims `7`/`7b`/`11`) and `state.validate --strict` (`valid === true && scope === "complete"`) with zero source edits, `skip_discuss: false`, and `goal_report` submitted.
 ```
 
 ---
 
-## goal-research-exp — Autonomous Iterative R&D & Experimentation Loop
+## goal-research-exp — Autonomous Time-Boxed R&D & Experimentation Loop
 
-**When to use:** Autonomous iterative research, forensic code-gap auditing, sandboxed experimentation, and benchmark-driven hypothesis iteration inside a dedicated `exp-` GSD workstream and isolated T3 worktree (edit only Line 2 `Workstream:`, `Hypothesis:`, and `Metric:`).
+**When to use:** Running a generic, time-boxed `@opengsd/gsd-core` experimentation loop inside an isolated `exp-` workstream with a lightweight `/gsd-quick --discuss` contract, Gate-First check, Fresh-HEAD baseline vs candidate proof, and evergreen `docs/research/` capture (edit only Line 2).
 
 ```text
-/goal # Mission — Autonomous Iterative R&D & Experimentation Loop
-Workstream: [exp-topic] | Hypothesis: [HYPOTHESIS_OR_GAP] | Metric: [TARGET_METRIC]
+/goal # Mission -- Time-Boxed R&D & Experimentation Loop
+Hypothesis: [EXPERIMENT_QUESTION] | Budget: [MAX_RUNS_OR_TIME]
 
-Run an iterative `@opengsd/gsd-core` R&D loop for Line-2 hypothesis in Line-2 `exp-` stream until metric verifies or budget ends. Follow `AGENTS.md` Layer-1 rules and `.agents/local/checklist.md`.
+Execute a time-boxed, isolated `@opengsd/gsd-core` experimentation loop testing the Line-2 hypothesis within the Line-2 budget. Follow repo `AGENTS.md`, `gsd-local-orchestrator`, `.agents/local/checklist.md`, and any active repo opt-in profile.
 
-# Step 0 — Isolation, Resume & Dirty-Tree Guard
-- Cold resume from stream `STATE.md` + `git log --oneline -15`; read `.agents/local/{checklist.md,models.json}` via root pointer.
-- Pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` to Line-2 stream and pass space-form `--ws` on every GSD call; use disjoint phase band + stream `config.json` (`use_worktrees: false`, `pr_strict: true`), keeping root `.planning/` (`PROJECT.md`, `STATE.md`, `config.json`, `active-workstream`, `spikes/`) and sibling streams untouched.
-- **Dirty-Tree Guard:** On dirty tree, fresh RO Verifier audits/commits/reverts carried-over files first. `1` writer/worktree; rerun garbled subagents; scratch strictly in `.cache/research-exp/` or remote GPU scratch.
+# Step 0 -- Isolation, Gate-First & Fresh-HEAD Pre-Flight
+- Cold resume from stream `STATE.md` + `git log --oneline -15`; read `.agents/local/{checklist.md,models.json}` via root repo pointer.
+- Pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` + space-form `--ws` to the dedicated `exp-` stream (`workflow.use_worktrees: false`, `skip_discuss: false`, `planning.pr_strict: true`), keeping root `.planning/{PROJECT.md,STATE.md,config.json}`, `.planning/active-workstream`, and sibling streams untouched.
+- Verify higher-priority blocking requirement and wiring gates are green or staffed before spending compute (Gate-First rule), and verify `job.headSha === HEAD` before every benchmark or experiment run (Fresh-HEAD rule). Keep scratch strictly inside `.cache/research-exp/`.
 
-# Phase A — Forensic Code-Gap Audit
-Audit live runtime code against active + archived `docs/reference/requirements/operator-words*.md` shards and evergreen `docs/research/`. Classify each req `SUPERSEDED`, `PRESENT & WIRED`, or `MISSING/UNWIRED` with file/symbol evidence.
+# Step 1 -- Lightweight Discuss Contract & Forensic Gap Audit
+1. Lock a lightweight `/gsd-quick --discuss` contract BEFORE running variants: exact hypothesis, baseline metric, Line-2 budget cap, explicit must-NOT boundaries, falsifiable `fails_when` (`check verify-failure-directions`), rollback plan, and crisp promotion vs abandon criteria.
+2. Audit live runtime code against active `docs/reference/requirements/operator-words*.md` shards and evergreen `docs/research/`, classifying items `SUPERSEDED`, `PRESENT & WIRED`, or `MISSING/UNWIRED`.
+3. Run 3-tier local research (`Context7`/`ctx7` -> official docs -> `websearch`) to design falsifiable A/B/C candidate variants.
 
-# Phase B — Research & Hypothesis Design
-Run 3-tier research (`Context7`/`ctx7` -> docs -> `websearch`), record baseline vs Line-2 metric, author falsifiable A/B/C hypotheses with binary criteria, `fails_when` (`check verify-failure-directions`), rollback points, and honest `EXTERNAL` tags.
+# Step 2 -- Execute, Measure Baseline vs Candidate & Keep or Revert
+1. Run scoped variants (`1` writer, or `/gsd-quick-batch --research --validate --ws` for disjoint variants), measuring real baseline vs candidate outputs on exact current `HEAD` (recording any non-local hardware dependencies honestly as `EXTERNAL`).
+2. Revert non-winning variants cleanly via `/gsd-undo`; graduate winning reusable `.cache/` scripts into primary-runner and CI-wired `tests/`; commit winners atomically (`git add` explicit paths; clean `git status --short`).
+3. Log verified baseline vs candidate measurements, citations, and dead ends in evergreen `docs/research/` (updating `docs/research/README.md`).
+4. Verify YAML `status:` on `VERIFICATION.md`, `fails_when`, and `state.validate --strict` (`valid === true && scope === "complete"`), mark winning branch ready for `/gsd-pr-branch` (holding `git push` and merges for approval), and submit `goal_report` `complete`.
 
-# Phase C — Auto-Plan -> Execute -> Benchmark -> Verify
-1. Seed hypothesis phases in Line-2 stream (`/gsd-mvp-phase` + `--chunked`, or `/gsd-quick-batch --research --validate --ws` for A/B/C variants).
-2. Execute (`1` writer) and benchmark in `.cache/research-exp/` or remote GPU scratch (check `nvidia-smi` PIDs + `/tmp/*gpu*.lock`; keep LocalPC lightweight and fail over to an idle VM if primary is offline).
-3. Grade via fresh RO Verifier: YAML `status:` (`stale`/`human_needed` -> `/gsd-verify-work`, `missing` -> `/gsd-execute-phase`), `state.validate --strict` (`valid === true` + `scope === "complete"`), honest `EXTERNAL` rows; `npx @opengsd/gsd-core@latest --opencode --global` (or `/gsd-update`) after `model_overrides`. **2-Fail Breaker:** fresh Planner after 2-3 failures.
-
-# Phase D — Keep / Revert / Iterate
-1. Revert losers via `/gsd-undo --phase` with `--ws`; graduate winning `.cache/` scripts -> runner/CI-wired `tests/`; commit winners atomically (`git add` explicit paths; clean `git status --short`).
-2. Log verified numbers, citations, and dead ends in evergreen `docs/research/` (update `docs/research/README.md`), emit patch-ready `PLAN.md` + next hypothesis, loop until metric verifies or budget ends.
-3. Mark winning branch ready for `/gsd-pr-branch` (`planning.pr_strict: true`) or `main` merge (hold `git push` and default-branch merge for approval).
-
-# `goal_report`
-Submit `goal_report` `complete` with gap table, baseline-vs-final metrics, commits, research paths, `EXTERNAL` rows, and merge-ready status; `blocked` solely on external blockers.
-
-Done when: gap audit, benchmark loop, `state.validate --strict` (`valid === true` + `scope === "complete"`), YAML `status:` + `fails_when`, `docs/research/`, clean `git status --short`, and `goal_report` finish with root `.planning/` untouched.
+Done when: `/gsd-quick --discuss` contract (`skip_discuss: false`), Gate-First + Fresh-HEAD baseline vs candidate proof, keep/revert cleanup, evergreen `docs/research/` report, `state.validate --strict` (`valid === true && scope === "complete"`), `fails_when`, clean `git status --short`, and `goal_report` complete.
 ```
 
 ---
 
 ## goal-workstream-split — Convert Flat Planned Phases to Separated Workstreams
 
-**When to use:** Atomically migrating an already-planned flat `.planning/phases/` monolith into strictly file-disjoint `/gsd-workstreams` on a clean default-branch root checkout ready for immediate `N`-way parallel T3 worktree fan-out (edit only Line 2 `Origin:` and `Partition:`).
+**When to use:** Atomically migrating flat or monolithic `.planning/phases/` into strictly file-disjoint `/gsd-workstreams` (`--ws <name>` space-form) on a clean default branch while preserving `SPEC.md`/`CONTEXT.md` provenance and unique `NN` phase numbers (edit only Line 2).
 
 ```text
-/goal # Mission — Convert Flat Planned Phases to Separated Workstreams
-Origin: [ORIG_STREAM] | Partition: [PARTITION_PLAN_OR_AUTO]
+/goal # Mission -- Convert Flat Planned Phases to Separated Workstreams
+Phases: [PHASE_RANGE_OR_ALL] | TargetWorkstreams: [WS_LIST_OR_AUTO]
 
-Migrate flat `.planning/phases/` into `N` file-disjoint `/gsd-workstreams` on clean default branch via `@opengsd/gsd-core`. Follow `AGENTS.md` Layer-1 rules (`1` writer, atomic commit, `W019`, `EXTERNAL`/deferrals, secrets) and `.agents/local/checklist.md` via `AGENTS.md`.
+Migrate Line-2 phases from flat `.planning/phases/` into strictly file-disjoint `/gsd-workstreams` on a clean default-branch checkout ready for `N`-way worktree fan-out. Follow repo `AGENTS.md`, `gsd-local-orchestrator`, and `.agents/local/checklist.md`.
 
-# Step 1 — Pre-Flight, 3-Dimension Overlap & Partition
-- Confirm clean default branch (`git status --short`; `git log --oneline -15`) and via `git worktree list` that flat worktrees merged/settled (`blocked` if any remain; `/gsd-workspace --new` for separate multi-repo `.planning/` roots).
-- Gitignore `.planning/active-workstream` (`.gitignore` or `.git/info/exclude`).
-- Run `/gsd-manager --analyze-deps` (file, API/schema, data flow) + `/gsd-phase` CRUD (`--insert`/`--sibling`/`--remove`/`--edit`) or `/gsd-mvp-phase` SPIDR if phases bundle tracks. Inspect `ROADMAP.md`, `STATE.md`, active reqs, `phases/NN-slug/*-PLAN.md`. Apply Line-2 partition (or optimal `N`-way on `auto`): keep baseline in origin, lock file-disjoint 1:1 phase/req coverage (`none` code-reserved; `milestones` convention-reserved).
+# Step 1 -- Pre-Flight, Overlap & Partition
+- Confirm clean default branch (`git status --short`; `git log --oneline -15`) and confirm via `git worktree list` that prior flat worktrees are merged and settled (return `blocked` if any remain; use `/gsd-workspace --new` for separate multi-repo `.planning/` roots).
+- Ensure `.planning/active-workstream` is gitignored (`.gitignore` or `.git/info/exclude`).
+- Run `/gsd-manager --analyze-deps` (file overlap, API/schema deps, data flow) plus `/gsd-phase` CRUD or `/gsd-mvp-phase` SPIDR if phases bundle tracks. Partition Line-2 phases across Line-2 streams (or optimal `N`-way split on `auto`), keeping completed baseline in origin and reserving `none` and `milestones`.
 
-# Step 2 — Migrate & Create Streams
-- Run `gsd-tools.cjs query workstream.create` for first new stream with `--migrate-name` set to Line-2 origin (moves flat `ROADMAP.md`, `STATE.md`, `REQUIREMENTS.md`, `phases/` under `.planning/workstreams/`, keeping root `PROJECT.md`, `config.json`, `codebase/`, `milestones/`, `research/`, leaving `ui-reviews/`, `onboarding/`, `research-exp/` untouched).
-- Run `gsd-tools.cjs query workstream.create` for remaining streams.
+# Step 2 -- Migrate & Move Phases Preserving `SPEC.md`/`CONTEXT.md`
+- Run `gsd-tools.cjs query workstream.create` for the first new stream with `--migrate-name` for origin, then create remaining streams.
+- Move each stream's `phases/NN-slug/` via `git mv` preserving unique `NN` numbers plus in-flight `SPEC.md`, `CONTEXT.md`, `DISCUSSION-LOG.md`, `SUMMARY.md`, `VERIFICATION.md`, and receipt files (leaving root `ui-reviews/`, `onboarding/`, and `research-exp/` intact).
+- Split `ROADMAP.md` and `REQUIREMENTS.md` 1:1 across streams. Arm outer `.planning/.gsd-allow-shrink` ONLY right before a `> 60%` shrink of `>= 40`-line `ROADMAP.md`/`STATE.md`, and delete it immediately afterward if unconsumed (`0` `W019`).
 
-# Step 3 — Move Phases (`git mv`) & Partition Docs
-- Move each stream's `phases/NN-slug/` via `git mv` keeping unique `NN` numbers + `SUMMARY.md`, `VERIFICATION.md`, `*-RECEIPT.md` (unique `/gsd-undo` scopes; prevents `PHASE_DIR_REUSED`).
-- Split `ROADMAP.md` and `REQUIREMENTS.md` 1:1. Arm outer `.planning/.gsd-allow-shrink` (target path line 1, single-use, 15m TTL) solely before `>60%` shrink of `>= 40`-line `ROADMAP.md`/`STATE.md`; remove if unconsumed (`0` `W019`).
+# Step 3 -- Reconcile `STATE.md`, Config & Active Pointer
+- Sync each stream's `STATE.md` (`workstream`, existing `current_phase`, synced frontmatter/body, true plan counts, `YYYY-MM-DD` `last_activity`).
+- Keep `workflow.use_worktrees: false`, `skip_discuss: false`, and root-only hooks in root `.planning/config.json`; put stream overrides in stream `config.json`; run `gsd-tools.cjs query workstream.set --clear`.
 
-# Step 4 — `STATE.md`, Config & Pointer
-- Set each stream `STATE.md`: `workstream`, existing `current_phase` (`S004`), synced frontmatter/body (`S003`), `total_plans_in_phase` (`S005`), `YYYY-MM-DD` `last_activity` (`S008`), true counts.
-- Keep root `workflow.use_worktrees: false` + root-only `hooks.context_*` in root `config.json`; put stream overrides in stream `config.json` (`C001` advisory). Run `gsd-tools.cjs query workstream.set --clear`.
+# Step 4 -- Validate All Streams, Commit & Report
+- Verify every stream via space-form `--ws`: `ambiguous_matches` = `0`, `state.validate --strict --ws` (`valid === true && scope === "complete"`), `validate.consistency --ws`, `validate.health --ws`, and `workstream.progress` (`0` errors, `0` `W019`).
+- Stage explicit paths (`git add`), verify clean `git status --short`, land `1` atomic commit ready for `N`-way fan-out (hold `git push`, tags, deletes), and submit `goal_report` `complete`.
 
-# Step 5 — Validate, Commit & `goal_report`
-- Verify every stream using space-form `--ws`: `ambiguous_matches` = `0`, `state.validate --strict --ws` (`valid === true` + `scope === "complete"`), `validate.consistency --ws`, `validate.health --ws`, `workstream.progress` (`0` errors; `0` `W019`/`W006`/`W007`/`C002`/`C003`/`C004`; `C001` advisory).
-- Stage explicit paths (`git add`), confirm clean `git status --short`, land 1 atomic commit ready for `N`-way fan-out (hold `git push`, tags, deletes), submit `goal_report` `complete` (`blocked` solely on unsettled flat worktrees/external blockers).
-
-Done when: `workstream.create --migrate-name`, `git mv` preserving `NN` + in-flight files, 1:1 split (`0` `W019`), `workstream.set --clear`, space-form `--ws` (`valid === true` + `scope === "complete"`), 1 commit, and `goal_report` pass.
+Done when: `workstream.create --migrate-name`, `git mv` preserving `NN` + `SPEC.md`/`CONTEXT.md`, 1:1 split (`0` `W019`), `workstream.set --clear`, space-form `--ws` (`valid === true && scope === "complete"`), `1` commit, and `goal_report` pass.
 ```
 
 ---
 
-## drift-close — Planning-Drift Audit & Safe Milestone Close
+## drift-close — Verification Drift Audit, 3-Tier Gap Closure & Milestone Close
 
-**When to use:** Pure 1-click 6-Point Planning-Drift Audit and safe Milestone Close sequence (with workstream isolation, YAML `status:` verification checks, and all `@opengsd/gsd-core` tool quirks guarded) in a T3 Code thread.
+**When to use:** Pure 1-click audit and closure of open verification, wiring, CI-baseline, and `.planning/` drift via `/gsd-verify-work`, `/gsd-audit-fix`, `/gsd-debug --diagnose`, and 3-tier GSD routing inside a T3 Code thread.
 
 ```text
-/goal # Mission — Planning-Drift Audit & Milestone Close
-Audit `.planning/` against disk, repair drift atomically, and run safe Milestone Close once phases verify. Follow `AGENTS.md` Layer-1 rules and `.agents/local/checklist.md`.
+/goal # Mission -- Verification Drift Closure & Safe Milestone Close
+Audit `.planning/`, live wiring, CI baseline, and `.agents/local/checklist.md` against `HEAD`, close drift via 3-tier `@opengsd/gsd-core` routing, and close verified milestones cleanly. Follow `AGENTS.md` and `gsd-local-orchestrator`.
 
-# Step 0 — Workstream, Resume & Dirty-Tree Guard
-- Cold resume from `.planning/STATE.md` (or stream `STATE.md`) + `git log --oneline -15`; active reqs = live `.planning/REQUIREMENTS.md` (else `.planning/milestones/`); read `.agents/local/{checklist.md,models.json}` via root pointer; scratch in `.cache/`.
-- Inside a stream, pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` + space-form `--ws`, preserve root `.planning/PROJECT.md` + `active-workstream` (`workstream.complete` solely on `main` post-merge).
-- **Dirty-Tree Guard:** On dirty tree, fresh RO Verifier audits/commits/reverts carried-over files first. `1` writer/worktree; rerun garbled subagents; **2-Fail Breaker** after 2-3 failed repairs.
+# Step 0 -- Resume, Pinning & Dirty-Tree Guard
+- Cold resume from stream `STATE.md` (or `.planning/STATE.md`) + `git log --oneline -15`; read `.agents/local/{checklist.md,models.json}` via root pointer; scratch in `.cache/`.
+- Pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` + space-form `--ws` inside a stream; preserve root `.planning/{PROJECT.md,STATE.md,config.json}` and `.planning/active-workstream` (`workstream.complete` on default branch post-merge).
+- On a dirty tree, fresh RO verifier audits/commits/reverts carried-over edits first. Keep `1` writer/worktree; escalate to fresh Planner after 2 failed repairs.
 
-# Part 1 — 6-Point Planning-Drift Audit
-Verify all 6 points against disk and commit repairs atomically before Part 2:
-1. **Dirs & `W019`:** `.planning/phases/` uses `NN-slug` (`git mv` + ref rewrite); `.planning/` root holds canonical GSD files solely (`.planning/ui-reviews/`, `.planning/milestones/`, `.cache/`).
-2. **ROADMAP/STATE:** Disk counts match `ROADMAP.md`/Progress/`STATE.md`, every `### Phase N:` in h1-h3 window.
-3. **Plan-Summary, YAML & `fails_when`:** `*-PLAN.md` pairs with `*-SUMMARY.md`/typed gap; `VERIFICATION.md` has YAML `status:` (`passed`/`gaps_found`/`human_needed`); automated checks pass `check verify-failure-directions` (`fails_when`).
-4. **Milestones & paths:** Honest `MILESTONES.md`; `.planning/` paths exist; `npx @opengsd/gsd-core@latest --opencode --global` (or `/gsd-update`) parity after `model_overrides`.
-5. **Traceability & Tests:** Disk coverage matches executed phases (zero `Pending` on executed phases), `0` ungraduated `.cache/` tests & all `tests/*` wired in runner/CI.
-6. **GSD CLI:** `gsd-tools.cjs` (`state.validate --strict` checking `valid === true` + `scope === "complete"`, `validate consistency`/`health`, `audit-open`, `init manager`, `check`) clean.
+# Part 1 -- 6-Point Drift, Wiring & CI-Baseline Audit
+Verify all 6 checks directly against disk and live runners:
+1. **Dirs & `W019`:** Canonical `.planning/` root (`0` stray files, `0` unconsumed `.gsd-allow-shrink`); `NN-slug` phase dirs.
+2. **ROADMAP/STATE & Probing:** Disk matches `ROADMAP.md`/`STATE.md`; `.planning/config.json` enables `deep_verify`, `deep_verify_all_phases`, `live_dom_uat`, `ui_interaction_capture`, `skip_discuss: false`.
+3. **YAML `status:`, `fails_when` & Receipts:** Valid YAML `status:` (`passed`/`gaps_found`/`human_needed`) on `VERIFICATION.md`, `check verify-failure-directions` (`fails_when`), and `receipt.headSha === HEAD`.
+4. **Live Wiring & CI Baseline:** Real production wiring, zero unwired meta-gates or orphaned `tests/*`, zero ungraduated `.cache/` scripts, green baseline build/typecheck/tests, shrinking-allowlist ratchets (`unexpected` and `stale` empty).
+5. **Traceability & Checklist:** Zero `Pending` on executed reqs, refreshed `<= 6 KB` `.agents/local/checklist.md`, `npx @opengsd/gsd-core@latest --opencode --global` (or `/gsd-update`) parity after `model_overrides`.
+6. **GSD CLI:** `state.validate --strict` (`valid === true && scope === "complete"`), `validate consistency`/`health`, `audit-open`, `init manager` clean.
 
-# Part 2 — Safe Milestone Close (All Phases Verified)
-1. Run `/gsd-audit-milestone` + `init manager`. On `stale`/unverified, pause with choices: `/gsd-verify-work` (`stale`/`human_needed`), `/gsd-execute-phase` (`missing`), or typed deferral via `audit-open acknowledge --category ... --milestone ...` (+ target flag) and `STATE.md` `## Deferred Items` (separate from satisfied reqs).
-2. Confirm `STATE.milestone`; `/gsd-complete-milestone` (`--dry-run` -> `--confirm`; `--archive-quick`; `workstream.complete` on `main`).
-3. **4 GSD Quirks:** restore `REQUIREMENTS.md`/split archives; re-derive archived roadmap; arm/remove `.planning/.gsd-allow-shrink` solely before `>60%` `ROADMAP.md` shrink (`0` `W019`); enrich `MILESTONES.md`/repair `STATE.md`.
-4. Tag if `git.create_tag`; `/gsd-new-milestone` commit; revert noise; report `EXTERNAL` (`software-complete; release blocked on EXTERNAL rows`).
+# Part 2 -- 3-Tier Gap Closure & Safe Milestone Close
+- Run `/gsd-verify-work` on `stale`/`human_needed`, `/gsd-debug --diagnose` on unclear bugs, `/gsd-audit-fix` for UAT drift. Route fixes: `/gsd-fast` (`1-2` files + test), `/gsd-quick --discuss` (`2-5` files), or `/gsd-plan-phase --gaps` -> `/gsd-execute-phase --gaps-only` (`> 5` files).
+- Once verified, run `/gsd-audit-milestone` -> `/gsd-complete-milestone` (`--dry-run` -> `--confirm`), guarding quirks (req split, roadmap re-derive, `.gsd-allow-shrink` cleanup, `STATE.md` sync). Register deferrals via `audit-open acknowledge`, report `EXTERNAL` honestly (`software-complete; release blocked on EXTERNAL rows`), submit `goal_report` `complete`.
 
-# `goal_report`
-Submit `goal_report` `complete` once all 6 checks and repairs verify cleanly with honest `EXTERNAL`/deferrals; `blocked` solely on external blockers or unresolved gates.
+Done when: 6-point drift, live wiring, CI baseline, `state.validate --strict` (`valid === true && scope === "complete"`), `fails_when`, `<= 6 KB` checklist, clean `git status --short`, and `goal_report` pass on `HEAD`.
+```
 
-Done when: all 6 drift checks, `state.validate --strict` (`valid === true` + `scope === "complete"`), YAML `status:`, and `fails_when` pass, milestone closes cleanly, `EXTERNAL`/deferrals are honest, and `goal_report` is submitted.
+---
+
+## goal-e2e-triage — Live Primary 1-to-N E2E Probing & 3-Tier GSD Triage
+
+**When to use:** Running live compiled-stack Primary `1 -> N` plus autonomous exploratory self-navigation E2E, capturing local screenshots and video recordings, classifying defects with the 8-code taxonomy, diagnosing via `/gsd-verify-work` and `/gsd-debug --diagnose`, and routing fixes through the 3-tier GSD ladder (edit only Line 2).
+
+```text
+/goal # Mission -- Live E2E Probing & 3-Tier GSD Triage
+Target: [PRIMARY_WORKFLOW_OR_FULL_APP] | MediaDir: [E2E_MEDIA_RUN_DIR]
+
+Verify Line-2 target live on the compiled stack, save untracked media in Line-2 dir, classify defects with the 8-code taxonomy, and close them via 3-tier `@opengsd/gsd-core` routing. Follow `AGENTS.md`, `gsd-local-orchestrator`, and `.agents/local/checklist.md`.
+
+# Step 0 -- Resume, Probing Config & Live Stack
+- Cold resume from stream `STATE.md` (or `.planning/STATE.md`) + `git log --oneline -15`; read `.agents/local/{checklist.md,models.json}` via root pointer; pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` + space-form `--ws` (`workflow.use_worktrees: false`).
+- Confirm `.planning/config.json` enables `live_dom_uat`, `deep_verify`, `deep_verify_all_phases`, `ui_interaction_capture`, `skip_discuss: false`. Boot real compiled backend and built frontend (zero closure-injection mocks).
+
+# Step 1 -- Authentic Human-Like Primary `1 -> N`, Combinatorial & Exploratory Capture
+1. Run **Primary `1 -> N` journeys** first (happy path + recovery) with a visible DOM cursor overlay, click ripple, and paced interpolated pointer; use UI-only flows (zero database/REST backdoor seeding); assert `naturalWidth > 0`, non-uniform canvas variance, and `>= 5s` continuous progression; fail loudly on unrequested blocking startup modals.
+2. Run **pairwise combinatorial** E2E (pre-login, multi-role, disabled resources), **cross-surface DOM contradiction probes** (status pills vs table rows), and **exploratory self-navigation** via `gsd-dom-verifier`, `gsd-behavior-verifier`, and `/gsd-ui-review` using full pointer/focus user-event portal helpers asserting DOM/HTTP/console, fail-closed auth (`401`/`403`, zero leaked nav), **Zero-Hidden-Feature**, and **Outcome-Clarity**.
+3. Save untracked screenshots, `2x`-`4x` crops, and visible-cursor E2E video in Line-2 dir under `.cache/e2e-media/` (`0` tracked binaries in `git status --short`).
+
+# Step 2 -- 8-Code Triage, Diagnosis & 3-Tier GSD Routing
+1. Write `.planning/ui-reviews/` `FINDINGS.md` and 100%-mapped `FIX-PROPOSALS.md` with `P0`/`P1`/`P2`, 8 codes (`UNWIRED_PROD_PATH`, `HIDDEN_FEATURE`, `BROKEN_INTERACTION`, `USABILITY_CLARITY_DEFECT`, `LAYOUT_ROLE_LEAK`, `E2E_BLIND_SPOT`, `ENV_HARNESS_ISSUE`, `EXTERNAL_HARDWARE_GATE`), media timestamps, and `fails_when` oracles.
+2. Run `/gsd-verify-work` and `/gsd-debug --diagnose` on unclear causes. Route Tier 3 (`1-2` files) to `/gsd-fast` + wired E2E test, Tier 2 (`2-5` files) to `/gsd-quick --discuss`, Tier 1 (cross-layer/auth/wiring) to `/gsd-spec-phase` -> `/gsd-discuss-phase` -> `/gsd-plan-phase --gaps` -> `/gsd-execute-phase --gaps-only` -> `/gsd-verify-work`.
+3. Enforce max `2` retries/tier and max `2` visual-critic rounds (escalate to `/gsd-discuss-phase` or operator). Re-run E2E on new `HEAD`, confirm `state.validate --strict` (`valid === true && scope === "complete"`), `fails_when`, clean `git status --short`, continuous merge at `0 P0 / 0 P1`, and submit `goal_report` `complete`.
+
+Done when: visible-cursor Primary `1 -> N` + pairwise/cross-surface + self-navigation captures `.cache/e2e-media/` media, 8-code reports + 3-tier fixes + wired E2E tests + `fails_when` + `state.validate --strict` (`valid === true && scope === "complete"`) pass at `0 P0 / 0 P1` with `goal_report` submitted.
+```
+
+---
+
+## goal-fitment-audit — 5-Archetype Codebase Fitment, Live Wiring & Testing Docs Audit
+
+**When to use:** Executing a skeptical 5-archetype codebase fitment audit directly in T3 Code to expose unwired modules, split-brain store/runtime state, stub pipelines, cross-layer math mismatches, unauthenticated legacy routes, and testing-docs or packaging drift, routing fixes via 3-tier `@opengsd/gsd-core` (edit only Line 2).
+
+```text
+/goal # Mission -- 5-Archetype Codebase Fitment & Live Wiring Audit
+Scope: [FULL_REPO_OR_SUBSYSTEM] | Workstream: [WS_OR_MAIN]
+
+Audit the Line-2 scope skeptically across all 5 codebase fitment archetypes, verify active `operator-words*.md` and `"Validated Baseline"` claims against live production code, check mandatory `docs/how-to/testing-and-verification/`, and route findings through 3-tier `@opengsd/gsd-core`. Follow `AGENTS.md`, `gsd-local-orchestrator`, and `.agents/local/checklist.md`.
+
+# Step 0 -- Resume, Pinning & Baseline Claims
+- Cold resume from stream `STATE.md` (or `.planning/STATE.md`) + `git log --oneline -15`; read `.agents/local/{checklist.md,models.json}` via root pointer; pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` + space-form `--ws` (`workflow.use_worktrees: false`).
+- Inspect active `docs/reference/requirements/operator-words*.md` shards, active `REQUIREMENTS.md`, and `"Validated Baseline"` claims via compact read-only scouts (`<= 20`-line summaries).
+
+# Step 1 -- Audit All 5 Fitment Archetypes in Live Code
+Trace production entrypoints, live non-test callers, UI controls, store-to-runtime wiring, cross-layer math, and auth boundaries:
+1. **Unit-Test-Only Islands:** Modules, workers, or services with `0` live non-test callers.
+2. **Split-Brain Store vs. Runtime:** Persisted database/config/UI stores disconnected from live runtime state.
+3. **Manual-CRUD Stubs Masquerading as Live Pipelines:** Routes or UI buttons returning static CRUD stubs rather than invoking the live pipeline.
+4. **Cross-Layer Contract, Unit-Space & Sidecar-Metadata Math Mismatches:** Coordinate, unit, timestamp, schema, or sidecar metadata math disagreeing across layers.
+5. **Orphaned Unauthenticated Legacy vs. Versioned API Route Splits:** Unauthenticated legacy routes mounted alongside authenticated versioned API routes.
+
+# Step 2 -- Testing Docs, Anti-Evasion Hygiene & Packaging Parity
+- Verify `docs/how-to/testing-and-verification/` stays complete (landing `README.md`, Primary vs Secondary split, Operator-Word Verification Methods, Honesty Boundary table, full script/CI inventory).
+- Verify extension-wide scratch hygiene (blocking `.sh`, `.ps1`, `.py`, `.mjs`, `.js`, `.cjs`, `.cmd` minus immutable shrinking baseline), local launcher source-mtime staleness rebuilds, and secondary deployment/container/installer config + deploy-bundle parity in CI.
+
+# Step 3 -- 3-Tier GSD Remediation & Verification
+- Route Tier-3 `1-2` file fixes to `/gsd-fast`, Tier-2 `2-5` file wiring/contract fixes to `/gsd-quick --discuss`, and Tier-1 architectural/auth/pipeline gaps to `/gsd-spec-phase` -> `/gsd-discuss-phase` -> `/gsd-plan-phase --gaps` -> `/gsd-execute-phase --gaps-only` -> `/gsd-verify-work` (unclear causes -> `/gsd-debug --diagnose`).
+- Pair every fix with permanent wired AST/contract parity tests and falsifiable `fails_when` (`check verify-failure-directions`). Confirm `state.validate --strict` (`valid === true && scope === "complete"`), clean `git status --short`, and submit `goal_report`.
+
+Done when: all 5 fitment archetypes, `operator-words*.md` and `"Validated Baseline"` checks, `docs/how-to/testing-and-verification/`, anti-evasion/parity gates, 3-tier GSD routing, `fails_when`, `state.validate --strict` (`valid === true && scope === "complete"`), and `goal_report` pass.
 ```

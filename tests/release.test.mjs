@@ -29,6 +29,10 @@ function createUntaggedReleaseRepo() {
     "docs/reference/requirements",
     "docs/research",
     "docs/how-to",
+    "gsd-companion/skills",
+    "gsd-companion/local-skill/gsd-local-orchestrator",
+    "gsd-companion/local-skill/gsd-e2e-human-verifier",
+    "gsd-companion/templates/testing-and-verification",
     "gsd-companion/prompts/web",
     "gsd-companion/prompts/t3",
     "harness/templates",
@@ -43,7 +47,7 @@ function createUntaggedReleaseRepo() {
       version: PACKAGE_VERSION,
       description: "Isolated untagged release verification fixture.",
       engines: { node: ">=20.0.0" },
-      scripts: { test: "node --test tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs tests/v1311-release.test.mjs tests/v140-core.test.mjs tests/v140-templates-skills.test.mjs tests/v140-web-skills.test.mjs tests/v140-release.test.mjs tests/v150-gsd-companion.test.mjs" },
+      scripts: { test: "node --test tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs tests/v1311-release.test.mjs tests/v140-core.test.mjs tests/v140-templates-skills.test.mjs tests/v140-web-skills.test.mjs tests/v140-release.test.mjs tests/v150-gsd-companion.test.mjs tests/v160-remediation-tracks.test.mjs" },
       files: ["gsd-companion/"],
     }, null, 2)}\n`,
     "utf8",
@@ -71,17 +75,31 @@ function createUntaggedReleaseRepo() {
     "docs/reference/configuration.md",
     "docs/reference/cli-tools.md",
     "docs/reference/maintainer-coding-standard.md",
+    "docs/reference/cause-effect-and-operator-words-matrix.md",
+    "docs/reference/operator-words-compliance-ledger.md",
     "docs/reference/requirements/operator-words-part-2.md",
+    "docs/reference/requirements/operator-words-part-3.md",
     "docs/research/2026-12-27-operator-goal-prompts-sanitized-archive.md",
     "docs/research/2026-12-27-gsd-core-prompting-verification-and-agent-contracts.md",
+    "docs/research/2026-12-28-9h-unattended-gsd-postmortem-audit.md",
     "docs/how-to/operator-prompting-guide.md",
     `docs/releases/v${PACKAGE_VERSION}.md`,
+    "docs/releases/v1.5.3.md",
     "docs/releases/v1.5.2.md",
     "docs/releases/v1.5.1.md",
     "docs/releases/v1.5.0.md",
     "docs/releases/v1.4.0.md",
     "docs/releases/v1.3.11.md",
     "gsd-companion/DO-AND-DONT.md",
+    "gsd-companion/skills/INSTRUCTIONS-FOR-GEMINI.md",
+    "gsd-companion/local-skill/gsd-local-orchestrator/SKILL.md",
+    "gsd-companion/local-skill/gsd-e2e-human-verifier/SKILL.md",
+    "gsd-companion/templates/testing-and-verification/README.md",
+    "gsd-companion/prompts/web/e2e-probe-triage.md",
+    "gsd-companion/prompts/web/req-reconstruct.md",
+    "gsd-companion/prompts/web/codebase-fitment-audit.md",
+    "gsd-companion/prompts/t3/goal-e2e-triage.md",
+    "gsd-companion/prompts/t3/goal-fitment-audit.md",
     "gsd-companion/prompts/web/test-cache-audit.md",
     "gsd-companion/prompts/web/fresh-pc-readiness.md",
     "gsd-companion/prompts/web/code-cleanup.md",
@@ -96,6 +114,7 @@ function createUntaggedReleaseRepo() {
     "tests/v1311-release.test.mjs",
     "tests/v140-release.test.mjs",
     "tests/v150-gsd-companion.test.mjs",
+    "tests/v160-remediation-tracks.test.mjs",
     "harness/templates/.agent-harness.example.json",
   ]) {
     fs.copyFileSync(path.join(REPO_ROOT, rel), path.join(dir, rel));
@@ -111,7 +130,7 @@ function createUntaggedReleaseRepo() {
 }
 
 test("release integrity, SemVer tag parity, 100% CLI/config documentation coverage, and tracked-tree privacy pass", () => {
-  assert.equal(PACKAGE_VERSION, "1.5.3");
+  assert.equal(PACKAGE_VERSION, "1.6.0");
   const okRes = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: `v${PACKAGE_VERSION}` });
   assert.equal(okRes.ok, true, `release errors: ${okRes.errors.join("; ")}`);
   assert.equal(okRes.privacy.findings.length, 0);
@@ -122,7 +141,7 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
   assert.equal(untaggedRes.ok, true, `allowUntagged errors: ${untaggedRes.errors.join("; ")}`);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
-  assert.equal(pkg.version, "1.5.3");
+  assert.equal(pkg.version, "1.6.0");
   assert.equal(pkg.files.includes("examples/"), true, "package files must ship the example sets");
   assert.equal(pkg.files.includes("orchestrator/"), true, "package files must ship orchestrator skills and references");
 
@@ -427,9 +446,12 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
     rel === ".github/pull_request_template.md" ||
     rel === "docs/README.md" ||
     rel === "docs/reference/maintainer-coding-standard.md" ||
+    rel === "docs/reference/cause-effect-and-operator-words-matrix.md" ||
+    rel === "docs/reference/operator-words-compliance-ledger.md" ||
     rel.startsWith("docs/reference/requirements/") ||
     rel.startsWith("docs/research/") ||
     rel.startsWith("gsd-companion/") ||
+    rel === "docs/releases/v1.6.0.md" ||
     rel === "docs/releases/v1.5.3.md" ||
     rel === "docs/releases/v1.5.2.md" ||
     rel === "docs/releases/v1.5.1.md" ||
@@ -439,7 +461,7 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
     rel === "package.json" ||
     rel === ".agent-harness.json" ||
     rel === "scripts/verify-release.mjs" ||
-    /^tests\/v15\d+-.*\.test\.mjs$/.test(rel);
+    /^tests\/v1[56]\d+-.*\.test\.mjs$/.test(rel);
   for (const rel of tracked) {
     if (rel === "tests/release.test.mjs") continue;
     let buffer;

@@ -2,19 +2,21 @@
 
 Documentation follows the four-quadrant layout: **tutorials** walk through setup step-by-step, **how-to guides** solve operational tasks, **reference** specifies exact CLI flags and schemas, and **explanation** covers the context-engineering architecture.
 
-## GSD Companion Kit (`v1.5.3`)
+## GSD Companion Kit (`v1.6.0`)
 
-- [GSD Companion Kit (`gsd-companion/README.md`)](../gsd-companion/README.md) - Ultra-lean Web-side companion kit for global `@opengsd/gsd-core` across parallel OpenCode and Antigravity sessions inside T3 Code (`templates/AGENTS.md`, 3 standalone Web skills, 26 two-surface short-ID prompts [19 Web / 7 T3], Drive project schema, and deterministic compiler/auditor).
+- [GSD Companion Kit (`gsd-companion/README.md`)](../gsd-companion/README.md) - Ultra-lean, project-agnostic companion kit for global `@opengsd/gsd-core` across parallel OpenCode and Antigravity sessions inside T3 Code (generic starter `templates/{AGENTS.md,checklist.md,models.json,planning-config.json}` + 4 drop-in `templates/testing-and-verification/` project docs + opt-in `templates/profiles/`, 3 standalone `skills/` with 1-hop `references/`, 2 local skills [`local-skill/gsd-local-orchestrator/` with 8 co-located `/goal` templates + `local-skill/gsd-e2e-human-verifier/` with 10-method micro-UX Binary Oracles], 31 two-surface short-ID prompts [22 Web / 9 T3], Drive project schema, and 39-check deterministic compiler/auditor).
 - [What to Do and What Not to Do Playbook (`gsd-companion/DO-AND-DONT.md`)](../gsd-companion/DO-AND-DONT.md) - Positive-framed engineering and prompt-design reference for global `@opengsd/gsd-core`, link-mode `AGENTS.md`, per-surface research, T3 thread lifecycle, evergreen `docs/research/`, `EXTERNAL` verification, `gsd-tools.cjs` quirks, and single-flight Drive sync.
 
 ## Evergreen Research Library
 
 - [Evergreen Research Library (`docs/research/README.md`)](research/README.md) - Permanent, never-archived collection of empirical context-engineering studies, forensic supervision audits, prompt-engineering references, and architectural decisions (including the [`@opengsd/gsd-core` adoption & archive note](research/2026-12-26-gsd-core-adoption-and-overwatch-archive.md)).
+- [9+ Hour Unattended GSD Supervision Post-Mortem Audit -- Deep Audit v6 (`docs/research/2026-12-28-9h-unattended-gsd-postmortem-audit.md`)](research/2026-12-28-9h-unattended-gsd-postmortem-audit.md) - **Deep Audit v6** item-by-item forensic audit converging `92` cumulative cross-project follow-up commits (`33` first-wave + `59` second-wave) surfacing `6` breakthroughs, `7` second-order verification illusions, and second-wave systemic failure modes (`CE-27`-`CE-34`: Authentic Human-Like visible-cursor E2E, unrequested blocking startup gates, 5-archetype codebase fitment audit, pairwise/cross-surface E2E, `max 1` frontier session cap, mandatory `docs/how-to/testing-and-verification/` suite, extension-wide scratch/launcher/secondary-config parity, and UI portal user-event fidelity), Root Cause #0 (`52` active phases + `11` verified "chasing the impossible" failures), Gemini Saved Info, Web skills/prompts/MCP, local `/goal` templates, `AGENTS.md`, `P02` parroting, `P01`-`P49` + `35` recovered `feat/v1.5.0` directives, and prioritized 11-track (`Track 0`-`Track 10`) remediation blueprint (while `CE-35` / `P50` drop-in testing docs, micro-UX nitpick Binary Oracles, `gsd-e2e-human-verifier`, and all `87` ledger entries are tracked in the paired `docs/reference/` matrices: [`cause-effect-and-operator-words-matrix.md`](reference/cause-effect-and-operator-words-matrix.md) and [`operator-words-compliance-ledger.md`](reference/operator-words-compliance-ledger.md)).
 - [GSD-Core Prompting, Verification & Agent Contracts Guideline (`docs/research/2026-12-27-gsd-core-prompting-verification-and-agent-contracts.md`)](research/2026-12-27-gsd-core-prompting-verification-and-agent-contracts.md) - Distilled `@opengsd/gsd-core` engineering reference covering research hierarchy + `ctx7` CLI fallback, Comment-Text Discipline, untrusted-input defense, context-budget scaling & Pre-Phase MCP Audit, 4-level/honest/convergence verification, Nyquist compliance, failure surfacing, formal agent contracts, bounded revision loops, and fail-closed dispatch isolation.
 - [Operator Goal Prompts -- Sanitized Reference Archive (`docs/research/2026-12-27-operator-goal-prompts-sanitized-archive.md`)](research/2026-12-27-operator-goal-prompts-sanitized-archive.md) - Full verbatim sanitized historical archive of operator goal prompts (`V1`-`V5`, thin-coordinator non-GSD goals, side-quest POCs, Ask-First, dirty-tree reconciliation, multi-session isolation, and patch-ready Plan-Only scheduling).
 
 ## Releases
 
+- [Agent Overwatch v1.6.0 Release Notes](releases/v1.6.0.md)
 - [Agent Overwatch v1.5.3 Release Notes](releases/v1.5.3.md)
 - [Agent Overwatch v1.5.2 Release Notes](releases/v1.5.2.md)
 - [Agent Overwatch v1.5.1 Release Notes](releases/v1.5.1.md)
@@ -69,6 +71,8 @@ Documentation follows the four-quadrant layout: **tutorials** walk through setup
 ## Reference
 
 - [Maintainer Coding Standard & Version-Update Checklist](reference/maintainer-coding-standard.md)
+- [Cause-and-Effect, Research & Operator-Words Reference Matrix (`CE-01`..`CE-35`)](reference/cause-effect-and-operator-words-matrix.md)
+- [Operator-Words Compliance Ledger (`P01`-`P51`, `GP-01` & Recovered `O-P31`-`O-P53`)](reference/operator-words-compliance-ledger.md)
 - [CLI Tools & Exit Codes Index (`scripts/agent/*.mjs` & `agent-overwatch`)](reference/cli-tools.md)
   - [Installer, Lifecycle & Shared Modules](reference/cli/installer-and-lifecycle.md)
   - [Overwatch CLI, Models & Repo Helpers](reference/cli/overwatch-and-models.md)

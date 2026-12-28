@@ -1,0 +1,24 @@
+{
+  "mode": "interactive",
+  "granularity": "standard",
+  "model_profile": "inherit",
+  "commit_docs": true,
+  "text_mode": true,
+  "claude_md_path": "./AGENTS.md",
+  "claude_md_assembly": {
+    "mode": "link"
+  },
+  "workflow": {
+    "research": true,
+    "plan_check": true,
+    "verifier": true,
+    "nyquist_validation": true,
+    "skip_discuss": false,
+    "deep_verify": true,
+    "deep_verify_all_phases": true,
+    "live_dom_uat": true,
+    "ui_interaction_capture": true,
+    "use_worktrees": false,
+    "auto_advance": false
+  }
+}

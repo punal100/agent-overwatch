@@ -1,22 +1,24 @@
 # visual-audit — Screenshot-First Visual & UI Audit
 
-**When to use:** Running a Gemini Web screenshot-first three-way disagreement visual audit (edit only Line 2 `Surface:`) with optional 3-run majority-rule black-box UX video review to emit raw findings and 100%-mapped root-cause fix proposals with binary pass/fail oracles.
+**When to use:** Auditing live Primary `1 -> N` screens, Zero-Hidden-Feature and Outcome-Clarity gates, and local `.cache/e2e-media/` screenshots or video recordings with max-2 visual-critic cap and continuous merge on `0 P0 / 0 P1` (edit only Line 2).
 
 ```text
 @visual-ui-audit @gsd-t3-cockpit
-Surface: [PHASE_OR_SURFACE]
+Target: [SCREENS_OR_URL_OR_RUN_ID]
 
-Assume the active locked project and audit the Line-2 surface, storing tracked reports in a dated scoped folder under `.planning/ui-reviews/` and keeping binary screenshots and UX video recordings untracked under `.cache/ui-reviews/` (plus optional Drive mirror under `results/ui-reviews/` with `_COMPLETE.json` copied last).
+Assume the active locked project and follow the bundled visual UI audit skill (including its 1-hop `e2e-and-media-protocol.md` reference) to audit the Line-2 target against exact current `HEAD`. Store tracked reports under `.planning/ui-reviews/` and keep all raw screenshots, crops, and E2E video recordings untracked under local `.cache/e2e-media/`.
 
-Three-Way Disagreement Audit Steps:
-1. **Asked:** Read repo `AGENTS.md`, gitignored `.agents/local/checklist.md`, the active requirement set (live `.planning/REQUIREMENTS.md` when present, else archived milestone requirements), phase `UI-SPEC.md`, design-token contract, and approved prototype or generated visual references (prototype refs = content/layout truth; generated refs = visual-quality target).
-2. **Observed:** Inspect fresh Playwright or live-runtime screenshots across required viewports (offloading heavy Playwright capture/video suites from LocalPC to remote VMs to keep LocalPC lightweight) plus `2x`-`4x` zoomed crops on dense controls, typography, status badges, spacing, and alignment, backed by targeted source-file checks covering tokens, CSS/Tailwind classes, and component state. For interactive workflows or animations, run the optional **3-Run Majority-Rule Black-Box UX Video Review**: inspect 3 fresh end-to-end user-flow recordings strictly as a first-time user alongside static screenshots and crops, requiring majority agreement (`>= 2/3` clean runs) before passing interactive UX. When operating over the 2-tool Web MCP bridge, ask the operator to paste or attach fresh screenshots, crops, and recordings or keyframe strips in chat before judging visual compliance.
-3. **Claimed:** Read the latest phase `SUMMARY.md`, `VERIFICATION.md`, and `UI-REVIEW.md` assertions, treating functional test passes and visual sign-off as distinct gates.
-4. **Write `FINDINGS.md`:** Save every Asked vs Observed vs Claimed discrepancy to `FINDINGS.md` inside the dated `.planning/ui-reviews/` audit folder using sequential finding IDs, severity (`critical`, `major`, or `minor`), capture filename and crop region (plus run number and timestamp for video findings), source anchor, and verified root cause.
-5. **Write 100%-mapped `FIX-PROPOSALS.md`:** Save `FIX-PROPOSALS.md` in the same audit folder with an exact 1:1 root-cause proposal for every finding ID, specifying target files, minimal design-system-compliant fix, and a **binary pass/fail oracle** measurable on re-capture.
-6. **Verify binary hygiene, Git status & coverage:** Confirm 100% ID coverage between `FINDINGS.md` and `FIX-PROPOSALS.md`, then run `git status --short` to verify that `FINDINGS.md` and `FIX-PROPOSALS.md` are tracked cleanly while all PNG screenshots, crops, and video recordings remain untracked in `.cache/` or Drive `results/`.
+Primary `1 -> N` Visual & Usability Audit Steps:
+1. **Asked (contract & requirements):** Read `AGENTS.md`, `.agents/local/checklist.md`, active requirements, `UI-SPEC.md`, design-token contract, and approved visual references.
+2. **Observed (live Primary `1 -> N` + local media + operator paste):** Inspect fresh live screenshots, `2x`-`4x` zoomed crops on dense controls, and E2E video recordings from local `.cache/e2e-media/` covering core Primary `1 -> N` user journeys first (before secondary views or synthetic harnesses), backed by live DOM/network/console telemetry and source checks. When supervising over the 2-tool Web bridge, ask the operator to paste or attach fresh screenshots, crops, or keyframe strips in chat before issuing a pass verdict.
+3. **Claimed & Mandatory Gates:** Cross-check `SUMMARY.md`, `VERIFICATION.md`, and `UI-REVIEW.md`, enforcing:
+   - **Zero-Hidden-Feature Gate:** 100% of advertised capabilities visibly exposed and reachable through the UI.
+   - **End-to-End Usability & Outcome-Clarity Gate:** First-time operator can complete Primary `1 -> N` tasks strictly via UI with unmistakable verdicts, evidence, and visible typed non-pass states.
+   - **Fail-Closed Auth & Visual Fidelity:** Clean unauthorized rejection (`401`/`403`, zero leaked nav) plus zero clipping, overlap, dead panes, or weak contrast.
+4. **Emit 8-code `FINDINGS.md` & 100%-mapped `FIX-PROPOSALS.md`:** Classify every discrepancy (`F-01`, `F-02`, ...) using the 8-code taxonomy (`P0`/`P1`/`P2`), exact `.cache/e2e-media/` filenames/timestamps, and 1:1 binary pass/fail oracles; confirm `git status --short` contains zero tracked media binaries.
+5. **Anti-livelock & continuous merge:** Enforce **max `2` visual-critic polish rounds** (escalating unresolved disputes to `/gsd-discuss-phase` or operator decision) and mark branches ready for **continuous merge immediately at verified `0 P0 / 0 P1`** on current `HEAD`.
 
-Open your reply with `Verified against:` listing report paths, capture filenames, `git status --short`, and short HEAD SHA, then return a compact findings summary table and overall visual verdict (`PASS` or `GAPS_FOUND`, routing `GAPS_FOUND` fixes via `approve-exec` or `dispatch-goal` once approved).
+Open your reply with `Verified against:` listing report paths, `.cache/e2e-media/` capture filenames, `git status --short`, critic round count, and short HEAD SHA, then present the gaps-first findings summary (`P0`/`P1`/`P2`) and merge/escalation verdict.
 
-Done when: `FINDINGS.md` and 100%-mapped `FIX-PROPOSALS.md` with binary pass/fail oracles are written under `.planning/ui-reviews/`, `git status --short` confirms zero tracked binary PNGs or video files, and the visual verdict is reported under `Verified against:`.
+Done when: Primary `1 -> N` + Zero-Hidden-Feature/Usability audit emits 8-code `FINDINGS.md` and 100%-mapped `FIX-PROPOSALS.md`, `git status --short` confirms zero tracked binaries, max-2 critic / `0 P0 / 0 P1` merge status is stated, and evidence appears under `Verified against:`.
 ```

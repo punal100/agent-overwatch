@@ -1,30 +1,28 @@
-# goal-plan — Plan-Only GSD Research & Planning
+# goal-plan — Plan-Only GSD Research, Spec, Discussion & Plan Check
 
-**When to use:** Researching, specifying, and pre-planning upcoming phases or a parallel milestone inside an isolated GSD workstream (edit only Line 2 `Target:` and `Workstream:`) strictly for planning artifacts in a T3 Code thread (recommended harness: `antigravity` or `opencode` with explicit `modelSelection` from `.agents/local/models.json` or global `~/.agents/models.json`).
+**When to use:** Running a strict plan-only `@opengsd/gsd-core` pass invoking `/gsd-spec-phase` -> `/gsd-discuss-phase` -> `/gsd-plan-phase` -> `gsd-plan-checker` (Dimensions `7`/`7b`/`11`) with zero implementation edits and `skip_discuss: false` (edit only Line 2).
 
 ```text
-/goal # Mission — Research & Patch-Ready Planning Only
-Target: [PHASES_OR_MILESTONE] | Workstream: [none | workstream-name]
+/goal # Mission -- Plan-Only GSD Spec, Discuss & Plan Check
+Phase / Scope: [PHASE_OR_SCOPE] | Workstream: [WS_OR_MAIN]
 
-Produce plan-checked `CONTEXT.md`, `RESEARCH.md`, `PLAN.md`, and (for UI) `UI-SPEC.md` + refs for Line-2 target. Follow `AGENTS.md` Layer-1 rules (3-tier research, parallel `/gsd-workstreams`, Thin-Coordinator, atomic commits, `W019`, `EXTERNAL`/deferrals, secrets) and `.agents/local/checklist.md`. Keep strictly plan-only -- reserve code edits, builds, tests, servers, and `/gsd-execute-phase`/`/gsd-autonomous` for execution goals.
+Produce verified, plan-checked `SPEC.md`, `CONTEXT.md`, `RESEARCH.md`, and `PLAN.md` for the Line-2 phase/scope inside the Line-2 workstream with strictly zero implementation edits. Follow repo `AGENTS.md`, `gsd-local-orchestrator`, and `.agents/local/checklist.md`.
 
-# Step 0 — Workstream, Resume & Dirty-Tree Guard
-- Cold resume from `.planning/STATE.md` (or stream `STATE.md`) + `git log --oneline -15`; read `.agents/local/{checklist.md,models.json}` via root pointer; scratch in `.cache/`.
-- **Dirty-Tree Guard:** On dirty tree, fresh RO Verifier audits/commits/reverts carried-over files first. `1` writer/worktree; rerun garbled subagents.
-- If Line 2 names a stream, pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY`, write solely under `.planning/workstreams/`, pass space-form `--ws` to every GSD call (flat `.planning/`, `PROJECT.md`, `active-workstream`, sibling streams read-only; disjoint phase band; stream `config.json`). If `none`, omit `--ws`; active reqs = live `.planning/REQUIREMENTS.md` (else `.planning/milestones/`).
-- Split oversized phases (`/gsd-mvp-phase` + `--chunked`); run `/gsd-plan-phase` (`--research`, `--reviews`, `--gaps`), separating researcher, planner, checker.
+# Step 0 -- Resume, Pinning & Plan-Only Boundary
+- Cold resume from stream `STATE.md` (or `.planning/STATE.md`) + `git log --oneline -15`; read `.agents/local/{checklist.md,models.json}` via root repo pointer in worktrees; keep scratch inside `.cache/`.
+- Pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` + space-form `--ws` when Line 2 names a workstream (keep root `.planning/{PROJECT.md,STATE.md,config.json}`, `.planning/active-workstream`, and sibling streams read-only).
+- Keep all production source files, builds, test runs, and `/gsd-execute-phase` strictly out of scope for this plan-only goal; confirm `workflow.skip_discuss: false` in `.planning/config.json`.
 
-# Per-Phase Planning Loop
-For each targeted incomplete phase in order:
-1. Reconcile `ROADMAP.md`, active reqs, `STATE.md`, artifacts, source, research; verify disk paths & 6-Point Drift/`W019` (`NN-slug`, h1-h3 window, clean `gsd-tools.cjs`: `state.validate --strict` checking `valid === true` + `scope === "complete"`, `validate consistency`/`health`, `check verify-failure-directions`, `audit-open`, `init manager`; deferrals via `audit-open acknowledge --category ... --milestone ...` + target flag).
-2. Refresh `RESEARCH.md` via 3-tier research (`Context7`/`ctx7` -> docs -> `websearch`) + `gsd-phase-researcher`; verify reference repos against official docs.
-3. Author `CONTEXT.md` + patch-ready `PLAN.md` (target files, anchors, types/contracts, logic, verify cmds + `fails_when` + binary evidence, YAML `status:` `VERIFICATION.md`, rollback points, overlap risks, honest `EXTERNAL` rows).
-4. **UI Phases:** `ui-ux-pro-max`, `frontend-design`, `webapp-testing`; tokens + Tailwind v4 (`@theme inline`)/shadcn (`components/ui/`); `UI-SPEC.md`; Image Gen/Edit refs solely for new/changed surfaces (prototype = layout; generated = visual target); embed Playwright diff steps.
-5. Loop `gsd-plan-checker` to zero gaps (`/gsd-plan-phase --gaps` plan-only); **2-Fail Breaker** after 2-3 failures via fresh Planner.
-6. Commit planning files atomically per phase (`git add` explicit paths; clean `git status --short`; sibling streams untouched).
+# Step 1 -- Full Planning Pipeline (Zero Bypass)
+Split oversized phases via `/gsd-mvp-phase` + `--chunked` (`2-3` tasks per plan targeting `~50%` context). For each targeted phase in order:
+1. Reconcile `ROADMAP.md`, active `REQUIREMENTS.md`, `STATE.md`, and active `operator-words*.md` shards via compact read-only scouts (`<= 20`-line summaries).
+2. Run `/gsd-spec-phase` confirming ambiguity `<= 0.20` plus Step `5.5` edge-case probes and Step `5.6` must-NOT exclusions.
+3. Run `/gsd-discuss-phase` locking genuine `CONTEXT.md` (`D-NN` decisions, canonical refs, `## Deferred Ideas`) and `DISCUSSION-LOG.md`.
+4. Run `/gsd-plan-phase` (`--research`) using `Context7`/`ctx7` -> official docs -> `websearch` to author `RESEARCH.md` and patch-ready `PLAN.md` (target files, symbol anchors, live production wiring, permanent primary-runner/CI test coverage, falsifiable `fails_when` criteria, YAML `status:` verification plan, rollback points, and honest `EXTERNAL` rows).
+5. Run `gsd-plan-checker` enforcing Dimensions `7` (Context Compliance), `7b` (Scope Reduction), and `11` (Research Resolution) to zero blockers (max `3` bounded revision rounds; escalate locked clashes via `REVISION_CONFLICT`).
 
-# Deliverable & `goal_report`
-Report plans, `gsd-plan-checker` verdicts, critical path/parallelizable slices, and `EXTERNAL`/deferrals. Submit `goal_report` `complete` (`blocked` solely on external blockers).
+# Step 2 -- Validate, Commit & Report
+Run `state.validate --strict` (`valid === true && scope === "complete"`), `validate consistency`, `validate health`, and `check verify-failure-directions` (`fails_when`). Commit planning files atomically per phase (`git add` explicit paths, zero source changes, clean `git status --short`), and submit `goal_report` `complete` with `gsd-plan-checker` verdicts and critical-path slice order.
 
-Done when: phases have committed `CONTEXT.md`, `RESEARCH.md`, `UI-SPEC.md`/refs, `fails_when`-complete `PLAN.md`, `state.validate --strict` (`valid === true` + `scope === "complete"`), passing `gsd-plan-checker`, clean `git status --short`, sibling streams untouched, and `goal_report` submitted.
+Done when: committed `SPEC.md`, `CONTEXT.md`, `RESEARCH.md`, and `fails_when`-complete `PLAN.md` pass `gsd-plan-checker` (Dims `7`/`7b`/`11`) and `state.validate --strict` (`valid === true && scope === "complete"`) with zero source edits, `skip_discuss: false`, and `goal_report` submitted.
 ```

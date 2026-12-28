@@ -1834,7 +1834,7 @@ test("v1.3.10 active docs, workflows, and prompts carry zero positional Prompt 1
   const roots = ["docs", "orchestrator", "harness", "examples"];
   const isExcluded = (rel) => {
     if (/(?:^|\/)(?:archives?|operator-words-archive|__fixtures__|fixtures?)(?:\/|$)/i.test(rel)) return true;
-    if (rel === "docs/reference/requirements/operator-words.md") return true;
+    if (/^docs\/reference\/requirements\/operator-words(?:-[a-z0-9-]+)?\.md$/.test(rel)) return true;
     const releaseMatch = rel.match(/^docs\/releases\/v(\d+)\.(\d+)\.(\d+)\.md$/);
     if (releaseMatch) {
       const [major, minor, patch] = releaseMatch.slice(1).map(Number);

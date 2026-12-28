@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-28
+
+Full release notes: [`docs/releases/v1.6.0.md`](docs/releases/v1.6.0.md)
+
+### Added
+- **Tracks 0-10 Systemic Companion Kit Hardening & `39`-Check Deterministic Auditor (`gsd-companion/scripts/build-and-check.mjs`, `tests/v160-remediation-tracks.test.mjs`):** Expands `build-and-check.mjs` from `27` to `39` checks (`#28`-`#39`: `anti-parrot-saved-info-errors`, `skip-discuss-true-hits`, `hardcoded-env-hits`, `legacy-web-skills-path-hits`, `starter-template-schema-errors`, `local-skill-goal-errors`, `gsd-lifecycle-coverage-errors`, `anti-livelock-media-errors`, `authentic-e2e-standard-errors`, `fitment-audit-coverage-errors`, `session-cap-governance-errors`, `dropin-e2e-nitpick-kit-errors`), backed by a real `mkdtempSync` RED/GREEN positive-control test suite (`tests/v160-remediation-tracks.test.mjs`).
+- **2 Local Skills & 4-Doc Drop-In Testing/Verification Pack (`gsd-companion/local-skill/`, `gsd-companion/templates/testing-and-verification/`):** Adds `local-skill/gsd-local-orchestrator/` (`SKILL.md` + `8` co-located column-0 `/goal ` templates `<= 3,500` chars), `local-skill/gsd-e2e-human-verifier/` (`SKILL.md` + `references/human-e2e-and-nitpick-oracles.md` enforcing visible-cursor human-like E2E, `naturalWidth > 0`, local `.cache/e2e-media/`, and 10-method micro-UX nitpick Binary Oracles including theme-switch shift `<= 1px` / `CLS === 0`, button overflow `scrollWidth <= clientWidth`, typography ceilings, and navigation click-depth ergonomics), and the generic 4-doc drop-in `templates/testing-and-verification/` suite (`README.md`, `run-iterative-human-e2e-and-gsd-triage.md`, `ui-ux-nitpick-and-requirements-audit.md`, `operator-word-verification-methods.md`).
+- **Generic Starter Templates, Opt-In `profiles/` & `sessionCaps` Frontier Governance (`gsd-companion/templates/`):** Adds starter `checklist.md` (`<= 6,144 B`), `models.json` (`bulkVariantPolicy: "max"`, `sessionCaps.maxActiveFrontierSessions: 1`), `planning-config.json` (`skip_discuss: false`, native live-probing keys enabled), and opt-in `templates/profiles/` (`web-ui-e2e.md`, `repo-gates-and-docs.md`, `remote-compute-fleet.md`) with zero hardcoded hardware, remote-host, or stack assumptions across core generic surfaces (`hardcoded-env-hits: 0`).
+- **5 New Two-Surface Prompts (`31` Total = `22` Web / `9` T3, All `<= 3,500` Chars) (`gsd-companion/prompts/`):** Adds Web prompts `e2e-probe-triage`, `req-reconstruct`, and `codebase-fitment-audit` plus T3 `/goal` prompts `goal-e2e-triage` and `goal-fitment-audit`, compiling deterministically into `INDEX.md`, `ALL-WEB-PROMPTS.md`, and `ALL-T3-GOALS.md`.
+- **Forensic Post-Mortem Governance Corpus & Verbatim Shards (`docs/research/2026-12-28-9h-unattended-gsd-postmortem-audit.md`, `docs/reference/cause-effect-and-operator-words-matrix.md`, `docs/reference/operator-words-compliance-ledger.md`, `docs/reference/requirements/operator-words-part-3.md`, `docs/reference/requirements/operator-words-recovered-part-{1,2,3}.md`):** Ships Deep Audit v6, the 16-column Cause-Effect Matrix (`CE-01`..`CE-35`), the 12-column Operator-Words Compliance Ledger (`87` entries), `3` recovered `O-P31`..`O-P53` active shards (`35` directives), and active `operator-words-part-3.md` recording redacted verbatim `P49`-`P51` (`< 14 KB`, pure 7-bit ASCII, `0` leaks).
+
+### Changed
+- **Anti-Parroting #1 Saved Info Mandate & `gsd-companion/skills/` Migration (`gsd-companion/skills/`):** Restores anti-parroting, live-file reality-checking, web-search verification, active countering/pushback, gaps-first reporting, and anti-fabrication boundaries inside `<= 650`-char Gemini Saved Info entries (`INSTRUCTIONS-FOR-GEMINI.md`), migrates standalone Web skills into `gsd-companion/skills/` with 1-hop `references/` (`legacy-web-skills-path-hits: 0`), refreshes `DO-AND-DONT.md` and `gdrive-project-schema.md`, and maintains `61/61` SHA-256 parity with `agent-harness/`.
+- **v1.6.0 Release Metadata & Tests (`package.json`, `.agent-harness.json`, `README.md`, `docs/README.md`, `docs/research/README.md`, `docs/releases/v1.6.0.md`, `docs/reference/maintainer-coding-standard.md`, `docs/reference/cli/installer-and-lifecycle.md`, `harness/templates/AGENTS*.md`, `examples/theo-t3-recommended/AGENTS.md`, `scripts/verify-release.mjs`, `tests/*.test.mjs`):** Bumps live version metadata and managed markers to `1.6.0`, extends `verify-release.mjs` and release test suites for `v1.6.0` invariants, and keeps all historical release notes and test suites passing intact.
+
 ## [1.5.3] - 2026-12-28
 
 Full release notes: [`docs/releases/v1.5.3.md`](docs/releases/v1.5.3.md)
@@ -486,7 +501,8 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.5.3...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.6.0
 [1.5.3]: https://github.com/punal100/agent-overwatch/releases/tag/v1.5.3
 [1.5.2]: https://github.com/punal100/agent-overwatch/releases/tag/v1.5.2
 [1.5.1]: https://github.com/punal100/agent-overwatch/releases/tag/v1.5.1

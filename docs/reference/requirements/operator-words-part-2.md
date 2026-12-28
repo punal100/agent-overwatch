@@ -1,15 +1,18 @@
 # Operator words -- verbatim (active part 2)
 
-Rank-1 authority continuation shard for [`operator-words.md`](operator-words.md) (`P31`-`P42`). Active shards roll to a new active part (`operator-words-part-3.md`, ...) around `14 KB`; entries move into `operator-words-archive/` strictly on explicit operator command (zero automatic archiving). Whenever active operator words change, commit atomically and mirror single-flight to Google Drive `docs/reference/requirements/` in the same turn.
+Rank-1 authority continuation shard for [`operator-words.md`](operator-words.md) (`P31`-`P48`). Active shards roll to a new active part (`operator-words-part-3.md`, ...) around `14 KB`; entries move into `operator-words-archive/` strictly on explicit operator command (zero automatic archiving). Whenever active operator words change, commit atomically and mirror single-flight to Google Drive `docs/reference/requirements/` in the same turn.
 
-Redaction note: personal names, private project names (`<PROJECT_A>`, `<PROJECT_B>`), local paths (`<REPO_DOCS>`, `<OPERATOR_PROMPT_ARCHIVE>`, `<LOCAL_GSD_CORE>`, `<TEMP_GSD_CORE>`, `<STAGING_PROMPTS>`, `<CHAT_LOGS>`), Google Drive URLs (`<DRIVE_URL>`, `<DRIVE_RESEARCH_URL>`), and search-wrapper vendor names (`<WEBSEARCH_WRAPPER>`) are redacted for public privacy while preserving operator wording verbatim.
+Redaction note: personal names, private project names (`<PROJECT_A>`, `<PROJECT_B>`), local paths (`<REPO_DOCS>`, `<OPERATOR_PROMPT_ARCHIVE>`, `<LOCAL_GSD_CORE>`, `<TEMP_GSD_CORE>`, `<STAGING_PROMPTS>`, `<CHAT_LOGS>`), Google Drive URLs (`<DRIVE_URL>`, `<DRIVE_RESEARCH_URL>`, `<DRIVE_POSTMORTEM_FOLDER>`, `<DRIVE_OPERATOR_WORDS_FOLDER>`), and search-wrapper vendor names (`<WEBSEARCH_WRAPPER>`) are redacted for public privacy while preserving operator wording verbatim.
 
 ## Active shards
 
 | Shard | Entries | Status |
 | --- | --- | --- |
 | [`operator-words.md`](operator-words.md) | `P03`-`P30` | Active |
-| `operator-words-part-2.md` (this file) | `P31`-`P42` | Active (current append target) |
+| `operator-words-part-2.md` (this file) | `P31`-`P48` | Active (current append target) |
+| [`operator-words-recovered-part-1.md`](operator-words-recovered-part-1.md) | `O-P31`-`O-P35` (`9` entries) | Active (recovered `feat/v1.5.0`) |
+| [`operator-words-recovered-part-2.md`](operator-words-recovered-part-2.md) | `O-P36`-`O-P43` (`12` entries) | Active (recovered `feat/v1.5.0`) |
+| [`operator-words-recovered-part-3.md`](operator-words-recovered-part-3.md) | `O-P44`-`O-P53` (`14` entries) | Active (recovered `feat/v1.5.0`) |
 
 ---
 
@@ -102,4 +105,50 @@ add a test-cache-audit prompt to audit ungraduated .cache/ test/proof scripts (6
 
 ```text
 v1.5.3
+```
+
+### P43 (2026-12-28) -- 9+ hour unattended GSD failure post-mortem item-by-item (Gemini memory, Web skills/tools, GSD planning & fast/quick + local /goal templates, AGENTS.md, checklist, anti-parroting & operator-words audit)
+
+```text
+<DRIVE_POSTMORTEM_FOLDER>
+<CHAT_LOGS> latest 4-6 chat transcript
+i have noticed Major Failures in 9+ Hours unattended work, Horrible
+both project were supposed to be completed in 6 Hours but they did not complete and fully drifted off and ignored majority of the Tasks, this happens when GSD phase Planning is not properly enforced, this happens because planning is not done, just one shotting in single turn plan+execution
+lack of gsd features such as gsd-fast and gsd-quick, mentioned in web skills and no / goal creation templates in local that can be used, very horrible
+and most importantly i felt like the web session is just parroting my words, instead of cross checking them, this issue i pointed out earlier operator words, in fact Majority of my operator words i said for this agent-overwatch repo is not respected, please pull local copy of it first <DRIVE_OPERATOR_WORDS_FOLDER>
+lets do a post mortem item by item, gemini memory, web session skills and tools, gsd, agents.md and checklist
+then commit the audit in proper manner
+```
+
+### P44 (2026-12-28) -- Sync Audit to Google Drive & Upgrade to Audit v2 (Missing /gsd-discuss-phase Root Cause & Chasing-the-Impossible Failures From Latest Docs Commits)
+
+```text
+sync to gdrive this massive audit, all this drifting happened because gsd discuss did not happen, actual requirements were not properly discussed and every sessions drifted away and started chasing the impossible, which i mentioned in the latest docs commits of both projects, check them
+this is audit v2
+```
+
+### P45 (2026-12-28) -- Upgrade to Audit v3 (Iterative Self-Navigation & Live Probing -> 3-Tier GSD Routing, Systematic GSD-Core Non-Utilization Across T3 & Web, and Web Fabrication)
+
+```text
+v3 audit, i once again committed docs this time for iterative self navigation and probing for verifying and finding issues then passing improvement/diagnosis via gsd methods discuss for phase and quick while fast for simple change
+the Main issues are GSD-core is not utilized by both t3 Sessions and web session, and web session outright fabricates things instead of following the GSD methods in web at least
+you get the issue
+```
+
+### P46 (2026-12-28) -- Upgrade to Audit v4 (<PROJECT_A> Iterative E2E Breakthroughs, Primary 1-N Ordering, Zero-Hidden-Feature Gate, Docs Anti-Entropy & Remaining Wiring Gaps)
+
+```text
+do audit v4 for <PROJECT_A>, new doc files committed about much better e2e iterative usage
+```
+
+### P47 (2026-12-28) -- Deep Audit v5 Across Both Projects, Structured 10-20 Column Cause-Effect/Research/Operator-Words Reference Matrices in docs/reference/, & Strict Zero-Private-Info / Zero-Commit-Mention Hygiene
+
+```text
+do deep audit 5 across both <PROJECT_A> and <PROJECT_B> latest commits, also create a comprehensive 10-20 column cause-effect, online research, and operator-words compliance reference matrix in docs/reference/ covering every issue and operator directive (done earlier, removed/regressed, already here now, followed or why not, mechanical fix), and keep zero private info, zero domain fingerprints, and zero private commit mentions across all public docs
+```
+
+### P48 (2026-12-28) -- Go-ahead to implement Tracks 0-9 strictly per docs/reference/, zero hardcoded GPU/VM/project specifics (generic Web + starter templates), and #1 anti-parroting/reality-checking/web-search/countering Gemini memory mandate
+
+```text
+check the latest supervision transcripts in <CHAT_LOGS> and proceed -- you have my go-ahead to implement strictly following docs/reference/ across Tracks 0-9. Keep zero hardcoded GPU, VM, or project specifics: keep the Web supervisor plane completely generic and ship reusable starter project templates for easy initialization across any repository. Make anti-parroting, reality-checking against live state, web-searching claims, and actively countering/pushing back on wrong premises the #1 standing mandate in Gemini memory.
 ```

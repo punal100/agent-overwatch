@@ -15,7 +15,7 @@ const MAX_SKILL_REFERENCE_LINES = 120;
 const MAX_SKILL_REFERENCE_BYTES = 8192;
 const MAX_GLOBAL_SKILL_LINES = 150;
 const MAX_GLOBAL_SKILL_BYTES = 6144;
-const CURRENT_RELEASE_VERSION = "1.5.3";
+const CURRENT_RELEASE_VERSION = "1.6.0";
 const V1310_RELEASE_DOC_REL = "docs/releases/v1.3.10.md";
 const V1310_PROMPT_GUIDE_REL = "docs/how-to/operator-prompting-guide.md";
 const V1310_TEST_SUITE_REL = "tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs";
@@ -35,6 +35,8 @@ const V151_RELEASE_DOC_REL = "docs/releases/v1.5.1.md";
 const V152_RELEASE_DOC_REL = "docs/releases/v1.5.2.md";
 const V153_RELEASE_DOC_REL = "docs/releases/v1.5.3.md";
 const V150_TEST_SUITE_REL = "tests/v150-gsd-companion.test.mjs";
+const V160_RELEASE_DOC_REL = "docs/releases/v1.6.0.md";
+const V160_TEST_SUITE_REL = "tests/v160-remediation-tracks.test.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
@@ -702,9 +704,24 @@ export function verifyReleaseIntegrity({
       [V152_RELEASE_DOC_REL, "v1.5.2 curated release notes"],
       [V153_RELEASE_DOC_REL, "v1.5.3 curated release notes"],
       [V150_TEST_SUITE_REL, "v1.5.3 GSD companion test suite"],
+      [V160_RELEASE_DOC_REL, "v1.6.0 curated release notes"],
+      [V160_TEST_SUITE_REL, "v1.6.0 remediation tracks test suite"],
       ["docs/reference/maintainer-coding-standard.md", "v1.5.1 repository maintainer coding standard"],
-      ["gsd-companion/DO-AND-DONT.md", "v1.5.1 GSD companion playbook"],
       ["docs/reference/requirements/operator-words-part-2.md", "v1.5.1 active operator-words part 2 shard"],
+      ["docs/reference/requirements/operator-words-part-3.md", "v1.6.0 active operator-words part 3 shard"],
+      ["docs/reference/cause-effect-and-operator-words-matrix.md", "v1.6.0 cause-effect and operator-words matrix"],
+      ["docs/reference/operator-words-compliance-ledger.md", "v1.6.0 operator-words compliance ledger"],
+      ["docs/research/2026-12-28-9h-unattended-gsd-postmortem-audit.md", "v1.6.0 unattended GSD post-mortem audit"],
+      ["gsd-companion/DO-AND-DONT.md", "v1.5.1 GSD companion playbook"],
+      ["gsd-companion/skills/INSTRUCTIONS-FOR-GEMINI.md", "v1.6.0 Gemini Saved Info instructions"],
+      ["gsd-companion/local-skill/gsd-local-orchestrator/SKILL.md", "v1.6.0 local orchestrator skill"],
+      ["gsd-companion/local-skill/gsd-e2e-human-verifier/SKILL.md", "v1.6.0 local E2E human verifier skill"],
+      ["gsd-companion/templates/testing-and-verification/README.md", "v1.6.0 drop-in testing and verification pack"],
+      ["gsd-companion/prompts/web/e2e-probe-triage.md", "v1.6.0 e2e-probe-triage Web prompt"],
+      ["gsd-companion/prompts/web/req-reconstruct.md", "v1.6.0 req-reconstruct Web prompt"],
+      ["gsd-companion/prompts/web/codebase-fitment-audit.md", "v1.6.0 codebase-fitment-audit Web prompt"],
+      ["gsd-companion/prompts/t3/goal-e2e-triage.md", "v1.6.0 goal-e2e-triage T3 prompt"],
+      ["gsd-companion/prompts/t3/goal-fitment-audit.md", "v1.6.0 goal-fitment-audit T3 prompt"],
       ["gsd-companion/prompts/web/test-cache-audit.md", "v1.5.3 test-cache-audit Web prompt"],
       ["gsd-companion/prompts/web/fresh-pc-readiness.md", "v1.5.3 fresh-pc-readiness Web prompt"],
       ["gsd-companion/prompts/web/code-cleanup.md", "v1.5.3 code-cleanup Web prompt"],
@@ -720,6 +737,43 @@ export function verifyReleaseIntegrity({
     ]) {
       if (!fs.existsSync(path.join(repoRoot, rel))) {
         errors.push(`Missing ${label} at "${rel}".`);
+      }
+    }
+    const v160ReleasePath = path.join(repoRoot, V160_RELEASE_DOC_REL);
+    if (fs.existsSync(v160ReleasePath)) {
+      const notes = fs.readFileSync(v160ReleasePath, "utf8");
+      for (const requiredSection of [
+        "## Release Highlights",
+        "## Install & Quickstart",
+        "## Architecture & Subsystem Notes",
+        "## Safety, Governance & Invariants",
+        "## Compatibility & Verification Matrix",
+      ]) {
+        if (!notes.includes(requiredSection)) {
+          errors.push(`${V160_RELEASE_DOC_REL} missing required section "${requiredSection}".`);
+        }
+      }
+      for (const token of [
+        "anti-parrot-saved-info-errors",
+        "hardcoded-env-hits",
+        "authentic-e2e-standard-errors",
+        "fitment-audit-coverage-errors",
+        "session-cap-governance-errors",
+        "dropin-e2e-nitpick-kit-errors",
+        "gsd-companion/skills/INSTRUCTIONS-FOR-GEMINI.md",
+        "gsd-companion/local-skill/gsd-local-orchestrator/SKILL.md",
+        "gsd-companion/local-skill/gsd-e2e-human-verifier/SKILL.md",
+        "gsd-companion/templates/testing-and-verification/README.md",
+        "gsd-companion/prompts/web/codebase-fitment-audit.md",
+        "gsd-companion/prompts/t3/goal-fitment-audit.md",
+        "docs/reference/cause-effect-and-operator-words-matrix.md",
+        "docs/reference/operator-words-compliance-ledger.md",
+        "operator-words-part-3.md",
+        "P43",
+        "P51",
+        "verify-release.mjs --tag v1.6.0 --allow-untagged",
+      ]) {
+        if (!notes.includes(token)) errors.push(`${V160_RELEASE_DOC_REL} missing required token "${token}".`);
       }
     }
     const v153ReleasePath = path.join(repoRoot, V153_RELEASE_DOC_REL);
@@ -848,6 +902,14 @@ export function verifyReleaseIntegrity({
     }
     if (!pkg.scripts || typeof pkg.scripts.test !== "string" || !pkg.scripts.test.includes(V150_TEST_SUITE_REL)) {
       errors.push(`package.json scripts.test must include "${V150_TEST_SUITE_REL}".`);
+    }
+    const v160TestPath = path.join(repoRoot, V160_TEST_SUITE_REL);
+    if (fs.existsSync(v160TestPath)) {
+      const suite = fs.readFileSync(v160TestPath, "utf8");
+      if (!suite.includes('from "node:test"')) errors.push(`${V160_TEST_SUITE_REL} must be a node:test suite.`);
+    }
+    if (!pkg.scripts || typeof pkg.scripts.test !== "string" || !pkg.scripts.test.includes(V160_TEST_SUITE_REL)) {
+      errors.push(`package.json scripts.test must include "${V160_TEST_SUITE_REL}".`);
     }
   }
 

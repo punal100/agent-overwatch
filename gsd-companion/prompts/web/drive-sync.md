@@ -1,25 +1,23 @@
 # drive-sync — GSD-Aligned Google Drive Mirror & Parity Check
 
-**When to use:** Mirroring `.planning/`, multi-part active `docs/reference/requirements/` (`operator-words*.md`), evergreen `docs/research/`, and run `results/` to the canonical Google Drive project tree in single-flight additive mode (edit only Line 2 `Scope:` to `all`, `planning`, `research`, `requirements`, or `results`).
+**When to use:** Running a single-flight additive Google Drive mirror with `3x` bounded backoff retry on contention, explicit contention warning, canonical `_AI/` or per-project layout, and `rclone check --one-way --size-only` (`0` diffs) verification (edit only Line 2).
 
 ```text
 @drive-research-sync
-Scope: [all | planning | research | requirements | results]
+Scope: [DOCS_RESEARCH_REQUIREMENTS_OR_ALL]
 
-Assume the active locked project and align every destination path under its Google Drive mirror with `Drive _AI/gdrive-project-schema.md` for the Line-2 scope, batching transfer and parity steps into minimal compound Windows PowerShell 5.1 commands to preserve Web tool-call budget. On a tool-call cap, emit an exact mutation ledger of already-executed copies and parity checks.
+Assume the active locked project and follow the bundled Drive sync skill (`references/rclone-sync-protocol.md` for pacing flags, excludes, and cross-platform scripts) and `Drive _AI/gdrive-project-schema.md` for the Line-2 scope. Batch transfers and parity checks cleanly; emit an exact mutation ledger on any tool-call cap.
 
-Single-Flight Additive Procedure (Windows PowerShell 5.1):
-1. **Pre-flight single-flight gate:** Check `(Get-Process rclone -ErrorAction SilentlyContinue).Count`. Proceed solely when count equals `0`.
-2. **Additive copy with Drive pacing flags:** Run `rclone copy` using `--drive-pacer-min-sleep 100ms --tpslimit=8 --drive-stop-on-upload-limit`, excluding `.env`, `.env.*`, `*.key`, `*.pem`, `node_modules/**`, `.cache/**`, plus `/decisions/**` and `/releases/**` on code-side doc syncs so operator-authored Drive decision and release memos remain untouched. Keep every transfer strictly additive (`rclone copy` only) so existing Drive history remains intact:
-   - Mirror `.planning/` to the project's Drive `planning/` folder when scope includes `planning` or `all`.
-   - Mirror `docs/reference/requirements/` (multi-part active `operator-words*.md` shards rolled around `14 KB` plus operator-explicit-only `operator-words-archive/`) to the project's Drive `docs/reference/requirements/` folder when scope includes `requirements` or `all`.
-   - Mirror `docs/research/` to the project's Drive `docs/research/` folder (evergreen, permanently retained) when scope includes `research` or `all`.
-   - For any run bundle copied into a Drive `results/` run folder when scope includes `results` or `all`, copy all payload artifacts first, then write and copy `_COMPLETE.json` LAST as the atomic readiness marker.
-3. **Update project card:** Refresh the project's Drive `INDEX.md` with current branch, short HEAD SHA, active milestone, and UTC sync timestamp.
-4. **One-way parity check:** Run `rclone check --one-way --size-only` for every copied local-to-Drive tree pair in the same compound call and confirm exit code `0` (`0` differences).
-5. **Post-flight single-flight gate:** Confirm `(Get-Process rclone -ErrorAction SilentlyContinue).Count -eq 0`.
+Single-Flight Bounded-Retry Additive Procedure:
+1. **Pre-flight contention check (`3x` bounded backoff retry):** Count active `rclone` processes before transferring. When another `rclone` process is active, wait with up to **`3` bounded backoff retries (`10s`, `20s`, `40s`)**. If contention persists after all `3` retries, exit non-zero, emit an explicit contention warning, and report `DEFERRED_CONTENTION` immediately (zero silent skips and zero false completion claims).
+2. **Additive copy with skill pacing & excludes:** Run strictly additive `rclone copy` using the skill's Drive pacing flags and standard security/scratch/memo excludes (protecting `.env*`, keys, `node_modules/**`, `.cache/**`, plus `/decisions/**` and `/releases/**` on code-side doc syncs):
+   - Mirror `.planning/` -> Drive `planning/` when scope includes `planning` or `all`.
+   - Mirror `docs/reference/requirements/` (active `< 14 KB` `operator-words*.md` shards + operator-explicit-only `operator-words-archive/`) -> Drive `docs/reference/requirements/` when scope includes `requirements` or `all`.
+   - Mirror evergreen `docs/research/` -> Drive `docs/research/` when scope includes `research`, `docs`, or `all`.
+   - For any `results/` run bundle (including archived E2E media bundles copied from local `.cache/e2e-media/`), copy all payload files first and copy `_COMPLETE.json` strictly LAST as the atomic readiness marker.
+3. **Refresh `INDEX.md` & verify `0` diffs:** Update Drive `INDEX.md` (`<= 40` lines: branch, short HEAD SHA, milestone, UTC timestamp), run `rclone check --one-way --size-only` on every copied local-to-Drive pair confirming `0` diffs (exit `0`), and confirm post-flight active `rclone` count equals `0`.
 
-Open your reply with `Verified against:` listing remote paths, rclone exit codes, and short HEAD SHA, then report copied directories, file counts, parity check exit codes, and `_COMPLETE.json` status.
+Open your reply with `Verified against:` listing local and remote paths, retry count, `rclone copy`/`check` exit codes, post-flight `rclone` count, and short HEAD SHA, then report copied trees, file counts, `_COMPLETE.json` status, or explicit `DEFERRED_CONTENTION` details.
 
-Done when: all requested trees (including `docs/reference/requirements/` when in scope) match `Drive _AI/gdrive-project-schema.md`, `rclone check --one-way --size-only` exits `0` for every tree, `_COMPLETE.json` is confirmed last for any `results/` upload, post-flight `rclone` count equals `0`, and results are reported under `Verified against:`.
+Done when: single-flight bounded-retry (`10s`/`20s`/`40s`) copy completes (or warns `DEFERRED_CONTENTION`), every synced pair passes `rclone check --one-way --size-only` (`0` diffs), `_COMPLETE.json` lands last for `results/`, post-flight `rclone` count is `0`, and results appear under `Verified against:`.
 ```

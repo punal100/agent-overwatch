@@ -1,25 +1,24 @@
 # truth-ro — Strict Read-Only Ground-Truth Inventory
 
-**When to use:** Pure 1-click read-only 5-section ground-truth inventory across bugs/gaps, `.planning/` + active `operator-words*.md` shards, T3 fleet/GPUs, docs/tests/Drive parity, and `EXTERNAL` gates while holding all edits, T3 launches, and Drive writes until approved.
+**When to use:** Pure 1-click skeptical read-only ground-truth audit across `operator-words*.md` compliance, live production wiring, unwired gates, stale receipts, native GSD probing config, `EXTERNAL` honesty, and dropped action items while holding all mutations until approved.
 
 ```text
 @gsd-t3-cockpit @drive-research-sync
 
-Assume the active locked project and its Google Drive mirror.
-Keep this turn strictly read-only: hold all repository edits, T3 steers or thread launches, queue mutations, and Google Drive writes until explicit operator approval.
+Assume the active locked project and Drive mirror. Keep this turn strictly read-only: hold all repo edits, T3 steers/launches, queue mutations, and Drive writes until approved.
 
-Run 1-2 batched Windows PowerShell 5.1 read-only calls via `run_command`, keeping bulk reads and raw logs summarized in `<= 20` lines via Thin-Coordinator isolation, to inspect:
-1. Git, repo rules & verification artifacts: `git branch --show-current`, `git status --short`, `git log --oneline -15`, `git worktree list`, `AGENTS.md`, gitignored `.agents/local/checklist.md`, and latest test/verification summaries on disk (including valid YAML `status:` on `VERIFICATION.md`).
-2. GSD & operator requirements: `.planning/STATE.md`, `.planning/ROADMAP.md`, `.planning/workstreams/`, active requirement source (live `.planning/REQUIREMENTS.md` when present, else archived milestone requirements), active `docs/reference/requirements/operator-words*.md` shards when present, and `gsd-tools.cjs` (`state.validate --strict` verifying BOTH `valid === true` AND `scope === "complete"`, `validate consistency`, `validate health`, `audit-open`, `init manager`).
-3. T3 fleet, queues & remote GPUs: active and completed/rotated T3 threads by full untruncated ID, user-owned T3 threads for unrecorded operator directives, `t3_queue` items, worktree state, and when active one batched `ssh` probe per host alias for `nvidia-smi` SM%/live compute PIDs, all `/tmp/*gpu*.lock` files, disk space, and live workers.
-4. Docs, research & read-only Drive parity: canonical docs, `docs/research/README.md`, and read-only `rclone check --one-way --size-only` solely when `(Get-Process rclone -ErrorAction SilentlyContinue).Count -eq 0`.
+Run 1-2 batched read-only shell commands via `run_command` (`<= 20`-line summaries) auditing live disk reality:
+1. Git, receipts & checklist: `git branch --show-current`, `git status --short`, `git log --oneline -15`, `git worktree list`, `AGENTS.md`, `.agents/local/checklist.md` (`<= 6 KB` freshness), and latest verification receipts (`receipt.headSha === HEAD`).
+2. `operator-words*.md` & GSD config: inspect active `docs/reference/requirements/operator-words*.md` shards (multi-part compliance), `.planning/{STATE.md,ROADMAP.md,config.json}` (`deep_verify`, `deep_verify_all_phases`, `live_dom_uat`, `ui_interaction_capture`, `skip_discuss: false`, `claude_md_assembly.mode: "link"`), `.planning/workstreams/`, active requirements, YAML `status:` on `VERIFICATION.md`, and `gsd-tools.cjs` (`state.validate --strict` checking `valid === true && scope === "complete"`, `validate consistency`/`health`, `audit-open`, `init manager`).
+3. Production wiring & meta-gates: run targeted `git grep` confirming claimed features reach real production entrypoints (zero test-only closure stubs), check whether every meta-gate and tracked `tests/*` suite runs in the primary runner and active CI triggers, and check prior-turn action items for silent drops.
+4. Fleet & read-only Drive parity: list active/completed T3 threads (full IDs), `t3_queue`, worktrees, and run read-only `rclone check --one-way --size-only` strictly when `rclone` count is `0`.
 
-Open your reply with `Verified against:` listing checked paths, commands, short HEAD SHA, full untruncated thread IDs, and rclone/SSH exit codes, then deliver this exact 5-section ground-truth inventory:
-1. **Verified Bugs, Regressions & Unwired Gaps:** Real runtime, wiring, test, or UI defects and unverified items first (downgrading hollow passes, mocked-only checks, ungraduated `.cache/` tests, or unwired `tests/*` suites to open gaps).
-2. **`.planning/` & `operator-words*.md` Coverage:** Validated vs open vs drifted requirements, `state.validate --strict` (`valid` + `scope`), YAML `status:` (`stale`/`human_needed` -> `/gsd-verify-work` vs `missing` -> `/gsd-execute-phase`), typed deferrals, and any unaddressed items across active `operator-words*.md` shards.
-3. **Active Fleet, Worktrees & GPU Health:** Active and completed/rotated T3 threads (full IDs), `t3_queue` items, worktree cleanliness, and remote GPU PIDs/locks/SSH status.
-4. **Docs, Tests & Drive Parity:** Test freshness, canonical doc and evergreen `docs/research/` coverage, and read-only Drive parity status.
-5. **Open `EXTERNAL` Gates & Recommended Next Actions:** Every open `EXTERNAL` row recording gate, reason, exact unblock command, and owner (reporting `software-complete; release blocked on EXTERNAL rows` when applicable) and prioritized next actions awaiting approval (`test-cache-audit`, `fresh-pc-readiness`, `code-cleanup`, or `approve-exec`).
+Open your reply with `Verified against:` listing checked paths, commands, short HEAD SHA, full thread IDs, and exit codes, then deliver this 5-section skeptical inventory:
+1. **Verified Failures, Regressions, Unwired Gates & Dropped Items (FIRST):** Runtime/wiring defects, unwired meta-gates/runners, stale receipts, hollow passes, and dropped prior-turn action items BEFORE wins.
+2. **`operator-words*.md` & `.planning/` Integrity:** Active shard compliance, `state.validate --strict` (`valid === true && scope === "complete"`), probing keys, YAML `status:`, and unaddressed directives.
+3. **Fleet, Worktrees & Queues:** Active/completed T3 threads (full IDs), `t3_queue`, retired worktrees/merged branches.
+4. **Docs, Tests & Drive Parity:** Green baseline, folder-wide doc freshness, evergreen `docs/research/`, and read-only Drive parity.
+5. **Honest `EXTERNAL` Gates & Next Actions:** Open `EXTERNAL` rows (gate, reason, unblock command, owner; `software-complete; release blocked on EXTERNAL rows` strictly when warranted) and next prompt IDs awaiting approval.
 
-Done when: all 5 ground-truth sections are verified from live repo, `AGENTS.md`, GSD (`valid` + `scope`), fleet/GPU PIDs, and Drive state with zero repo edits, zero T3 steers/launches, and zero Drive writes under `Verified against:`.
+Done when: all 5 skeptical read-only ground-truth sections are verified from live repo, `git grep`, GSD health, probing config, and Drive parity with zero mutations under `Verified against:`.
 ```
