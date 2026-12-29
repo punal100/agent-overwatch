@@ -15,7 +15,7 @@ const MAX_SKILL_REFERENCE_LINES = 120;
 const MAX_SKILL_REFERENCE_BYTES = 8192;
 const MAX_GLOBAL_SKILL_LINES = 150;
 const MAX_GLOBAL_SKILL_BYTES = 6144;
-const CURRENT_RELEASE_VERSION = "1.6.0";
+const CURRENT_RELEASE_VERSION = "1.6.1";
 const V1310_RELEASE_DOC_REL = "docs/releases/v1.3.10.md";
 const V1310_PROMPT_GUIDE_REL = "docs/how-to/operator-prompting-guide.md";
 const V1310_TEST_SUITE_REL = "tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs";
@@ -36,6 +36,7 @@ const V152_RELEASE_DOC_REL = "docs/releases/v1.5.2.md";
 const V153_RELEASE_DOC_REL = "docs/releases/v1.5.3.md";
 const V150_TEST_SUITE_REL = "tests/v150-gsd-companion.test.mjs";
 const V160_RELEASE_DOC_REL = "docs/releases/v1.6.0.md";
+const V161_RELEASE_DOC_REL = "docs/releases/v1.6.1.md";
 const V160_TEST_SUITE_REL = "tests/v160-remediation-tracks.test.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -705,6 +706,7 @@ export function verifyReleaseIntegrity({
       [V153_RELEASE_DOC_REL, "v1.5.3 curated release notes"],
       [V150_TEST_SUITE_REL, "v1.5.3 GSD companion test suite"],
       [V160_RELEASE_DOC_REL, "v1.6.0 curated release notes"],
+      [V161_RELEASE_DOC_REL, "v1.6.1 curated release notes"],
       [V160_TEST_SUITE_REL, "v1.6.0 remediation tracks test suite"],
       ["docs/reference/maintainer-coding-standard.md", "v1.5.1 repository maintainer coding standard"],
       ["docs/reference/requirements/operator-words-part-2.md", "v1.5.1 active operator-words part 2 shard"],
@@ -737,6 +739,41 @@ export function verifyReleaseIntegrity({
     ]) {
       if (!fs.existsSync(path.join(repoRoot, rel))) {
         errors.push(`Missing ${label} at "${rel}".`);
+      }
+    }
+    const v161ReleasePath = path.join(repoRoot, V161_RELEASE_DOC_REL);
+    if (fs.existsSync(v161ReleasePath)) {
+      const notes = fs.readFileSync(v161ReleasePath, "utf8");
+      for (const requiredSection of [
+        "## Release Highlights",
+        "## Install & Quickstart",
+        "## Architecture & Subsystem Notes",
+        "## Safety, Governance & Invariants",
+        "## Compatibility & Verification Matrix",
+      ]) {
+        if (!notes.includes(requiredSection)) {
+          errors.push(`${V161_RELEASE_DOC_REL} missing required section "${requiredSection}".`);
+        }
+      }
+      for (const token of [
+        "native-workflow-load-errors",
+        "checklist-split-and-cap-errors",
+        "e2e-breadth-and-guard-errors",
+        "native-agents-md-hygiene-errors",
+        "gsd-core-usage-accuracy-errors",
+        "commit-message-hygiene-errors",
+        "gsd-companion/local-skill/local-orchestrator/",
+        "gsd-companion/local-skill/e2e-human-verifier/",
+        "docs/reference/cause-effect-and-operator-words-matrix.md",
+        "docs/reference/operator-words-compliance-ledger.md",
+        "operator-words-part-3.md",
+        "P52",
+        "P55",
+        "P56",
+        "P57",
+        "verify-release.mjs --tag v1.6.1 --allow-untagged",
+      ]) {
+        if (!notes.includes(token)) errors.push(`${V161_RELEASE_DOC_REL} missing required token "${token}".`);
       }
     }
     const v160ReleasePath = path.join(repoRoot, V160_RELEASE_DOC_REL);

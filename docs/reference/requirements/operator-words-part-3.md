@@ -83,3 +83,9 @@ when we have `agent-overwatch`
 yes do it, this `agent-harness` was a typo i ment `agent-overwatch` only
 ```
 
+### P57 (2026-12-29 16:56 IST) -- `v1.6.1` Release, Global Local-Skill Sync, Drive Snapshot & Dual-Project Rollout Authorization
+
+```text
+yes do the 4 and also update both projects [managed projects]
+```
+

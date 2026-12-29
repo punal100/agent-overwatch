@@ -84,6 +84,7 @@ function createUntaggedReleaseRepo() {
     "docs/research/2026-12-28-9h-unattended-gsd-postmortem-audit.md",
     "docs/how-to/operator-prompting-guide.md",
     `docs/releases/v${PACKAGE_VERSION}.md`,
+    "docs/releases/v1.6.0.md",
     "docs/releases/v1.5.3.md",
     "docs/releases/v1.5.2.md",
     "docs/releases/v1.5.1.md",
@@ -130,7 +131,7 @@ function createUntaggedReleaseRepo() {
 }
 
 test("release integrity, SemVer tag parity, 100% CLI/config documentation coverage, and tracked-tree privacy pass", () => {
-  assert.equal(PACKAGE_VERSION, "1.6.0");
+  assert.equal(PACKAGE_VERSION, "1.6.1");
   const okRes = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: `v${PACKAGE_VERSION}` });
   assert.equal(okRes.ok, true, `release errors: ${okRes.errors.join("; ")}`);
   assert.equal(okRes.privacy.findings.length, 0);
@@ -141,7 +142,7 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
   assert.equal(untaggedRes.ok, true, `allowUntagged errors: ${untaggedRes.errors.join("; ")}`);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
-  assert.equal(pkg.version, "1.6.0");
+  assert.equal(pkg.version, "1.6.1");
   assert.equal(pkg.files.includes("examples/"), true, "package files must ship the example sets");
   assert.equal(pkg.files.includes("orchestrator/"), true, "package files must ship orchestrator skills and references");
 
@@ -451,6 +452,7 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
     rel.startsWith("docs/reference/requirements/") ||
     rel.startsWith("docs/research/") ||
     rel.startsWith("gsd-companion/") ||
+    rel === "docs/releases/v1.6.1.md" ||
     rel === "docs/releases/v1.6.0.md" ||
     rel === "docs/releases/v1.5.3.md" ||
     rel === "docs/releases/v1.5.2.md" ||

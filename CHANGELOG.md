@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-29
+
+Full release notes: [`docs/releases/v1.6.1.md`](docs/releases/v1.6.1.md)
+
+### Added
+- **Tracks 11-12 Companion Hardening & `45`-Check Deterministic Auditor (`gsd-companion/scripts/build-and-check.mjs`, `tests/v160-remediation-tracks.test.mjs`):** Expands `build-and-check.mjs` from `39` to `45` deterministic checks (`#40` `native-workflow-load-errors`, `#41` `checklist-split-and-cap-errors`, `#42` `e2e-breadth-and-guard-errors`, `#43` `native-agents-md-hygiene-errors`, `#44` `gsd-core-usage-accuracy-errors`, `#45` `commit-message-hygiene-errors`), each proven fail-closed with real `mkdtempSync` RED/GREEN positive-control tests in `tests/v160-remediation-tracks.test.mjs`.
+- **Deep Audit v7-v8 Governance Corpus & `93`-Row Reconciled Compliance Ledger (`docs/research/2026-12-28-9h-unattended-gsd-postmortem-audit.md`, `docs/reference/cause-effect-and-operator-words-matrix.md`, `docs/reference/operator-words-compliance-ledger.md`, `docs/reference/requirements/operator-words-part-3.md`):** Documents `16` additional verified systemic failure modes (`CE-36`..`CE-51`, `51` total Matrix rows), records verbatim redacted `P52`-`P57` in active `< 14 KB` `operator-words-part-3.md`, and reconciles the 12-column Compliance Ledger to `93` total entries (`58` main + `35` recovered; `27` Closed/Verified Fixed + `64` Mitigated in Kit + `2` Superseded = `93`).
+- **Clean Commit-Message Hygiene Gate (`P55` / `CE-51` / Check `#45`):** Enforces technical Conventional Commits (`type(scope): summary`) across `templates/AGENTS.md`, skills, local orchestrator templates, T3/Web prompts, `DO-AND-DONT.md`, and `docs/reference/maintainer-coding-standard.md`, omitting AI model/provider names, session/harness/thread IDs, internal prompt/gap IDs, operator schedule notes, hostnames/paths/Drive IDs, and AI `Co-Authored-By:` trailers.
+
+### Changed
+- **Slim Verbatim `<= 4 KB` GSD-Native `AGENTS.md` & All `10` `@opengsd/gsd-core` `v1.26.0` Usage-Doc Fixes (`gsd-companion/templates/{AGENTS.md,planning-config.json,checklist.md}`, `gsd-companion/local-skill/`, `gsd-companion/skills/`, `gsd-companion/prompts/`, `gsd-companion/DO-AND-DONT.md`):** Rebuilds `templates/AGENTS.md` on the exact verbatim `generate-claude-md --auto` link-mode skeleton (`<= 4,096 B`, `<= 10` crisp plain-English handwritten bullets strictly outside untouched `<!-- GSD:* -->` markers, valid `@.planning/codebase/{STACK,CONVENTIONS,ARCHITECTURE}.md` links, `<!-- GSD:profile-start -->`); updates `templates/planning-config.json` with `ai_integration_phase`, `windows_enforce`, `compact_content`, `model_profile: "adaptive"`, `hooks.workflow_guard`, `hooks.community`, and `workflow.text_mode` while dropping `claude_md_path: "./AGENTS.md"` and forced `use_worktrees: false`; fixes Chrome CLI `ui_interaction_capture`, `tier: "full"` advisory probing, Antigravity paths (`~/.gemini/antigravity/mcp_config.json`, `gsd-core/workflows/`, `GEMINI.md`), CLI command/flag flows, `Node.js >= 24.0.0` downstream `@opengsd/gsd-core` floor, canonical `.planning/` root (`docs/reference/standing-checklist.md`) and `docs/audits/ui-reviews/`, and native `WINDOWS.md`/`agent_skills`/`context`/`--role`/MCP URIs.
+- **Non-`gsd-` Local Skills, `<= 16 KB` Checklist Split & Track 11 Verification Guards (`gsd-companion/local-skill/{local-orchestrator,e2e-human-verifier}/`, `gsd-companion/templates/checklist.md`):** Moves both installable local skills off the reserved `gsd-*` prefix so `generate-claude-md` and `/gsd-health` discover them and GSD uninstall never deletes them; splits ephemeral sprint state into `.planning/STATE.md` while raising permanent standing nitpicks `templates/checklist.md` to `<= 16 KB` (`16,384 B`) per shard with worktree visibility; enforces Step-1 native skill/workflow loading, Tier-2 `--validate`/`--full` + `--gaps-only` routing, Full-Suite E2E Coverage Breadth, `overflow-x-auto` rail/table clipping, zero silent `t.skip`, and Browser MCP `could_not_look` honesty.
+- **Single-Source `gsd-companion/` Retirement of Redundant Sibling Mirror (`P56`) & `v1.6.1` Release Metadata (`AGENTS.md`, `CONTRIBUTING.md`, `.github/pull_request_template.md`, `package.json`, `.agent-harness.json`, `README.md`, `docs/README.md`, `docs/research/README.md`, `docs/releases/v1.6.1.md`, `docs/reference/maintainer-coding-standard.md`, `docs/reference/cli/installer-and-lifecycle.md`, `harness/templates/AGENTS*.md`, `examples/theo-t3-recommended/AGENTS.md`, `scripts/verify-release.mjs`, `tests/*.test.mjs`):** Establishes `gsd-companion/` inside `agent-overwatch` as the sole canonical companion source of truth (retiring redundant sibling mirror parity rules), bumps live version metadata and managed markers to `1.6.1`, extends `verify-release.mjs` and test suites for `v1.6.1` invariants, and keeps all historical release notes and test suites passing intact.
+
 ## [1.6.0] - 2026-12-28
 
 Full release notes: [`docs/releases/v1.6.0.md`](docs/releases/v1.6.0.md)
@@ -501,7 +515,8 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.6.1...HEAD
+[1.6.1]: https://github.com/punal100/agent-overwatch/releases/tag/v1.6.1
 [1.6.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.6.0
 [1.5.3]: https://github.com/punal100/agent-overwatch/releases/tag/v1.5.3
 [1.5.2]: https://github.com/punal100/agent-overwatch/releases/tag/v1.5.2

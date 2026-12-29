@@ -87,10 +87,10 @@ Ultra-lean, project-agnostic companion kit for repositories running global `@ope
 
 ## Build & Verify
 
-Run from the repository root with Node.js `>= 20` (global `@opengsd/gsd-core >= 1.26.0` requires Node.js `>= 24.0.0`):
+Run from the `agent-overwatch` repository root with Node.js `>= 20` (global `@opengsd/gsd-core >= 1.26.0` requires Node.js `>= 24.0.0`):
 
 ```bash
-node scripts/build-and-check.mjs
+node gsd-companion/scripts/build-and-check.mjs
 ```
 
 Deterministically rebuilds `prompts/INDEX.md`, `prompts/ALL-WEB-PROMPTS.md`, and `prompts/ALL-T3-GOALS.md`, and audits all `45` checks (`#43` native `AGENTS.md` hygiene, `#44` `@opengsd/gsd-core` usage accuracy, `#45` Clean Commit-Message Hygiene, surface separation, links, standalone skill safety, caps, positive framing, ASCII/LF, and zero leaks).

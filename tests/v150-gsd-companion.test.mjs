@@ -1,4 +1,4 @@
-// v1.6.0 GSD Companion Edition: mechanical 45-check auditor, 31 prompts (22 Web + 9 T3
+// v1.6.1 GSD Companion Edition: mechanical 45-check auditor, 31 prompts (22 Web + 9 T3
 // = 32 fenced blocks, all <= 3,500 chars / <= 3,600 cap), slim native <= 4 KB AGENTS.md,
 // @opengsd/gsd-core usage accuracy, clean commit-message hygiene, verbatim operator-words sharding, and release parity.
 import test from "node:test";
@@ -37,7 +37,7 @@ function extractFencedBlocks(text) {
   return blocks;
 }
 
-test("v1.6.0 gsd-companion build-and-check passes deterministically with 0 findings and all 31 prompts (32 blocks) <= 3,500 chars", () => {
+test("v1.6.1 gsd-companion build-and-check passes deterministically with 0 findings and all 31 prompts (32 blocks) <= 3,500 chars", () => {
   const scriptPath = path.join(REPO_ROOT, "gsd-companion", "scripts", "build-and-check.mjs");
   const scriptSrc = readRepoFile("gsd-companion/scripts/build-and-check.mjs");
   assert.equal(scriptSrc.includes("const T3_GOAL_CHAR_CAP = 3600;"), true, "build-and-check.mjs must enforce T3_GOAL_CHAR_CAP = 3600");
@@ -270,7 +270,7 @@ test("v1.6.0 gsd-companion build-and-check passes deterministically with 0 findi
     assert.match(text, /interrupt and force-send/i, `${rel} must document interrupt and force-send unstick`);
   }
 
-  // Ensure the nonexistent legacy runtime-install subcommand is absent across active v1.6.0 surfaces.
+  // Ensure the nonexistent legacy runtime-install subcommand is absent across active v1.6.1 surfaces.
   const nonexistentCmd = ["gsd", "install", "--opencode"].join(" ");
   for (const rel of [
     "gsd-companion/DO-AND-DONT.md",
@@ -280,6 +280,7 @@ test("v1.6.0 gsd-companion build-and-check passes deterministically with 0 findi
     "gsd-companion/prompts/web/unattended-launch.md",
     "gsd-companion/prompts/ALL-WEB-PROMPTS.md",
     "gsd-companion/prompts/ALL-T3-GOALS.md",
+    "docs/releases/v1.6.1.md",
     "docs/releases/v1.6.0.md",
     "docs/releases/v1.5.3.md",
     "docs/releases/v1.5.2.md",
@@ -289,10 +290,10 @@ test("v1.6.0 gsd-companion build-and-check passes deterministically with 0 findi
   }
 });
 
-test("v1.6.0 maintainer coding standard, release metadata, unfrozen README, docs index, CHANGELOG, and verify-release parity", () => {
-  assert.equal(PACKAGE_VERSION, "1.6.0");
+test("v1.6.1 maintainer coding standard, release metadata, unfrozen README, docs index, CHANGELOG, and verify-release parity", () => {
+  assert.equal(PACKAGE_VERSION, "1.6.1");
   const pkg = JSON.parse(readRepoFile("package.json"));
-  assert.equal(pkg.version, "1.6.0");
+  assert.equal(pkg.version, "1.6.1");
   assert.equal(pkg.files.includes("gsd-companion/"), true, 'package.json "files" must include "gsd-companion/"');
   assert.equal(pkg.scripts.test.includes("tests/v150-gsd-companion.test.mjs"), true);
   assert.equal(pkg.scripts.test.split("tests/v150-gsd-companion.test.mjs").length - 1, 1);
@@ -311,17 +312,20 @@ test("v1.6.0 maintainer coding standard, release metadata, unfrozen README, docs
   const harnessCfg = JSON.parse(readRepoFile(".agent-harness.json"));
   assert.equal(harnessCfg.docScanDirs.includes("gsd-companion"), true, ".agent-harness.json docScanDirs must include gsd-companion");
   assert.equal(harnessCfg.standingPureDocs.includes(mcsRel), true, "standingPureDocs must include docs/reference/maintainer-coding-standard.md");
+  const v161Idx = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.6.1.md");
   const v160Idx = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.6.0.md");
   const v153Idx = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.5.3.md");
   const v152Idx = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.5.2.md");
   const v151Idx = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.5.1.md");
   const v150Idx = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.5.0.md");
   const v140Idx = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.4.0.md");
+  assert.equal(v161Idx >= 0, true, "standingPureDocs must include docs/releases/v1.6.1.md");
   assert.equal(v160Idx >= 0, true, "standingPureDocs must include docs/releases/v1.6.0.md");
   assert.equal(v153Idx >= 0, true, "standingPureDocs must include docs/releases/v1.5.3.md");
   assert.equal(v152Idx >= 0, true, "standingPureDocs must include docs/releases/v1.5.2.md");
   assert.equal(v151Idx >= 0, true, "standingPureDocs must include docs/releases/v1.5.1.md");
   assert.equal(v150Idx >= 0, true, "standingPureDocs must include docs/releases/v1.5.0.md");
+  assert.equal(v161Idx, v160Idx - 1, "docs/releases/v1.6.1.md must sit directly above docs/releases/v1.6.0.md");
   assert.equal(v160Idx, v153Idx - 1, "docs/releases/v1.6.0.md must sit directly above docs/releases/v1.5.3.md");
   assert.equal(v153Idx, v152Idx - 1, "docs/releases/v1.5.3.md must sit directly above docs/releases/v1.5.2.md");
   assert.equal(v152Idx, v151Idx - 1, "docs/releases/v1.5.2.md must sit directly above docs/releases/v1.5.1.md");
@@ -337,6 +341,7 @@ test("v1.6.0 maintainer coding standard, release metadata, unfrozen README, docs
   assert.equal(contributingMd.includes(mcsRel), true, "CONTRIBUTING.md must link docs/reference/maintainer-coding-standard.md");
 
   for (const [ver, rel, date] of [
+    ["1.6.1", "docs/releases/v1.6.1.md", "2026-12-29"],
     ["1.6.0", "docs/releases/v1.6.0.md", "2026-12-28"],
     ["1.5.3", "docs/releases/v1.5.3.md", "2026-12-28"],
     ["1.5.2", "docs/releases/v1.5.2.md", "2026-12-27"],
@@ -363,17 +368,20 @@ test("v1.6.0 maintainer coding standard, release metadata, unfrozen README, docs
   }
 
   const changelog = readRepoFile("CHANGELOG.md");
+  assert.match(changelog, /^## \[1\.6\.1\] - 2026-12-29$/m);
   assert.match(changelog, /^## \[1\.6\.0\] - 2026-12-28$/m);
   assert.match(changelog, /^## \[1\.5\.3\] - 2026-12-28$/m);
   assert.match(changelog, /^## \[1\.5\.2\] - 2026-12-27$/m);
   assert.match(changelog, /^## \[1\.5\.1\] - 2026-12-27$/m);
   assert.match(changelog, /^## \[1\.5\.0\] - 2026-12-27$/m);
-  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.6.0...HEAD"), true);
+  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.6.1...HEAD"), true);
+  assert.equal(changelog.includes("[1.6.1]: https://github.com/punal100/agent-overwatch/releases/tag/v1.6.1"), true);
   assert.equal(changelog.includes("[1.6.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.6.0"), true);
   assert.equal(changelog.includes("[1.5.3]: https://github.com/punal100/agent-overwatch/releases/tag/v1.5.3"), true);
   assert.equal(changelog.includes("[1.5.2]: https://github.com/punal100/agent-overwatch/releases/tag/v1.5.2"), true);
   assert.equal(changelog.includes("[1.5.1]: https://github.com/punal100/agent-overwatch/releases/tag/v1.5.1"), true);
   assert.equal(changelog.includes("[1.5.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.5.0"), true);
+  assert.equal(changelog.indexOf("## [1.6.1] - 2026-12-29") < changelog.indexOf("## [1.6.0] - 2026-12-28"), true);
   assert.equal(changelog.indexOf("## [1.6.0] - 2026-12-28") < changelog.indexOf("## [1.5.3] - 2026-12-28"), true);
   assert.equal(changelog.indexOf("## [1.5.3] - 2026-12-28") < changelog.indexOf("## [1.5.2] - 2026-12-27"), true);
   assert.equal(changelog.indexOf("## [1.5.2] - 2026-12-27") < changelog.indexOf("## [1.5.1] - 2026-12-27"), true);
@@ -381,11 +389,13 @@ test("v1.6.0 maintainer coding standard, release metadata, unfrozen README, docs
   assert.equal(changelog.indexOf("## [1.5.0] - 2026-12-27") < changelog.indexOf("## [1.4.0] - 2026-12-19"), true);
 
   const docsReadme = readRepoFile("docs/README.md");
+  assert.equal(docsReadme.includes("- [Agent Overwatch v1.6.1 Release Notes](releases/v1.6.1.md)"), true);
   assert.equal(docsReadme.includes("- [Agent Overwatch v1.6.0 Release Notes](releases/v1.6.0.md)"), true);
   assert.equal(docsReadme.includes("- [Agent Overwatch v1.5.3 Release Notes](releases/v1.5.3.md)"), true);
   assert.equal(docsReadme.includes("- [Agent Overwatch v1.5.2 Release Notes](releases/v1.5.2.md)"), true);
   assert.equal(docsReadme.includes("- [Agent Overwatch v1.5.1 Release Notes](releases/v1.5.1.md)"), true);
   assert.equal(docsReadme.includes("- [Agent Overwatch v1.5.0 Release Notes](releases/v1.5.0.md)"), true);
+  assert.equal(docsReadme.indexOf("releases/v1.6.1.md") < docsReadme.indexOf("releases/v1.6.0.md"), true);
   assert.equal(docsReadme.indexOf("releases/v1.6.0.md") < docsReadme.indexOf("releases/v1.5.3.md"), true);
   assert.equal(docsReadme.indexOf("releases/v1.5.3.md") < docsReadme.indexOf("releases/v1.5.2.md"), true);
   assert.equal(docsReadme.indexOf("releases/v1.5.2.md") < docsReadme.indexOf("releases/v1.5.1.md"), true);
@@ -396,7 +406,8 @@ test("v1.6.0 maintainer coding standard, release metadata, unfrozen README, docs
   assert.equal(docsReadme.includes("reference/maintainer-coding-standard.md"), true, "docs/README.md must index reference/maintainer-coding-standard.md");
 
   const researchReadme = readRepoFile("docs/research/README.md");
-  assert.equal(researchReadme.includes("v1.6.0"), true, "docs/research/README.md must reflect active v1.6.0 maintenance");
+  assert.equal(researchReadme.includes("v1.6.1"), true, "docs/research/README.md must reflect active v1.6.1 maintenance");
+  assert.equal(researchReadme.includes("v1.6.0"), true, "docs/research/README.md must preserve historical v1.6.0 audit note");
   assert.equal(researchReadme.includes("v1.5.3"), true, "docs/research/README.md must preserve historical v1.5.3 audit note");
   assert.equal(researchReadme.includes("codebase is frozen at `v1.4.0`"), false, "docs/research/README.md must not claim frozen at v1.4.0");
   for (const rel of [
@@ -427,23 +438,24 @@ test("v1.6.0 maintainer coding standard, release metadata, unfrozen README, docs
   assert.equal(Buffer.byteLength(readme, "utf8") <= 15360, true, `README.md must stay <= 15360 B (got ${Buffer.byteLength(readme, "utf8")} B)`);
   assert.equal(/[^\x00-\x7F]/.test(readme), false, "README.md must stay pure 7-bit ASCII");
   assert.equal(readme.includes("\r"), false, "README.md must use LF line endings");
-  assert.equal(readme.includes("Project Status: Frozen / Archived"), false, "README.md must be unfrozen for v1.6.0");
+  assert.equal(readme.includes("Project Status: Frozen / Archived"), false, "README.md must be unfrozen for v1.6.1");
   for (const token of [
-    "v1.6.0 GSD Companion Edition",
+    "v1.6.1 GSD Companion Edition",
     "gsd-companion/README.md",
     "gsd-companion/DO-AND-DONT.md",
     "gsd-companion/templates/AGENTS.md",
     "gsd-companion/prompts/INDEX.md",
     "docs/reference/maintainer-coding-standard.md",
     "node gsd-companion/scripts/build-and-check.mjs",
-    "releases/tag/v1.6.0",
+    "releases/tag/v1.6.1",
+    "docs/releases/v1.6.1.md",
     "docs/releases/v1.6.0.md",
     "docs/releases/v1.5.3.md",
     "docs/releases/v1.5.2.md",
     "docs/releases/v1.5.1.md",
     "docs/releases/v1.5.0.md",
   ]) {
-    assert.equal(readme.includes(token), true, `README.md missing v1.6.0 token "${token}"`);
+    assert.equal(readme.includes(token), true, `README.md missing v1.6.1 token "${token}"`);
   }
 
   for (const rel of [
@@ -451,19 +463,19 @@ test("v1.6.0 maintainer coding standard, release metadata, unfrozen README, docs
     "harness/templates/AGENTS.t3.md",
     "examples/theo-t3-recommended/AGENTS.md",
   ]) {
-    assert.equal(readRepoFile(rel).split("\n")[0], '<!-- overwatch:managed:start version="1.6.0" -->', `${rel} must carry version="1.6.0"`);
+    assert.equal(readRepoFile(rel).split("\n")[0], '<!-- overwatch:managed:start version="1.6.1" -->', `${rel} must carry version="1.6.1"`);
   }
 
   const integrity = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, allowUntagged: true });
   assert.equal(integrity.ok, true, `verifyReleaseIntegrity failed: ${integrity.errors.join("; ")}`);
-  assert.equal(integrity.version, "1.6.0");
-  assert.equal(integrity.releaseNoteRel, "docs/releases/v1.6.0.md");
+  assert.equal(integrity.version, "1.6.1");
+  assert.equal(integrity.releaseNoteRel, "docs/releases/v1.6.1.md");
   assert.equal(integrity.privacy.findings.length, 0);
   assert.equal(integrity.privacy.truncated, false);
   assert.equal(integrity.diataxis && integrity.diataxis.ok, true);
 
-  const tagged = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: "v1.6.0", allowUntagged: true });
-  assert.equal(tagged.ok, true, `verifyReleaseIntegrity(--tag v1.6.0) failed: ${tagged.errors.join("; ")}`);
+  const tagged = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: "v1.6.1", allowUntagged: true });
+  assert.equal(tagged.ok, true, `verifyReleaseIntegrity(--tag v1.6.1) failed: ${tagged.errors.join("; ")}`);
 });
 
 test("v1.5.3 build-and-check Saved Info guardrails fail closed on angle tags and >650-char entries (positive control)", () => {

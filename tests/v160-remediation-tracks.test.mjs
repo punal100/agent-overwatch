@@ -1,7 +1,7 @@
 // Tracks 0-12 remediation positive-control tests: proves mechanical checks #28-#45 in
 // gsd-companion/scripts/build-and-check.mjs fail closed on real temp-dir mutations and
-// recover cleanly, plus verifies recovered O-P31..O-P53, active P49-P56 operator-words shards,
-// and docs/reference matrix (51 CE rows) + compliance ledger (92 rows) parity.
+// recover cleanly, plus verifies recovered O-P31..O-P53, active P49-P57 operator-words shards,
+// and docs/reference matrix (51 CE rows) + compliance ledger (93 rows) parity.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -517,7 +517,7 @@ test("Check #39 positive control: stripping CLS === 0, scrollWidth <= clientWidt
   });
 });
 
-test("Track 10/11/12: active operator-words-part-3.md shard exists, stays <= 14,336 B pure ASCII LF, 0 leaks, and records P49-P56", () => {
+test("Track 10/11/12: active operator-words-part-3.md shard exists, stays <= 14,336 B pure ASCII LF, 0 leaks, and records P49-P57", () => {
   const part3Path = path.join(REPO_ROOT, "docs", "reference", "requirements", "operator-words-part-3.md");
   assert.equal(fs.existsSync(part3Path), true, "operator-words-part-3.md must exist");
   const content = fs.readFileSync(part3Path, "utf8");
@@ -535,6 +535,7 @@ test("Track 10/11/12: active operator-words-part-3.md shard exists, stays <= 14,
   assert.match(content, /^### P54\b/m, "operator-words-part-3.md must record P54");
   assert.match(content, /^### P55\b/m, "operator-words-part-3.md must record P55");
   assert.match(content, /^### P56\b/m, "operator-words-part-3.md must record P56");
+  assert.match(content, /^### P57\b/m, "operator-words-part-3.md must record P57");
 });
 
 test("Check #32 hooks and text_mode positive control: removing hooks.workflow_guard and adding top-level text_mode fail closed and recover", () => {
@@ -765,7 +766,7 @@ test("Check #45 positive control: stripping clean commit-message hygiene clause 
   });
 });
 
-test("Track 12 docs/reference parity: cause-effect matrix has 51 CE rows + Track 12 and compliance ledger has 92 rows (57 main + 35 recovered)", () => {
+test("Track 12 docs/reference parity: cause-effect matrix has 51 CE rows + Track 12 and compliance ledger has 93 rows (58 main + 35 recovered)", () => {
   const matrixPath = path.join(REPO_ROOT, "docs", "reference", "cause-effect-and-operator-words-matrix.md");
   const ledgerPath = path.join(REPO_ROOT, "docs", "reference", "operator-words-compliance-ledger.md");
   const matrix = fs.readFileSync(matrixPath, "utf8");
@@ -780,11 +781,13 @@ test("Track 12 docs/reference parity: cause-effect matrix has 51 CE rows + Track
 
   const mainIds = [...ledger.matchAll(/^\| `((?:P\d{2}|GP-\d{2}))` \|/gm)].map((m) => m[1]);
   const recoveredIds = [...ledger.matchAll(/^\| `(O-P\d{2}[a-z]?)` \|/gm)].map((m) => m[1]);
-  assert.equal(mainIds.length, 57, `expected 57 main ledger rows (P01-P56 + GP-01), found ${mainIds.length}`);
+  assert.equal(mainIds.length, 58, `expected 58 main ledger rows (P01-P57 + GP-01), found ${mainIds.length}`);
   assert.equal(recoveredIds.length, 35, `expected 35 recovered ledger rows (O-P31..O-P53), found ${recoveredIds.length}`);
-  assert.equal(mainIds.length + recoveredIds.length, 92, "compliance ledger must total exactly 92 rows");
+  assert.equal(mainIds.length + recoveredIds.length, 93, "compliance ledger must total exactly 93 rows");
   assert.equal(mainIds.includes("P53"), true, "compliance ledger must include P53");
   assert.equal(mainIds.includes("P54"), true, "compliance ledger must include P54");
   assert.equal(mainIds.includes("P55"), true, "compliance ledger must include P55");
   assert.equal(mainIds.includes("P56"), true, "compliance ledger must include P56");
+  assert.equal(mainIds.includes("P57"), true, "compliance ledger must include P57");
+  assert.match(ledger, /^\| \*\*Grand Total\*\* \| All active, archived, and recovered shards \| \*\*`93`\*\* \| \*\*`27`\*\* \| \*\*`64`\*\* \| \*\*`2`\*\* \|/m, "compliance ledger Grand Total must reconcile 27 + 64 + 2 = 93");
 });
