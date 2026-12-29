@@ -10,7 +10,7 @@
     ],
     "defaultImplementationTier": "bulk",
     "bulkVariant": "max",
-    "notes": "Reserve at most 1 active frontier-tier session strictly for live E2E and visual verification; route implementation, debugging, and documentation workstreams to bulk-tier max by default."
+    "notes": "Enforce globally across all active repositories via t3_thread_list: reserve at most 1 active frontier-tier session strictly for live E2E and visual verification; route implementation, debugging, and documentation workstreams to bulk-tier max by default."
   },
   "models": {
     "coordinator": {
@@ -26,7 +26,7 @@
     "executor": {
       "modelSelection": "<PROVIDER>/<MODEL>",
       "tier": "high-reasoning",
-      "notes": "Single-writer implementation slices, /gsd-execute-phase, and /gsd-quick --discuss."
+      "notes": "Single-writer implementation slices, /gsd-execute-phase, and /gsd-quick --discuss --validate (or --full)."
     },
     "bulk": {
       "modelSelection": "<PROVIDER>/<MODEL>",
@@ -37,7 +37,7 @@
     "verifier": {
       "modelSelection": "<PROVIDER>/<MODEL>",
       "tier": "high-reasoning",
-      "notes": "Independent read-only verification (edit: deny), /gsd-verify-work, and /gsd-code-review."
+      "notes": "Independent read-only verification (edit: deny), /gsd-verify-work, /gsd-code-review, and /gsd-ui-review."
     },
     "researcher": {
       "modelSelection": "<PROVIDER>/<MODEL>",

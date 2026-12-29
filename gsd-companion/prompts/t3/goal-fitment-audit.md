@@ -1,32 +1,33 @@
 # goal-fitment-audit — 5-Archetype Codebase Fitment, Live Wiring & Testing Docs Audit
 
-**When to use:** Executing a skeptical 5-archetype codebase fitment audit directly in T3 Code to expose unwired modules, split-brain store/runtime state, stub pipelines, cross-layer math mismatches, unauthenticated legacy routes, and testing-docs or packaging drift, routing fixes via 3-tier `@opengsd/gsd-core` (edit only Line 2).
+**When to use:** Running Step-1 native workflow loading + a skeptical 5-archetype codebase fitment audit directly in T3 Code to expose unwired modules, split-brain store/runtime state, stub pipelines, cross-layer math mismatches, unauthenticated legacy routes, and testing-docs or packaging drift, routing fixes via 3-tier `@opengsd/gsd-core` (edit only Line 2).
 
 ```text
 /goal # Mission -- 5-Archetype Codebase Fitment & Live Wiring Audit
 Scope: [FULL_REPO_OR_SUBSYSTEM] | Workstream: [WS_OR_MAIN]
 
-Audit the Line-2 scope skeptically across all 5 codebase fitment archetypes, verify active `operator-words*.md` and `"Validated Baseline"` claims against live production code, check mandatory `docs/how-to/testing-and-verification/`, and route findings through 3-tier `@opengsd/gsd-core`. Follow `AGENTS.md`, `gsd-local-orchestrator`, and `.agents/local/checklist.md`.
+Audit Line-2 scope across all 5 fitment archetypes, reconcile `operator-words*.md` & `"Validated Baseline"` claims against live code, verify `docs/how-to/testing-and-verification/`, and route via 3-tier `@opengsd/gsd-core`. Follow `AGENTS.md`, `local-orchestrator`, `.planning/STATE.md`, and `.agents/local/checklist.md` (`<= 16 KB`/shard via root pointer or `docs/reference/standing-checklist.md`).
 
-# Step 0 -- Resume, Pinning & Baseline Claims
-- Cold resume from stream `STATE.md` (or `.planning/STATE.md`) + `git log --oneline -15`; read `.agents/local/{checklist.md,models.json}` via root pointer; pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` + space-form `--ws` (`workflow.use_worktrees: false`).
-- Inspect active `docs/reference/requirements/operator-words*.md` shards, active `REQUIREMENTS.md`, and `"Validated Baseline"` claims via compact read-only scouts (`<= 20`-line summaries).
+# Step 0 -- Load Native Workflows & Resume
+- Load native audit workflows first: OpenCode `skill` (`gsd-code-review`, `gsd-verify-work`) + `@`-ref `.md`; Antigravity `read_file` `~/.gemini/config/skills/gsd-{name}/SKILL.md` + `~/.gemini/antigravity/gsd-core/workflows/{name}.md` or MCP `gsd://workflows/{name}.md`.
+- Resume from `STATE.md` + `git log --oneline -15`; read `.agents/local/{checklist.md,models.json}` via root; pin `GSD_WORKSTREAM` + `GSD_SESSION_KEY` + `--ws` (root `.planning/{PROJECT.md,STATE.md,config.json}` Coordinator-owned).
+- Collect `docs/reference/requirements/operator-words*.md`, `REQUIREMENTS.md`, and `"Validated Baseline"` claims via RO scouts (`<= 20`-line summaries) and compound read-only commands.
 
 # Step 1 -- Audit All 5 Fitment Archetypes in Live Code
-Trace production entrypoints, live non-test callers, UI controls, store-to-runtime wiring, cross-layer math, and auth boundaries:
-1. **Unit-Test-Only Islands:** Modules, workers, or services with `0` live non-test callers.
-2. **Split-Brain Store vs. Runtime:** Persisted database/config/UI stores disconnected from live runtime state.
-3. **Manual-CRUD Stubs Masquerading as Live Pipelines:** Routes or UI buttons returning static CRUD stubs rather than invoking the live pipeline.
-4. **Cross-Layer Contract, Unit-Space & Sidecar-Metadata Math Mismatches:** Coordinate, unit, timestamp, schema, or sidecar metadata math disagreeing across layers.
-5. **Orphaned Unauthenticated Legacy vs. Versioned API Route Splits:** Unauthenticated legacy routes mounted alongside authenticated versioned API routes.
+Trace prod entrypoints, live callers, UI triggers, store-to-runtime wiring, math contracts, and auth boundaries:
+1. **Unit-Test-Only Islands:** Modules/workers/services with `0` live non-test callers.
+2. **Split-Brain Store vs. Runtime:** Persisted DB/config/UI stores disconnected from live runtime state.
+3. **Manual-CRUD Stubs Masquerading as Live Pipelines:** Routes/UI buttons returning static stubs instead of live pipelines.
+4. **Cross-Layer Contract, Unit-Space & Sidecar-Metadata Math Mismatches:** Coordinate/unit/timestamp/schema/sidecar math disagreeing across layers.
+5. **Orphaned Unauthenticated Legacy vs. Versioned API Route Splits:** Unauthenticated legacy routes mounted beside versioned API routes.
 
-# Step 2 -- Testing Docs, Anti-Evasion Hygiene & Packaging Parity
-- Verify `docs/how-to/testing-and-verification/` stays complete (landing `README.md`, Primary vs Secondary split, Operator-Word Verification Methods, Honesty Boundary table, full script/CI inventory).
-- Verify extension-wide scratch hygiene (blocking `.sh`, `.ps1`, `.py`, `.mjs`, `.js`, `.cjs`, `.cmd` minus immutable shrinking baseline), local launcher source-mtime staleness rebuilds, and secondary deployment/container/installer config + deploy-bundle parity in CI.
+# Step 2 -- Testing Docs, Breadth, Anti-Evasion & Parity
+- Verify `docs/how-to/testing-and-verification/` (`README.md`, Primary vs Secondary, Operator-Word Verification Methods, Honesty Boundary, script/CI inventory), Full-Suite Breadth (`executed_specs / total_specs`), and zero silent `t.skip`/`.skip`.
+- Verify extension-wide scratch hygiene (blocking `.sh`, `.ps1`, `.py`, `.mjs`, `.js`, `.cjs`, `.cmd` minus shrinking baseline), launcher source-mtime rebuilds, and secondary deployment/container/installer config + deploy-bundle parity in CI.
 
 # Step 3 -- 3-Tier GSD Remediation & Verification
-- Route Tier-3 `1-2` file fixes to `/gsd-fast`, Tier-2 `2-5` file wiring/contract fixes to `/gsd-quick --discuss`, and Tier-1 architectural/auth/pipeline gaps to `/gsd-spec-phase` -> `/gsd-discuss-phase` -> `/gsd-plan-phase --gaps` -> `/gsd-execute-phase --gaps-only` -> `/gsd-verify-work` (unclear causes -> `/gsd-debug --diagnose`).
-- Pair every fix with permanent wired AST/contract parity tests and falsifiable `fails_when` (`check verify-failure-directions`). Confirm `state.validate --strict` (`valid === true && scope === "complete"`), clean `git status --short`, and submit `goal_report`.
+- Route Tier 3 (`1-2` files) -> `/gsd-fast`, Tier 2 (`2-5` files) -> `/gsd-quick --discuss --validate` (or `--full`), Tier 1 -> `/gsd-spec-phase` -> `/gsd-discuss-phase` -> `/gsd-plan-phase --gaps` -> `/gsd-execute-phase --gaps-only` -> `/gsd-audit-fix` (unclear -> `/gsd-debug --diagnose`).
+- Add wired AST/contract tests + `fails_when`. Confirm `verification.status === "passed"`, `covered_digest`, `state.validate --strict` (`valid === true && scope === "complete"`), clean `git status --short`, submit `goal_report`.
 
-Done when: all 5 fitment archetypes, `operator-words*.md` and `"Validated Baseline"` checks, `docs/how-to/testing-and-verification/`, anti-evasion/parity gates, 3-tier GSD routing, `fails_when`, `state.validate --strict` (`valid === true && scope === "complete"`), and `goal_report` pass.
+Done when: Step-1 workflows load, all 5 archetypes, `operator-words*.md` & baseline checks, `docs/how-to/testing-and-verification/`, anti-evasion/parity gates, 3-tier routing, `fails_when`, `state.validate --strict` (`valid === true && scope === "complete"`), and `goal_report` pass.
 ```

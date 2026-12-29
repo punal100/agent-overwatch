@@ -1,6 +1,7 @@
-// Tracks 0-10 remediation positive-control tests: proves mechanical checks #28-#39 in
+// Tracks 0-12 remediation positive-control tests: proves mechanical checks #28-#45 in
 // gsd-companion/scripts/build-and-check.mjs fail closed on real temp-dir mutations and
-// recover cleanly, plus verifies recovered O-P31..O-P53 and active P49-P51 operator-words shards.
+// recover cleanly, plus verifies recovered O-P31..O-P53, active P49-P55 operator-words shards,
+// and docs/reference matrix (51 CE rows) + compliance ledger (91 rows) parity.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -44,12 +45,12 @@ function walkFiles(dir, acc = []) {
   return acc;
 }
 
-test("build-and-check passes cleanly on live gsd-companion with all 39 mechanical checks at 0", () => {
+test("build-and-check passes cleanly on live gsd-companion with all 45 mechanical checks at 0", () => {
   const res = runAuditor(COMPANION_SRC);
   assert.equal(res.status, 0, `live build-and-check failed:\n${res.stdout}\n${res.stderr}`);
   assert.match(res.stdout, /Compiled 31 prompts \(22 web, 9 t3\)/);
   assert.match(res.stdout, /PASS: 0 findings across all checks\./);
-  const all39Labels = [
+  const all45Labels = [
     "banned-vendor-hits",
     "magic-id-hits",
     "negative-phrase-hits",
@@ -89,9 +90,15 @@ test("build-and-check passes cleanly on live gsd-companion with all 39 mechanica
     "fitment-audit-coverage-errors",
     "session-cap-governance-errors",
     "dropin-e2e-nitpick-kit-errors",
+    "native-workflow-load-errors",
+    "checklist-split-and-cap-errors",
+    "e2e-breadth-and-guard-errors",
+    "native-agents-md-hygiene-errors",
+    "gsd-core-usage-accuracy-errors",
+    "commit-message-hygiene-errors",
   ];
-  assert.equal(all39Labels.length, 39);
-  for (const label of all39Labels) {
+  assert.equal(all45Labels.length, 45);
+  for (const label of all45Labels) {
     assert.match(res.stdout, new RegExp(`${label}:\\s+0`), `expected ${label}: 0 in stdout`);
   }
 });
@@ -215,7 +222,7 @@ test("Check #32 positive control: broken planning-config, oversized checklist, a
     const modelsOrig = fs.readFileSync(modelsPath, "utf8");
 
     fs.writeFileSync(cfgPath, cfgOrig.replace('"deep_verify": true', '"deep_verify": false'), "utf8");
-    fs.writeFileSync(checklistPath, `${checklistOrig}\n${"A".repeat(6200)}\n`, "utf8");
+    fs.writeFileSync(checklistPath, `${checklistOrig}\n${"A".repeat(16500)}\n`, "utf8");
     fs.writeFileSync(modelsPath, modelsOrig.replace('"bulkVariantPolicy": "max"', '"bulkVariantPolicy": "low"'), "utf8");
 
     const red = runAuditor(tmpDir);
@@ -233,7 +240,7 @@ test("Check #32 positive control: broken planning-config, oversized checklist, a
 
 test("Check #33 positive control: bloated or non-column-0 local-skill /goal template fails closed and recovers", () => {
   withTempCompanion("ao-chk33-", (tmpDir) => {
-    const gtPath = path.join(tmpDir, "local-skill", "gsd-local-orchestrator", "references", "goal-templates.md");
+    const gtPath = path.join(tmpDir, "local-skill", "local-orchestrator", "references", "goal-templates.md");
     const orig = fs.readFileSync(gtPath, "utf8");
     const mutated = orig
       .replace("/goal # auto-phase", "goal # auto-phase")
@@ -409,24 +416,24 @@ test("Check #36 positive control: stripping naturalWidth > 0 and visible-cursor 
 test("Check #37 positive control: stripping Split-Brain Store or docs/how-to/testing-and-verification/ fails closed and recovers", () => {
   withTempCompanion("ao-chk37-", (tmpDir) => {
     const fitmentWebPath = path.join(tmpDir, "prompts", "web", "codebase-fitment-audit.md");
-    const agentsPath = path.join(tmpDir, "templates", "AGENTS.md");
+    const profilePath = path.join(tmpDir, "templates", "profiles", "repo-gates-and-docs.md");
     const fitmentWebOrig = fs.readFileSync(fitmentWebPath, "utf8");
-    const agentsOrig = fs.readFileSync(agentsPath, "utf8");
+    const profileOrig = fs.readFileSync(profilePath, "utf8");
 
     const fitmentWebMut = fitmentWebOrig.replace(/Split-Brain Store/gi, "Unrelated Layer");
-    const agentsMut = agentsOrig.replaceAll("docs/how-to/testing-and-verification/", "docs/how-to/removed/");
+    const profileMut = profileOrig.replaceAll("docs/how-to/testing-and-verification/", "docs/how-to/removed/");
     assert.notEqual(fitmentWebMut, fitmentWebOrig);
-    assert.notEqual(agentsMut, agentsOrig);
+    assert.notEqual(profileMut, profileOrig);
 
     fs.writeFileSync(fitmentWebPath, fitmentWebMut, "utf8");
-    fs.writeFileSync(agentsPath, agentsMut, "utf8");
+    fs.writeFileSync(profilePath, profileMut, "utf8");
 
     const red = runAuditor(tmpDir);
     assert.equal(red.status, 1, "check #37 must fail closed when Split-Brain Store or testing-and-verification path is stripped");
     assert.match(red.stdout, /fitment-audit-coverage-errors:\s+[2-9]/);
 
     fs.writeFileSync(fitmentWebPath, fitmentWebOrig, "utf8");
-    fs.writeFileSync(agentsPath, agentsOrig, "utf8");
+    fs.writeFileSync(profilePath, profileOrig, "utf8");
     const green = runAuditor(tmpDir);
     assert.equal(green.status, 0, `check #37 must recover to GREEN:\n${green.stdout}\n${green.stderr}`);
     assert.match(green.stdout, /fitment-audit-coverage-errors:\s+0/);
@@ -478,8 +485,8 @@ test("Check #39 positive control: stripping CLS === 0, scrollWidth <= clientWidt
       path.join(tmpDir, "templates", "testing-and-verification", "run-iterative-human-e2e-and-gsd-triage.md"),
       path.join(tmpDir, "templates", "testing-and-verification", "ui-ux-nitpick-and-requirements-audit.md"),
       path.join(tmpDir, "templates", "testing-and-verification", "operator-word-verification-methods.md"),
-      path.join(tmpDir, "local-skill", "gsd-e2e-human-verifier", "SKILL.md"),
-      path.join(tmpDir, "local-skill", "gsd-e2e-human-verifier", "references", "human-e2e-and-nitpick-oracles.md"),
+      path.join(tmpDir, "local-skill", "e2e-human-verifier", "SKILL.md"),
+      path.join(tmpDir, "local-skill", "e2e-human-verifier", "references", "human-e2e-and-nitpick-oracles.md"),
     ];
     const snapshots = new Map();
     let mutatedCount = 0;
@@ -510,12 +517,12 @@ test("Check #39 positive control: stripping CLS === 0, scrollWidth <= clientWidt
   });
 });
 
-test("Track 10: active operator-words-part-3.md shard exists, stays < 14 KB pure ASCII LF, 0 leaks, and records P49, P50, and P51", () => {
+test("Track 10/11/12: active operator-words-part-3.md shard exists, stays <= 14,336 B pure ASCII LF, 0 leaks, and records P49-P55", () => {
   const part3Path = path.join(REPO_ROOT, "docs", "reference", "requirements", "operator-words-part-3.md");
   assert.equal(fs.existsSync(part3Path), true, "operator-words-part-3.md must exist");
   const content = fs.readFileSync(part3Path, "utf8");
   const bytes = Buffer.byteLength(content, "utf8");
-  assert.equal(bytes < 14336, true, `operator-words-part-3.md is ${bytes} B (must stay < 14,336 B)`);
+  assert.equal(bytes <= 14336, true, `operator-words-part-3.md is ${bytes} B (must stay <= 14,336 B)`);
   assert.equal(/[^\x00-\x7F]/.test(content), false, "operator-words-part-3.md must stay pure 7-bit ASCII");
   assert.equal(content.includes("\r"), false, "operator-words-part-3.md must use LF line endings");
   assert.equal(content.endsWith("\n"), true, "operator-words-part-3.md must end with trailing newline");
@@ -523,4 +530,259 @@ test("Track 10: active operator-words-part-3.md shard exists, stays < 14 KB pure
   assert.match(content, /^### P49\b/m, "operator-words-part-3.md must record P49");
   assert.match(content, /^### P50\b/m, "operator-words-part-3.md must record P50");
   assert.match(content, /^### P51\b/m, "operator-words-part-3.md must record P51");
+  assert.match(content, /^### P52\b/m, "operator-words-part-3.md must record P52");
+  assert.match(content, /^### P53\b/m, "operator-words-part-3.md must record P53");
+  assert.match(content, /^### P54\b/m, "operator-words-part-3.md must record P54");
+  assert.match(content, /^### P55\b/m, "operator-words-part-3.md must record P55");
+});
+
+test("Check #32 hooks and text_mode positive control: removing hooks.workflow_guard and adding top-level text_mode fail closed and recover", () => {
+  withTempCompanion("ao-chk32-hooks-", (tmpDir) => {
+    const cfgPath = path.join(tmpDir, "templates", "planning-config.json");
+    const orig = fs.readFileSync(cfgPath, "utf8");
+    const parsed = JSON.parse(orig);
+    delete parsed.hooks.workflow_guard;
+    parsed.hooks.community = false;
+    parsed.text_mode = true;
+    parsed.workflow.text_mode = false;
+    fs.writeFileSync(cfgPath, `${JSON.stringify(parsed, null, 2)}\n`, "utf8");
+
+    const red = runAuditor(tmpDir);
+    assert.equal(red.status, 1, "check #32 must fail closed when hooks.workflow_guard is missing or top-level text_mode is present");
+    assert.match(red.stdout, /starter-template-schema-errors:\s+[4-9]/);
+
+    fs.writeFileSync(cfgPath, orig, "utf8");
+    const green = runAuditor(tmpDir);
+    assert.equal(green.status, 0, `check #32 hooks/text_mode must recover to GREEN:\n${green.stdout}\n${green.stderr}`);
+    assert.match(green.stdout, /starter-template-schema-errors:\s+0/);
+  });
+});
+
+test("Check #34 bare quick-discuss positive control: injecting bare quick-discuss without --validate/--full fails closed and recovers", () => {
+  withTempCompanion("ao-chk34-bare-", (tmpDir) => {
+    const doDontPath = path.join(tmpDir, "DO-AND-DONT.md");
+    const orig = fs.readFileSync(doDontPath, "utf8");
+    const validatedCmd = ["/", "gsd-quick ", "--", "discuss ", "--", "validate"].join("");
+    const bareCmd = ["/", "gsd-quick ", "--", "discuss"].join("");
+    const mutated = orig.replace(validatedCmd, bareCmd);
+    assert.notEqual(mutated, orig, "mutation must inject bare quick-discuss invocation");
+    fs.writeFileSync(doDontPath, mutated, "utf8");
+
+    const red = runAuditor(tmpDir);
+    assert.equal(red.status, 1, "check #34 must fail closed on bare quick-discuss invocation without --validate or --full");
+    assert.match(red.stdout, /gsd-lifecycle-coverage-errors:\s+[1-9]/);
+
+    fs.writeFileSync(doDontPath, orig, "utf8");
+    const green = runAuditor(tmpDir);
+    assert.equal(green.status, 0, `check #34 bare quick-discuss must recover to GREEN:\n${green.stdout}\n${green.stderr}`);
+    assert.match(green.stdout, /gsd-lifecycle-coverage-errors:\s+0/);
+  });
+});
+
+test("Check #40 positive control: stripping Step-1 native workflow load tokens from prompts/t3 and goal-templates fails closed and recovers", () => {
+  withTempCompanion("ao-chk40-", (tmpDir) => {
+    const goalAutoPath = path.join(tmpDir, "prompts", "t3", "goal-auto.md");
+    const goalTemplatesPath = path.join(tmpDir, "local-skill", "local-orchestrator", "references", "goal-templates.md");
+    const goalAutoOrig = fs.readFileSync(goalAutoPath, "utf8");
+    const goalTemplatesOrig = fs.readFileSync(goalTemplatesPath, "utf8");
+
+    const stripWorkflowLoad = (text) =>
+      text
+        .replace(/gsd:\/\/workflows\/[^\s`)]+/gi, "local-workflow")
+        .replace(/\bread_file\b/g, "inspect_file")
+        .replace(/SKILL\.md/g, "GUIDE.txt")
+        .replace(/\bskill\b/gi, "helper");
+
+    const goalAutoMut = stripWorkflowLoad(goalAutoOrig);
+    const firstBlockEnd = goalTemplatesOrig.indexOf("\n```\n") + 5;
+    const goalTemplatesMut =
+      stripWorkflowLoad(goalTemplatesOrig.slice(0, firstBlockEnd)) +
+      goalTemplatesOrig.slice(firstBlockEnd);
+    assert.notEqual(goalAutoMut, goalAutoOrig, "mutation must alter prompts/t3/goal-auto.md");
+    assert.notEqual(goalTemplatesMut, goalTemplatesOrig, "mutation must alter goal-templates.md block #1");
+
+    fs.writeFileSync(goalAutoPath, goalAutoMut, "utf8");
+    fs.writeFileSync(goalTemplatesPath, goalTemplatesMut, "utf8");
+
+    const red = runAuditor(tmpDir);
+    assert.equal(red.status, 1, "check #40 must fail closed when Step-1 native workflow load tokens are stripped");
+    assert.match(red.stdout, /native-workflow-load-errors:\s+[2-9]/);
+
+    fs.writeFileSync(goalAutoPath, goalAutoOrig, "utf8");
+    fs.writeFileSync(goalTemplatesPath, goalTemplatesOrig, "utf8");
+    const green = runAuditor(tmpDir);
+    assert.equal(green.status, 0, `check #40 must recover to GREEN:\n${green.stdout}\n${green.stderr}`);
+    assert.match(green.stdout, /native-workflow-load-errors:\s+0/);
+  });
+});
+
+test("Check #41 positive control: re-introducing stale checklist KB cap or stripping STATE.md separation fails closed and recovers", () => {
+  withTempCompanion("ao-chk41-", (tmpDir) => {
+    const checklistPath = path.join(tmpDir, "templates", "checklist.md");
+    const orig = fs.readFileSync(checklistPath, "utf8");
+    const staleCap = ["<=", " ", "6", " ", "KB"].join("");
+    const mutated = orig
+      .replace("<= 16 KB", staleCap)
+      .replaceAll(".planning/STATE.md", ".planning/REMOVED.md");
+    assert.notEqual(mutated, orig, "mutation must inject stale cap and strip STATE.md separation");
+    fs.writeFileSync(checklistPath, mutated, "utf8");
+
+    const red = runAuditor(tmpDir);
+    assert.equal(red.status, 1, "check #41 must fail closed on stale checklist cap and stripped STATE.md separation");
+    assert.match(red.stdout, /checklist-split-and-cap-errors:\s+[2-9]/);
+
+    fs.writeFileSync(checklistPath, orig, "utf8");
+    const green = runAuditor(tmpDir);
+    assert.equal(green.status, 0, `check #41 must recover to GREEN:\n${green.stdout}\n${green.stderr}`);
+    assert.match(green.stdout, /checklist-split-and-cap-errors:\s+0/);
+  });
+});
+
+test("Check #42 positive control: stripping overflow-x-auto, t.skip, and executed_specs from human-e2e-and-nitpick-oracles fails closed and recovers", () => {
+  withTempCompanion("ao-chk42-", (tmpDir) => {
+    const oraclesPath = path.join(
+      tmpDir,
+      "local-skill",
+      "e2e-human-verifier",
+      "references",
+      "human-e2e-and-nitpick-oracles.md"
+    );
+    const orig = fs.readFileSync(oraclesPath, "utf8");
+    const mutated = orig
+      .replaceAll("overflow-x-auto", "horizontal-box")
+      .replaceAll("t.skip", "test-omit")
+      .replaceAll(".skip", ".omit")
+      .replaceAll("executed_specs", "ran_cases")
+      .replaceAll("tested_scenarios", "checked_cases")
+      .replaceAll("could_not_look", "no_view");
+    assert.notEqual(mutated, orig, "mutation must strip breadth, clipping, and skip guards");
+    fs.writeFileSync(oraclesPath, mutated, "utf8");
+
+    const red = runAuditor(tmpDir);
+    assert.equal(red.status, 1, "check #42 must fail closed when breadth/clipping/skip/MCP guards are stripped");
+    assert.match(red.stdout, /e2e-breadth-and-guard-errors:\s+[4-9]/);
+
+    fs.writeFileSync(oraclesPath, orig, "utf8");
+    const green = runAuditor(tmpDir);
+    assert.equal(green.status, 0, `check #42 must recover to GREEN:\n${green.stdout}\n${green.stderr}`);
+    assert.match(green.stdout, /e2e-breadth-and-guard-errors:\s+0/);
+  });
+});
+
+test("Check #43 positive control: bloating templates/AGENTS.md, injecting jargon/clutter, or mutating GSD workflow marker fails closed and recovers", () => {
+  withTempCompanion("ao-chk43-", (tmpDir) => {
+    const agentsPath = path.join(tmpDir, "templates", "AGENTS.md");
+    const orig = fs.readFileSync(agentsPath, "utf8");
+    const jargonTok = ["W", "019"].join("");
+    const clutterTok = ["t3", "_", "queue"].join("");
+    const mutated = orig
+      .replace("Use these entry points:", "Use these custom hand-edited entry points:")
+      .replace("@.planning/codebase/CONVENTIONS.md", "@.planning/CONVENTIONS.md")
+      + `\n- Extra ${jargonTok} and ${clutterTok} bloat: ${"Z".repeat(4200)}\n`;
+    assert.notEqual(mutated, orig, "mutation must alter templates/AGENTS.md");
+    fs.writeFileSync(agentsPath, mutated, "utf8");
+
+    const red = runAuditor(tmpDir);
+    assert.equal(red.status, 1, "check #43 must fail closed on AGENTS.md bloat, jargon, clutter, or mutated GSD marker");
+    assert.match(red.stdout, /native-agents-md-hygiene-errors:\s+[5-9]/);
+
+    fs.writeFileSync(agentsPath, orig, "utf8");
+    const green = runAuditor(tmpDir);
+    assert.equal(green.status, 0, `check #43 must recover to GREEN:\n${green.stdout}\n${green.stderr}`);
+    assert.match(green.stdout, /native-agents-md-hygiene-errors:\s+0/);
+  });
+});
+
+test("Check #44 positive control: non-canonical standing checklist, wrong Antigravity path, bad planning-config, reserved gsd-* local-skill, and bad CLI flags fail closed and recover", () => {
+  withTempCompanion("ao-chk44-", (tmpDir) => {
+    const checklistPath = path.join(tmpDir, "templates", "checklist.md");
+    const doDontPath = path.join(tmpDir, "DO-AND-DONT.md");
+    const cfgPath = path.join(tmpDir, "templates", "planning-config.json");
+    const driftPath = path.join(tmpDir, "prompts", "t3", "drift-close.md");
+    const badSkillDir = path.join(tmpDir, "local-skill", ["gsd", "-bad"].join(""));
+
+    const checklistOrig = fs.readFileSync(checklistPath, "utf8");
+    const doDontOrig = fs.readFileSync(doDontPath, "utf8");
+    const cfgOrig = fs.readFileSync(cfgPath, "utf8");
+    const driftOrig = fs.readFileSync(driftPath, "utf8");
+
+    const badStanding = [".planning/", "STANDING-", "CHECKLIST.md"].join("");
+    const badAgMcp = ["~/.gemini/", "config/", "mcp_config.json"].join("");
+    const badSlashDry = ["/gsd-complete-", "milestone --dry-run"].join("");
+
+    fs.writeFileSync(checklistPath, checklistOrig.replace("docs/reference/standing-checklist.md", badStanding), "utf8");
+    fs.writeFileSync(doDontPath, doDontOrig.replace("~/.gemini/antigravity/mcp_config.json", badAgMcp), "utf8");
+    const cfgParsed = JSON.parse(cfgOrig);
+    delete cfgParsed.workflow.ai_integration_phase;
+    cfgParsed.claude_md_path = "./AGENTS.md";
+    cfgParsed.workflow.use_worktrees = false;
+    fs.writeFileSync(cfgPath, `${JSON.stringify(cfgParsed, null, 2)}\n`, "utf8");
+    fs.mkdirSync(badSkillDir, { recursive: true });
+    fs.writeFileSync(
+      driftPath,
+      driftOrig
+        .replace("check verify-failure-directions N --raw", "check verify-failure-directions")
+        .replace("gsd-tools milestone complete VER --dry-run", badSlashDry),
+      "utf8"
+    );
+
+    const red = runAuditor(tmpDir);
+    assert.equal(red.status, 1, "check #44 must fail closed on @opengsd/gsd-core usage inaccuracies");
+    assert.match(red.stdout, /gsd-core-usage-accuracy-errors:\s+(?:[8-9]|\d{2,})/);
+
+    fs.writeFileSync(checklistPath, checklistOrig, "utf8");
+    fs.writeFileSync(doDontPath, doDontOrig, "utf8");
+    fs.writeFileSync(cfgPath, cfgOrig, "utf8");
+    fs.writeFileSync(driftPath, driftOrig, "utf8");
+    fs.rmSync(badSkillDir, RM_OPTS);
+
+    const green = runAuditor(tmpDir);
+    assert.equal(green.status, 0, `check #44 must recover to GREEN:\n${green.stdout}\n${green.stderr}`);
+    assert.match(green.stdout, /gsd-core-usage-accuracy-errors:\s+0/);
+  });
+});
+
+test("Check #45 positive control: stripping clean commit-message hygiene clause from templates/AGENTS.md fails closed and recovers", () => {
+  withTempCompanion("ao-chk45-", (tmpDir) => {
+    const agentsPath = path.join(tmpDir, "templates", "AGENTS.md");
+    const orig = fs.readFileSync(agentsPath, "utf8");
+    const mutated = orig.replace(
+      /atomic technical Conventional Commits[^\n]+\./,
+      "atomic commits.",
+    );
+    assert.notEqual(mutated, orig, "mutation must strip clean commit-message clause from templates/AGENTS.md");
+    fs.writeFileSync(agentsPath, mutated, "utf8");
+
+    const red = runAuditor(tmpDir);
+    assert.equal(red.status, 1, "check #45 must fail closed when clean commit-message hygiene clause is stripped");
+    assert.match(red.stdout, /commit-message-hygiene-errors:\s+[5-9]/);
+
+    fs.writeFileSync(agentsPath, orig, "utf8");
+    const green = runAuditor(tmpDir);
+    assert.equal(green.status, 0, `check #45 must recover to GREEN:\n${green.stdout}\n${green.stderr}`);
+    assert.match(green.stdout, /commit-message-hygiene-errors:\s+0/);
+  });
+});
+
+test("Track 12 docs/reference parity: cause-effect matrix has 51 CE rows + Track 12 and compliance ledger has 91 rows (56 main + 35 recovered)", () => {
+  const matrixPath = path.join(REPO_ROOT, "docs", "reference", "cause-effect-and-operator-words-matrix.md");
+  const ledgerPath = path.join(REPO_ROOT, "docs", "reference", "operator-words-compliance-ledger.md");
+  const matrix = fs.readFileSync(matrixPath, "utf8");
+  const ledger = fs.readFileSync(ledgerPath, "utf8");
+
+  const ceIds = [...matrix.matchAll(/^\| `(CE-\d{2})` \|/gm)].map((m) => m[1]);
+  assert.equal(ceIds.length, 51, `expected 51 CE rows (CE-01..CE-51), found ${ceIds.length}`);
+  assert.equal(ceIds[0], "CE-01");
+  assert.equal(ceIds[50], "CE-51");
+  assert.equal(new Set(ceIds).size, 51, "CE row IDs must be unique");
+  assert.equal(matrix.includes("Track 12"), true, "cause-effect matrix must include Track 12");
+
+  const mainIds = [...ledger.matchAll(/^\| `((?:P\d{2}|GP-\d{2}))` \|/gm)].map((m) => m[1]);
+  const recoveredIds = [...ledger.matchAll(/^\| `(O-P\d{2}[a-z]?)` \|/gm)].map((m) => m[1]);
+  assert.equal(mainIds.length, 56, `expected 56 main ledger rows (P01-P55 + GP-01), found ${mainIds.length}`);
+  assert.equal(recoveredIds.length, 35, `expected 35 recovered ledger rows (O-P31..O-P53), found ${recoveredIds.length}`);
+  assert.equal(mainIds.length + recoveredIds.length, 91, "compliance ledger must total exactly 91 rows");
+  assert.equal(mainIds.includes("P53"), true, "compliance ledger must include P53");
+  assert.equal(mainIds.includes("P54"), true, "compliance ledger must include P54");
+  assert.equal(mainIds.includes("P55"), true, "compliance ledger must include P55");
 });

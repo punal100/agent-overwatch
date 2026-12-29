@@ -19,9 +19,9 @@ Three lean, project-agnostic operational skills for a Web-based AI supervisor st
 ## Related References
 
 - [`../README.md`](../README.md) -- Companion kit overview and quick start.
-- [`../templates/AGENTS.md`](../templates/AGENTS.md) -- Generic starter project `AGENTS.md` (`<= 60` lines).
-- [`../local-skill/gsd-local-orchestrator/SKILL.md`](../local-skill/gsd-local-orchestrator/SKILL.md) -- Local-session orchestrator skill and co-located `/goal` templates.
-- [`../local-skill/gsd-e2e-human-verifier/SKILL.md`](../local-skill/gsd-e2e-human-verifier/SKILL.md) -- Local-session iterative human-like E2E and micro-UX nitpick verifier skill.
+- [`../templates/AGENTS.md`](../templates/AGENTS.md) -- Generic starter project `AGENTS.md` (`<= 4 KB`, verbatim `generate-claude-md --auto` link-mode skeleton).
+- [`../local-skill/local-orchestrator/SKILL.md`](../local-skill/local-orchestrator/SKILL.md) -- Local-session orchestrator skill and co-located `/goal` templates.
+- [`../local-skill/e2e-human-verifier/SKILL.md`](../local-skill/e2e-human-verifier/SKILL.md) -- Local-session iterative human-like E2E and micro-UX nitpick verifier skill.
 - [`../templates/testing-and-verification/README.md`](../templates/testing-and-verification/README.md) -- Drop-in project testing, E2E triage, micro-UX nitpick, and verification hub.
 - [`../docs/gdrive-project-schema.md`](../docs/gdrive-project-schema.md) -- Canonical Drive layout and `rclone` schema.
 - [`../prompts/ALL-WEB-PROMPTS.md`](../prompts/ALL-WEB-PROMPTS.md) -- Copy-paste sheet for Web supervisor prompts.

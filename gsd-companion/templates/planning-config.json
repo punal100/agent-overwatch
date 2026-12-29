@@ -1,12 +1,14 @@
 {
   "mode": "interactive",
   "granularity": "standard",
-  "model_profile": "inherit",
+  "model_profile": "adaptive",
   "commit_docs": true,
-  "text_mode": true,
-  "claude_md_path": "./AGENTS.md",
   "claude_md_assembly": {
     "mode": "link"
+  },
+  "hooks": {
+    "workflow_guard": true,
+    "community": true
   },
   "workflow": {
     "research": true,
@@ -14,11 +16,16 @@
     "verifier": true,
     "nyquist_validation": true,
     "skip_discuss": false,
+    "ai_integration_phase": true,
+    "windows_enforce": true,
+    "compact_content": true,
     "deep_verify": true,
     "deep_verify_all_phases": true,
     "live_dom_uat": true,
     "ui_interaction_capture": true,
-    "use_worktrees": false,
+    "code_review": true,
+    "ui_phase": true,
+    "text_mode": true,
     "auto_advance": false
   }
 }

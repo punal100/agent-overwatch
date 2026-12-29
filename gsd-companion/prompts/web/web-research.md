@@ -17,7 +17,7 @@ Skeptical Research & Persistence Steps:
 3. **Persist evergreen report & Drive mirror (in `single-turn`, or once confirmed in `multi-turn`):**
    - Save a dated slugged report under `docs/research/` containing scope, verified findings with inline citations, counter-evidence and failure modes, tradeoff matrix, verifiable recommendation, and complete Sources list.
    - Append a one-line dated index row to `docs/research/README.md` (retaining `docs/research/` permanently across milestones, read-only during `/gsd-docs-update`).
-   - Batch explicit-path `git add`, atomic `git commit`, clean `git status --short`, and bounded-retry single-flight additive Drive sync (`rclone copy` + `rclone check --one-way --size-only` exit `0`) per the bundled Drive sync skill.
+   - Batch explicit-path `git add`, atomic `git commit` (technical Conventional Commits omitting model/provider names, session/harness IDs, private metadata, and AI `Co-Authored-By:` trailers), clean `git status --short`, and bounded-retry single-flight additive Drive sync (`rclone copy` + `rclone check --one-way --size-only` exit `0`) per the bundled Drive sync skill.
 
 Open your reply with `Verified against:` listing verified source URLs, repo files checked, report path, Drive exit code, and short HEAD SHA, then present key findings, counter-evidence, recommendation, and either next deepening questions (`multi-turn`) or Drive parity status.
 

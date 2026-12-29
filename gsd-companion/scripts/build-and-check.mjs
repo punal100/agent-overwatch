@@ -63,7 +63,8 @@ const T3_PROMPT_ORDER = [
 const T3_GOAL_CHAR_CAP = 3600;
 const LOCAL_SKILL_GOAL_CHAR_CAP = 3500;
 const LOCAL_SKILL_GOAL_MIN_BLOCKS = 8;
-const CHECKLIST_MAX_BYTES = 6144;
+const CHECKLIST_MAX_BYTES = 16384;
+const TEMPLATES_AGENTS_MAX_BYTES = 4096;
 const SAVED_INFO_REL = 'skills/INSTRUCTIONS-FOR-GEMINI.md';
 const SAVED_INFO_ENTRY_CHAR_CAP = 650;
 const SAVED_INFO_TOTAL_CHAR_CAP = 1800;
@@ -75,10 +76,10 @@ const FILE_LINE_CAPS = {
   'skills/drive-research-sync/references/rclone-sync-protocol.md': 120,
   'skills/visual-ui-audit/SKILL.md': 85,
   'skills/visual-ui-audit/references/e2e-and-media-protocol.md': 120,
-  'templates/AGENTS.md': 60,
-  'local-skill/gsd-local-orchestrator/SKILL.md': 90,
-  'local-skill/gsd-e2e-human-verifier/SKILL.md': 90,
-  'local-skill/gsd-e2e-human-verifier/references/human-e2e-and-nitpick-oracles.md': 120,
+  'templates/AGENTS.md': 80,
+  'local-skill/local-orchestrator/SKILL.md': 90,
+  'local-skill/e2e-human-verifier/SKILL.md': 90,
+  'local-skill/e2e-human-verifier/references/human-e2e-and-nitpick-oracles.md': 120,
 };
 
 const REQUIRED_TEMPLATE_FILES = [
@@ -93,10 +94,10 @@ const REQUIRED_TEMPLATE_FILES = [
   'templates/testing-and-verification/run-iterative-human-e2e-and-gsd-triage.md',
   'templates/testing-and-verification/ui-ux-nitpick-and-requirements-audit.md',
   'templates/testing-and-verification/operator-word-verification-methods.md',
-  'local-skill/gsd-local-orchestrator/SKILL.md',
-  'local-skill/gsd-local-orchestrator/references/goal-templates.md',
-  'local-skill/gsd-e2e-human-verifier/SKILL.md',
-  'local-skill/gsd-e2e-human-verifier/references/human-e2e-and-nitpick-oracles.md',
+  'local-skill/local-orchestrator/SKILL.md',
+  'local-skill/local-orchestrator/references/goal-templates.md',
+  'local-skill/e2e-human-verifier/SKILL.md',
+  'local-skill/e2e-human-verifier/references/human-e2e-and-nitpick-oracles.md',
 ];
 
 const PARAMETERIZED_LINE2 = {
@@ -155,7 +156,7 @@ const REQUIRED_GSD_LIFECYCLE_TOKENS = [
   '/gsd-plan-phase',
   '/gsd-execute-phase',
   '/gsd-verify-work',
-  '/gsd-quick --discuss',
+  '/gsd-quick --discuss --validate',
   '/gsd-fast',
   '/gsd-debug --diagnose',
   '/gsd-forensics',
@@ -163,10 +164,76 @@ const REQUIRED_GSD_LIFECYCLE_TOKENS = [
   '/gsd-ui-review',
   '/gsd-audit-fix',
   '/gsd-ship',
+  '/gsd-autonomous',
+  '/gsd-progress --next',
+  '--gaps-only',
+  'gsd://workflows/',
   'deep_verify',
   'deep_verify_all_phases',
   'live_dom_uat',
   'ui_interaction_capture',
+];
+
+const CORE_ORCHESTRATION_SURFACES = [
+  'templates/AGENTS.md',
+  'skills/gsd-t3-cockpit/SKILL.md',
+  'skills/gsd-t3-cockpit/references/gsd-routing-and-gates.md',
+  'local-skill/local-orchestrator/SKILL.md',
+  'local-skill/local-orchestrator/references/goal-templates.md',
+];
+
+const NATIVE_WORKFLOW_MANDATE_SURFACES = [
+  'templates/AGENTS.md',
+  'skills/gsd-t3-cockpit/SKILL.md',
+  'skills/gsd-t3-cockpit/references/gsd-routing-and-gates.md',
+  'local-skill/local-orchestrator/SKILL.md',
+];
+
+const CHECKLIST_GOVERNANCE_SURFACES = [
+  'templates/checklist.md',
+  'templates/AGENTS.md',
+  'skills/INSTRUCTIONS-FOR-GEMINI.md',
+  'skills/gsd-t3-cockpit/SKILL.md',
+  'skills/gsd-t3-cockpit/references/gsd-routing-and-gates.md',
+];
+
+const CHECKLIST_WORKTREE_VISIBILITY_SURFACES = [
+  'templates/checklist.md',
+  'templates/AGENTS.md',
+];
+
+const E2E_BREADTH_GUARD_SURFACES = [
+  'skills/visual-ui-audit/SKILL.md',
+  'skills/visual-ui-audit/references/e2e-and-media-protocol.md',
+  'local-skill/e2e-human-verifier/SKILL.md',
+  'local-skill/e2e-human-verifier/references/human-e2e-and-nitpick-oracles.md',
+  'templates/testing-and-verification/run-iterative-human-e2e-and-gsd-triage.md',
+  'templates/testing-and-verification/ui-ux-nitpick-and-requirements-audit.md',
+  'templates/profiles/web-ui-e2e.md',
+];
+
+const COMMIT_HYGIENE_CORE_SURFACES = [
+  'templates/AGENTS.md',
+  'skills/gsd-t3-cockpit/SKILL.md',
+  'skills/gsd-t3-cockpit/references/gsd-routing-and-gates.md',
+  'local-skill/local-orchestrator/SKILL.md',
+  'DO-AND-DONT.md',
+];
+
+const COMMIT_HYGIENE_PROMPT_SURFACES = [
+  'local-skill/local-orchestrator/references/goal-templates.md',
+  'prompts/t3/drift-close.md',
+  'prompts/t3/goal-auto.md',
+  'prompts/t3/goal-semi.md',
+  'prompts/t3/goal-ask-first.md',
+  'prompts/t3/goal-plan.md',
+  'prompts/t3/goal-research-exp.md',
+  'prompts/t3/goal-workstream-split.md',
+  'prompts/web/takeover.md',
+  'prompts/web/status-steer.md',
+  'prompts/web/debrief.md',
+  'prompts/web/unattended-launch.md',
+  'prompts/web/web-research.md',
 ];
 
 const REQUIRED_E2E_TAXONOMY_CODES = [
@@ -355,8 +422,8 @@ function compilePrompts() {
     `- [\`ALL-WEB-PROMPTS.md\`](ALL-WEB-PROMPTS.md) ${EM_DASH} Web-chat-only copy-paste sheet (${webPrompts.length} prompts).`,
     `- [\`ALL-T3-GOALS.md\`](ALL-T3-GOALS.md) ${EM_DASH} T3 Code \`/goal\`-only copy-paste sheet (${t3Prompts.length} prompts).`,
     `- [\`../skills/README.md\`](../skills/README.md) ${EM_DASH} The 3 lean companion skills and 1-hop references.`,
-    `- [\`../local-skill/gsd-local-orchestrator/SKILL.md\`](../local-skill/gsd-local-orchestrator/SKILL.md) ${EM_DASH} Local-session orchestrator skill and co-located \`/goal\` templates.`,
-    `- [\`../local-skill/gsd-e2e-human-verifier/SKILL.md\`](../local-skill/gsd-e2e-human-verifier/SKILL.md) ${EM_DASH} Local-session iterative human-like E2E and micro-UX nitpick verifier skill.`,
+    `- [\`../local-skill/local-orchestrator/SKILL.md\`](../local-skill/local-orchestrator/SKILL.md) ${EM_DASH} Local-session orchestrator skill and co-located \`/goal\` templates.`,
+    `- [\`../local-skill/e2e-human-verifier/SKILL.md\`](../local-skill/e2e-human-verifier/SKILL.md) ${EM_DASH} Local-session iterative human-like E2E and micro-UX nitpick verifier skill.`,
     `- [\`../templates/testing-and-verification/README.md\`](../templates/testing-and-verification/README.md) ${EM_DASH} Drop-in project testing, E2E triage, micro-UX nitpick, and verification hub.`,
     `- [\`../README.md\`](../README.md) ${EM_DASH} Repository overview.`,
     '',
@@ -443,6 +510,98 @@ function buildAuditMatchers() {
   const skipDiscussKey = ['skip', '_', 'discuss'].join('');
   const legacyWebSkillsPath = ['web', '-', 'skills', '/'].join('');
   const legacyWebSkillsPathEsc = ['web', '-', 'skills', '\\/'].join('');
+  const quickDiscussPrefix = ['/', 'gsd', '-', 'quick', '\\s+', '--', 'discuss'].join('');
+  const staleChecklistCapPattern = [
+    '\\b', '6', '\\s*', 'K', 'B', '\\b', '|', '\\b', '6', ',?', '1', '4', '4', '\\b',
+  ].join('');
+
+  // Check #43 dynamic patterns (jargon, supervisor clutter, broken @-links)
+  const agentsJargonRes = [
+    { label: 'jargon-w019', re: new RegExp(['\\b', 'W', '019', '\\b'].join(''), 'g') },
+    { label: 'jargon-archetype-audit', re: new RegExp(['5', '-', 'arche', 'type'].join(''), 'gi') },
+    { label: 'jargon-hysteresis-label', re: new RegExp(['Pro', 'vider', '-', 'Blip'].join(''), 'gi') },
+    { label: 'jargon-livelock-label', re: new RegExp(['Anti', '-', 'Live', 'lock'].join(''), 'gi') },
+    { label: 'jargon-evasion-label', re: new RegExp(['Anti', '-', 'Eva', 'sion'].join(''), 'gi') },
+    { label: 'jargon-allowlist-label', re: new RegExp(['shrink', 'ing', '-', 'allow', 'list'].join(''), 'gi') },
+  ];
+  const agentsSupervisorClutterRes = [
+    { label: 'clutter-t3-queue', re: new RegExp(['t3', '_', 'queue'].join(''), 'g') },
+    { label: 'clutter-honest-eta', re: new RegExp(['Honest', '\\s+', 'ETA'].join(''), 'gi') },
+    { label: 'clutter-data-delim', re: new RegExp(['DATA', '_'].join(''), 'g') },
+    { label: 'clutter-session-caps', re: new RegExp(['session', 'Caps'].join(''), 'g') },
+    { label: 'clutter-item-rotation', re: new RegExp(['\\b', '750', '\\b'].join(''), 'g') },
+    { label: 'clutter-drive-sync-cli', re: new RegExp(['\\b', 'rc', 'lone', '\\b'].join(''), 'gi') },
+  ];
+  const brokenPlanningLinkRe = new RegExp(
+    ['@\\.plan', 'ning/(?:CONVEN', 'TIONS|ARCHI', 'TECTURE)\\.md'].join(''),
+    'g'
+  );
+
+  // Check #44 dynamic patterns (@opengsd/gsd-core usage-doc accuracy)
+  const legacyLocalSkillNameRe = new RegExp(
+    ['\\b', 'gsd', '-(?:local-orches', 'trator|e2e-human-veri', 'fier)\\b'].join(''),
+    'g'
+  );
+  const nonCanonicalStandingChecklistRe = new RegExp(
+    ['\\.plan', 'ning/STANDING', '-CHECKLIST\\.md'].join(''),
+    'g'
+  );
+  const wrongAntigravityMcpRe = new RegExp(
+    ['~\\/\\.gem', 'ini\\/con', 'fig\\/[^\\s,\\n]*mcp_con', 'fig\\.json'].join(''),
+    'gi'
+  );
+  const wrongAntigravityWorkflowRe = new RegExp(
+    [
+      'skills\\/gsd-[^\\s`]+\\/work', 'flows\\/',
+      '|',
+      '~\\/\\.gem', 'ini\\/con', 'fig\\/skills\\/gsd-[^\\s`]+\\/SKILL\\.md`?\\s*\\+\\s*`?work', 'flows\\/',
+    ].join(''),
+    'gi'
+  );
+  const trackedPlanningUiReviewsRe = new RegExp(
+    [
+      '(?:Write|Tag\\s+every\\s+finding\\s+in|Store\\s+(?:tracked\\s+reports|audits)\\s+in|tracked\\s+report\\s+output\\s+directory\\s*\\|)\\s*`?\\.plan', 'ning\\/ui-re', 'views\\/',
+      '|',
+      '\\.plan', 'ning\\/ui-re', 'views\\/(?:YYYY-MM-DD[^\\s`]*\\/)?(?:FINDINGS|FIX-PROPOSALS|REQUIREMENTS-AUDIT|BACKLOG)',
+    ].join(''),
+    'gi'
+  );
+  const bareVerifyFailureDirectionsRe = new RegExp(
+    ['check\\s+verify-failure-', 'directions(?!\\s+(?:<N>|N\\b|\\d+\\b))'].join(''),
+    'gi'
+  );
+  const slashCompleteMilestoneCliFlagsRe = new RegExp(
+    ['\\/gsd-complete-', 'milestone[^\\n]*--(?:dry-run|con', 'firm)'].join(''),
+    'gi'
+  );
+  const falseAutonomousSpecClaimRe = new RegExp(
+    ['(?:\\/gsd-auto', 'nomous|\\/gsd-prog', 'ress\\s+--next)[^\\n]*(?:execu', 'ting|driv', 'ing)\\s+`?\\/gsd-spec-', 'phase'].join(''),
+    'gi'
+  );
+
+  // Check #45 dynamic patterns (Clean Commit-Message Hygiene Rule)
+  const commitHygieneRules = [
+    {
+      label: 'technical Conventional Commits requirement',
+      re: new RegExp(['Conven', 'tional\\s+Com', 'mit'].join(''), 'i'),
+    },
+    {
+      label: 'omit model/provider names',
+      re: new RegExp(['(?:mo', 'del|LLM)(?:\\/pro', 'vider)?\\s+na', 'mes'].join(''), 'i'),
+    },
+    {
+      label: 'omit session/harness IDs',
+      re: new RegExp(['(?:ses', 'sion\\/har', 'ness|har', 'ness\\/ses', 'sion)\\s+IDs'].join(''), 'i'),
+    },
+    {
+      label: 'omit private metadata',
+      re: new RegExp(['pri', 'vate\\s+meta', 'data'].join(''), 'i'),
+    },
+    {
+      label: 'omit AI authorship trailer',
+      re: new RegExp(['Co', '-', 'Auth', 'ored', '-', 'By', ':'].join(''), 'i'),
+    },
+  ];
 
   const hardcodedEnvRes = [
     { label: 'accel-probe', re: new RegExp(['nvid', 'ia', '-', 'smi'].join(''), 'gi') },
@@ -469,6 +628,23 @@ function buildAuditMatchers() {
     legacyWebSkillsPath,
     legacyWebSkillsPathEsc,
     legacyWebSkillsPathRe: new RegExp(legacyWebSkillsPathEsc, 'gi'),
+    bareQuickDiscussRe: new RegExp(
+      `${quickDiscussPrefix}(?!\\s+--(?:validate|full)\\b)`,
+      'gi'
+    ),
+    staleChecklistCapRe: new RegExp(staleChecklistCapPattern, 'gi'),
+    agentsJargonRes,
+    agentsSupervisorClutterRes,
+    brokenPlanningLinkRe,
+    legacyLocalSkillNameRe,
+    nonCanonicalStandingChecklistRe,
+    wrongAntigravityMcpRe,
+    wrongAntigravityWorkflowRe,
+    trackedPlanningUiReviewsRe,
+    bareVerifyFailureDirectionsRe,
+    slashCompleteMilestoneCliFlagsRe,
+    falseAutonomousSpecClaimRe,
+    commitHygieneRules,
     hardcodedEnvRes,
     versionTagRes: [
       /\bv\d+\.\d+(?:\.\d+)?\b/gi,
@@ -594,10 +770,27 @@ function auditRepository() {
     fitmentAuditCoverageErrors: 0,
     sessionCapGovernanceErrors: 0,
     dropinE2eNitpickKitErrors: 0,
+    nativeWorkflowLoadErrors: 0,
+    checklistSplitAndCapErrors: 0,
+    e2eBreadthAndGuardErrors: 0,
+    nativeAgentsMdHygieneErrors: 0,
+    gsdCoreUsageAccuracyErrors: 0,
+    commitMessageHygieneErrors: 0,
   };
   const issues = [];
   const seenParameterizedBlocks = new Set();
   const lifecycleCorpusParts = [];
+
+  const hasNativeWorkflowLoad = (text) =>
+    text.includes('gsd://workflows/') ||
+    (/\bread_file\b/.test(text) && /SKILL\.md/.test(text)) ||
+    (/\bskill\b/.test(text) && /workflow[^\n]*\.md/i.test(text));
+
+  const hasGsdVerificationClosure = (text, allowFastRunner = false) =>
+    /(?:verification\.status|state\.validate\s+--strict|--gaps-only|\/gsd-audit-fix)/.test(text) ||
+    (allowFastRunner &&
+      /primary\s+test\s+runner/i.test(text) &&
+      /regression\s+test/i.test(text));
 
   // Enforce presence of required starter templates and local skill files
   for (const relTemplate of REQUIRED_TEMPLATE_FILES) {
@@ -669,6 +862,23 @@ function auditRepository() {
       counts.skipDiscussTrueHits += skipHits.length;
       issues.push(`${rel}: disallowed discussion bypass enabled (${skipHits.length} hit(s))`);
     }
+    const staleCapJsonHits = text.match(matchers.staleChecklistCapRe);
+    if (staleCapJsonHits) {
+      counts.checklistSplitAndCapErrors += staleCapJsonHits.length;
+      issues.push(
+        `${rel}: stale checklist size cap reference (${staleCapJsonHits.length} hit(s)); use 16 KB (16,384 B)`
+      );
+    }
+    const legacySkillJsonHits = text.match(matchers.legacyLocalSkillNameRe);
+    if (legacySkillJsonHits) {
+      counts.gsdCoreUsageAccuracyErrors += legacySkillJsonHits.length;
+      issues.push(`${rel}: reserved gsd-* local skill name (${legacySkillJsonHits.length} hit(s))`);
+    }
+    const standingJsonHits = text.match(matchers.nonCanonicalStandingChecklistRe);
+    if (standingJsonHits) {
+      counts.gsdCoreUsageAccuracyErrors += standingJsonHits.length;
+      issues.push(`${rel}: non-canonical standing checklist path under .planning/ root (${standingJsonHits.length} hit(s))`);
+    }
     if (isCoreGenericSurface(rel)) {
       for (const { label, re } of matchers.hardcodedEnvRes) {
         const m = text.match(re);
@@ -702,10 +912,35 @@ function auditRepository() {
     issues.push('templates/checklist.md: missing starter checklist template');
   } else {
     const checklistBytes = fs.statSync(checklistPath).size;
-    if (checklistBytes > CHECKLIST_MAX_BYTES) {
+    if (checklistBytes === 0) {
+      counts.starterTemplateSchemaErrors += 1;
+      issues.push('templates/checklist.md: starter checklist template must be non-empty');
+    } else if (checklistBytes > CHECKLIST_MAX_BYTES) {
       counts.starterTemplateSchemaErrors += 1;
       issues.push(
         `templates/checklist.md: ${checklistBytes} bytes exceeds cap ${CHECKLIST_MAX_BYTES}`
+      );
+    }
+    const checklistText = fs.readFileSync(checklistPath, 'utf8');
+    if (!/permanent[^\n]*nitpicks/i.test(checklistText)) {
+      counts.starterTemplateSchemaErrors += 1;
+      issues.push(
+        'templates/checklist.md: must state permanent operator nitpicks role'
+      );
+    }
+    if (!/\b16\s*KB\b|\b16,384\b/i.test(checklistText)) {
+      counts.starterTemplateSchemaErrors += 1;
+      issues.push(
+        'templates/checklist.md: must declare 16 KB (16,384 B) per-shard cap'
+      );
+    }
+    if (
+      !checklistText.includes('.planning/STATE.md') ||
+      !/live\s+(?:sprint|authority)/i.test(checklistText)
+    ) {
+      counts.starterTemplateSchemaErrors += 1;
+      issues.push(
+        'templates/checklist.md: must delegate live sprint state to .planning/STATE.md'
       );
     }
   }
@@ -803,6 +1038,30 @@ function auditRepository() {
         counts.starterTemplateSchemaErrors += 1;
         issues.push('templates/planning-config.json: claude_md_assembly.mode must equal "link"');
       }
+      if (planningParsed.text_mode !== undefined) {
+        counts.starterTemplateSchemaErrors += 1;
+        issues.push(
+          'templates/planning-config.json: top-level "text_mode" is disallowed; nest under "workflow.text_mode": true'
+        );
+      }
+      const hooks = planningParsed.hooks;
+      if (!hooks || typeof hooks !== 'object') {
+        counts.starterTemplateSchemaErrors += 1;
+        issues.push('templates/planning-config.json: missing "hooks" object');
+      } else {
+        if (hooks.workflow_guard !== true) {
+          counts.starterTemplateSchemaErrors += 1;
+          issues.push(
+            `templates/planning-config.json: hooks.workflow_guard must equal true (got ${JSON.stringify(hooks.workflow_guard)})`
+          );
+        }
+        if (hooks.community !== true) {
+          counts.starterTemplateSchemaErrors += 1;
+          issues.push(
+            `templates/planning-config.json: hooks.community must equal true (got ${JSON.stringify(hooks.community)})`
+          );
+        }
+      }
       const wf = planningParsed.workflow;
       if (!wf || typeof wf !== 'object') {
         counts.starterTemplateSchemaErrors += 1;
@@ -819,6 +1078,7 @@ function auditRepository() {
           plan_check: true,
           verifier: true,
           nyquist_validation: true,
+          text_mode: true,
         };
         for (const [key, expectedVal] of Object.entries(expectedWf)) {
           if (wf[key] !== expectedVal) {
@@ -838,8 +1098,8 @@ function auditRepository() {
     issues.push(`${SAVED_INFO_REL}: missing Gemini Saved Info file`);
   }
 
-  // Check #33: local-skill/gsd-local-orchestrator/references/goal-templates.md validation
-  const localGoalTemplatesRel = 'local-skill/gsd-local-orchestrator/references/goal-templates.md';
+  // Check #33: local-skill/local-orchestrator/references/goal-templates.md validation
+  const localGoalTemplatesRel = 'local-skill/local-orchestrator/references/goal-templates.md';
   const localGoalTemplatesPath = path.join(REPO_ROOT, localGoalTemplatesRel);
   if (!fs.existsSync(localGoalTemplatesPath)) {
     counts.localSkillGoalErrors += 1;
@@ -899,6 +1159,19 @@ function auditRepository() {
             `${localGoalTemplatesRel}: block #${blockNum} Line ${i + 1} contains body placeholder(s): ${bodyPlaceholders.join(', ')}`
           );
         }
+      }
+      if (!hasNativeWorkflowLoad(block)) {
+        counts.nativeWorkflowLoadErrors += 1;
+        issues.push(
+          `${localGoalTemplatesRel}: block #${blockNum} missing Step-1 native GSD workflow-loading instruction`
+        );
+      }
+      const isFastFixBlock = /^\/goal\s+#\s*fast-fix\b/i.test(block);
+      if (!hasGsdVerificationClosure(block, isFastFixBlock)) {
+        counts.nativeWorkflowLoadErrors += 1;
+        issues.push(
+          `${localGoalTemplatesRel}: block #${blockNum} missing verification/closure discipline`
+        );
       }
     });
   }
@@ -990,6 +1263,24 @@ function auditRepository() {
       issues.push(`${rel}: legacy skills directory path (${legacyWebSkillsMatches.length} hit(s)); use "skills/"`);
     }
 
+    // Check #34: zero bare quick-discuss invocations without --validate or --full
+    const bareQuickDiscussMatches = text.match(matchers.bareQuickDiscussRe);
+    if (bareQuickDiscussMatches) {
+      counts.gsdLifecycleCoverageErrors += bareQuickDiscussMatches.length;
+      issues.push(
+        `${rel}: bare quick-discuss invocation without --validate or --full (${bareQuickDiscussMatches.length} hit(s))`
+      );
+    }
+
+    // Check #41: zero stale checklist size cap references across all markdown files
+    const staleCapMdHits = text.match(matchers.staleChecklistCapRe);
+    if (staleCapMdHits) {
+      counts.checklistSplitAndCapErrors += staleCapMdHits.length;
+      issues.push(
+        `${rel}: stale checklist size cap reference (${staleCapMdHits.length} hit(s)); use 16 KB (16,384 B)`
+      );
+    }
+
     lines.forEach((line, idx) => {
       if (/[ \t]+$/.test(line)) {
         counts.trailingWhitespace += 1;
@@ -1031,8 +1322,60 @@ function auditRepository() {
       }
     }
 
+    // Check #44 markdown-wide @opengsd/gsd-core usage accuracy scans
+    const legacySkillMdHits = text.match(matchers.legacyLocalSkillNameRe);
+    if (legacySkillMdHits) {
+      counts.gsdCoreUsageAccuracyErrors += legacySkillMdHits.length;
+      issues.push(`${rel}: reserved gsd-* local skill name (${legacySkillMdHits.length} hit(s)); use local-orchestrator / e2e-human-verifier`);
+    }
+    const standingMdHits = text.match(matchers.nonCanonicalStandingChecklistRe);
+    if (standingMdHits) {
+      counts.gsdCoreUsageAccuracyErrors += standingMdHits.length;
+      issues.push(`${rel}: non-canonical standing checklist at .planning/ root (${standingMdHits.length} hit(s)); use docs/reference/standing-checklist.md or .agents/local/checklist.md`);
+    }
+    const wrongAgMcpHits = text.match(matchers.wrongAntigravityMcpRe);
+    if (wrongAgMcpHits) {
+      counts.gsdCoreUsageAccuracyErrors += wrongAgMcpHits.length;
+      issues.push(`${rel}: wrong Antigravity MCP config path (${wrongAgMcpHits.length} hit(s)); use ~/.gemini/antigravity/mcp_config.json`);
+    }
+    const wrongAgWfHits = text.match(matchers.wrongAntigravityWorkflowRe);
+    if (wrongAgWfHits) {
+      counts.gsdCoreUsageAccuracyErrors += wrongAgWfHits.length;
+      issues.push(`${rel}: wrong Antigravity workflow path (${wrongAgWfHits.length} hit(s)); use ~/.gemini/antigravity/gsd-core/workflows/<name>.md`);
+    }
+    const trackedUiReviewHits = text.match(matchers.trackedPlanningUiReviewsRe);
+    if (trackedUiReviewHits) {
+      counts.gsdCoreUsageAccuracyErrors += trackedUiReviewHits.length;
+      issues.push(`${rel}: tracked UI audit report directed to gitignored .planning/ui-reviews/ (${trackedUiReviewHits.length} hit(s)); use docs/audits/ui-reviews/`);
+    }
+    const bareVerifyDirsHits = text.match(matchers.bareVerifyFailureDirectionsRe);
+    if (bareVerifyDirsHits) {
+      counts.gsdCoreUsageAccuracyErrors += bareVerifyDirsHits.length;
+      issues.push(`${rel}: verify-failure-directions CLI call missing required <N> phase argument (${bareVerifyDirsHits.length} hit(s))`);
+    }
+    const slashMilestoneFlagHits = text.match(matchers.slashCompleteMilestoneCliFlagsRe);
+    if (slashMilestoneFlagHits) {
+      counts.gsdCoreUsageAccuracyErrors += slashMilestoneFlagHits.length;
+      issues.push(`${rel}: milestone slash command paired with low-level CLI preview/confirm flags (${slashMilestoneFlagHits.length} hit(s)); use gsd-tools milestone complete`);
+    }
+    const falseAutoSpecHits = text.match(matchers.falseAutonomousSpecClaimRe);
+    if (falseAutoSpecHits) {
+      counts.gsdCoreUsageAccuracyErrors += falseAutoSpecHits.length;
+      issues.push(`${rel}: autonomous command inaccurately claiming spec-phase execution (${falseAutoSpecHits.length} hit(s))`);
+    }
+
+    // For templates/AGENTS.md, strip ONLY exact verbatim upstream workflow/profile marker blocks
+    // before running the positive-prompting negative-phrase scanner; Check #43 independently verifies
+    // those two blocks match the verbatim upstream @opengsd/gsd-core output byte-for-byte.
+    let positiveScanText = text;
+    if (rel === 'templates/AGENTS.md') {
+      positiveScanText = positiveScanText
+        .replace(/<!-- GSD:workflow-start source:GSD defaults -->[\s\S]*?<!-- GSD:workflow-end -->/g, '')
+        .replace(/<!-- GSD:profile-start -->[\s\S]*?<!-- GSD:profile-end -->/g, '');
+    }
+
     for (const re of matchers.negativeWorkflowRes) {
-      const m = text.match(re);
+      const m = positiveScanText.match(re);
       if (m) {
         counts.negativePhrases += m.length;
         issues.push(`${rel}: workflow negative phrase(s): ${m.join(', ')}`);
@@ -1200,6 +1543,18 @@ function auditRepository() {
             `${rel}: code block #${idx + 1} is ${block.length} chars (exceeds cap ${T3_GOAL_CHAR_CAP})`
           );
         }
+        if (!hasNativeWorkflowLoad(block)) {
+          counts.nativeWorkflowLoadErrors += 1;
+          issues.push(
+            `${rel}: code block #${idx + 1} missing Step-1 native GSD workflow-loading instruction`
+          );
+        }
+        if (!hasGsdVerificationClosure(block, false)) {
+          counts.nativeWorkflowLoadErrors += 1;
+          issues.push(
+            `${rel}: code block #${idx + 1} missing verification/closure discipline`
+          );
+        }
       });
       const webLeakRe = new RegExp(
         `@(?:LocalPC|T3 Code|gsd-t3-cockpit|drive-research-sync|visual-ui-audit)\\b|\\b(?:gsd-t3-cockpit|drive-research-sync|visual-ui-audit|run_command|write_file|Gemini Web)\\b|${matchers.legacyWebSkillsPathEsc}|(?:^|[\\s(\`'"])skills\\/`,
@@ -1326,6 +1681,11 @@ function auditRepository() {
     }
   }
 
+  const readOptional = (rel) => {
+    const full = path.join(REPO_ROOT, rel);
+    return fs.existsSync(full) ? fs.readFileSync(full, 'utf8') : null;
+  };
+
   // Check #34: Full native @opengsd/gsd-core lifecycle & probing coverage
   const lifecycleCorpus = lifecycleCorpusParts.join('\n');
   for (const token of REQUIRED_GSD_LIFECYCLE_TOKENS) {
@@ -1334,16 +1694,37 @@ function auditRepository() {
       issues.push(`gsd-lifecycle-coverage: missing required @opengsd/gsd-core token "${token}"`);
     }
   }
+  const coreOrchestrationRules = [
+    { label: '/gsd-quick --discuss --validate', test: (c) => c.includes('/gsd-quick --discuss --validate') },
+    {
+      label: '/gsd-quick --full option',
+      test: (c) => /\/gsd-quick\s+--full|\/gsd-quick\s+--discuss\s+--validate[^\n]*--full/i.test(c),
+    },
+    { label: '/gsd-autonomous', test: (c) => c.includes('/gsd-autonomous') },
+    { label: '/gsd-progress --next', test: (c) => c.includes('/gsd-progress --next') },
+    { label: '--gaps-only', test: (c) => c.includes('--gaps-only') },
+    { label: 'gsd://workflows/', test: (c) => c.includes('gsd://workflows/') },
+  ];
+  for (const rel of CORE_ORCHESTRATION_SURFACES) {
+    const content = readOptional(rel);
+    if (content === null) {
+      counts.gsdLifecycleCoverageErrors += 1;
+      issues.push(`${rel}: missing required core orchestration surface`);
+      continue;
+    }
+    for (const rule of coreOrchestrationRules) {
+      if (!rule.test(content)) {
+        counts.gsdLifecycleCoverageErrors += 1;
+        issues.push(`${rel}: missing required GSD orchestration token [${rule.label}]`);
+      }
+    }
+  }
 
   // Check #35: Anti-livelock, E2E media, 8-code taxonomy & bounded Drive retry invariants
   const visualSkillRel = 'skills/visual-ui-audit/SKILL.md';
   const visualRefRel = 'skills/visual-ui-audit/references/e2e-and-media-protocol.md';
   const e2ePromptRel = 'prompts/web/e2e-probe-triage.md';
   const driveSkillRel = 'skills/drive-research-sync/SKILL.md';
-  const readOptional = (rel) => {
-    const full = path.join(REPO_ROOT, rel);
-    return fs.existsSync(full) ? fs.readFileSync(full, 'utf8') : null;
-  };
   const visualSkillText = readOptional(visualSkillRel);
   const visualRefText = readOptional(visualRefRel);
   const e2ePromptText = readOptional(e2ePromptRel);
@@ -1458,14 +1839,14 @@ function auditRepository() {
   // launcher source-mtime staleness & secondary-config CI parity
   const fitmentWebRel = 'prompts/web/codebase-fitment-audit.md';
   const fitmentT3Rel = 'prompts/t3/goal-fitment-audit.md';
-  const templateAgentsRel = 'templates/AGENTS.md';
+  const repoGatesProfileRel = 'templates/profiles/repo-gates-and-docs.md';
   const testCacheAuditRel = 'prompts/web/test-cache-audit.md';
   const freshPcRel = 'prompts/web/fresh-pc-readiness.md';
   const doAndDontRel = 'DO-AND-DONT.md';
 
   const fitmentWebText = readOptional(fitmentWebRel);
   const fitmentT3Text = readOptional(fitmentT3Rel);
-  const templateAgentsText = readOptional(templateAgentsRel);
+  const repoGatesProfileText = readOptional(repoGatesProfileRel);
   const testCacheAuditText = readOptional(testCacheAuditRel);
   const freshPcText = readOptional(freshPcRel);
   const doAndDontText = readOptional(doAndDontRel);
@@ -1473,7 +1854,7 @@ function auditRepository() {
   const fitmentFiles = [
     [fitmentWebRel, fitmentWebText],
     [fitmentT3Rel, fitmentT3Text],
-    [templateAgentsRel, templateAgentsText],
+    [repoGatesProfileRel, repoGatesProfileText],
     [testCacheAuditRel, testCacheAuditText],
     [freshPcRel, freshPcText],
     [doAndDontRel, doAndDontText],
@@ -1495,7 +1876,7 @@ function auditRepository() {
   for (const [rel, content] of [
     [fitmentWebRel, fitmentWebText],
     [fitmentT3Rel, fitmentT3Text],
-    [templateAgentsRel, templateAgentsText],
+    [repoGatesProfileRel, repoGatesProfileText],
     [doAndDontRel, doAndDontText],
   ]) {
     if (content === null) continue;
@@ -1510,7 +1891,7 @@ function auditRepository() {
   for (const [rel, content] of [
     [fitmentWebRel, fitmentWebText],
     [fitmentT3Rel, fitmentT3Text],
-    [templateAgentsRel, templateAgentsText],
+    [repoGatesProfileRel, repoGatesProfileText],
     [freshPcRel, freshPcText],
     [doAndDontRel, doAndDontText],
   ]) {
@@ -1533,7 +1914,7 @@ function auditRepository() {
   for (const [rel, content] of [
     [fitmentWebRel, fitmentWebText],
     [fitmentT3Rel, fitmentT3Text],
-    [templateAgentsRel, templateAgentsText],
+    [repoGatesProfileRel, repoGatesProfileText],
     [testCacheAuditRel, testCacheAuditText],
     [doAndDontRel, doAndDontText],
   ]) {
@@ -1611,13 +1992,13 @@ function auditRepository() {
     }
   }
 
-  // Check #39: Drop-in testing-and-verification docs + local gsd-e2e-human-verifier skill micro-UX/nitpick/self-healing oracles
+  // Check #39: Drop-in testing-and-verification docs + local e2e-human-verifier skill micro-UX/nitpick/self-healing oracles
   const dropinTestingReadmeRel = 'templates/testing-and-verification/README.md';
   const dropinRunE2eRel = 'templates/testing-and-verification/run-iterative-human-e2e-and-gsd-triage.md';
   const dropinNitpickAuditRel = 'templates/testing-and-verification/ui-ux-nitpick-and-requirements-audit.md';
   const dropinOperatorMethodsRel = 'templates/testing-and-verification/operator-word-verification-methods.md';
-  const localE2eSkillRel = 'local-skill/gsd-e2e-human-verifier/SKILL.md';
-  const localE2eOraclesRel = 'local-skill/gsd-e2e-human-verifier/references/human-e2e-and-nitpick-oracles.md';
+  const localE2eSkillRel = 'local-skill/e2e-human-verifier/SKILL.md';
+  const localE2eOraclesRel = 'local-skill/e2e-human-verifier/references/human-e2e-and-nitpick-oracles.md';
 
   const dropinKitEntries = [
     [dropinTestingReadmeRel, readOptional(dropinTestingReadmeRel)],
@@ -1691,6 +2072,309 @@ function auditRepository() {
     );
   }
 
+  // Check #40: Step-1 native GSD workflow-loading mandate on core orchestration surfaces
+  for (const rel of NATIVE_WORKFLOW_MANDATE_SURFACES) {
+    const content = readOptional(rel);
+    if (content === null) {
+      counts.nativeWorkflowLoadErrors += 1;
+      issues.push(`${rel}: missing required native workflow-loading surface`);
+      continue;
+    }
+    if (
+      !content.includes('gsd://workflows/') ||
+      !/\bread_file\b/.test(content) ||
+      !/\bskill\b/.test(content)
+    ) {
+      counts.nativeWorkflowLoadErrors += 1;
+      issues.push(
+        `${rel}: must mandate native GSD workflow loading (gsd://workflows/, read_file, and skill tool)`
+      );
+    }
+  }
+
+  // Check #41: Permanent 16 KB standing checklist role split & worktree visibility
+  const stateMdSplitRe = /(?:\.planning\/STATE\.md|\.planning\/\{[^}]*STATE\.md[^}]*\})/;
+  for (const rel of CHECKLIST_GOVERNANCE_SURFACES) {
+    const content = readOptional(rel);
+    if (content === null) {
+      counts.checklistSplitAndCapErrors += 1;
+      issues.push(`${rel}: missing required checklist governance surface`);
+      continue;
+    }
+    if (!/\b16\s*KB\b|\b16,384\b/i.test(content)) {
+      counts.checklistSplitAndCapErrors += 1;
+      issues.push(`${rel}: missing 16 KB (16,384 B) standing checklist cap`);
+    }
+    if (!/permanent[^\n]*nitpicks/i.test(content)) {
+      counts.checklistSplitAndCapErrors += 1;
+      issues.push(`${rel}: missing permanent standing nitpicks role declaration`);
+    }
+    if (!stateMdSplitRe.test(content) || !/live\s+(?:authority|sprint|state)/i.test(content)) {
+      counts.checklistSplitAndCapErrors += 1;
+      issues.push(`${rel}: missing .planning/STATE.md live-state separation rule`);
+    }
+  }
+  for (const rel of CHECKLIST_WORKTREE_VISIBILITY_SURFACES) {
+    const content = readOptional(rel);
+    if (content === null) continue;
+    if (!content.includes('docs/reference/standing-checklist.md') && !/repo-root\s+path/i.test(content)) {
+      counts.checklistSplitAndCapErrors += 1;
+      issues.push(
+        `${rel}: must document worktree visibility (docs/reference/standing-checklist.md or explicit repo-root path)`
+      );
+    }
+  }
+
+  // Check #42: Full-Suite Coverage Breadth Gate, horizontal clipping, zero silent skips & fixture/MCP integrity
+  const e2eBreadthGuardRules = [
+    {
+      label: 'Full-Suite Coverage Breadth Gate (executed_specs/total_specs or tested_scenarios)',
+      test: (c) => /(?:executed_specs[^\n]*total_specs|tested_scenarios)/i.test(c),
+    },
+    {
+      label: 'horizontal scroll-container clipping check (overflow-x-auto + scrollWidth)',
+      test: (c) => c.includes('overflow-x-auto') && /scrollWidth/.test(c),
+    },
+    {
+      label: 'zero silent test-skipping guard (t.skip / .skip)',
+      test: (c) => /t\.skip|\.skip/.test(c),
+    },
+    {
+      label: 'same-scenario authentic fixture rule',
+      test: (c) => /same-scenario/i.test(c),
+    },
+    {
+      label: 'could_not_look = NOT RUN browser-MCP honesty',
+      test: (c) => c.includes('could_not_look') && c.includes('NOT RUN'),
+    },
+  ];
+  for (const rel of E2E_BREADTH_GUARD_SURFACES) {
+    const content = readOptional(rel);
+    if (content === null) {
+      counts.e2eBreadthAndGuardErrors += 1;
+      issues.push(`${rel}: missing required E2E breadth/guard surface`);
+      continue;
+    }
+    for (const rule of e2eBreadthGuardRules) {
+      if (!rule.test(content)) {
+        counts.e2eBreadthAndGuardErrors += 1;
+        issues.push(`${rel}: missing E2E breadth/guard invariant [${rule.label}]`);
+      }
+    }
+  }
+
+  // Check #43: Native AGENTS.md Hygiene & Verbatim GSD Marker Integrity (<= 4,096 B)
+  const agentsRel = 'templates/AGENTS.md';
+  const agentsFull = path.join(REPO_ROOT, agentsRel);
+  if (!fs.existsSync(agentsFull)) {
+    counts.nativeAgentsMdHygieneErrors += 1;
+    issues.push(`${agentsRel}: missing starter AGENTS.md`);
+  } else {
+    const agentsText = fs.readFileSync(agentsFull, 'utf8');
+    const agentsBytes = Buffer.byteLength(agentsText, 'utf8');
+    if (agentsBytes > TEMPLATES_AGENTS_MAX_BYTES) {
+      counts.nativeAgentsMdHygieneErrors += 1;
+      issues.push(
+        `${agentsRel}: ${agentsBytes} bytes exceeds strict native cap ${TEMPLATES_AGENTS_MAX_BYTES}`
+      );
+    }
+    const expectedVerbatimBlocks = [
+      {
+        name: 'project',
+        start: '<!-- GSD:project-start source:PROJECT.md -->',
+        end: '<!-- GSD:project-end -->',
+        body: '## Project\n\n@.planning/PROJECT.md',
+      },
+      {
+        name: 'stack',
+        start: '<!-- GSD:stack-start source:codebase/STACK.md -->',
+        end: '<!-- GSD:stack-end -->',
+        body: '## Technology Stack\n\n@.planning/codebase/STACK.md',
+      },
+      {
+        name: 'conventions',
+        start: '<!-- GSD:conventions-start source:CONVENTIONS.md -->',
+        end: '<!-- GSD:conventions-end -->',
+        body: '## Conventions\n\n@.planning/codebase/CONVENTIONS.md',
+      },
+      {
+        name: 'architecture',
+        start: '<!-- GSD:architecture-start source:ARCHITECTURE.md -->',
+        end: '<!-- GSD:architecture-end -->',
+        body: '## Architecture\n\n@.planning/codebase/ARCHITECTURE.md',
+      },
+      {
+        name: 'skills',
+        start: '<!-- GSD:skills-start source:skills/ -->',
+        end: '<!-- GSD:skills-end -->',
+        body: [
+          '## Project Skills',
+          '',
+          'No project skills found. Add skills to any of: `.claude/skills/`, `.agents/skills/`, `.cursor/skills/`, `.github/skills/`, or `.codex/skills/` with a `SKILL.md` index file.',
+        ].join('\n'),
+      },
+      {
+        name: 'workflow',
+        start: '<!-- GSD:workflow-start source:GSD defaults -->',
+        end: '<!-- GSD:workflow-end -->',
+        body: [
+          '## GSD Workflow Enforcement',
+          '',
+          'Before using Edit, Write, or other file-changing tools, start work through a GSD command so planning artifacts and execution context stay in sync.',
+          '',
+          'Use these entry points:',
+          '- `/gsd-fast` for a trivial task inline, with no subagents and no PLAN.md',
+          '- `/gsd-quick` for small fixes, doc updates, and ad-hoc tasks',
+          '- `/gsd-debug` for investigation and bug fixing',
+          '- `/gsd-execute-phase` for planned phase work',
+          '',
+          ['Do', ' not make direct repo edits outside a GSD workflow unless the user explicitly asks to bypass it.'].join(''),
+          '',
+          'The text between the `GSD:` start and end marker comments in this file is generated and gets replaced, so project text goes outside them.',
+        ].join('\n'),
+      },
+      {
+        name: 'profile',
+        start: '<!-- GSD:profile-start -->',
+        end: '<!-- GSD:profile-end -->',
+        body: [
+          '## Developer Profile',
+          '',
+          '> Profile not yet configured. Run `/gsd-profile-user` to generate your developer profile.',
+          ['> This section is managed by `generate-claude-profile` -- ', 'do', ' not edit manually.'].join(''),
+        ].join('\n'),
+      },
+    ];
+    for (const blk of expectedVerbatimBlocks) {
+      const exactBlock = `${blk.start}\n${blk.body}\n${blk.end}`;
+      if (!agentsText.includes(exactBlock)) {
+        counts.nativeAgentsMdHygieneErrors += 1;
+        issues.push(
+          `${agentsRel}: managed GSD block "${blk.name}" missing or diverged from verbatim generate-claude-md --auto output`
+        );
+      }
+    }
+    const brokenLinks = agentsText.match(matchers.brokenPlanningLinkRe);
+    if (brokenLinks) {
+      counts.nativeAgentsMdHygieneErrors += brokenLinks.length;
+      issues.push(`${agentsRel}: broken @-link missing codebase/ segment (${brokenLinks.join(', ')})`);
+    }
+    for (const { label, re } of matchers.agentsJargonRes) {
+      const m = agentsText.match(re);
+      if (m) {
+        counts.nativeAgentsMdHygieneErrors += m.length;
+        issues.push(`${agentsRel}: internal jargon/magic code [${label}] (${m.length} hit(s))`);
+      }
+    }
+    for (const { label, re } of matchers.agentsSupervisorClutterRes) {
+      const m = agentsText.match(re);
+      if (m) {
+        counts.nativeAgentsMdHygieneErrors += m.length;
+        issues.push(`${agentsRel}: T3/Web supervisor clutter [${label}] (${m.length} hit(s))`);
+      }
+    }
+    const projectRulesMatch = agentsText.match(/##\s+Project\s+Rules\n([\s\S]*?)(?:\n##\s+|$)/);
+    if (!projectRulesMatch) {
+      counts.nativeAgentsMdHygieneErrors += 1;
+      issues.push(`${agentsRel}: missing "## Project Rules" section outside GSD markers`);
+    } else {
+      const ruleBullets = projectRulesMatch[1]
+        .split('\n')
+        .filter((l) => /^-\s+/.test(l));
+      if (ruleBullets.length === 0 || ruleBullets.length > 10) {
+        counts.nativeAgentsMdHygieneErrors += 1;
+        issues.push(
+          `${agentsRel}: "## Project Rules" must have 1-10 crisp bullets outside markers (found ${ruleBullets.length})`
+        );
+      }
+    }
+  }
+
+  // Check #44: @opengsd/gsd-core Usage Accuracy (local-skill prefix, planning-config schema, tracked UI audit paths)
+  const localSkillDir = path.join(REPO_ROOT, 'local-skill');
+  if (!fs.existsSync(localSkillDir)) {
+    counts.gsdCoreUsageAccuracyErrors += 1;
+    issues.push('local-skill/: missing local-skill directory');
+  } else {
+    const lsDirs = fs
+      .readdirSync(localSkillDir, { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name)
+      .sort();
+    for (const reqDir of ['local-orchestrator', 'e2e-human-verifier']) {
+      if (!lsDirs.includes(reqDir)) {
+        counts.gsdCoreUsageAccuracyErrors += 1;
+        issues.push(`local-skill/: missing required non-gsd- skill directory "${reqDir}/"`);
+      }
+    }
+    for (const d of lsDirs) {
+      if (d.startsWith('gsd-')) {
+        counts.gsdCoreUsageAccuracyErrors += 1;
+        issues.push(`local-skill/${d}/: reserved gsd-* prefix collides with @opengsd/gsd-core skill discovery and uninstall`);
+      }
+    }
+  }
+
+  if (fs.existsSync(planningCfgPath)) {
+    try {
+      const cfg = JSON.parse(fs.readFileSync(planningCfgPath, 'utf8'));
+      if (cfg.claude_md_path !== undefined) {
+        counts.gsdCoreUsageAccuracyErrors += 1;
+        issues.push('templates/planning-config.json: runtime-specific instruction-file override key must stay omitted so each runtime uses its native instruction file');
+      }
+      if (cfg.model_profile !== 'adaptive') {
+        counts.gsdCoreUsageAccuracyErrors += 1;
+        issues.push(`templates/planning-config.json: model_profile must equal "adaptive" (got ${JSON.stringify(cfg.model_profile)})`);
+      }
+      if (!cfg.hooks || cfg.hooks.workflow_guard !== true || cfg.hooks.community !== true) {
+        counts.gsdCoreUsageAccuracyErrors += 1;
+        issues.push('templates/planning-config.json: hooks.workflow_guard and hooks.community must equal true');
+      }
+      const wf = cfg.workflow || {};
+      if (wf.use_worktrees === false) {
+        counts.gsdCoreUsageAccuracyErrors += 1;
+        issues.push('templates/planning-config.json: forced worktree-disable flag must stay omitted to preserve parallel worktree isolation and /gsd-quick-batch concurrency');
+      }
+      for (const reqKey of ['ai_integration_phase', 'windows_enforce', 'compact_content', 'code_review', 'ui_phase']) {
+        if (wf[reqKey] !== true) {
+          counts.gsdCoreUsageAccuracyErrors += 1;
+          issues.push(`templates/planning-config.json: workflow.${reqKey} must equal true (got ${JSON.stringify(wf[reqKey])})`);
+        }
+      }
+    } catch {
+      counts.gsdCoreUsageAccuracyErrors += 1;
+      issues.push('templates/planning-config.json: unreadable JSON during Check #44');
+    }
+  }
+
+  for (const rel of [
+    'skills/visual-ui-audit/SKILL.md',
+    'local-skill/e2e-human-verifier/SKILL.md',
+    'skills/gsd-t3-cockpit/references/gsd-routing-and-gates.md',
+  ]) {
+    const content = readOptional(rel);
+    if (content === null || !content.includes('docs/audits/ui-reviews/')) {
+      counts.gsdCoreUsageAccuracyErrors += 1;
+      issues.push(`${rel}: must direct tracked UI audit reports to docs/audits/ui-reviews/`);
+    }
+  }
+
+  // Check #45: Clean Commit-Message Hygiene Rule across core surfaces and prompt templates
+  for (const rel of [...COMMIT_HYGIENE_CORE_SURFACES, ...COMMIT_HYGIENE_PROMPT_SURFACES]) {
+    const content = readOptional(rel);
+    if (content === null) {
+      counts.commitMessageHygieneErrors += 1;
+      issues.push(`${rel}: missing required commit-message hygiene surface`);
+      continue;
+    }
+    for (const rule of matchers.commitHygieneRules) {
+      if (!rule.re.test(content)) {
+        counts.commitMessageHygieneErrors += 1;
+        issues.push(`${rel}: missing commit-message hygiene rule [${rule.label}]`);
+      }
+    }
+  }
+
   return { counts, issues };
 }
 
@@ -1742,6 +2426,12 @@ function main() {
   console.log(`  fitment-audit-coverage-errors: ${counts.fitmentAuditCoverageErrors}`);
   console.log(`  session-cap-governance-errors: ${counts.sessionCapGovernanceErrors}`);
   console.log(`  dropin-e2e-nitpick-kit-errors: ${counts.dropinE2eNitpickKitErrors}`);
+  console.log(`  native-workflow-load-errors:   ${counts.nativeWorkflowLoadErrors}`);
+  console.log(`  checklist-split-and-cap-errors:${' '}${counts.checklistSplitAndCapErrors}`);
+  console.log(`  e2e-breadth-and-guard-errors:  ${counts.e2eBreadthAndGuardErrors}`);
+  console.log(`  native-agents-md-hygiene-errors:${' '}${counts.nativeAgentsMdHygieneErrors}`);
+  console.log(`  gsd-core-usage-accuracy-errors:${' '}${counts.gsdCoreUsageAccuracyErrors}`);
+  console.log(`  commit-message-hygiene-errors: ${counts.commitMessageHygieneErrors}`);
 
   const totalErrorCount = Object.entries(counts)
     .filter(([k]) => k !== 'mdFiles')

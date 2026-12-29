@@ -38,3 +38,38 @@ create drop-in generic testing-and-verification docs and a local iterative self-
 ```text
 do both and update both projects if required
 ```
+
+### P52 (2026-12-29) -- Post-Release Overnight Half-Baked/Half-Failure Audit & Track 11 Remediation (`CE-36`-`CE-45`)
+
+```text
+audit the latest two chat transcripts in <CHAT_LOGS>, Google Drive, and T3 sessions after overnight half-baked/half-failure results: stale/ignored checklist with a too-tight size constraint, iterative self-improvements bypassing or ignoring items while solving others, and @opengsd/gsd-core workflows, verifications, and correction-from-verification loops bypassed; audit and fix per docs/reference, update docs/reference with all new findings, and verify via parallel subagents
+```
+
+### P53 (2026-12-29 14:37 IST) -- `AGENTS.md` Jargon, Bloat, Repetition & Counter-Intuitive Rules Critique (`CE-46` / Track 12)
+
+```text
+i just read AGENTS.md of [managed project]
+i noticed a redudant counter intiunative gaps
+20% of them are jargons magic numbers such as `W019`
+20% Irrelevant bloats such as `Honest ETA Rule`, `3-Tier Research & Untrusted-Input Boundary` has unncesssary words instead of being direct
+20% of them are just repating stuff
+30% them are So much Bad conunter stuff
+only 5% are good,
+remain 5% can be Project specific so much GSD Conventions we can follow instead do hardcoding
+```
+
+### P54 (2026-12-29 14:42-15:01 IST) -- Strict GSD-Core Native Auto-Generated `AGENTS.md`, Usage-Docs Compliance Audit & `docs/reference` Findings Update (`CE-46`-`CE-50` / Track 12)
+
+```text
+yes, when i say GSD-Core native it has to be that, auto generated with few handwritten only
+i feel like you are not following the gsd-core usage docs as well, properly check it
+continue
+`docs/reference` update it with every findings
+```
+
+### P55 (2026-12-29 15:34 IST) -- Clean Commit-Message Hygiene: Omit Model Names & Private Metadata (`CE-51` / Track 12)
+
+```text
+one extra think i noticed is taht model name and other private info are being put in commit messages, which is bad
+```
+

@@ -1,40 +1,39 @@
-# Local Project Checklist (`.agents/local/checklist.md`)
+# Permanent Operator Nitpicks, Concerns & Standing DO/DONT Checklist
 
-> **Starter Template:** Copy this file into gitignored `.agents/local/checklist.md`. Keep the live file strictly **`<= 6 KB`** and refresh it whenever `HEAD` moves more than `10` commits or active workstreams, gates, or priorities change. Prune closed rows to git/planning history instead of accumulating stale backlog.
+> **Role Split & Cap (`<= 16 KB` / `16,384 B` per Active Shard):** This file stores **permanent operator nitpicks, recurring concerns, and standing DO/DONT rules** across sessions. Keep live sprint, phase, wave, active-thread, and blocker status exclusively inside `.planning/STATE.md`, `.planning/ROADMAP.md`, `.planning/REQUIREMENTS.md`, `.planning/HANDOFF.*.json`, and `/gsd-audit-uat` so permanent operator rules stay intact with zero transient status overwrites.
+> **Sharding & Worktree Visibility:** When this active shard approaches `16 KB` (`16,384 B`), roll new entries into `checklist-part-2.md` (archiving entries strictly on explicit operator command). To keep standing rules visible inside isolated git worktrees, either mirror this checklist to git-tracked `docs/reference/standing-checklist.md` OR pass the explicit repo-root path `<repo-root>/.agents/local/checklist.md` inside every worktree `/goal ` prompt when gitignored.
 
-## Current Snapshot
+## Project Identity
 
 - **Project:** `[PROJECT_NAME]`
-- **Branch / HEAD:** `[BRANCH]` @ `[SHORT_SHA]`
-- **Updated (UTC):** `[YYYY-MM-DDTHH:MM:SSZ]`
-- **Active Milestone:** `[MILESTONE]`
 - **Active Profile(s):** `[none | web-ui-e2e | remote-compute-fleet | repo-gates-and-docs]`
+- **Worktree Visibility Mode:** `[tracked docs/reference/standing-checklist.md | explicit <repo-root>/.agents/local/checklist.md pointer]`
 
-## Active Workstreams & Threads
+## 1. Permanent Operator Nitpicks & Recurring Concerns
 
-| Workstream (`--ws`) | Phase Band | Branch / Worktree | Active Thread ID | Status |
-| --- | --- | --- | --- | --- |
-| `[stream-name]` | `[NN-MM]` | `[branch-or-worktree]` | `[full-thread-id]` | `[planning / executing / verifying / ready-to-merge]` |
+Record durable operator preferences, recurring friction points, and visual/behavioral nitpicks verbatim with date provenance so future sessions honor them automatically:
 
-## Priority Open Requirements & Gates
+- `[YYYY-MM-DD]` -- `[Standing UX, workflow, or quality nitpick verbatim]`
+- `[YYYY-MM-DD]` -- `[Recurring concern and expected verifiable behavior]`
 
-- [ ] `[REQ-ID]` -- `[Concise verifiable requirement or blocking gate]` (`Tier 1/2/3`, owner: `[stream]`)
-- [ ] `[REQ-ID]` -- `[Concise verifiable requirement or blocking gate]` (`Tier 1/2/3`, owner: `[stream]`)
+## 2. Standing DO / Guardrail Rules
 
-## Open `EXTERNAL` Gates (Non-Local Only)
+Record durable project-specific operating standards that complement root `AGENTS.md`:
 
-| Gate | Reason Unrunnable Locally | Exact Unblock Command | Owner |
-| --- | --- | --- | --- |
-| `[gate-name]` | `[missing hardware / external service / credentials]` | `[exact command]` | `[owner]` |
+- **DO:** `[Concrete positive rule, required proof, or preferred pattern]`
+- **DO:** `[Explicit verification check or domain invariant that must hold on every change]`
+- **Guardrail:** `[Explicit boundary requiring verbatim operator sign-off before altering]`
 
-## Active Blockers & Open Action Items
+## 3. Explicit Operator Sign-Off Gates
 
-| Action Item / Blocker | Source Turn / Date | Next Concrete Step | Verified Against |
-| --- | --- | --- | --- |
-| `[item]` | `[YYYY-MM-DD]` | `[next step]` | `[file / command / HEAD]` |
+| Area / Behavior | Current Approved Default | Sign-Off Requirement Before Changing |
+| --- | --- | --- |
+| `[Startup flow / auth gate]` | `[Default behavior]` | `[Explicit verbatim operator approval required]` |
+| `[Public API / schema / CLI]` | `[Stable contract]` | `[Explicit operator confirmation + migration plan]` |
 
-## Standing Discipline
+## 4. Standing Checklist Discipline
 
-- Keep `.agents/local/checklist.md` gitignored and `<= 6 KB` (archive closed history into `.planning/` or git commits).
-- Pass explicit root-repo path pointers when isolated worktrees read `.agents/local/{checklist.md,models.json}`.
-- Never store secrets, API keys, tokens, credentials, or personal machine paths in this file.
+- Keep `.planning/STATE.md`, `.planning/ROADMAP.md`, `.planning/REQUIREMENTS.md`, `.planning/HANDOFF.*.json`, and `/gsd-audit-uat` as the sole live authority for sprint, wave, thread, and blocker state.
+- Keep each active standing checklist shard `<= 16 KB` (`16,384 B`), rolling to `checklist-part-2.md` when approaching the limit and archiving strictly on explicit operator command.
+- Keep `.agents/local/checklist.md` gitignored (or maintain a sanitized git-tracked `docs/reference/standing-checklist.md` visible to every isolated worktree), and pass the explicit repo-root path in every worktree `/goal ` prompt.
+- Never store secrets, API keys, tokens, credentials, personal machine paths, or transient wave/thread dumps in this checklist.

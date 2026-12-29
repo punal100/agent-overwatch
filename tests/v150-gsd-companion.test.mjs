@@ -1,6 +1,6 @@
-// v1.6.0 GSD Companion Edition: mechanical 39-check auditor, 31 prompts (22 Web + 9 T3
-// = 32 fenced blocks, all <= 3,500 chars / <= 3,600 cap), AGENTS.md Rule 7 anti-evasion
-// & runner wiring, verbatim operator-words sharding, and release integrity parity.
+// v1.6.0 GSD Companion Edition: mechanical 45-check auditor, 31 prompts (22 Web + 9 T3
+// = 32 fenced blocks, all <= 3,500 chars / <= 3,600 cap), slim native <= 4 KB AGENTS.md,
+// @opengsd/gsd-core usage accuracy, clean commit-message hygiene, verbatim operator-words sharding, and release parity.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -61,6 +61,12 @@ test("v1.6.0 gsd-companion build-and-check passes deterministically with 0 findi
   assert.match(run1.stdout, /fitment-audit-coverage-errors:\s+0/);
   assert.match(run1.stdout, /session-cap-governance-errors:\s+0/);
   assert.match(run1.stdout, /dropin-e2e-nitpick-kit-errors:\s+0/);
+  assert.match(run1.stdout, /native-workflow-load-errors:\s+0/);
+  assert.match(run1.stdout, /checklist-split-and-cap-errors:\s+0/);
+  assert.match(run1.stdout, /e2e-breadth-and-guard-errors:\s+0/);
+  assert.match(run1.stdout, /native-agents-md-hygiene-errors:\s+0/);
+  assert.match(run1.stdout, /gsd-core-usage-accuracy-errors:\s+0/);
+  assert.match(run1.stdout, /commit-message-hygiene-errors:\s+0/);
 
   const savedInfo = readRepoFile("gsd-companion/skills/INSTRUCTIONS-FOR-GEMINI.md");
   const savedInfoBlocks = extractFencedBlocks(savedInfo);
@@ -133,8 +139,23 @@ test("v1.6.0 gsd-companion build-and-check passes deterministically with 0 findi
   assert.equal(totalPromptBlocks, 32, `expected 32 total fenced prompt blocks (23 Web + 9 T3), found ${totalPromptBlocks}`);
 
   const templateAgents = readRepoFile("gsd-companion/templates/AGENTS.md");
-  assert.equal(templateAgents.includes("7. **Anti-Evasion Hygiene, Launcher Staleness & CI Packaging Parity:**"), true, "templates/AGENTS.md must include Rule 7 Anti-Evasion Hygiene, Launcher Staleness & CI Packaging Parity");
-  assert.equal(templateAgents.includes("runner/CI"), true, "templates/AGENTS.md Rule 7 must mandate runner/CI test wiring");
+  assert.equal(Buffer.byteLength(templateAgents, "utf8") <= 4096, true, "templates/AGENTS.md must stay <= 4,096 B");
+  for (const marker of [
+    "<!-- GSD:project-start source:PROJECT.md -->",
+    "<!-- GSD:stack-start source:codebase/STACK.md -->",
+    "<!-- GSD:conventions-start source:CONVENTIONS.md -->",
+    "<!-- GSD:architecture-start source:ARCHITECTURE.md -->",
+    "<!-- GSD:skills-start source:skills/ -->",
+    "<!-- GSD:workflow-start source:GSD defaults -->",
+    "<!-- GSD:profile-start -->",
+    "@.planning/codebase/CONVENTIONS.md",
+    "@.planning/codebase/ARCHITECTURE.md",
+  ]) {
+    assert.equal(templateAgents.includes(marker), true, `templates/AGENTS.md missing native GSD marker/link "${marker}"`);
+  }
+  assert.equal(templateAgents.includes("t3_queue"), false, "templates/AGENTS.md must stay free of T3 supervisor clutter");
+  const repoGatesProfile = readRepoFile("gsd-companion/templates/profiles/repo-gates-and-docs.md");
+  assert.equal(repoGatesProfile.includes("primary test runner"), true, "templates/profiles/repo-gates-and-docs.md must mandate primary test runner wiring");
 
   const dispatchGoal = readRepoFile("gsd-companion/prompts/web/dispatch-goal.md");
   assert.equal(
@@ -204,9 +225,9 @@ test("v1.6.0 gsd-companion build-and-check passes deterministically with 0 findi
     assert.equal(content.includes(rootTypoToken), false, `${rel} must not contain root manifest typo`);
   }
   for (const rel of [
-    "gsd-companion/templates/AGENTS.md",
     "gsd-companion/DO-AND-DONT.md",
     "gsd-companion/skills/gsd-t3-cockpit/SKILL.md",
+    "gsd-companion/local-skill/local-orchestrator/SKILL.md",
   ]) {
     assert.equal(readRepoFile(rel).includes("{PROJECT.md,STATE.md,config.json}"), true, `${rel} must use {PROJECT.md,STATE.md,config.json}`);
   }
@@ -236,8 +257,8 @@ test("v1.6.0 gsd-companion build-and-check passes deterministically with 0 findi
   assert.deepEqual(scanTextForPrivacy(owPart2, { allowTokens: [], identities: [] }), []);
 
   for (const rel of [
-    "gsd-companion/templates/AGENTS.md",
     "gsd-companion/skills/gsd-t3-cockpit/SKILL.md",
+    "gsd-companion/local-skill/local-orchestrator/SKILL.md",
     "gsd-companion/prompts/web/approve-exec.md",
     "gsd-companion/prompts/web/dispatch-goal.md",
     "gsd-companion/prompts/web/status-steer.md",
