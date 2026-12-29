@@ -29,9 +29,13 @@ function createUntaggedReleaseRepo() {
     "docs/reference/requirements",
     "docs/research",
     "docs/how-to",
-    "gsd-companion/skills",
-    "gsd-companion/local-skill/local-orchestrator",
-    "gsd-companion/local-skill/e2e-human-verifier",
+    "gsd-companion/docs",
+    "gsd-companion/skills/supervising-cockpit/references",
+    "gsd-companion/skills/auditing-visual-ui",
+    "gsd-companion/skills/syncing-drive-research",
+    "gsd-companion/local-skills/orchestrating-gsd",
+    "gsd-companion/local-skills/verifying-live-ui",
+    "gsd-companion/local-skills/improving-autonomously/references",
     "gsd-companion/templates/testing-and-verification",
     "gsd-companion/prompts/web",
     "gsd-companion/prompts/t3",
@@ -82,8 +86,10 @@ function createUntaggedReleaseRepo() {
     "docs/research/2026-12-27-operator-goal-prompts-sanitized-archive.md",
     "docs/research/2026-12-27-gsd-core-prompting-verification-and-agent-contracts.md",
     "docs/research/2026-12-28-9h-unattended-gsd-postmortem-audit.md",
+    "docs/research/2026-12-29-delusional-prompting-and-blind-skill-evals.md",
     "docs/how-to/operator-prompting-guide.md",
     `docs/releases/v${PACKAGE_VERSION}.md`,
+    "docs/releases/v1.6.1.md",
     "docs/releases/v1.6.0.md",
     "docs/releases/v1.5.3.md",
     "docs/releases/v1.5.2.md",
@@ -91,26 +97,37 @@ function createUntaggedReleaseRepo() {
     "docs/releases/v1.5.0.md",
     "docs/releases/v1.4.0.md",
     "docs/releases/v1.3.11.md",
-    "gsd-companion/DO-AND-DONT.md",
+    "gsd-companion/docs/authoring-guide.md",
     "gsd-companion/skills/INSTRUCTIONS-FOR-GEMINI.md",
-    "gsd-companion/local-skill/local-orchestrator/SKILL.md",
-    "gsd-companion/local-skill/e2e-human-verifier/SKILL.md",
+    "gsd-companion/skills/supervising-cockpit/SKILL.md",
+    "gsd-companion/skills/supervising-cockpit/references/routing-and-gates.md",
+    "gsd-companion/skills/supervising-cockpit/references/session-handoff.md",
+    "gsd-companion/skills/auditing-visual-ui/SKILL.md",
+    "gsd-companion/skills/syncing-drive-research/SKILL.md",
+    "gsd-companion/local-skills/orchestrating-gsd/SKILL.md",
+    "gsd-companion/local-skills/verifying-live-ui/SKILL.md",
+    "gsd-companion/local-skills/improving-autonomously/SKILL.md",
+    "gsd-companion/local-skills/improving-autonomously/references/autonomous-loop.md",
     "gsd-companion/templates/testing-and-verification/README.md",
-    "gsd-companion/prompts/web/e2e-probe-triage.md",
-    "gsd-companion/prompts/web/req-reconstruct.md",
-    "gsd-companion/prompts/web/codebase-fitment-audit.md",
-    "gsd-companion/prompts/t3/goal-e2e-triage.md",
-    "gsd-companion/prompts/t3/goal-fitment-audit.md",
-    "gsd-companion/prompts/web/test-cache-audit.md",
-    "gsd-companion/prompts/web/fresh-pc-readiness.md",
-    "gsd-companion/prompts/web/code-cleanup.md",
-    "gsd-companion/prompts/web/approve-exec.md",
-    "gsd-companion/prompts/web/thread-cleanup.md",
-    "gsd-companion/prompts/web/experiment-launch.md",
-    "gsd-companion/prompts/web/workstream-split.md",
-    "gsd-companion/prompts/web/gsd-upgrade.md",
-    "gsd-companion/prompts/t3/goal-research-exp.md",
-    "gsd-companion/prompts/t3/goal-workstream-split.md",
+    "gsd-companion/prompts/web/launch-self-improvement.md",
+    "gsd-companion/prompts/web/handoff-dump.md",
+    "gsd-companion/prompts/web/handoff-resume.md",
+    "gsd-companion/prompts/web/approve-execution.md",
+    "gsd-companion/prompts/web/probe-and-triage-ui.md",
+    "gsd-companion/prompts/web/reconstruct-requirements.md",
+    "gsd-companion/prompts/web/audit-wiring.md",
+    "gsd-companion/prompts/web/audit-test-cache.md",
+    "gsd-companion/prompts/web/check-workstation.md",
+    "gsd-companion/prompts/web/cleanup-codebase.md",
+    "gsd-companion/prompts/web/cleanup-threads.md",
+    "gsd-companion/prompts/web/launch-experiment.md",
+    "gsd-companion/prompts/web/split-workstreams.md",
+    "gsd-companion/prompts/web/upgrade-gsd.md",
+    "gsd-companion/prompts/t3/improve-autonomously.md",
+    "gsd-companion/prompts/t3/probe-and-fix-ui.md",
+    "gsd-companion/prompts/t3/audit-wiring.md",
+    "gsd-companion/prompts/t3/run-experiment.md",
+    "gsd-companion/prompts/t3/split-workstreams.md",
     "tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs",
     "tests/v1311-release.test.mjs",
     "tests/v140-release.test.mjs",
@@ -131,7 +148,7 @@ function createUntaggedReleaseRepo() {
 }
 
 test("release integrity, SemVer tag parity, 100% CLI/config documentation coverage, and tracked-tree privacy pass", () => {
-  assert.equal(PACKAGE_VERSION, "1.6.1");
+  assert.equal(PACKAGE_VERSION, "1.6.2");
   const okRes = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: `v${PACKAGE_VERSION}` });
   assert.equal(okRes.ok, true, `release errors: ${okRes.errors.join("; ")}`);
   assert.equal(okRes.privacy.findings.length, 0);
@@ -142,7 +159,7 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
   assert.equal(untaggedRes.ok, true, `allowUntagged errors: ${untaggedRes.errors.join("; ")}`);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
-  assert.equal(pkg.version, "1.6.1");
+  assert.equal(pkg.version, "1.6.2");
   assert.equal(pkg.files.includes("examples/"), true, "package files must ship the example sets");
   assert.equal(pkg.files.includes("orchestrator/"), true, "package files must ship orchestrator skills and references");
 
@@ -452,6 +469,9 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
     rel.startsWith("docs/reference/requirements/") ||
     rel.startsWith("docs/research/") ||
     rel.startsWith("gsd-companion/") ||
+    rel.startsWith(".planning/") ||
+    rel === ".gitignore" ||
+    rel === "docs/releases/v1.6.2.md" ||
     rel === "docs/releases/v1.6.1.md" ||
     rel === "docs/releases/v1.6.0.md" ||
     rel === "docs/releases/v1.5.3.md" ||
@@ -463,6 +483,7 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
     rel === "package.json" ||
     rel === ".agent-harness.json" ||
     rel === "scripts/verify-release.mjs" ||
+    rel === "scripts/blind-eval-t3.mjs" ||
     /^tests\/v1[56]\d+-.*\.test\.mjs$/.test(rel);
   for (const rel of tracked) {
     if (rel === "tests/release.test.mjs") continue;

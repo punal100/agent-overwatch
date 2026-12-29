@@ -15,7 +15,7 @@ const MAX_SKILL_REFERENCE_LINES = 120;
 const MAX_SKILL_REFERENCE_BYTES = 8192;
 const MAX_GLOBAL_SKILL_LINES = 150;
 const MAX_GLOBAL_SKILL_BYTES = 6144;
-const CURRENT_RELEASE_VERSION = "1.6.1";
+const CURRENT_RELEASE_VERSION = "1.6.2";
 const V1310_RELEASE_DOC_REL = "docs/releases/v1.3.10.md";
 const V1310_PROMPT_GUIDE_REL = "docs/how-to/operator-prompting-guide.md";
 const V1310_TEST_SUITE_REL = "tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs";
@@ -37,6 +37,7 @@ const V153_RELEASE_DOC_REL = "docs/releases/v1.5.3.md";
 const V150_TEST_SUITE_REL = "tests/v150-gsd-companion.test.mjs";
 const V160_RELEASE_DOC_REL = "docs/releases/v1.6.0.md";
 const V161_RELEASE_DOC_REL = "docs/releases/v1.6.1.md";
+const V162_RELEASE_DOC_REL = "docs/releases/v1.6.2.md";
 const V160_TEST_SUITE_REL = "tests/v160-remediation-tracks.test.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -707,6 +708,7 @@ export function verifyReleaseIntegrity({
       [V150_TEST_SUITE_REL, "v1.5.3 GSD companion test suite"],
       [V160_RELEASE_DOC_REL, "v1.6.0 curated release notes"],
       [V161_RELEASE_DOC_REL, "v1.6.1 curated release notes"],
+      [V162_RELEASE_DOC_REL, "v1.6.2 curated release notes"],
       [V160_TEST_SUITE_REL, "v1.6.0 remediation tracks test suite"],
       ["docs/reference/maintainer-coding-standard.md", "v1.5.1 repository maintainer coding standard"],
       ["docs/reference/requirements/operator-words-part-2.md", "v1.5.1 active operator-words part 2 shard"],
@@ -714,31 +716,86 @@ export function verifyReleaseIntegrity({
       ["docs/reference/cause-effect-and-operator-words-matrix.md", "v1.6.0 cause-effect and operator-words matrix"],
       ["docs/reference/operator-words-compliance-ledger.md", "v1.6.0 operator-words compliance ledger"],
       ["docs/research/2026-12-28-9h-unattended-gsd-postmortem-audit.md", "v1.6.0 unattended GSD post-mortem audit"],
-      ["gsd-companion/DO-AND-DONT.md", "v1.5.1 GSD companion playbook"],
-      ["gsd-companion/skills/INSTRUCTIONS-FOR-GEMINI.md", "v1.6.0 Gemini Saved Info instructions"],
-      ["gsd-companion/local-skill/local-orchestrator/SKILL.md", "v1.6.0 local orchestrator skill"],
-      ["gsd-companion/local-skill/e2e-human-verifier/SKILL.md", "v1.6.0 local E2E human verifier skill"],
+      ["docs/research/2026-12-29-delusional-prompting-and-blind-skill-evals.md", "v1.6.2 Track 14 delusional prompting and blind eval research brief"],
+      ["gsd-companion/docs/authoring-guide.md", "v1.6.2 positive GSD companion authoring guide"],
+      ["gsd-companion/skills/INSTRUCTIONS-FOR-GEMINI.md", "v1.6.2 Gemini Saved Info instructions"],
+      ["gsd-companion/skills/supervising-cockpit/SKILL.md", "v1.6.2 supervising-cockpit Web skill"],
+      ["gsd-companion/skills/supervising-cockpit/references/routing-and-gates.md", "v1.6.2 supervising-cockpit routing reference"],
+      ["gsd-companion/skills/supervising-cockpit/references/session-handoff.md", "v1.6.2 lean handoff context-dump reference"],
+      ["gsd-companion/skills/auditing-visual-ui/SKILL.md", "v1.6.2 auditing-visual-ui Web skill"],
+      ["gsd-companion/skills/syncing-drive-research/SKILL.md", "v1.6.2 syncing-drive-research Web skill"],
+      ["gsd-companion/local-skills/orchestrating-gsd/SKILL.md", "v1.6.2 local orchestrating-gsd skill"],
+      ["gsd-companion/local-skills/verifying-live-ui/SKILL.md", "v1.6.2 local verifying-live-ui skill"],
+      ["gsd-companion/local-skills/improving-autonomously/SKILL.md", "v1.6.2 local improving-autonomously skill"],
+      ["gsd-companion/local-skills/improving-autonomously/references/autonomous-loop.md", "v1.6.2 autonomous self-improve loop reference"],
       ["gsd-companion/templates/testing-and-verification/README.md", "v1.6.0 drop-in testing and verification pack"],
-      ["gsd-companion/prompts/web/e2e-probe-triage.md", "v1.6.0 e2e-probe-triage Web prompt"],
-      ["gsd-companion/prompts/web/req-reconstruct.md", "v1.6.0 req-reconstruct Web prompt"],
-      ["gsd-companion/prompts/web/codebase-fitment-audit.md", "v1.6.0 codebase-fitment-audit Web prompt"],
-      ["gsd-companion/prompts/t3/goal-e2e-triage.md", "v1.6.0 goal-e2e-triage T3 prompt"],
-      ["gsd-companion/prompts/t3/goal-fitment-audit.md", "v1.6.0 goal-fitment-audit T3 prompt"],
-      ["gsd-companion/prompts/web/test-cache-audit.md", "v1.5.3 test-cache-audit Web prompt"],
-      ["gsd-companion/prompts/web/fresh-pc-readiness.md", "v1.5.3 fresh-pc-readiness Web prompt"],
-      ["gsd-companion/prompts/web/code-cleanup.md", "v1.5.3 code-cleanup Web prompt"],
-      ["gsd-companion/prompts/web/approve-exec.md", "v1.5.2 approve-exec Web prompt"],
-      ["gsd-companion/prompts/web/thread-cleanup.md", "v1.5.1 thread-cleanup Web prompt"],
-      ["gsd-companion/prompts/web/experiment-launch.md", "v1.5.1 experiment-launch Web prompt"],
-      ["gsd-companion/prompts/web/workstream-split.md", "v1.5.1 workstream-split Web prompt"],
-      ["gsd-companion/prompts/web/gsd-upgrade.md", "v1.5.1 gsd-upgrade Web prompt"],
-      ["gsd-companion/prompts/t3/goal-research-exp.md", "v1.5.1 goal-research-exp T3 prompt"],
-      ["gsd-companion/prompts/t3/goal-workstream-split.md", "v1.5.1 goal-workstream-split T3 prompt"],
+      ["gsd-companion/prompts/web/launch-self-improvement.md", "v1.6.2 launch-self-improvement Web prompt"],
+      ["gsd-companion/prompts/web/handoff-dump.md", "v1.6.2 handoff-dump Web prompt"],
+      ["gsd-companion/prompts/web/handoff-resume.md", "v1.6.2 handoff-resume Web prompt"],
+      ["gsd-companion/prompts/web/approve-execution.md", "v1.6.2 approve-execution Web prompt"],
+      ["gsd-companion/prompts/web/probe-and-triage-ui.md", "v1.6.2 probe-and-triage-ui Web prompt"],
+      ["gsd-companion/prompts/web/reconstruct-requirements.md", "v1.6.2 reconstruct-requirements Web prompt"],
+      ["gsd-companion/prompts/web/audit-wiring.md", "v1.6.2 audit-wiring Web prompt"],
+      ["gsd-companion/prompts/web/audit-test-cache.md", "v1.6.2 audit-test-cache Web prompt"],
+      ["gsd-companion/prompts/web/check-workstation.md", "v1.6.2 check-workstation Web prompt"],
+      ["gsd-companion/prompts/web/cleanup-codebase.md", "v1.6.2 cleanup-codebase Web prompt"],
+      ["gsd-companion/prompts/web/cleanup-threads.md", "v1.6.2 cleanup-threads Web prompt"],
+      ["gsd-companion/prompts/web/launch-experiment.md", "v1.6.2 launch-experiment Web prompt"],
+      ["gsd-companion/prompts/web/split-workstreams.md", "v1.6.2 split-workstreams Web prompt"],
+      ["gsd-companion/prompts/web/upgrade-gsd.md", "v1.6.2 upgrade-gsd Web prompt"],
+      ["gsd-companion/prompts/t3/improve-autonomously.md", "v1.6.2 improve-autonomously T3 prompt"],
+      ["gsd-companion/prompts/t3/probe-and-fix-ui.md", "v1.6.2 probe-and-fix-ui T3 prompt"],
+      ["gsd-companion/prompts/t3/audit-wiring.md", "v1.6.2 audit-wiring T3 prompt"],
+      ["gsd-companion/prompts/t3/run-experiment.md", "v1.6.2 run-experiment T3 prompt"],
+      ["gsd-companion/prompts/t3/split-workstreams.md", "v1.6.2 split-workstreams T3 prompt"],
       ["docs/research/2026-12-27-operator-goal-prompts-sanitized-archive.md", "v1.5.1 sanitized operator prompt archive"],
       ["docs/research/2026-12-27-gsd-core-prompting-verification-and-agent-contracts.md", "v1.5.1 gsd-core prompting & upgrade guideline"],
     ]) {
       if (!fs.existsSync(path.join(repoRoot, rel))) {
         errors.push(`Missing ${label} at "${rel}".`);
+      }
+    }
+    const v162ReleasePath = path.join(repoRoot, V162_RELEASE_DOC_REL);
+    if (fs.existsSync(v162ReleasePath)) {
+      const notes = fs.readFileSync(v162ReleasePath, "utf8");
+      for (const requiredSection of [
+        "## Release Highlights",
+        "## Install & Quickstart",
+        "## Architecture & Subsystem Notes",
+        "## Safety, Governance & Invariants",
+        "## Compatibility & Verification Matrix",
+      ]) {
+        if (!notes.includes(requiredSection)) {
+          errors.push(`${V162_RELEASE_DOC_REL} missing required section "${requiredSection}".`);
+        }
+      }
+      for (const token of [
+        "skill-frontmatter-and-gerund-errors",
+        "anti-bloat-skill-caps",
+        "planning-config-schema-errors",
+        "autonomous-delusional-loop-errors",
+        "parallelism-and-host-saturation-errors",
+        "lean-handoff-dump-errors",
+        "gsd-companion/local-skills/improving-autonomously/",
+        "gsd-companion/skills/supervising-cockpit/references/session-handoff.md",
+        "gsd-companion/docs/authoring-guide.md",
+        "gsd-companion/prompts/web/handoff-dump.md",
+        "gsd-companion/prompts/web/launch-self-improvement.md",
+        "gsd-companion/prompts/t3/improve-autonomously.md",
+        "docs/reference/cause-effect-and-operator-words-matrix.md",
+        "docs/reference/operator-words-compliance-ledger.md",
+        "docs/research/2026-12-29-delusional-prompting-and-blind-skill-evals.md",
+        "operator-words-part-3.md",
+        "P58",
+        "P59",
+        "P60",
+        "P61",
+        "P62",
+        "P63",
+        "P64",
+        "verify-release.mjs --tag v1.6.2 --allow-untagged",
+      ]) {
+        if (!notes.includes(token)) errors.push(`${V162_RELEASE_DOC_REL} missing required token "${token}".`);
       }
     }
     const v161ReleasePath = path.join(repoRoot, V161_RELEASE_DOC_REL);

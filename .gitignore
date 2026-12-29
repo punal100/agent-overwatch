@@ -12,3 +12,8 @@ node_modules/
 !/_handoff/archive/
 /_handoff/archive/*
 !/_handoff/archive/.gitkeep
+.agents/local/
+.planning/active-workstream
+.planning/ui-reviews/
+.planning/.gsd-allow-shrink
+.verification-ledger.json

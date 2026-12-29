@@ -89,3 +89,69 @@ yes do it, this `agent-harness` was a typo i ment `agent-overwatch` only
 yes do the 4 and also update both projects [managed projects]
 ```
 
+### P58 (2026-12-29 17:37 IST) -- Autonomous Self-Improvement `human_needed` Halt, Missing Self-Creation of Phases/Quick/Fast/Automated Tests & Autonomous GSD Operation (`CE-52`-`CE-56` / Track 13)
+
+```text
+audit the latest chat i sent <CHAT_LOGS> <DRIVE_LINK>
+the main issue the sel-improvment automatic autonomous sessions is not happening it always compains human verification despite are everything elase it can do.
+the latest selft creation of phases, quick and fast task are npot being done, automated testing not done why? because there is no proper / goal and skills for this human like but Autonomous gsd-core operation
+```
+
+### P59 (2026-12-29 18:01 IST) -- Same-Turn Research & Drive Sync, Drive `_AI/` & `DO-AND-DONT.md` / Deprecated `critic` Confusion, Proactive Web Sessions vs Ceremonial Prompts & Host-Repo `@opengsd/gsd-core` Init (`CE-56`-`CE-60` / Track 13)
+
+```text
+yes do that, before that update the research you just did now and for the pst 3~4 hours to sync in gdrive
+now i think the frictions could be because the web session migh not be proplery seeing stuff at <DRIVE_AI_ROOT> , <DRIVE_GOALS_DOC> or the it is seeing everything and getting confused, especially the DO-AND-DONT.md which is left over state stuff which is not even supposed to be there for actual use, example it has magic numbers, even the `critic` which is deprecated and it could be the main point of conflict
+as i said before lack of proper skills and gsd-core realted customizable stuff at both projects, and some place overly ridig and some place overly flexible
+or it could be evan faillure on my side, that would be failing/forgetting to send this overly ceremonial outdated prompts from <DRIVE_WEB_PROMPTS_DOC>, ideally these prompts should just for for a user to see, most of the times the web session should take appropriate actions
+failures could be everywhere
+check <REPO_DOCS_REF> update it with every findings
+update research as wel as my operator words at <DRIVE_PROJECT_MIRROR>
+i am not sure if even you are following my things
+so inizliae gsd-core for this repo itself update AGENTS.md point it at <REPO_DOCS_REF>
+```
+
+### P60 (2026-12-29 18:12 IST) -- Strict Live Drive `_AI/` Runtime-Only Boundary vs `Projects/agent-overwatch/` Maintainer/Archive Plane (`CE-57`-`CE-58` / Track 13)
+
+```text
+acutally this development, maintainer and archive stuff should not live is live/production _AI folder they should live only in agent-overwatch project folder because that is the actual place
+```
+
+### P61 (2026-12-29 18:50 IST) -- Lean Web-Session Handoff & Structured Google Drive Context Dump (`CE-61` / Track 13)
+
+```text
+oen extra feature i would want is when i want to switch to new sessions i would need a handoff, but handoff cant contain everything, so it has to be made Lean and the old session should context dump in gdrive
+example `<SAMPLE_CONTEXT_DUMP>` this is a crude format but you get the idea
+this can be a lean prompt in `<DRIVE_WEB_PROMPTS_DOC>` and can even a be a web SKILL(is this bad, not sure it could be heavy) or just as we discussed earlier just be somewhere here `<DRIVE_AI_ROOT>` and auto detect what the user wants
+
+normally in harness the user typs slash commands for exact work example gsd commands
+
+you get the idea
+```
+
+### P62 (2026-12-29 19:19 IST) -- Prompt-Engineering Hunch Audit, Web/Context7 Check, `delusional` Self-Improvement Research, Weird Naming Critique & Blind Test Project Transcript Eval (`CE-62`-`CE-66` / Track 14)
+
+```text
+properly check `<REPO_DOCS_REF>` it feels as if you are doing a mistake, i am not sure just a hunch
+some good prompt engineering might be viloated
+do web search and update if required, context7 as well
+search about `delusional ` might be helpful in self imporovment i think
+some naming conventions you used seems weird
+i got an aidea, about abnout having a blind test project to have a session try to use the things you developed so, then check its tracnsciprt if it works creat then all good if session is behaving not as per then something is wrong
+```
+
+### P63 (2026-12-29 19:36 IST) -- Proper Naming Conventions, Host-Repo `AGENTS.md` `docs/reference` + Matrix Update & Final Google Drive Sync Mandate (`CE-65` / Track 14)
+
+```text
+need proper names,
+continue
+also update your AGENTS.md to always update the `docs/references` especially the `cause-effect-and-operator-words-matrix.md` and finally syncing with google drive, NOTE this this just for your project only
+```
+
+### P64 (2026-12-29 20:05 IST) -- Execution-Host Saturation & Parallel Fan-Out vs. Product Software Performance, 10x Efficiency & Codebase Reduction Without Losing Features (`CE-67` / Track 14)
+
+```text
+also add this, underutilization of provided resources(Not to be confused with Software Performance Choking and Bottleneck this is part of Performance improvment, effeciency and delusional 10x imrpovment as well as code base reduction without losing features, this is also reqruied) and lack of parallelism
+check the last few messages of the latest file i added at <CHAT_LOGS> you will understand
+```
+

@@ -1,22 +1,22 @@
 <h1 align="center">Agent Overwatch</h1>
 
 <p align="center">
-  <strong>v1.6.1 GSD Companion Edition: ultra-lean <code>@opengsd/gsd-core</code> Web companion kit plus two-plane context engineering, verification, and autonomous supervision.</strong>
+  <strong>v1.6.2 GSD Companion Edition: ultra-lean <code>@opengsd/gsd-core</code> Web companion kit plus two-plane context engineering, verification, and autonomous supervision.</strong>
 </p>
 
 <p align="center">
-  <a href="https://github.com/punal100/agent-overwatch/releases/tag/v1.6.1"><img alt="Release v1.6.1" src="https://img.shields.io/github/v/release/punal100/agent-overwatch?label=release"></a>
+  <a href="https://github.com/punal100/agent-overwatch/releases/tag/v1.6.2"><img alt="Release v1.6.2" src="https://img.shields.io/github/v/release/punal100/agent-overwatch?label=release"></a>
   <img alt="Node 20+ zero dependencies" src="https://img.shields.io/badge/node-%3E%3D20.0.0%20%7C%20deps-0-brightgreen">
 </p>
 
-## GSD Companion Kit (`v1.6.1` Primary)
+## GSD Companion Kit (`v1.6.2` Primary)
 
-[`gsd-companion/`](gsd-companion/README.md) is the active, zero-boilerplate companion kit for global `@opengsd/gsd-core` across OpenCode and Antigravity inside T3 Code:
+[`gsd-companion/`](gsd-companion/README.md) is the lean companion kit for global `@opengsd/gsd-core` across OpenCode and Antigravity inside T3 Code:
 
-- **Generic starter templates ([`gsd-companion/templates/AGENTS.md`](gsd-companion/templates/AGENTS.md)):** slim `<= 4 KB` native `AGENTS.md`, `checklist.md` (`<= 16 KB`/shard), `models.json`, `planning-config.json` (`adaptive`, `hooks.*`, `ai_integration_phase`, `windows_enforce`, `compact_content`, `skip_discuss: false`), `profiles/`, and [`testing-and-verification/`](gsd-companion/templates/testing-and-verification/README.md).
-- **3 Web + 2 non-`gsd-` local skills:** [`gsd-companion/skills/`](gsd-companion/skills/README.md) (`gsd-t3-cockpit`, `drive-research-sync`, `visual-ui-audit`, `INSTRUCTIONS-FOR-GEMINI.md`) + [`local-orchestrator`](gsd-companion/local-skill/local-orchestrator/SKILL.md) & [`e2e-human-verifier`](gsd-companion/local-skill/e2e-human-verifier/SKILL.md).
-- **31 two-surface prompts ([`gsd-companion/prompts/INDEX.md`](gsd-companion/prompts/INDEX.md)):** 22 Web ([`ALL-WEB-PROMPTS.md`](gsd-companion/prompts/ALL-WEB-PROMPTS.md)) and 9 T3 `/goal` ([`ALL-T3-GOALS.md`](gsd-companion/prompts/ALL-T3-GOALS.md)), all `<= 3,500` chars (`<= 3,600` cap).
-- **Playbook, schema & auditor:** [`gsd-companion/DO-AND-DONT.md`](gsd-companion/DO-AND-DONT.md), [`gsd-companion/docs/gdrive-project-schema.md`](gsd-companion/docs/gdrive-project-schema.md), `node gsd-companion/scripts/build-and-check.mjs` (45-check auditor), and evergreen [`docs/research/README.md`](docs/research/README.md).
+- **Templates ([`gsd-companion/templates/AGENTS.md`](gsd-companion/templates/AGENTS.md)):** slim `<= 4 KB` native `AGENTS.md`, `checklist.md` (`<= 16 KB`/shard), `models.json`, safe autonomous `planning-config.json` (`yolo`, `auto_advance`, `tdd_mode: false`, `context_guard_mode: "warn"`, `hooks.*`, `agent_skills`, `skip_discuss: false`), `profiles/`, [`testing-and-verification/`](gsd-companion/templates/testing-and-verification/README.md).
+- **3 gerund Web + 3 gerund local skills:** [`gsd-companion/skills/`](gsd-companion/skills/README.md) (`supervising-cockpit`, `auditing-visual-ui`, `syncing-drive-research`, `INSTRUCTIONS-FOR-GEMINI.md`) + [`orchestrating-gsd`](gsd-companion/local-skills/orchestrating-gsd/SKILL.md) (`10` `references/goals/*.md`), [`verifying-live-ui`](gsd-companion/local-skills/verifying-live-ui/SKILL.md), [`improving-autonomously`](gsd-companion/local-skills/improving-autonomously/SKILL.md).
+- **34 prompts ([`gsd-companion/prompts/INDEX.md`](gsd-companion/prompts/INDEX.md)):** 24 Web ([`ALL-WEB-PROMPTS.md`](gsd-companion/prompts/ALL-WEB-PROMPTS.md), `<= 1,800` chars) and 10 T3 `/goal` ([`ALL-T3-GOALS.md`](gsd-companion/prompts/ALL-T3-GOALS.md), `<= 2,400` chars).
+- **Guide, schema & auditor:** [`gsd-companion/docs/authoring-guide.md`](gsd-companion/docs/authoring-guide.md), [`gsd-companion/docs/gdrive-project-schema.md`](gsd-companion/docs/gdrive-project-schema.md), `node gsd-companion/scripts/build-and-check.mjs` (25-check auditor), [`docs/research/README.md`](docs/research/README.md).
 
 ## Quickstart
 
@@ -36,14 +36,14 @@ Run `agent-overwatch` or `node bin/agent-overwatch.mjs` (`--help` for options; `
 
 Long coding-agent sessions fail from context rot, self-grading bias, and polling waste. `gsd-companion/` plus the two-plane architecture solve all three:
 
-- **GSD companion ([`gsd-companion/`](gsd-companion/README.md)):** templates, 3 Web + 2 local skills, 31 prompts (`<= 3,500` chars), Drive sync, `t3_queue` unstick.
-- **Orchestrator plane ([`orchestrator/`](orchestrator/README.md)):** progressive-disclosure `SKILL.md` + `references/` ([`supervisor-workflows`](orchestrator/skills/supervisor-workflows/SKILL.md); 20 lean `@skill` prompts + cards). **2-tool** Remote MCP (`run_command`, `write_file`; `read_image` disabled/unreliable) removes job quartet, `read_image`, `read_file`, `notify_user`, `git_*`, GUI/browser/Obsidian (`~95%` less schema). Single-flight `rclone` (`--transfers 3 --checkers 6 --fast-list --drive-pacer-min-sleep 100ms --tpslimit=8`) avoids `403 userRateLimitExceeded`.
-- **Harness plane ([`harness/`](harness/README.md)):** **18** zero-dep `.mjs` tools (16 T3 core), Thin-Coordinator subagents (2-4 scouts, 1 single-writer per worktree, `edit: deny` verifier), five global T3 role skills, managed templates + `.agents/skills/`, and adapters.
+- **GSD companion ([`gsd-companion/`](gsd-companion/README.md)):** templates, 3 gerund Web + 3 gerund local skills, 34 lean prompts (`<= 1,800`/`<= 2,400` chars), Drive sync, `t3_queue` unstick.
+- **Orchestrator plane ([`orchestrator/`](orchestrator/README.md)):** progressive-disclosure `SKILL.md` + `references/` ([`supervisor-workflows`](orchestrator/skills/supervisor-workflows/SKILL.md); 20 lean `@skill` prompts + cards). **2-tool** Remote MCP (`run_command`, `write_file`; `read_image`, job quartet, `git_*` disabled; single-writer) cuts ~95% schema overhead; single-flight `rclone` (`--transfers 3 --checkers 6 --fast-list --drive-pacer-min-sleep 100ms --tpslimit=8`) avoids `403 userRateLimitExceeded`.
+- **Harness plane ([`harness/`](harness/README.md)):** **18** zero-dep `.mjs` tools (16 T3 core), Thin-Coordinator subagents (2-4 scouts, 1 writer/worktree, `edit: deny` verifier), 5 global T3 role skills, managed templates + `.agents/skills/`, and adapters.
 - **Examples ([`examples/`](examples/README.md)):** [`theo-t3-recommended/`](examples/theo-t3-recommended/README.md), `single-harness-non-t3/`, `combined-harness-non-t3/`.
 
 | Path | Role |
 | --- | --- |
-| [`gsd-companion/`](gsd-companion/README.md) | Ultra-lean `@opengsd/gsd-core` companion kit (`templates/`, `skills/`, `local-skill/`, `prompts/`, `docs/`, `scripts/build-and-check.mjs`) |
+| [`gsd-companion/`](gsd-companion/README.md) | Ultra-lean `@opengsd/gsd-core` companion kit (`templates/`, `skills/`, `local-skills/`, `prompts/`, `docs/`, `scripts/build-and-check.mjs`) |
 | [`bin/agent-overwatch.mjs`](bin/agent-overwatch.mjs) | CLI (`init`, `adopt`, `upgrade`, `verify`, `audit`, `doctor`, `prompt`, `session-record`, `models`, `skills`, `archive`, `version`) |
 | [`installer/`](installer/install.mjs) | T3-first adoption: managed `AGENTS.md` blocks, SHA-256 manifests, Git guards, symlink refusal, `--force` backups |
 | [`orchestrator/`](orchestrator/README.md) | 7 skills (`supervisor-workflows`, `web-session-handoff`, `t3-code-agent`, `pc-dev-workspace`, `opencode-agent`, `antigravity-agent`, `project-drive-sync`), workflows (`web-custom-instructions.md`, `web-session-handoff.md`), 20-prompt `@skill` catalog, 11-scenario recovery |
@@ -53,7 +53,7 @@ Long coding-agent sessions fail from context rot, self-grading bias, and polling
 | [`harness/skills/`](harness/README.md) | Five global T3 role skills synced opt-in via `skills sync --apply` |
 | [`harness/templates/`](harness/README.md) | Managed `AGENTS.md`/`AGENTS.t3.md`, `.agent-harness.example.json`, `HANDOFF`/`PROMPT` templates, `.agents/skills/` scaffolds (`repo-guardrails`, `repo-ui-audit`) |
 | [`scripts/verify-release.mjs`](scripts/verify-release.mjs) | SemVer, `CHANGELOG.md`, release-notes, and 100% CLI/config doc coverage gate |
-| [`docs/`](docs/README.md) | Diataxis docs, [`releases/`](docs/releases/v1.6.1.md), and evergreen [`research/`](docs/research/README.md) |
+| [`docs/`](docs/README.md) | Diataxis docs, [`releases/`](docs/releases/v1.6.2.md), and evergreen [`research/`](docs/research/README.md) |
 
 ## Unified T3-First MCP & Canonical Skill Roots
 
@@ -89,7 +89,7 @@ Per-project skills live in `<repo>/.agents/skills/` (`repo-guardrails`, optional
 
 Legacy Web supervision uses [`supervisor-workflows`](orchestrator/skills/supervisor-workflows/SKILL.md) with the 20-prompt lean `@skill` catalog (4-part formula + fallback cards < 1,800 chars) in [`orchestrator/workflows/web-supervisor-prompts.md`](orchestrator/workflows/web-supervisor-prompts.md), [`docs/how-to/web-supervisor-prompts.md`](docs/how-to/web-supervisor-prompts.md), and [`docs/how-to/operator-prompting-guide.md`](docs/how-to/operator-prompting-guide.md). Generate prompts via `overwatch.mjs prompt --kind <web-schedule|web-instructions|web-handoff|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier>` (`web-handoff` uses [`web-session-handoff`](orchestrator/skills/web-session-handoff/SKILL.md)); upgrades: [`docs/how-to/upgrade-prompts.md`](docs/how-to/upgrade-prompts.md).
 
-v1.6.1 ships the 45-check companion auditor (Tracks 0-12: `<= 4 KB` native `AGENTS.md`, `@opengsd/gsd-core` usage accuracy, clean commit hygiene, Step-1 native loading, `--validate`/`--full` + `--gaps-only`, `hooks.*`, `<= 16 KB` checklist split, Coverage Breadth, `overflow-x-auto` clipping, zero `t.skip`, micro-UX), 31 prompts (22 Web / 9 T3, `<= 3,500` chars), templates + `profiles/` + `testing-and-verification/`, 2 local skills (`local-orchestrator`, `e2e-human-verifier`), `<= 650`-char Saved Info, and [`maintainer-coding-standard.md`](docs/reference/maintainer-coding-standard.md), paired with v1.4.0 Lean Fast-Ship, `swarmRequireVerifier: false`, `fresh-artifact`, Always-ON 15m Supervisor, tool-agnostic Web skills, native `/goal`, de-hardcoded defaults, P29 column-0 `/goal`, and P30 2-tool Remote MCP. Releases: [v1.6.1](docs/releases/v1.6.1.md), [v1.6.0](docs/releases/v1.6.0.md), [v1.5.3](docs/releases/v1.5.3.md), [v1.5.2](docs/releases/v1.5.2.md), [v1.5.1](docs/releases/v1.5.1.md), [v1.5.0](docs/releases/v1.5.0.md), [v1.4.0](docs/releases/v1.4.0.md), [v1.3.11](docs/releases/v1.3.11.md), [v1.3.10](docs/releases/v1.3.10.md), [v1.3.9](docs/releases/v1.3.9.md), [v1.3.8](docs/releases/v1.3.8.md), [v1.3.7](docs/releases/v1.3.7.md), [v1.3.6](docs/releases/v1.3.6.md), [v1.3.5](docs/releases/v1.3.5.md), [v1.3.4](docs/releases/v1.3.4.md); all: [docs/README.md](docs/README.md).
+v1.6.2 ships the 25-check companion auditor (Tracks 0-14: gerund skills, `10` `references/goals/*.md`, 4-part Delusional Prompting + 10x perf/codebase reduction + host fan-out, safe `planning-config.json`, blind T3 evals, proactive Web skills, runtime `_AI/`, handoff dump, `<= 4 KB` `AGENTS.md`, commit hygiene, `<= 16 KB` checklist, micro-UX), 34 prompts (24 Web `<= 1,800` / 10 T3 `<= 2,400` chars), `<= 650`-char Saved Info, and [`maintainer-coding-standard.md`](docs/reference/maintainer-coding-standard.md), with v1.4.0 Lean Fast-Ship, `swarmRequireVerifier: false`, `fresh-artifact`, Always-ON 15m Supervisor, tool-agnostic Web skills, native `/goal`, de-hardcoded defaults, P29 column-0 `/goal`, and P30 2-tool Remote MCP. Releases: [v1.6.2](docs/releases/v1.6.2.md), [v1.6.1](docs/releases/v1.6.1.md), [v1.6.0](docs/releases/v1.6.0.md), [v1.5.3](docs/releases/v1.5.3.md), [v1.5.2](docs/releases/v1.5.2.md), [v1.5.1](docs/releases/v1.5.1.md), [v1.5.0](docs/releases/v1.5.0.md), [v1.4.0](docs/releases/v1.4.0.md), [v1.3.11](docs/releases/v1.3.11.md), [v1.3.10](docs/releases/v1.3.10.md), [v1.3.9](docs/releases/v1.3.9.md), [v1.3.8](docs/releases/v1.3.8.md), [v1.3.7](docs/releases/v1.3.7.md), [v1.3.6](docs/releases/v1.3.6.md), [v1.3.5](docs/releases/v1.3.5.md), [v1.3.4](docs/releases/v1.3.4.md); all: [docs/README.md](docs/README.md).
 
 ## Safety, Governance & Invariants
 
@@ -97,15 +97,15 @@ v1.6.1 ships the 45-check companion auditor (Tracks 0-12: `<= 4 KB` native `AGEN
 - **2-tool Remote MCP & 530 recovery:** `run_command`, `write_file` (`read_image` disabled). Local T3 agents inspect visuals locally and archive bundles + `summary.md` to Drive `results/`; Web AI names exact image paths for operator paste. HTTP 530 (Error 1033): wait 30-60s, retry once, restart only `cloudflared` if local T3 is healthy. Spawned sessions start column-0 `/goal ` (`delegate_task` omit `role` or `general`; missing = `VIOLATION`).
 - **Rotation & unstick:** rotate at `>= 150` min / `>= 800` items / `>= 30` runs / `~200K` tokens / `SESSION_COMPACTED`; drain `STALE_QUEUE_CALLBACKS` before `settle`; interrupt/force-send or launch a fresh file-disjoint T3 session instead of stacking passive `t3_queue` steers; keep dispatched `/goal` `< 4,000` chars.
 - **Verification & hysteresis:** Lean Fast-Ship inner loop `<5s` (`git diff --check`, privacy scan, targeted tests, verbatim `operator-words.md`); heavy scans milestone/release only. `swarmRequireVerifier: false` skips per-branch verifiers on `<=5 files`/doc-only/R2+ fixups; task-first L3 (`edit: deny`) blocks only real bugs, failing tests, silent CPU fallback, unwired code, leaks, merge conflicts. `fresh-artifact` checks tracked-source mtime <= binary mtime + input tree hash + artifact SHA-256. Provider-Blip Hysteresis: `orchestrator_capabilities` + 1 retry before `bulk tier` -> `high-reasoning tier`.
-- **Living docs, commit hygiene & privacy:** keep `_handoff/HANDOFF.md`, `TODO.md`, `GOAL.md`, and Drive `INDEX.md` `<=1-page pointer map` (no narrative logs; route history to `docs/releases/`, `docs/decisions/`, `research/<topic>/`, `results/YYYY-MM-DD-<label>/`; `audit.maxLivingDocBytes`, `audit.livingDocs`); `>= 25 GiB` disk free; technical Conventional Commits only (omit model names, session/harness IDs, private metadata, AI `Co-Authored-By:` trailers); zero personal paths, hostnames, slugs, IDs, or secrets.
+- **Living docs, commits & privacy:** keep `_handoff/HANDOFF.md`, `TODO.md`, `GOAL.md`, and Drive `INDEX.md` `<=1-page pointer map` (no narrative logs; history -> `docs/releases/`, `docs/decisions/`, `research/<topic>/`, `results/YYYY-MM-DD-<label>/`; `audit.maxLivingDocBytes`, `audit.livingDocs`); `>= 25 GiB` free; technical Conventional Commits (no model names, session IDs, AI `Co-Authored-By:` trailers); zero paths, hostnames, slugs, IDs, or secrets.
 
 ## Install
 
 ```bash
-git clone --branch v1.6.1 https://github.com/punal100/agent-overwatch.git
+git clone --branch v1.6.2 https://github.com/punal100/agent-overwatch.git
 cd agent-overwatch && node bin/agent-overwatch.mjs --version
 
-# Verify the v1.6.1 GSD companion kit:
+# Verify the v1.6.2 GSD companion kit:
 node gsd-companion/scripts/build-and-check.mjs
 
 # Two-plane CLI onboarding (preview first; --apply writes):
@@ -118,7 +118,7 @@ node harness/tools/overwatch.mjs upgrade --repo /path/to/repo --cockpit t3 --app
 
 Full index: [`docs/README.md`](docs/README.md).
 
-- **GSD Companion:** [GSD Companion Kit](gsd-companion/README.md) | [What to Do & Not to Do](gsd-companion/DO-AND-DONT.md) | [Prompt Index](gsd-companion/prompts/INDEX.md) | [Drive Project Schema](gsd-companion/docs/gdrive-project-schema.md)
+- **GSD Companion:** [GSD Companion Kit](gsd-companion/README.md) | [Authoring Guide](gsd-companion/docs/authoring-guide.md) | [Prompt Index](gsd-companion/prompts/INDEX.md) | [Drive Project Schema](gsd-companion/docs/gdrive-project-schema.md)
 - **Tutorial:** [Quickstart - Onboard a Repository](docs/tutorials/quickstart.md)
 - **How-To:** [T3 MCP & Skills](docs/how-to/unified-t3-mcp-and-skills.md) | [Operator Prompting Guide](docs/how-to/operator-prompting-guide.md) | [Web Supervisor Prompts](docs/how-to/web-supervisor-prompts.md) | [Web Supervision Schedule](docs/how-to/web-supervision-schedule.md) | [Always-ON T3 Supervisor & Rotation](docs/how-to/t3-self-rotation-and-cron.md) | [Auto-Upgrade Prompts](docs/how-to/upgrade-prompts.md) | [Supervise from a Web AI](docs/how-to/supervise-from-web-ai.md) | [Rotate Sessions Safely](docs/how-to/rotate-sessions-safely.md) | [Opt-In Swarm](docs/how-to/run-an-opt-in-swarm.md)
 - **Reference:** [Maintainer Coding Standard](docs/reference/maintainer-coding-standard.md) | [CLI Tools Index](docs/reference/cli-tools.md) | [Configuration](docs/reference/configuration.md)
@@ -132,7 +132,7 @@ node gsd-companion/scripts/build-and-check.mjs
 npm test
 npm run audit:docs
 npm run pack:check
-node scripts/verify-release.mjs --tag v1.6.1 --allow-untagged
+node scripts/verify-release.mjs --tag v1.6.2 --allow-untagged
 ```
 
 Released under the [MIT License](LICENSE).

@@ -16,7 +16,7 @@
     "coordinator": {
       "modelSelection": "<PROVIDER>/<MODEL>",
       "tier": "high-reasoning",
-      "notes": "Thin-coordinator supervision, architecture tradeoffs, and final sign-off."
+      "notes": "Coordinator supervision, architecture tradeoffs, and final sign-off."
     },
     "planner": {
       "modelSelection": "<PROVIDER>/<MODEL>",
@@ -26,7 +26,7 @@
     "executor": {
       "modelSelection": "<PROVIDER>/<MODEL>",
       "tier": "high-reasoning",
-      "notes": "Single-writer implementation slices, /gsd-execute-phase, and /gsd-quick --discuss --validate (or --full)."
+      "notes": "Single-writer implementation slices, /gsd-execute-phase, and /gsd-quick --validate (or interactive --discuss --validate)."
     },
     "bulk": {
       "modelSelection": "<PROVIDER>/<MODEL>",
@@ -46,7 +46,7 @@
     }
   },
   "failoverPolicy": {
-    "providerBlipRetries": 1,
+    "transientRetries": 1,
     "checkCapabilitiesBeforeFailover": true,
     "escalateAfterConsecutiveFailures": 2
   }

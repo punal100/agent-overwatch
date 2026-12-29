@@ -1,6 +1,6 @@
 # Contributing
 
-> **Mandatory Maintainer Standard:** Before making any code, prompt, doc, or version-bump change to `agent-overwatch`, read and follow the [Maintainer Coding Standard & Version-Update Checklist](docs/reference/maintainer-coding-standard.md). For downstream user-project operating rules under `@opengsd/gsd-core`, see [`gsd-companion/DO-AND-DONT.md`](gsd-companion/DO-AND-DONT.md).
+> **Mandatory Maintainer Standard:** Before making any code, prompt, doc, or version-bump change to `agent-overwatch`, read and follow the [Maintainer Coding Standard & Version-Update Checklist](docs/reference/maintainer-coding-standard.md). For downstream user-project operating rules under `@opengsd/gsd-core`, see [`gsd-companion/docs/authoring-guide.md`](gsd-companion/docs/authoring-guide.md).
 
 Contributions that improve cross-harness portability, context-rot prevention, positive prompt hygiene, or deterministic verification gates are welcome.
 

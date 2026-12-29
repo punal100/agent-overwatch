@@ -7,8 +7,8 @@
 
 This document preserves the full sanitized text of the operator's historical prompt library (`prompt.md`) as a structural and prompt-engineering reference archive — showing how goal prompts evolved from early quick status checks and Goal V1–V5 through thin-coordinator non-GSD goals, side-quest POCs, Ask-First gates, dirty-tree reconciliation, multi-session workstream isolation, and patch-ready Plan-Only scheduling.
 
-- **For live, copy-paste T3 Code `/goal` prompts (`< 3,600`-char enforced cap):** use [`gsd-companion/prompts/ALL-T3-GOALS.md`](../../gsd-companion/prompts/ALL-T3-GOALS.md).
-- **For positive-framed operational and prompt-design rules:** use [`gsd-companion/DO-AND-DONT.md`](../../gsd-companion/DO-AND-DONT.md).
+- **For live, copy-paste T3 Code `/goal` prompts (`<= 2,400`-char enforced cap):** use [`gsd-companion/prompts/ALL-T3-GOALS.md`](../../gsd-companion/prompts/ALL-T3-GOALS.md).
+- **For positive-framed operational and prompt-design rules:** use [`gsd-companion/docs/authoring-guide.md`](../../gsd-companion/docs/authoring-guide.md).
 - **For the condensed pattern summary of these prompts:** see [`2026-12-25-operator-trusted-goal-prompts-reference.md`](./2026-12-25-operator-trusted-goal-prompts-reference.md).
 
 ## Redaction Legend

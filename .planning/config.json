@@ -1,0 +1,47 @@
+{
+  "mode": "yolo",
+  "granularity": "standard",
+  "parallelization": true,
+  "commit_docs": true,
+  "model_profile": "adaptive",
+  "claude_md_assembly": {
+    "mode": "link"
+  },
+  "hooks": {
+    "workflow_guard": true,
+    "community": true
+  },
+  "workflow": {
+    "research": true,
+    "plan_check": true,
+    "verifier": true,
+    "nyquist_validation": true,
+    "ai_integration_phase": true,
+    "windows_enforce": true,
+    "compact_content": true,
+    "code_review": true,
+    "ui_phase": false,
+    "auto_advance": true,
+    "human_verify_mode": "end-of-phase",
+    "tdd_mode": false,
+    "context_guard_mode": "warn",
+    "skip_discuss": false,
+    "deep_verify": false,
+    "deep_verify_all_phases": false,
+    "live_dom_uat": false,
+    "ui_interaction_capture": false,
+    "text_mode": true,
+    "test_command": "npm test -- --test-concurrency=2",
+    "build_command": "node gsd-companion/scripts/build-and-check.mjs"
+  },
+  "agent_skills": {
+    "gsd-planner": [
+      "global:improving-autonomously",
+      "global:verifying-live-ui"
+    ],
+    "gsd-verifier": [
+      "global:improving-autonomously",
+      "global:verifying-live-ui"
+    ]
+  }
+}
