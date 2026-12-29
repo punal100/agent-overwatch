@@ -24,7 +24,7 @@
 - [x] **T13-09** (`CE-60`): Initialize native `@opengsd/gsd-core` `.planning/` inside `agent-overwatch`, exclude `.planning/` from npm pack, mark `.planning/` brand-exempt in `tests/release.test.mjs`, and generate verbatim `AGENTS.md` via `generate-claude-md --auto --output AGENTS.md` (`sections_skipped: []`) pointing cleanly at repo-relative `docs/reference/` (updated in Wave 1 per `P63` to mandate updating `docs/reference/` Matrix + final Drive sync).
 - [x] **T13-10** (`CE-61`): Deliver progressive-disclosure lean Web-session handoff + structured 5-file Drive context dump (renaming in `T14-04` to `supervising-cockpit/references/session-handoff.md`), ultra-lean `<= 1,800`-char `prompts/web/handoff-dump.md`, and `Projects/<project>/handoffs/<YYYY-MM-DD-session-NN>/` schema (`_COMPLETE.json` strictly last).
 
-## Track 14 Requirements (`CE-62`..`CE-68`, `P62`-`P64`)
+## Track 14 Requirements (`CE-62`..`CE-69`, `P62`-`P65`)
 
 - [x] **T14-01** (`CE-62`): Replace cross-file keyword-stuffing regexes in `build-and-check.mjs` with `25` high-signal de-Goodharted checks enforcing real byte/line/single-line caps (`SKILL.md <= 4,500 B`, single line `<= 300` chars, Web prompts `<= 1,800` chars, T3 goals `<= 2,400` chars, `10` individual `references/goals/*.md`, single-owner positive rules, zero repeated `Co-Authored-By:` Pink Elephants).
 - [x] **T14-02** (`CE-63`): Fix all `3` silent `@opengsd/gsd-core` schema bugs in both `.planning/config.json` and `gsd-companion/templates/planning-config.json` (`tdd_mode: false`, `context_guard_mode: "warn"`, `deep_verify_all_phases: false`, zero dead `agent_tools` `mcp__*`, gerund `agent_skills`), and document/verify multi-dir global installation (`~/.gemini/config/skills/`, `~/.config/opencode/skills/`, `~/.agents/skills/`).
@@ -32,6 +32,7 @@
 - [x] **T14-04** (`CE-65`): Adopt Anthropic gerund naming (`skills/{supervising-cockpit,auditing-visual-ui,syncing-drive-research}/`, plural `local-skills/{orchestrating-gsd,verifying-live-ui,improving-autonomously}/`, Drive `Local-Skills/`), plain-English prompt slugs, positive `docs/authoring-guide.md`, scrub `200+` invented jargon hits, and update host `AGENTS.md` per `P63`.
 - [x] **T14-05** (`CE-66`, `CE-68`): Ship reusable `scripts/blind-eval-t3.mjs` + `tests/v162-blind-eval.test.mjs` (`6/6`), execute live **Blind Test Project + independent raw transcript grader** runs (`3` live runs in `docs/research/2026-12-29-blind-t3-eval-transcript-audit.md`), and close all `3` real live P0/P1 behavioral defects (`CE-68`: flat-mode `GSD_WORKSTREAM`/`--ws`, single-tier black-box `gsd-tools.cjs`, conditional `goal_report`).
 - [x] **T14-06** (`CE-67`, `P64`): Enforce execution-host headroom measurement and parallel fan-out across file-disjoint workstreams & concurrent test shards within `sessionCaps` (`supervising-cockpit`, `orchestrating-gsd`, `remote-compute-fleet`), and explicitly distinguish product software performance choking/bottlenecks inside `improving-autonomously` Delusional Prompting targeting measured 10x runtime efficiency AND codebase reduction without losing features, verified by empirical before/after benchmarks + full tests.
+- [x] **T14-07** (`CE-69`, `P65`): Standardize and mechanically enforce Web fresh-chat Turn-2 MCP activation across `gsd-companion/` (skills, prompts, Saved Info, compiled sheets, authoring guide, `build-and-check.mjs`), active `docs/`, `harness/`, `examples/`, and `orchestrator/` (updating all `48+` legacy `Always allow Turn 1` references to `Turn 2`).
 
 ## Traceability
 
@@ -53,8 +54,9 @@
 | T14-04 | CE-65 | Phase 1 | Complete |
 | T14-05 | CE-66, CE-68 | Phase 1 | Complete (3 live blind T3 runs + CE-68 verified) |
 | T14-06 | CE-67 | Phase 1 | Complete |
+| T14-07 | CE-69 | Phase 1 | Complete (host repo, kit, legacy planes & Drive synced) |
 
 **Coverage:**
-- Track 13 + Track 14 requirements: 16 total (`10` Track 13 + `6` Track 14)
-- Mapped to phases: 16
+- Track 13 + Track 14 requirements: 17 total (`10` Track 13 + `7` Track 14)
+- Mapped to phases: 17
 - Unmapped: 0

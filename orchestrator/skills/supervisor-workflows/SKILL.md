@@ -32,7 +32,7 @@ Route session handoffs and the 12-15 wakeup rollover directly to the `web-sessio
 
 ## Non-Negotiable Gates
 
-- Open reports with `Verified against:` backed by live evidence; keep healthy wakeups delta-only `<= 12-15` lines, use `Always allow` Turn 1, and keep handoffs `<= 20` lines.
+- Open reports with `Verified against:` backed by live evidence; keep healthy wakeups delta-only `<= 12-15` lines, use `Always allow` Turn 2, and keep handoffs `<= 20` lines.
 - Bind every single-project supervision chat to one explicit `projectId` in `t3_thread_list(projectId=..., includeSubagents=true)` even on short recovery messages; use `allProjects=true` only for an explicit cross-project fleet view.
 - Prefer event-driven `delegate_task` with linked `parentThreadId` and automatic completion callbacks (`notifyOnCompletion: true`) over disconnected `t3_thread_launch` plus sleep or timer polling; keep each thread on explicit completion conditions and lean project gates.
 - Resolve every `delegate_task`, `t3_thread_launch`, and `schedule_task` `modelSelection` from live `orchestrator_capabilities` or local gitignored model-tier config; keep model providers enabled and never guess models. Apply Provider-Blip Hysteresis: verify `orchestrator_capabilities` and spend one clean retry before `bulk tier` fails over to `high-reasoning tier`. Quota-lock one provider while keeping providers enabled.

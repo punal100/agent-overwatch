@@ -8,7 +8,7 @@ Owned by `project-drive-sync`. Apply with the standing Skills (`pc-dev-workspace
 2. When project uses Drive/rclone, pass the Drive Freshness Gate: raw `.md` `INDEX.md` + mandatory `docs/` freshness (`24h` or declared timestamp, read-only workspace audit milestone/release), live `code/` matching local `HEAD <sha>`, newest `results/` bundle complete, `snapshots/` populated after the latest milestone.
 3. Verify `code/_DRIVE_SYNC_RECEIPT.json` `head` against `git rev-parse HEAD` and surface `DRIVE_CODE_MIDWAVE_LAG` (advisory when clean `< 6h`) / `DRIVE_CODE_STALE_HEAD` (`>= 6h`) / `DRIVE_CODE_RECEIPT_STALE` (`>= 24h`) / `DRIVE_CODE_DIRTY_SYNC`.
 4. Confirm Always-ON 15m Single T3-Side Supervisor owns schedule (`everyMs: 900000`, root-bound `projectId`-pinned thread, `/goal`, `.cache/briefs/t3-supervisor.md` + `.cache/t3-supervisor/state.json`, `bindToCurrentThread: true` + `freshSession: true` supervisor-only, `ALL_MILESTONES_VERIFIED_IDLE`) with flexible lock (100% bulk OR high-reasoning supervisor-only + 100% bulk coding workers; optional `cron` tier; never guess models); Main Orchestrator never binds `bindToCurrentThread: true` + `freshSession: true`.
-5. Spend at most one control-plane call per tick, keep healthy wakeups delta-only `<= 12-15` lines with `Always allow` Turn 1 + `<= 20`-line handoffs, then follow `next`; zero `Start-Sleep` / `t3_thread_wait` polling loops.
+5. Spend at most one control-plane call per tick, keep healthy wakeups delta-only `<= 12-15` lines with `Always allow` Turn 2 + `<= 20`-line handoffs, then follow `next`; zero `Start-Sleep` / `t3_thread_wait` polling loops.
 
 ## Research Cadence
 

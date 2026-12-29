@@ -30,7 +30,7 @@ Static keyword checks verify token presence rather than real clarity or agent be
 
 ## 4. Fleet Hygiene, Clean Commits & Runtime-Only Drive Sync
 
-- **Global Caps, Rotation & Handoffs:** Enforce `sessionCaps.maxActiveFrontierSessions: 1` globally across all repos via `t3_thread_list`; keep 1 writer per worktree and ephemeral ports; rotate at `750` items and disable/retarget schedules before settling; write scrubbed 5-file handoffs to `.cache/handoffs/` + Drive `handoffs/` (`_COMPLETE.json` last) and print only a `<= 20`-line pointer in chat.
+- **Global Caps, Rotation & Handoffs:** Enforce `sessionCaps.maxActiveFrontierSessions: 1` globally across all repos via `t3_thread_list`; keep 1 writer per worktree and ephemeral ports; rotate at `750` items and disable/retarget schedules before settling; write scrubbed 5-file handoffs to `.cache/handoffs/` + Drive `handoffs/` (`_COMPLETE.json` last) and emit a two-turn fresh-chat handoff (Turn 1 `<= 20`-line pointer + Turn 2 live MCP check, since Web MCP activates starting on Turn 2).
 - **Clean Technical Commits:** Use concise technical Conventional Commits (`type(scope): summary`) describing only the code or documentation change.
 - **Runtime-Only `_AI/` Boundary:** Mirror solely `Skills/`, `Prompts/`, `Templates/`, `Local-Skills/`, and `gdrive-project-schema.md` to live `_AI/` via single-flight additive `rclone copy` + `rclone check --one-way --size-only`; keep this guide, maintainer docs, and archives under `Projects/agent-overwatch/`.
 

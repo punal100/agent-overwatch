@@ -7,6 +7,8 @@
 
 Web skills act proactively on plain-English requests; use these 24 prompts as optional quick-reference starters. Single-page sheet: [`ALL-WEB-PROMPTS.md`](ALL-WEB-PROMPTS.md).
 
+In a brand-new Web chat, use Turn 1 to lock project scope and context, then run `@LocalPC` / `@T3 Code` MCP checks starting on Turn 2 (e.g., `@LocalPC @T3 Code check status`).
+
 | Prompt ID & Title | When to Use |
 | :--- | :--- |
 | [`handoff-resume` — Fresh Web Chat Resume & Lean Pointer Handoff](web/handoff-resume.md) | Two-turn fresh Gemini Web chat bootstrap locked to one project (lock context on Turn 1, then run Block A on Turn 2 once MCP activates), or paste Block B as-is to emit a two-turn handoff before rotating out of a long chat. |
@@ -17,7 +19,7 @@ Web skills act proactively on plain-English requests; use these 24 prompts as op
 | [`dispatch-goal` — Dispatch a T3 Code GSD Goal from Web](web/dispatch-goal.md) | Launching any of the 10 T3 Code `/goal ` prompts (`autonomous-phase`, `guided-phase`, `spec-and-discuss`, `plan-phase`, `run-experiment`, `split-workstreams`, `close-drift`, `probe-and-fix-ui`, `audit-wiring`, `improve-autonomously`) (edit Line 2). |
 | [`launch-unattended` — Preflight Sweep & Unattended Window Launch](web/launch-unattended.md) | Running pre-launch health and provider checks, then launching parallel workstream-isolated T3 Code sessions for an unattended execution window under global session caps (edit Line 2). |
 | [`launch-self-improvement` — Launch Closed-Loop Autonomous Self-Improvement](web/launch-self-improvement.md) | Launching or steering closed-loop autonomous `@opengsd/gsd-core` self-improvement with 4-part high-ambition stretch framing bounded by external proof and separate gate reporting (edit Line 2). |
-| [`handoff-dump` — Structured Drive Context Dump & Lean Fresh-Chat Pointer](web/handoff-dump.md) | Pure 1-click starter (or ask in plain English to handoff / context dump) to write a secret-scrubbed 5-file dump locally and to Drive `handoffs/`, returning the two-turn fresh-chat handoff (Turn-1 `<= 20`-line pointer + Turn-2 live MCP check). |
+| [`handoff-dump` — Structured Drive Context Dump & Lean Fresh-Chat Pointer](web/handoff-dump.md) | Pure 1-click starter (or ask in plain English to handoff / context dump) to write a secret-scrubbed 5-file dump locally and to Drive `handoffs/`, returning the two-turn fresh-chat handoff (Turn 1 `<= 20`-line pointer + Turn 2 live MCP check). |
 | [`launch-experiment` — Launch Isolated Time-Boxed R&D Experiment](web/launch-experiment.md) | Launching a bounded, isolated R&D experimentation workstream after verifying blocking production gates are clear and locking an empirical baseline on `HEAD` (edit Line 2). |
 | [`split-workstreams` — Partition Planned Phases Into Parallel Workstreams](web/split-workstreams.md) | Splitting flat or sequential planned phases into strictly file-disjoint parallel `/gsd-workstreams` on a clean default branch before fanning out isolated worktrees (edit Line 2). |
 | [`upgrade-gsd` — Upgrade Global @opengsd/gsd-core & Project Config](web/upgrade-gsd.md) | Upgrading the global `@opengsd/gsd-core` runtime, aligning project `.planning/config.json` and global local skills (`~/.gemini/config/skills/`, `~/.config/opencode/skills/`, `~/.agents/skills/`), or both (edit Line 2). |

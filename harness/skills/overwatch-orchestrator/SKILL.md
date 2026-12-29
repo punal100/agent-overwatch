@@ -27,7 +27,7 @@ Coordinate one repository through the T3 control plane with a lean primary windo
 
 - **Always-ON supervisor:** 15m Single T3-Side Supervisor root-bound `projectId`-pinned thread (`everyMs: 900000`, `/goal`, `.cache/briefs/t3-supervisor.md` + `.cache/t3-supervisor/state.json`, `bindToCurrentThread: true` + `freshSession: true` supervisor-only, never Main Orchestrator, `ALL_MILESTONES_VERIFIED_IDLE`, doubt every PASS); routine ticks -> `overwatch-cron-sweep`.
 - **Rotation:** No mid-wave rotation while child workers run: drain the active wave first. Rotate at `>= 150` min, `>= 800` items, `>= 30` runs, `~200K` tokens, or `SESSION_COMPACTED`: commit, `<= 40`-line `_handoff/HANDOFF.md`, resolve successor tier, launch with `modelSelection`, confirm `running` via `t3_thread_list` + `session-record --successor-running true` (`SUCCESSOR_NOT_RUNNING`) before settling.
-- **Violations & delivery:** 2-turn `VIOLATION` via `session-record --violation <code>` (`VIOLATION_ESCALATION_REQUIRED`) -> bounded cleanup worker; replies `<= 12-15` lines, `Always allow` Turn 1, `<= 20`-line handoffs; when project uses Drive/rclone verify raw `.md` `INDEX.md` + `docs/`; milestone/release prove declared-host runtime proof, Never-Blame-Input, Cold-Start Launchability.
+- **Violations & delivery:** 2-turn `VIOLATION` via `session-record --violation <code>` (`VIOLATION_ESCALATION_REQUIRED`) -> bounded cleanup worker; replies `<= 12-15` lines, `Always allow` Turn 2, `<= 20`-line handoffs; when project uses Drive/rclone verify raw `.md` `INDEX.md` + `docs/`; milestone/release prove declared-host runtime proof, Never-Blame-Input, Cold-Start Launchability.
 
 ## References
 

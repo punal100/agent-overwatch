@@ -45,7 +45,7 @@ Follow the sole-owner `t3-code-agent` rules for `mode: "steer"` and `t3_queue` c
 ## Evidence & Capability Hygiene
 
 - Keep prompts pointer-based: details stay in `.cache/briefs/<lane>.md`, while launch and steer messages stay `< 1,500` chars; clean `.cache/briefs/` after use.
-- Keep delta-only supervision replies `<= 12-15` lines, use `Always allow` on Turn 1, and keep handoffs `<= 20` lines to prevent `100+`-click approval churn and early context rot; `<= 40`-line `_handoff/HANDOFF.md`.
+- Keep delta-only supervision replies `<= 12-15` lines, use `Always allow` on Turn 2, and keep handoffs `<= 20` lines to prevent `100+`-click approval churn and early context rot; `<= 40`-line `_handoff/HANDOFF.md`.
 - Inner-loop checks stay `< 5s`: `git diff --check`, privacy scan, targeted tests for touched modules, verbatim `operator-words.md` check. Heavy `audit --strict`, `doctor --strict`, Diataxis, and Drive workspace scans run only at explicit milestone/release; milestone/release also verifies target-host runtime proof (`runtimeProof.hosts`/Compute Lease, required runtime capability utilization when declared, fail closed on `RUNTIME_CPU_FALLBACK`), Never-Blame-Input raw artifacts, and cold-start launchability (real end-to-end startup/execution for the project type; fresh UI/output when UI exists).
 - Keep `_handoff/HANDOFF.md` compact and link to durable artifacts instead of pasting logs; when project uses Drive/rclone, verify raw `.md` `INDEX.md` + mandatory `docs/` only at milestone/release.
 - When project uses Drive/rclone, treat `DRIVE_CODE_MIDWAVE_LAG` as advisory when clean `< 6h`, escalating to `DRIVE_CODE_STALE_HEAD` at `>= 6h` and `DRIVE_CODE_RECEIPT_STALE` at `>= 24h`.

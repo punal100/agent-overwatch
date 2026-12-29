@@ -62,7 +62,7 @@ Research evidence complements those gates on the worker side. A worker slice ret
 - **First-Run Cold-Start Launchability Gate:** milestone and release sign-off require real end-to-end startup and execution appropriate to the project type (CLI, library, service, UI, or app), plus fresh rendered UI/output artifacts when UI/visual output exists, not only green unit tests.
 - **Launch-Successor-Before-Settle:** before stopping, settling, or archiving a rotating thread, confirm the successor is `running` via `t3_thread_list` and record `session-record --successor-running true` (`SUCCESSOR_NOT_RUNNING` warns, critical under `wakeup --strict`) so no 0-active-session gap opens.
 - **2-Turn Violation Escalation:** record a repeated `VIOLATION` with `session-record --violation <code>`; the same normalized code on 2 consecutive turns increments `violationStreak` to `>= 2` and emits `VIOLATION_ESCALATION_REQUIRED`, which directs dispatch of a bounded cleanup worker instead of re-reporting the same finding.
-- **Strict Reply-Length Cap & Approval Friction:** keep supervision replies delta-only at `<= 12-15` lines, use `Always allow` on Turn 1, and keep handoffs `<= 20` lines to prevent `100+`-click approval churn and early chat context rot.
+- **Strict Reply-Length Cap & Approval Friction:** keep supervision replies delta-only at `<= 12-15` lines, use `Always allow` on Turn 2 (first active MCP turn in a fresh Web chat), and keep handoffs `<= 20` lines to prevent `100+`-click approval churn and early chat context rot.
 
 ## Structured Requirement Audits, Declarative Custom Checks & Anti-Bloat Guards
 

@@ -404,7 +404,7 @@ test("v1.3.11 D6: cold-start launchability gate across verifier, worker, drive, 
   assertContainsAll("adversarial-verifier pointer", buildPromptPointer("adversarial-verifier", ".cache/briefs/example.md"), ["cold-start", "fresh UI/output"]);
 });
 
-test("v1.3.11 D7: strict delta-only <=12-15 line cap and Always allow Turn 1 / <=20-line handoff guidance", () => {
+test("v1.3.11 D7: strict delta-only <=12-15 line cap and Always allow Turn 2 / <=20-line handoff guidance", () => {
   for (const rel of [
     "orchestrator/skills/pc-dev-workspace/SKILL.md",
     "orchestrator/skills/pc-dev-workspace/references/supervision-and-rotation.md",

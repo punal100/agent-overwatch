@@ -1,6 +1,6 @@
 # handoff-dump — Structured Drive Context Dump & Lean Fresh-Chat Pointer
 
-**When to use:** Pure 1-click starter (or ask in plain English to handoff / context dump) to write a secret-scrubbed 5-file dump locally and to Drive `handoffs/`, returning the two-turn fresh-chat handoff (Turn-1 `<= 20`-line pointer + Turn-2 live MCP check).
+**When to use:** Pure 1-click starter (or ask in plain English to handoff / context dump) to write a secret-scrubbed 5-file dump locally and to Drive `handoffs/`, returning the two-turn fresh-chat handoff (Turn 1 `<= 20`-line pointer + Turn 2 live MCP check).
 
 ```text
 @LocalPC @T3 Code @supervising-cockpit @syncing-drive-research

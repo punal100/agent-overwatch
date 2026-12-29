@@ -363,6 +363,8 @@ function renderCompiledSheets(webPrompts, t3Prompts) {
     '',
     `Web skills act proactively on plain-English requests; use these ${webPrompts.length} prompts as optional quick-reference starters. Single-page sheet: [\`ALL-WEB-PROMPTS.md\`](ALL-WEB-PROMPTS.md).`,
     '',
+    'In a brand-new Web chat, use Turn 1 to lock project scope and context, then run `@LocalPC` / `@T3 Code` MCP checks starting on Turn 2 (e.g., `@LocalPC @T3 Code check status`).',
+    '',
     '| Prompt ID & Title | When to Use |',
     '| :--- | :--- |',
     ...webPrompts.map(
@@ -399,6 +401,8 @@ function renderCompiledSheets(webPrompts, t3Prompts) {
     `Web-chat-only quick-reference sheet (${webPrompts.length} prompts, ${webBlockCount} fenced blocks, all \`<= 1,800\` chars) compiled from [\`INDEX.md\`](INDEX.md). For T3 Code \`/goal\` threads, open [\`ALL-T3-GOALS.md\`](ALL-T3-GOALS.md).`,
     '',
     'Keep secrets, API keys, tokens, `.env` values, private keys, and credential-bearing URLs redacted and excluded from output and commits.',
+    '',
+    'In a brand-new Web chat, use Turn 1 to lock project scope and context, then run `@LocalPC` / `@T3 Code` MCP checks starting on Turn 2 (e.g., `@LocalPC @T3 Code check status`).',
     '',
     '## Quick Jump',
     '',
@@ -1278,14 +1282,29 @@ function main() {
   if (!/secret/i.test(handoffCombined)) {
     addFinding('lean-handoff-dump-errors', 'handoff docs must enforce secret scrubbing');
   }
+  for (const rel of [
+    'skills/supervising-cockpit/references/session-handoff.md',
+    'prompts/web/handoff-resume.md',
+    'prompts/web/handoff-dump.md',
+  ]) {
+    if (!(readRel(rel) || '').includes('Turn 2')) {
+      addFinding('lean-handoff-dump-errors', `${rel}: missing Turn 2 fresh-chat MCP activation rule`);
+    }
+  }
 
   // 20. proactive-web-skill-errors
   const handoffLine = '@LocalPC @T3 Code @supervising-cockpit @syncing-drive-research';
   if (!/proactive/i.test(cockpitSkill) || !/plain-English/i.test(cockpitSkill)) {
     addFinding('proactive-web-skill-errors', 'skills/supervising-cockpit/SKILL.md missing proactive plain-English intent routing');
   }
+  if (!cockpitSkill.includes('Turn 2')) {
+    addFinding('proactive-web-skill-errors', 'skills/supervising-cockpit/SKILL.md missing Turn 2 fresh-chat MCP activation rule');
+  }
   if (!savedInfoRaw || !/proactively/i.test(savedInfoRaw) || !savedInfoRaw.includes('@supervising-cockpit')) {
     addFinding('proactive-web-skill-errors', 'skills/INSTRUCTIONS-FOR-GEMINI.md missing proactive gerund skill routing');
+  }
+  if (!savedInfoRaw || !savedInfoRaw.includes('Turn 2')) {
+    addFinding('proactive-web-skill-errors', 'skills/INSTRUCTIONS-FOR-GEMINI.md missing Turn 2 fresh-chat MCP activation rule');
   }
   for (const rel of [
     'skills/supervising-cockpit/references/session-handoff.md',

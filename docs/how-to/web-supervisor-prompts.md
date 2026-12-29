@@ -24,7 +24,7 @@ Select and run the 20-prompt lean `@skill` catalog or the semantic-slug fallback
 
 - Require, when target hosts/accelerators/capabilities are declared, that every declared host be verified on target without silent local or degraded fallback (`runtimeProof.hosts` proof: linked required runtime capabilities, non-zero utilization when accelerator required, fail closed on `RUNTIME_CPU_FALLBACK`); inspect raw inputs/artifacts/logs (Never-Blame-Input); and prove cold-start launchability (real end-to-end startup and execution appropriate to the project type: CLI, library, service, UI, or app; fresh rendered UI/output artifacts when UI/visual output exists) before milestone/release sign-off.
 - Before settle/archive, confirm the successor is `running` via `t3_thread_list` and record `session-record --successor-running true` (`SUCCESSOR_NOT_RUNNING`, no 0-active-session gap); escalate the same `VIOLATION` across 2 consecutive turns with `session-record --violation <code>` (`VIOLATION_ESCALATION_REQUIRED`, `violationStreak >= 2`) to a bounded cleanup worker; cancel queued runs on broken builds and keep the next job pre-staged.
-- Keep delta-only replies `<= 12-15` lines, use `Always allow` Turn 1, and keep handoffs `<= 20` lines to prevent `100+`-click approval churn and early chat context rot.
+- Keep delta-only replies `<= 12-15` lines, use `Always allow` Turn 2 (first active MCP turn), and keep handoffs `<= 20` lines to prevent `100+`-click approval churn and early chat context rot.
 
 ## Verify Prompt Hygiene
 

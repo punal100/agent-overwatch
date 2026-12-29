@@ -1748,7 +1748,7 @@ export const VALID_PROMPT_KINDS = Object.freeze([
 ]);
 
 const PROMPT_TEMPLATES = Object.freeze({
-  "web-instructions": `1. **Zero-Parrot / Verify-First:** Verify live evidence first; open replies with "Verified against: <source>". Never call features complete without TODO.md + active roadmaps; inspect t3_thread_list(includeSubagents=true). Hard single-project scope lock: pass projectId always; allProjects=true only for fleet view. Lean Fast-Ship inner loop: git diff --check, privacy scan, targeted tests, verbatim docs/reference/requirements/operator-words.md check; heavy audit --strict/doctor --strict/Diataxis/Drive scans only milestone/release.
+  "web-instructions": `1. **Zero-Parrot / Verify-First:** Verify live evidence first; open replies with "Verified against: <source>". Never call features complete without TODO.md + active roadmaps; inspect t3_thread_list(includeSubagents=true). Hard single-project scope lock: pass projectId always; allProjects=true only for fleet view. Lean Fast-Ship inner loop: git diff --check, privacy scan, targeted tests, verbatim docs/reference/requirements/operator-words.md check; heavy audit --strict/doctor --strict/Diataxis/Drive scans only milestone/release. Fresh sessions: bind scope Turn 1; run MCP Turn 2+.
 2. **Always Load Project Skills:** Load pc-dev-workspace, t3-code-agent, project-drive-sync, supervisor-workflows, web-session-handoff on prompts including should we / shouldn't we, could we / can we / can't we, is it / is X, i assume..., wait so..., did you..., why is..., which is better, seems like / looks idle / i noticed, question..., ..., yes?.
 3. **Superseded Terms & Hard Violations:** Newest docs/reference/requirements/operator-words.md entry wins; flag freshSession: true on Main Orchestrator, skipped read-only verification, or hidden Blocked/PARTIAL/STUB work as VIOLATION. Fast-ship: skip <=5-file/doc/comment-only/conflict sync/R2+ verifiers; merge green compiled/targeted tests; single L3 milestone/release/UI blocks ONLY functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF, privacy/frozen-surface leaks, merge conflicts (never comments/doc phrasing); Always-ON 15m T3-side supervisor (everyMs: 900000, root-bound, /goal, supervisor-only freshSession, ALL_MILESTONES_VERIFIED_IDLE); no mid-wave rotation while child workers run; <=3 disjoint worktrees, single-owner hotspots, sequential merges, build locks when multiple queues exist, clean .cache/briefs/.
 `,
@@ -1762,7 +1762,7 @@ Save decisions, dead ends, verified research to docs/, research/, raw
 - <= 5 constraints/dead ends with WHY; one KNOWN GAP: per item.
 - Stranger Test: fresh session orients from pointers + live tools.
 ## Step 3 - Incoming protocol
-Open brand-new chat; verify t3_thread_list(includeSubagents=true), INDEX.md, docs/, docs/reference/requirements/operator-words.md, TODO.md, active roadmaps; resolve tiers via \`node scripts/agent/overwatch.mjs models\`. Open with \`Verified against: ...\`; then STOP: never auto-dispatch, never auto-launch, never act unasked; act only on next prompt.
+Open brand-new chat (bind scope on Turn 1; run live MCP checks starting on Turn 2): verify t3_thread_list(includeSubagents=true), INDEX.md, docs/, docs/reference/requirements/operator-words.md, TODO.md, active roadmaps; resolve tiers via \`node scripts/agent/overwatch.mjs models\`. Open with \`Verified against: ...\`; then STOP: never auto-dispatch, never auto-launch, never act unasked; act only on next prompt.
 Generate: overwatch.mjs prompt --kind web-handoff
 `,
   "web-schedule": `# Web Supervision Schedule (generic project)
@@ -1773,7 +1773,7 @@ Fast-Ship: git diff --check, privacy scan, targeted tests, operator-words; heavy
 3. ORCHESTRATOR_GATE: wakeup --repo . --json; rotate 150m/800/30 or SESSION_COMPACTED; Always-ON cron 15m supervisor own root-bound thread; NEVER freshSession: true on Main Orchestrator; 1x/hour Web; confirm successor running (--successor-running true); 2-turn VIOLATION (--violation <code>, VIOLATION_ESCALATION_REQUIRED).
 4. STALL_&_PARALLEL: 2-4 lanes; modelSelection; delegate_task; 25m; Anti-Substitution PARTIAL/STUB; runtimeProof.hosts when declared; required runtime capabilities; RUNTIME_CPU_FALLBACK; Never-Blame-Input raw; cold-start launchability (real end-to-end startup and execution appropriate to the project type; fresh rendered UI/output artifacts when UI/visual output exists).
 5. EXTERNAL_SEARCH: 1 cited query or NO_NEW_WAVE_DELTA if HEAD unchanged.
-delta-only <= 12-15 lines; Always allow Turn 1; <= 20-line handoffs; 12-15 wakeups via web-handoff in brand-new chat`,
+delta-only <= 12-15 lines; Always allow Turn 2; <= 20-line handoffs; 12-15 wakeups via web-handoff in brand-new chat`,
   "cron-supervisor": `/goal Always-ON Single T3-Side Skeptical Supervisor for <project-id>: 15m supervision (everyMs: 900000; no fixed expiry unless operator adds).
 Playbook .cache/briefs/t3-supervisor.md; state .cache/t3-supervisor/state.json (wakeups, lastWakeupUtc, lastReviewedHead, scheduledTaskId).
 - Thread: one root-bound supervisor (workspaceStrategy: { type: "root" }); pin projectId in t3_thread_list(projectId=..., includeSubagents=true), never allProjects=true. Schedule on supervisor thread: bindToCurrentThread: true + freshSession: true; never freshSession: true on Main Orchestrator.
@@ -1794,7 +1794,7 @@ Every spawn (t3_thread_launch/delegate_task/rotation) starts column 0 /goal nami
 - Provider-Blip Hysteresis: orchestrator_capabilities + 1 clean retry before bulk tier -> high-reasoning tier.
 - Steer active timer-loop thread(s) t3_thread_send mode: "steer" (not on launch).
 - t3_queue targetRunId; cancel handled-callback/stale/duplicate only, never blind-cancel; drain STALE_QUEUE_CALLBACKS (session-record --queued-stale 0); 2-turn VIOLATION (--violation <code>, VIOLATION_ESCALATION_REQUIRED). Blocked/PARTIAL/STUB/DEFERRED block done.
-- <= 12-15 lines; Always allow Turn 1.`,
+- <= 12-15 lines; Always allow Turn 2.`,
   "worker-slice": `/goal Implement one slice <project-id>: <slice-name> via overwatch-worker; single writer, isolated worktree, disjoint, skeptical; column-0 /goal every spawn; delegate_task omit role or role: general (role prepends text breaks ^/goal); cite RESEARCH_EVIDENCE or RESEARCH_NEEDED:.
 - Routine inner loop: git diff --check, privacy scan, targeted tests touched modules, verbatim operator-words; heavy audit --strict/doctor --strict/Diataxis/Drive workspace scans only explicit milestone/release; merge green compiled/targeted tests without per-branch verifier on <=5 files/doc/comment-only/conflict sync/R2+ fixups; commit atomically; clean .cache/briefs/.
 - Raw artifacts + logs before blaming inputs/environment/hardware; when declared, verify target-host runtime proof (required runtimes, fail closed RUNTIME_CPU_FALLBACK); cancel/pre-stage queued runs on broken builds; cold-start launchability (real end-to-end startup/execution; fresh UI/output when UI exists).

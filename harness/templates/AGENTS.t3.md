@@ -18,7 +18,7 @@ T3 cockpit (`cockpit: "t3"`, `t3.mode: "mcp"`); static first; stable prefix
 - **Worktrees & safety:** Thin-Coordinator; <=3 disjoint slices; single-owner hotspot config files (`package.json`, build configs, schemas); dependency-ordered sequential merges; separate frontend/backend remote build locks when multiple queues exist. `RESEARCH_EVIDENCE`/`RESEARCH_NEEDED:`; `Blocked`/`PARTIAL`/`STUB`/`DEFERRED` block done.
 - **Provider-Blip Hysteresis:** `orchestrator_capabilities` + 1 clean retry before `bulk tier` -> `high-reasoning tier`.
 - **Supervisor, rotation & anti-polling:** Always-ON 15m Single T3-Side Supervisor (root-bound `projectId`-pinned, `everyMs: 900000`, `/goal`, `.cache/briefs/t3-supervisor.md` + `.cache/t3-supervisor/state.json`, `bindToCurrentThread: true` + `freshSession: true` supervisor-only, never Main Orchestrator, `ALL_MILESTONES_VERIFIED_IDLE`). No mid-wave rotation while child workers run: drain active wave, confirm successor `running` via `t3_thread_list` before settle. Zero `Start-Sleep`/`t3_thread_wait` polling loops.
-- **Hygiene:** privacy-clean commits; replies `<= 12-15` lines, `Always allow` Turn 1, `<= 20`-line handoffs; (if Drive/rclone) raw `.md` `INDEX.md` `<=1-page pointer map` + `docs/` (ban native Google Docs).
+- **Hygiene:** privacy-clean commits; replies `<= 12-15` lines, `Always allow` Turn 2, `<= 20`-line handoffs; (if Drive/rclone) raw `.md` `INDEX.md` `<=1-page pointer map` + `docs/` (ban native Google Docs).
 
 ## Annotated 1-Hop Skill Pointers
 

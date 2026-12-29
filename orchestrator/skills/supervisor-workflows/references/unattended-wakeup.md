@@ -16,7 +16,7 @@ Lean Fast-Ship verification and safety:
 - Skip per-branch read-only verifiers on <=5 files, doc/comment-only changes, conflict syncs, and R2+ fixups; merge directly on green compiled/targeted tests. Single task-first L3 milestone/release/UI pass blocks ONLY on functional bugs, failing real tests, silent CPU fallback, unwired/default-OFF production code, privacy/frozen-surface leaks, or merge conflicts (never comments or doc phrasing).
 - Fresh-Artifact Check stays content-anchored: never walk gitignored paths and never stamp or rely on HEAD SHA alone; combine tracked-source mtime <= binary mtime via `git ls-files` (excluding generated build manifests) with `.cache/build-stamp.json` storing the git-tracked input tree/dirty hash AND the produced artifact SHA-256.
 - No mid-wave rotation while child workers are running: drain active wave first, confirm successor running via `t3_thread_list` before settle (`SUCCESSOR_NOT_RUNNING`); keep cutoffs at `>= 150` minutes, `>= 800` items, `>= 30` runs, `~200K` tokens, or `SESSION_COMPACTED`; keep static rules first at the top of prompts/templates and volatile timestamps/counters out of prompt prefixes (KV-cache prefix stability).
-- Keep `Always allow` Turn 1 + `<= 20`-line handoffs, keep privacy leaks/personal paths out of tracked files, and apply Provider-Blip Hysteresis (verify `orchestrator_capabilities` + 1 clean retry before `bulk tier` fails over to `high-reasoning tier`).
+- Keep `Always allow` Turn 2 + `<= 20`-line handoffs, keep privacy leaks/personal paths out of tracked files, and apply Provider-Blip Hysteresis (verify `orchestrator_capabilities` + 1 clean retry before `bulk tier` fails over to `high-reasoning tier`).
 
 Autonomous decision rule:
 

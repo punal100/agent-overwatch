@@ -5,6 +5,8 @@ Web-chat-only quick-reference sheet (24 prompts, 25 fenced blocks, all `<= 1,800
 
 Keep secrets, API keys, tokens, `.env` values, private keys, and credential-bearing URLs redacted and excluded from output and commits.
 
+In a brand-new Web chat, use Turn 1 to lock project scope and context, then run `@LocalPC` / `@T3 Code` MCP checks starting on Turn 2 (e.g., `@LocalPC @T3 Code check status`).
+
 ## Quick Jump
 
 - [`handoff-resume` — Fresh Web Chat Resume & Lean Pointer Handoff](#handoff-resume--fresh-web-chat-resume--lean-pointer-handoff)
@@ -238,7 +240,7 @@ Done when: `improve-autonomously` is `running` on an idle worktree with separate
 
 ## handoff-dump — Structured Drive Context Dump & Lean Fresh-Chat Pointer
 
-**When to use:** Pure 1-click starter (or ask in plain English to handoff / context dump) to write a secret-scrubbed 5-file dump locally and to Drive `handoffs/`, returning the two-turn fresh-chat handoff (Turn-1 `<= 20`-line pointer + Turn-2 live MCP check).
+**When to use:** Pure 1-click starter (or ask in plain English to handoff / context dump) to write a secret-scrubbed 5-file dump locally and to Drive `handoffs/`, returning the two-turn fresh-chat handoff (Turn 1 `<= 20`-line pointer + Turn 2 live MCP check).
 
 ```text
 @LocalPC @T3 Code @supervising-cockpit @syncing-drive-research

@@ -43,7 +43,7 @@ The outgoing session emits `<= 20` pointer-only lines:
 - `<= 5` standing constraints or rejected dead ends, each with an explicit `WHY`.
 - One `KNOWN GAP:` line per unverified, blocked, or open item.
 - Zero pasted logs, code dumps, transcript excerpts, or cached status prose.
-- Reply and approval budget: keep delta-only replies `<= 12-15` lines, use `Always allow` on Turn 1, and keep handoffs `<= 20` lines to prevent `100+`-click approval churn and early context rot.
+- Reply and approval budget: keep delta-only replies `<= 12-15` lines, use `Always allow` on Turn 2, and keep handoffs `<= 20` lines to prevent `100+`-click approval churn and early context rot.
 
 ### Stranger Test
 
@@ -53,6 +53,7 @@ A fresh session with zero prior conversation memory must orient solely from poin
 
 The successor verifies live state directly instead of trusting incoming text:
 
+- **Two-turn fresh-session MCP activation:** When Web MCP connectors activate starting on Turn 2, use Turn 1 to lock project scope and handoff pointers, then run the live MCP verification checks below and open with `Verified against:` on Turn 2.
 - Live T3 threads including child subagents, through `t3_thread_list(includeSubagents=true)`.
 - The raw `.md` `INDEX.md`, mandatory `docs/`, and their freshness.
 - `docs/reference/requirements/operator-words.md` for the newest operator words.

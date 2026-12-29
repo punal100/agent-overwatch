@@ -1,7 +1,7 @@
 // Tracks 0-14 remediation positive-control tests: proves all 25 de-Goodharted checks in
 // gsd-companion/scripts/build-and-check.mjs fail closed on real mkdtempSync mutations and
-// recover cleanly, plus verifies recovered O-P31..O-P53, active P49-P64 operator-words shards,
-// and docs/reference matrix (68 CE rows) + compliance ledger (100 rows) parity.
+// recover cleanly, plus verifies recovered O-P31..O-P53, active P49-P65 operator-words shards,
+// and docs/reference matrix (69 CE rows) + compliance ledger (101 rows) parity.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
