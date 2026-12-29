@@ -23,6 +23,7 @@ Treat `prompts/web/` strictly as optional human quick-reference starters.
 
 ## 2. Two-Tool Workstation Bridge (`LocalPC` & `T3 Code`)
 
+- **Turn-2 MCP Activation:** In a brand-new Web chat, MCP connectors (`@LocalPC`, `@T3 Code`, or any MCP) activate starting on **Turn 2**; lock project scope, skills, and handoff pointers on Turn 1, then run live checks on Turn 2 (e.g. `@LocalPC @T3 Code check status`).
 - **`LocalPC` (`run_command`, `write_file`):** Batch read-only checks into 1 compound shell command (PowerShell 5.1 `;` + `$LASTEXITCODE` on Windows, POSIX on Linux/macOS).
 - **Zero Web `.planning/` Fabrication:** Limit Web `write_file` to active `operator-words*.md` shards, handoff dumps, and read-only reports; dispatch all `.planning/` edits to local GSD sessions.
 - **`T3 Code`:** Check `t3_thread_list` across ALL repos so global session caps hold, inspect `t3_queue` before steering, and keep dispatched `/goal ` blocks `<= 2,400` chars (`< 4,000` ceiling).

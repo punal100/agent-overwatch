@@ -36,9 +36,12 @@ Keep secrets, API keys, tokens, `.env` values, private keys, and credential-bear
 
 ## handoff-resume — Fresh Web Chat Resume & Lean Pointer Handoff
 
-**When to use:** Starting a fresh Gemini Web chat locked to one project (edit Line 2 in Block A), or pasting Block B as-is to emit a `<= 20`-line pointer before rotating out of a long chat.
+**When to use:** Two-turn fresh Gemini Web chat bootstrap locked to one project (lock context on Turn 1, then run Block A on Turn 2 once MCP activates), or paste Block B as-is to emit a two-turn handoff before rotating out of a long chat.
 
 ### A. Start a Brand-New Project Chat
+
+**Two-Turn Web Bootstrap:** MCP connectors (`@LocalPC`, `@T3 Code`, or any MCP) activate starting on **Turn 2** of a brand-new Web chat.
+Send a short Turn-1 project lock first (`@supervising-cockpit @syncing-drive-research` + `Project: [PROJECT_NAME]`), then paste Block A on **Turn 2** (or if you paste Block A on Turn 1, follow up on Turn 2 with `@LocalPC @T3 Code check status`).
 
 ```text
 @LocalPC @T3 Code @supervising-cockpit @syncing-drive-research
@@ -64,7 +67,7 @@ Done when: live repo, GSD health, checklist role split, global fleet, separate g
 
 Assume the locked project and its Google Drive mirror. Verify live state against `HEAD`, `git status --short`, `git log --oneline -15`, `.planning/STATE.md`, and `.agents/local/checklist.md` before emitting the handoff.
 
-Open with `Verified against:` (checked paths, commands, short `HEAD` SHA), then emit strictly a `<= 20`-line copy-paste starter for a new Web chat. Start Line 1 with Block A's mentions and set Line 2 to `Project:` for the locked repo.
+Open with `Verified against:` (checked paths, commands, short `HEAD` SHA), then emit the two-turn fresh-chat handoff per `references/session-handoff.md`: a `<= 20`-line Turn-1 project and context pointer plus the Turn-2 live MCP status check line.
 
 Include compact pointers only:
 - Locked project name, repo root label, branch, and short `HEAD` SHA.
@@ -72,7 +75,7 @@ Include compact pointers only:
 - Active T3 thread IDs (full untruncated IDs), worktrees, `t3_queue` state, and active schedules.
 - Open verified gaps, Automatable vs External gate counts, open operator holds, and one single next action.
 
-Done when: a verified, ready-to-paste `<= 20`-line pointer handoff appears under `Verified against:`.
+Done when: a verified, ready-to-paste two-turn handoff (Turn-1 `<= 20`-line pointer + Turn-2 live MCP status line) appears under `Verified against:`.
 ```
 
 ---
@@ -235,7 +238,7 @@ Done when: `improve-autonomously` is `running` on an idle worktree with separate
 
 ## handoff-dump — Structured Drive Context Dump & Lean Fresh-Chat Pointer
 
-**When to use:** Pure 1-click starter (or ask in plain English to handoff / context dump) to write a secret-scrubbed 5-file dump locally and to Drive `handoffs/`, returning only a `<= 20`-line copy-paste pointer.
+**When to use:** Pure 1-click starter (or ask in plain English to handoff / context dump) to write a secret-scrubbed 5-file dump locally and to Drive `handoffs/`, returning the two-turn fresh-chat handoff (Turn-1 `<= 20`-line pointer + Turn-2 live MCP check).
 
 ```text
 @LocalPC @T3 Code @supervising-cockpit @syncing-drive-research
@@ -247,9 +250,9 @@ Assume the locked project and Google Drive mirror. Execute `references/session-h
 3. Write the secret-scrubbed 5-file dump under `.cache/handoffs/YYYY-MM-DD-session-NN/` (`00-index-and-resume.md`, `01-git-and-gsd-state.md`, `02-directives-and-gates.md`, `03-active-fleet-and-infra.md`, `04-verify-and-next-actions.md`).
 4. Mirror additively via bounded-retry `rclone copy` to `gdrive:Projects/{project}/handoffs/YYYY-MM-DD-session-NN/` with `_COMPLETE.json` copied last, confirming `rclone check --one-way --size-only` (`0` diffs) and post-flight `rclone` count `0`.
 
-Open with `Verified against:` (checked paths, short `HEAD` SHA, local/Drive dump paths, parity exit `0`), then print ONLY the `<= 20`-line copy-paste Fresh-Chat Pointer starting Line 1 with the exact mentions above.
+Open with `Verified against:` (checked paths, short `HEAD` SHA, local/Drive dump paths, parity exit `0`), then emit ONLY the two-turn format in `references/session-handoff.md`: the `<= 20`-line Turn-1 pointer and Turn-2 live MCP check line.
 
-Done when: all 5 scrubbed dump files + `_COMPLETE.json` mirror to Drive (`0` diffs) and ONLY the `<= 20`-line pointer prints under `Verified against:`.
+Done when: all 5 scrubbed dump files + `_COMPLETE.json` mirror to Drive (`0` diffs) and ONLY the two-turn `<= 20`-line pointer + Turn-2 MCP check print under `Verified against:`.
 ```
 
 ---

@@ -7,6 +7,7 @@ Three lean, project-agnostic skills for a Web-based AI supervisor steering paral
 1. Copy the 3 atomic Saved Info entries from [`INSTRUCTIONS-FOR-GEMINI.md`](INSTRUCTIONS-FOR-GEMINI.md) into Gemini Saved Info (`<= 650` chars each, `<= 1,800` chars total).
 2. Mirror this `skills/` folder to `<DRIVE_ROOT>/_AI/Skills/`, [`../prompts/`](../prompts/INDEX.md) to `<DRIVE_ROOT>/_AI/Prompts/`, and [`../local-skills/`](../local-skills/orchestrating-gsd/SKILL.md) to `<DRIVE_ROOT>/_AI/Local-Skills/` on Google Drive.
 3. Let the Web supervisor load only the skill matching the active task and pull 1-hop `references/` files strictly on demand.
+4. In a brand-new Web chat, MCP connectors (`@LocalPC`, `@T3 Code`, or any MCP) activate starting on **Turn 2**: lock project scope and context on Turn 1, then run live MCP checks on Turn 2 (for example `@LocalPC @T3 Code check status`).
 
 ## Skill Catalog
 

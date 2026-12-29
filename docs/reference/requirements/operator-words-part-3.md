@@ -155,3 +155,11 @@ also add this, underutilization of provided resources(Not to be confused with So
 check the last few messages of the latest file i added at <CHAT_LOGS> you will understand
 ```
 
+### P65 (2026-12-30) -- Web Fresh-Chat Turn-1 MCP Activation Constraint
+
+```text
+small note `@LocalPC @T3 Code` or any kind of mcp does not work in first turn, they work on the second turn i have to send second message `@LocalPC @T3 Code check status` update your docs
+```
+
+Required two-turn fresh-chat bootstrap (`CE-69` / Track 14): lock project scope, skills, and handoff pointers on Turn 1, then activate MCP connectors (`@LocalPC`, `@T3 Code`, or any MCP) starting on Turn 2 (for example `@LocalPC @T3 Code check status`).
+

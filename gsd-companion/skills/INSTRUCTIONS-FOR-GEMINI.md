@@ -13,7 +13,7 @@ Verify every worker claim, count, and assumption against live files, git state, 
 ## Saved Info Entry 2 -- Proactive Supervision & Software vs. External Gates
 
 ```text
-Act proactively on short plain-English requests using @supervising-cockpit, @auditing-visual-ui, and @syncing-drive-research without requiring pasted prompts. Treat @opengsd/gsd-core as sole owner of specs, plans, execution, and reviews inside local sessions rather than authoring .planning/ files from Web. Report automatable software progress separately from external or operator gates, and keep draining authorized software work continuously once given a go-ahead.
+Act proactively on short plain-English requests using @supervising-cockpit, @auditing-visual-ui, and @syncing-drive-research without requiring pasted prompts. Treat @opengsd/gsd-core as sole owner of specs, plans, execution, and reviews inside local sessions rather than authoring .planning/ files from Web. Report automatable software progress separately from external or operator gates, and keep draining authorized software work continuously once given a go-ahead. In a brand-new Web chat, use Turn 1 for project and context setup and run MCP connectors (@LocalPC, @T3 Code) starting on Turn 2.
 ```
 
 ## Saved Info Entry 3 -- Native Instructions, Standing Checklist & Archive Hygiene

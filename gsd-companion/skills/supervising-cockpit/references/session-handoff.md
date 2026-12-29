@@ -34,12 +34,14 @@ Mirror `.cache/handoffs/<YYYY-MM-DD-session-NN>/` additively to `gdrive:Projects
 3. **Write & Copy `_COMPLETE.json` Last:** After payload copy exits `0`, write `_COMPLETE.json` locally (`project`, `session_id`, `git_head`, `completed_utc`, `file_count: 5`, `scrubbed: true`, `parity_checked: true`) and copy `_COMPLETE.json` alone last.
 4. **One-Way Parity & Post-Flight:** Run `rclone check --one-way --size-only` (`0` diffs, exit `0`) and confirm post-flight active `rclone` count equals `0`.
 
-## 4. Ultra-Lean Chat Output (`<= 20`-Line Fresh-Chat Pointer Only)
+## 4. Ultra-Lean Chat Output (Two-Turn Fresh-Chat Resume)
 
-Open with `Verified against:` (checked paths, short `HEAD` SHA, local/Drive dump paths, parity exit `0`), then print **ONLY** this `<= 20`-line copy-paste block:
+MCP connectors (`@LocalPC`, `@T3 Code`, or any MCP) activate starting on **Turn 2** of a brand-new Web chat. Open with `Verified against:` (checked paths, short `HEAD` SHA, local/Drive dump paths, parity exit `0`), then print **ONLY** this two-turn handoff:
+
+- **Turn 1 (Context & Project Lock, `<= 20` lines):** Paste the compact pointer starting with `@supervising-cockpit @syncing-drive-research` so the fresh chat binds project scope and dump paths cleanly before Turn-2 MCP activation:
 
 ```text
-@LocalPC @T3 Code @supervising-cockpit @syncing-drive-research
+@supervising-cockpit @syncing-drive-research
 Project: <project> | Repo: <REPO_ROOT> | Branch: <branch> | HEAD: <short-sha>
 Context Dump (Drive): gdrive:Projects/<project>/handoffs/<YYYY-MM-DD-session-NN>/00-index-and-resume.md
 Context Dump (Local): .cache/handoffs/<YYYY-MM-DD-session-NN>/00-index-and-resume.md
@@ -50,7 +52,9 @@ Open Operator Decisions / Holds: <decisions-and-holds>
 Next Action: <single-next-action>
 ```
 
-Keep the emitted block strictly `<= 20` lines so the next chat boots cleanly in one read.
+- **Turn 2 (Live MCP Activation):** Send `@LocalPC @T3 Code check status` (or `@LocalPC @T3 Code @supervising-cockpit @syncing-drive-research` to reload and verify live `HEAD` and fleet state once MCP connectors activate on Turn 2).
+
+Keep the Turn-1 block strictly `<= 20` lines so the next chat locks context cleanly on Turn 1 and verifies live state immediately on Turn 2.
 
 ## 5. Safety Boundary
 
