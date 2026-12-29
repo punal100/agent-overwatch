@@ -1,4 +1,4 @@
-# agent-harness
+# GSD Companion Kit
 
 Ultra-lean, project-agnostic companion kit for repositories running global `@opengsd/gsd-core >= 1.26.0` (Node.js `>= 24.0.0`) across parallel OpenCode and Antigravity sessions inside T3 Code, with zero boilerplate and zero hardcoded environment or stack assumptions.
 

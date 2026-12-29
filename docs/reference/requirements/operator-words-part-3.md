@@ -73,3 +73,13 @@ continue
 one extra think i noticed is taht model name and other private info are being put in commit messages, which is bad
 ```
 
+### P56 (2026-12-29 16:33-16:36 IST) -- Retire Redundant `agent-harness` Sibling Mirror Repo (`gsd-companion/` Inside `agent-overwatch` Is Sole Canonical Source of Truth)
+
+```text
+pradon me
+`agent-overwatch and agent-harness`
+why we hav this redundant `agent-harness` at what point did i ask this
+when we have `agent-overwatch`
+yes do it, this `agent-harness` was a typo i ment `agent-overwatch` only
+```
+

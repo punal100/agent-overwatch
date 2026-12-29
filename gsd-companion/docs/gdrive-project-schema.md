@@ -9,13 +9,13 @@ Keep companion assets in a dedicated shared folder alongside per-project folders
 ```text
 <DRIVE_ROOT>/
 |-- _AI/
-|   |-- Skills/                    # 1:1 mirror of agent-harness/skills/ (SKILL.md + 1-hop references/)
-|   |-- Prompts/                   # 1:1 mirror of agent-harness/prompts/ (INDEX.md, ALL-WEB-PROMPTS.md [22], ALL-T3-GOALS.md [9], web/, t3/)
-|   |-- Templates/                 # 1:1 mirror of agent-harness/templates/ (AGENTS.md, checklist.md, models.json, planning-config.json, profiles/, testing-and-verification/)
-|   |-- local-skill/               # 1:1 mirror of agent-harness/local-skill/ (local-orchestrator/, e2e-human-verifier/)
-|   |-- DO-AND-DONT.md             # 1:1 mirror of agent-harness/DO-AND-DONT.md
-|   |-- gdrive-project-schema.md   # 1:1 mirror of agent-harness/docs/gdrive-project-schema.md
-|   `-- README.md                  # 1:1 mirror of agent-harness/README.md
+|   |-- Skills/                    # 1:1 mirror of gsd-companion/skills/ (SKILL.md + 1-hop references/)
+|   |-- Prompts/                   # 1:1 mirror of gsd-companion/prompts/ (INDEX.md, ALL-WEB-PROMPTS.md [22], ALL-T3-GOALS.md [9], web/, t3/)
+|   |-- Templates/                 # 1:1 mirror of gsd-companion/templates/ (AGENTS.md, checklist.md, models.json, planning-config.json, profiles/, testing-and-verification/)
+|   |-- local-skill/               # 1:1 mirror of gsd-companion/local-skill/ (local-orchestrator/, e2e-human-verifier/)
+|   |-- DO-AND-DONT.md             # 1:1 mirror of gsd-companion/DO-AND-DONT.md
+|   |-- gdrive-project-schema.md   # 1:1 mirror of gsd-companion/docs/gdrive-project-schema.md
+|   `-- README.md                  # 1:1 mirror of gsd-companion/README.md
 `-- <project>/                     # One canonical folder per repository
 ```
 
