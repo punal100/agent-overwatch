@@ -2,7 +2,7 @@
 
 ## Milestones
 
-- **v1.6.2 Track 13 + Track 14 + Track 15 Autonomous, De-Goodharted & Fail-Closed GSD Companion** - Phase 1 (active)
+- **v1.6.3 Track 13 + Track 14 + Track 15 Autonomous, De-Goodharted & Fail-Closed GSD Companion** - Phase 1 (active)
 
 ## Phases
 
@@ -21,7 +21,7 @@
   4. Live Google Drive `_AI/` schema holds only `Skills/`, `Prompts/`, `Templates/`, `Local-Skills/`, and `gdrive-project-schema.md` while `_archive/`, positive `docs/authoring-guide.md`, maintainer `README.md`, and dev/research/operator-words live strictly in `Projects/agent-overwatch/`; deprecated `critic`/`visual-critic` tokens and `200+` invented jargon hits are scrubbed, and Web skills are proactive and intent-driven.
   5. Progressive-disclosure `supervising-cockpit/references/session-handoff.md`, ultra-lean `<= 1,800`-char `prompts/web/handoff-dump.md`, and `handoffs/<YYYY-MM-DD-session-NN>/` Drive schema deliver secret-scrubbed 5-file context dumps (`_COMPLETE.json` strictly last) returning only a `<= 20`-line Fresh-Chat Pointer (`T13-10`).
   6. De-Goodharted `25`-check `build-and-check.mjs` replaces cross-file keyword-stuffing regexes with real byte/line/single-line caps (`SKILL.md <= 4,500 B`, single line `<= 300` chars, Web prompts `<= 1,800` chars, T3 goals `<= 2,400` chars, `10` individual `references/goals/*.md`, zero repeated `Co-Authored-By:` Pink Elephants) (`T14-01`).
-  7. Host repository `agent-overwatch` passes `node gsd-companion/scripts/build-and-check.mjs` (`25/25 = 0, PASS`), `gsd-tools query state.validate --strict` (`valid: true`, `scope: "complete"`), `generate-claude-md --auto --output AGENTS.md` (`sections_skipped: []`), `npm run audit:docs`, `npm test`, `npm run pack:check`, `node scripts/verify-release.mjs --tag v1.6.2 --allow-untagged`, live **Blind Test Project + independent raw transcript grader** runs (`T14-05`, `CE-66`, `CE-68`), zero active Turn-1 MCP contradictions (`T14-07`, `CE-69`, `P65`), and Track 15 Blind QA layering / fail-closed telemetry / anti-impossible hard-brakes (`T15-01`..`T15-05`, `CE-70`..`CE-74`, `P66`-`P67`).
+  7. Host repository `agent-overwatch` passes `node gsd-companion/scripts/build-and-check.mjs` (`25/25 = 0, PASS`), `gsd-tools query state.validate --strict` (`valid: true`, `scope: "complete"`), `generate-claude-md --auto --output AGENTS.md` (`sections_skipped: []`), `npm run audit:docs`, `npm test`, `npm run pack:check`, `node scripts/verify-release.mjs --tag v1.6.3 --allow-untagged`, live **Blind Test Project + independent raw transcript grader** runs (`T14-05`, `CE-66`, `CE-68`), zero active Turn-1 MCP contradictions (`T14-07`, `CE-69`, `P65`), and Track 15 Blind QA layering / fail-closed telemetry / anti-impossible hard-brakes (`T15-01`..`T15-05`, `CE-70`..`CE-74`, `P66`-`P67`).
 **Plans**: 0 plans (execution tracked across Track 13 + Track 14 Waves 1-4B + Track 15)
 
 ## Progress

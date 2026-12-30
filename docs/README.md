@@ -2,7 +2,7 @@
 
 Documentation follows the four-quadrant layout: **tutorials** walk through setup step-by-step, **how-to guides** solve operational tasks, **reference** specifies exact CLI flags and schemas, and **explanation** covers the context-engineering architecture.
 
-## GSD Companion Kit (`v1.6.2`)
+## GSD Companion Kit (`v1.6.3`)
 
 - [GSD Companion Kit (`gsd-companion/README.md`)](../gsd-companion/README.md) - Ultra-lean, project-agnostic companion kit for global `@opengsd/gsd-core` across parallel OpenCode and Antigravity sessions inside T3 Code (strict GSD-native `generate-claude-md --auto` `templates/AGENTS.md` `<= 4,096 B` with untouched `<!-- GSD:* -->` markers, generic starter `templates/{checklist.md,models.json,planning-config.json}` with `<= 16 KB` per-shard permanent standing nitpicks `checklist.md` + safe autonomous defaults `mode: "yolo"`/`auto_advance`/`tdd_mode: false`/`context_guard_mode: "warn"`/`agent_skills` + 4 drop-in `templates/testing-and-verification/` project docs + opt-in `templates/profiles/`, 3 gerund proactive Web skills `skills/{supervising-cockpit,auditing-visual-ui,syncing-drive-research}/` with 1-hop `references/` incl. on-demand session handoff dump, 3 gerund local skills under plural `local-skills/{orchestrating-gsd,verifying-live-ui,improving-autonomously}/` with `10` individual `references/goals/*.md` files, `34` lean plain-English two-surface prompts [`24` Web `<= 1,800` chars / `10` T3 `<= 2,400` chars], headroom-aware parallel fan-out & 10x product software performance + codebase reduction, Clean Commit-Message Hygiene, runtime-only Drive `_AI/` & `handoffs/` schema, and `25`-check de-Goodharted deterministic compiler/auditor).
 - [GSD Companion Authoring & Operating Guide (`gsd-companion/docs/authoring-guide.md`)](../gsd-companion/docs/authoring-guide.md) - Repo-local positive-framed engineering and prompt-design standard for global `@opengsd/gsd-core`, real byte/line/single-line anti-Goodharting caps, gerund skill naming, 4-part Delusional Prompting + external proof, T3 thread lifecycle, and runtime-only Drive sync (stored strictly in `Projects/agent-overwatch/` and excluded from live Drive `_AI/` per `CE-57`/`CE-65`/`P60`).
@@ -19,6 +19,7 @@ Documentation follows the four-quadrant layout: **tutorials** walk through setup
 
 ## Releases
 
+- [Agent Overwatch v1.6.3 Release Notes](releases/v1.6.3.md)
 - [Agent Overwatch v1.6.2 Release Notes](releases/v1.6.2.md)
 - [Agent Overwatch v1.6.1 Release Notes](releases/v1.6.1.md)
 - [Agent Overwatch v1.6.0 Release Notes](releases/v1.6.0.md)

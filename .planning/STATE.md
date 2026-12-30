@@ -3,7 +3,7 @@ gsd_state_version: '1.0'
 status: completed
 current_phase: '1'
 total_plans_in_phase: 0
-last_activity: '2026-12-30 -- Completed Track 15 (CE-70..CE-74 / P66-P67 Blind QA Layer-4 pyramid, fail-closed telemetry, first-class INFEASIBLE + K=2 circuit breakers, Outcome-Over-Utilization, Question-Verdict Ledger, and unattended closeout hygiene; 74 Matrix rows, 103 Ledger rows)'
+last_activity: '2026-12-30 -- Released v1.6.3 (P65/CE-69 Web Turn-2 MCP activation, Track 15 CE-70..CE-74 / P66-P67 Blind QA Layer-4 pyramid, fail-closed telemetry, first-class INFEASIBLE + K=2 circuit breakers, Outcome-Over-Utilization, Question-Verdict Ledger, Saved Info Entry 1 upgrade, and unattended closeout hygiene; 74 Matrix rows, 103 Ledger rows)'
 ---
 
 # Project State
@@ -13,14 +13,14 @@ last_activity: '2026-12-30 -- Completed Track 15 (CE-70..CE-74 / P66-P67 Blind Q
 See: `.planning/PROJECT.md` (updated 2026-12-30)
 
 **Core value:** Lean, zero-dependency, hardware-agnostic `@opengsd/gsd-core` companion workflows and cross-platform verification guardrails.
-**Current focus:** Phase 1 -- Track 13 + Track 14 + Track 15 Autonomous, De-Goodharted & Fail-Closed GSD Companion (`CE-52`..`CE-74`, `P58`-`P67`, `v1.6.2`)
+**Current focus:** Phase 1 -- Track 13 + Track 14 + Track 15 Autonomous, De-Goodharted & Fail-Closed GSD Companion (`CE-52`..`CE-74`, `P58`-`P67`, `v1.6.3`)
 
 ## Current Position
 
 Phase: 1 of 1 (Track 13 + Track 14 + Track 15 Autonomous, De-Goodharted & Fail-Closed GSD Companion)
 Plan: 0 of 0 in current phase
 Status: Completed
-Last activity: 2026-12-30 -- Completed Track 15 (CE-70..CE-74 / P66-P67 Blind QA Layer-4 pyramid, fail-closed telemetry, first-class INFEASIBLE + K=2 circuit breakers, Outcome-Over-Utilization, Question-Verdict Ledger, and unattended closeout hygiene; 74 Matrix rows, 103 Ledger rows)
+Last activity: 2026-12-30 -- Released v1.6.3 (P65/CE-69 Web Turn-2 MCP activation, Track 15 CE-70..CE-74 / P66-P67 Blind QA Layer-4 pyramid, fail-closed telemetry, first-class INFEASIBLE + K=2 circuit breakers, Outcome-Over-Utilization, Question-Verdict Ledger, Saved Info Entry 1 upgrade, and unattended closeout hygiene; 74 Matrix rows, 103 Ledger rows)
 
 Progress: [##########] 100% (T13-01..T13-10, T14-01..T14-07 & T15-01..T15-05 complete: 74 CE rows, 103 reconciled Ledger rows, 25-check companion kit, global skill sync, 3 live blind T3 eval runs & all gates green)
 
@@ -45,5 +45,5 @@ Progress: [##########] 100% (T13-01..T13-10, T14-01..T14-07 & T15-01..T15-05 com
 ## Session Continuity
 
 Last session: 2026-12-30
-Stopped at: Completed Track 15 (CE-70..CE-74 / P66-P67 Blind QA Layer-4 pyramid, fail-closed telemetry, anti-impossible hard-brakes, Question-Verdict reporting, 74 Matrix rows, 103 Ledger rows, all gates green)
+Stopped at: Released v1.6.3 (P65/CE-69 Web Turn-2 MCP + Track 15 CE-70..CE-74 / P66-P67 Blind QA Layer-4 pyramid, fail-closed telemetry, anti-impossible hard-brakes, Question-Verdict reporting, Saved Info Entry 1 upgrade, 74 Matrix rows, 103 Ledger rows, all gates green)
 Resume file: None

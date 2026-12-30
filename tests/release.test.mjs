@@ -34,7 +34,7 @@ function createUntaggedReleaseRepo() {
     "gsd-companion/skills/auditing-visual-ui",
     "gsd-companion/skills/syncing-drive-research",
     "gsd-companion/local-skills/orchestrating-gsd",
-    "gsd-companion/local-skills/verifying-live-ui",
+    "gsd-companion/local-skills/verifying-live-ui/references",
     "gsd-companion/local-skills/improving-autonomously/references",
     "gsd-companion/templates/testing-and-verification",
     "gsd-companion/prompts/web",
@@ -87,8 +87,10 @@ function createUntaggedReleaseRepo() {
     "docs/research/2026-12-27-gsd-core-prompting-verification-and-agent-contracts.md",
     "docs/research/2026-12-28-9h-unattended-gsd-postmortem-audit.md",
     "docs/research/2026-12-29-delusional-prompting-and-blind-skill-evals.md",
+    "docs/research/2026-12-30-blind-qa-telemetry-and-anti-impossible-hard-brakes.md",
     "docs/how-to/operator-prompting-guide.md",
     `docs/releases/v${PACKAGE_VERSION}.md`,
+    "docs/releases/v1.6.2.md",
     "docs/releases/v1.6.1.md",
     "docs/releases/v1.6.0.md",
     "docs/releases/v1.5.3.md",
@@ -106,8 +108,10 @@ function createUntaggedReleaseRepo() {
     "gsd-companion/skills/syncing-drive-research/SKILL.md",
     "gsd-companion/local-skills/orchestrating-gsd/SKILL.md",
     "gsd-companion/local-skills/verifying-live-ui/SKILL.md",
+    "gsd-companion/local-skills/verifying-live-ui/references/layered-qa-and-telemetry.md",
     "gsd-companion/local-skills/improving-autonomously/SKILL.md",
     "gsd-companion/local-skills/improving-autonomously/references/autonomous-loop.md",
+    "gsd-companion/local-skills/improving-autonomously/references/feasibility-and-circuit-breakers.md",
     "gsd-companion/templates/testing-and-verification/README.md",
     "gsd-companion/prompts/web/launch-self-improvement.md",
     "gsd-companion/prompts/web/handoff-dump.md",
@@ -148,7 +152,7 @@ function createUntaggedReleaseRepo() {
 }
 
 test("release integrity, SemVer tag parity, 100% CLI/config documentation coverage, and tracked-tree privacy pass", () => {
-  assert.equal(PACKAGE_VERSION, "1.6.2");
+  assert.equal(PACKAGE_VERSION, "1.6.3");
   const okRes = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: `v${PACKAGE_VERSION}` });
   assert.equal(okRes.ok, true, `release errors: ${okRes.errors.join("; ")}`);
   assert.equal(okRes.privacy.findings.length, 0);
@@ -159,7 +163,7 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
   assert.equal(untaggedRes.ok, true, `allowUntagged errors: ${untaggedRes.errors.join("; ")}`);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
-  assert.equal(pkg.version, "1.6.2");
+  assert.equal(pkg.version, "1.6.3");
   assert.equal(pkg.files.includes("examples/"), true, "package files must ship the example sets");
   assert.equal(pkg.files.includes("orchestrator/"), true, "package files must ship orchestrator skills and references");
 
@@ -471,6 +475,7 @@ test("release integrity, SemVer tag parity, 100% CLI/config documentation covera
     rel.startsWith("gsd-companion/") ||
     rel.startsWith(".planning/") ||
     rel === ".gitignore" ||
+    rel === "docs/releases/v1.6.3.md" ||
     rel === "docs/releases/v1.6.2.md" ||
     rel === "docs/releases/v1.6.1.md" ||
     rel === "docs/releases/v1.6.0.md" ||

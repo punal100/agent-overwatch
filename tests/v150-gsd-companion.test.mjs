@@ -218,10 +218,10 @@ test("v1.6.2 gsd-companion 25-check build-and-check passes deterministically acr
   assert.deepEqual(scanTextForPrivacy(owPart2, { allowTokens: [], identities: [] }), []);
 });
 
-test("v1.6.2 maintainer coding standard, positive authoring guide, release metadata, README, docs index, CHANGELOG, and verify-release parity", () => {
-  assert.equal(PACKAGE_VERSION, "1.6.2");
+test("v1.6.3 maintainer coding standard, positive authoring guide, release metadata, README, docs index, CHANGELOG, and verify-release parity", () => {
+  assert.equal(PACKAGE_VERSION, "1.6.3");
   const pkg = JSON.parse(readRepoFile("package.json"));
-  assert.equal(pkg.version, "1.6.2");
+  assert.equal(pkg.version, "1.6.3");
   assert.equal(pkg.files.includes("gsd-companion/"), true, 'package.json "files" must include "gsd-companion/"');
   assert.equal(pkg.scripts.test.includes("tests/v150-gsd-companion.test.mjs"), true);
   assert.equal(pkg.scripts.test.split("tests/v150-gsd-companion.test.mjs").length - 1, 1);
@@ -240,6 +240,7 @@ test("v1.6.2 maintainer coding standard, positive authoring guide, release metad
   const harnessCfg = JSON.parse(readRepoFile(".agent-harness.json"));
   assert.equal(harnessCfg.docScanDirs.includes("gsd-companion"), true, ".agent-harness.json docScanDirs must include gsd-companion");
   assert.equal(harnessCfg.standingPureDocs.includes(mcsRel), true, "standingPureDocs must include docs/reference/maintainer-coding-standard.md");
+  const v163Idx = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.6.3.md");
   const v162Idx = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.6.2.md");
   const v161Idx = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.6.1.md");
   const v160Idx = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.6.0.md");
@@ -248,7 +249,8 @@ test("v1.6.2 maintainer coding standard, positive authoring guide, release metad
   const v151Idx = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.5.1.md");
   const v150Idx = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.5.0.md");
   const v140Idx = harnessCfg.standingPureDocs.indexOf("docs/releases/v1.4.0.md");
-  assert.equal(v162Idx >= 0, true);
+  assert.equal(v163Idx >= 0, true);
+  assert.equal(v163Idx, v162Idx - 1);
   assert.equal(v162Idx, v161Idx - 1);
   assert.equal(v161Idx, v160Idx - 1);
   assert.equal(v160Idx, v153Idx - 1);
@@ -266,6 +268,7 @@ test("v1.6.2 maintainer coding standard, positive authoring guide, release metad
   assert.equal(contributingMd.includes(mcsRel), true, "CONTRIBUTING.md must link docs/reference/maintainer-coding-standard.md");
 
   for (const [ver, rel, date] of [
+    ["1.6.3", "docs/releases/v1.6.3.md", "2026-12-30"],
     ["1.6.2", "docs/releases/v1.6.2.md", "2026-12-29"],
     ["1.6.1", "docs/releases/v1.6.1.md", "2026-12-29"],
     ["1.6.0", "docs/releases/v1.6.0.md", "2026-12-28"],
@@ -294,24 +297,27 @@ test("v1.6.2 maintainer coding standard, positive authoring guide, release metad
   }
 
   const changelog = readRepoFile("CHANGELOG.md");
-  assert.match(changelog, /^## \[1\.6\.2\] - 2026-12-29$/m);
-  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.6.2...HEAD"), true);
-  assert.equal(changelog.includes("[1.6.2]: https://github.com/punal100/agent-overwatch/releases/tag/v1.6.2"), true);
-  assert.equal(changelog.indexOf("## [1.6.2] - 2026-12-29") < changelog.indexOf("## [1.6.1] - 2026-12-29"), true);
+  assert.match(changelog, /^## \[1\.6\.3\] - 2026-12-30$/m);
+  assert.equal(changelog.includes("[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.6.3...HEAD"), true);
+  assert.equal(changelog.includes("[1.6.3]: https://github.com/punal100/agent-overwatch/releases/tag/v1.6.3"), true);
+  assert.equal(changelog.indexOf("## [1.6.3] - 2026-12-30") < changelog.indexOf("## [1.6.2] - 2026-12-29"), true);
 
   const docsReadme = readRepoFile("docs/README.md");
+  assert.equal(docsReadme.includes("- [Agent Overwatch v1.6.3 Release Notes](releases/v1.6.3.md)"), true);
   assert.equal(docsReadme.includes("- [Agent Overwatch v1.6.2 Release Notes](releases/v1.6.2.md)"), true);
   assert.equal(docsReadme.includes("../gsd-companion/README.md"), true);
   assert.equal(docsReadme.includes("../gsd-companion/docs/authoring-guide.md"), true);
   assert.equal(docsReadme.includes("reference/maintainer-coding-standard.md"), true);
 
   const researchReadme = readRepoFile("docs/research/README.md");
-  assert.equal(researchReadme.includes("v1.6.2"), true);
+  assert.equal(researchReadme.includes("v1.6.3"), true);
   assert.equal(researchReadme.includes("2026-12-29-delusional-prompting-and-blind-skill-evals.md"), true);
+  assert.equal(researchReadme.includes("2026-12-30-blind-qa-telemetry-and-anti-impossible-hard-brakes.md"), true);
   for (const rel of [
     "docs/research/2026-12-27-operator-goal-prompts-sanitized-archive.md",
     "docs/research/2026-12-27-gsd-core-prompting-verification-and-agent-contracts.md",
     "docs/research/2026-12-29-delusional-prompting-and-blind-skill-evals.md",
+    "docs/research/2026-12-30-blind-qa-telemetry-and-anti-impossible-hard-brakes.md",
   ]) {
     assert.equal(fs.existsSync(path.join(REPO_ROOT, ...rel.split("/"))), true, `${rel} must exist`);
     const content = readRepoFile(rel);
@@ -335,14 +341,15 @@ test("v1.6.2 maintainer coding standard, positive authoring guide, release metad
   assert.equal(/[^\x00-\x7F]/.test(readme), false, "README.md must stay pure 7-bit ASCII");
   assert.equal(readme.includes("\r"), false, "README.md must use LF line endings");
   for (const token of [
-    "v1.6.2 GSD Companion Edition",
+    "v1.6.3 GSD Companion Edition",
     "gsd-companion/README.md",
     "gsd-companion/docs/authoring-guide.md",
     "gsd-companion/templates/AGENTS.md",
     "gsd-companion/prompts/INDEX.md",
     "docs/reference/maintainer-coding-standard.md",
     "node gsd-companion/scripts/build-and-check.mjs",
-    "releases/tag/v1.6.2",
+    "releases/tag/v1.6.3",
+    "docs/releases/v1.6.3.md",
     "docs/releases/v1.6.2.md",
     "docs/releases/v1.6.1.md",
     "docs/releases/v1.6.0.md",
@@ -351,7 +358,7 @@ test("v1.6.2 maintainer coding standard, positive authoring guide, release metad
     "docs/releases/v1.5.1.md",
     "docs/releases/v1.5.0.md",
   ]) {
-    assert.equal(readme.includes(token), true, `README.md missing v1.6.2 token "${token}"`);
+    assert.equal(readme.includes(token), true, `README.md missing v1.6.3 token "${token}"`);
   }
 
   for (const rel of [
@@ -359,19 +366,19 @@ test("v1.6.2 maintainer coding standard, positive authoring guide, release metad
     "harness/templates/AGENTS.t3.md",
     "examples/theo-t3-recommended/AGENTS.md",
   ]) {
-    assert.equal(readRepoFile(rel).split("\n")[0], '<!-- overwatch:managed:start version="1.6.2" -->', `${rel} must carry version="1.6.2"`);
+    assert.equal(readRepoFile(rel).split("\n")[0], '<!-- overwatch:managed:start version="1.6.3" -->', `${rel} must carry version="1.6.3"`);
   }
 
   const integrity = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, allowUntagged: true });
   assert.equal(integrity.ok, true, `verifyReleaseIntegrity failed: ${integrity.errors.join("; ")}`);
-  assert.equal(integrity.version, "1.6.2");
-  assert.equal(integrity.releaseNoteRel, "docs/releases/v1.6.2.md");
+  assert.equal(integrity.version, "1.6.3");
+  assert.equal(integrity.releaseNoteRel, "docs/releases/v1.6.3.md");
   assert.equal(integrity.privacy.findings.length, 0);
   assert.equal(integrity.privacy.truncated, false);
   assert.equal(integrity.diataxis && integrity.diataxis.ok, true);
 
-  const tagged = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: "v1.6.2", allowUntagged: true });
-  assert.equal(tagged.ok, true, `verifyReleaseIntegrity(--tag v1.6.2) failed: ${tagged.errors.join("; ")}`);
+  const tagged = verifyReleaseIntegrity({ repoRoot: REPO_ROOT, expectedTag: "v1.6.3", allowUntagged: true });
+  assert.equal(tagged.ok, true, `verifyReleaseIntegrity(--tag v1.6.3) failed: ${tagged.errors.join("; ")}`);
 });
 
 test("v1.6.2 build-and-check Saved Info guardrails fail closed on angle tags and >650-char entries (positive control)", () => {

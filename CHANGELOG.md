@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.6.3] - 2026-12-30
+
+Full release notes: [`docs/releases/v1.6.3.md`](docs/releases/v1.6.3.md)
+
+### Added
+- **Track 15 -- 4-Layer Verification Pyramid, Fail-Closed Telemetry & Anti-Impossible Hard-Brakes (`CE-70`..`CE-74`, `P66`-`P67`):** Adds 1-hop `gsd-companion/local-skills/verifying-live-ui/references/layered-qa-and-telemetry.md` (placing Blind Persona QA strictly at Layer 4 after deterministic L1-L3 pass; single-browser CDP observer attachment requiring `recorded_clicks > 0`; `null` score = `NOT RUN`; zero silent synthetic fixture fallbacks; capability-based workspace isolation; Path A functional E2E vs. Path B `/gsd-ui-phase` IA redesign split) and 1-hop `gsd-companion/local-skills/improving-autonomously/references/feasibility-and-circuit-breakers.md` (first-class `INFEASIBLE` / `PREMISES_BROKEN` clean stop verdict paired with 4-part stretch framing; `K=2` no-progress circuit breakers; Outcome-Over-Utilization keeping idle hardware idle rather than running offline synthetic sweeps while live E2E fails; and Unattended Window Closeout Gate flushing stale `VERIFICATION.md`, pruning clean merged worktrees, and mirroring complete scrubbed media bundles with `_COMPLETE.json` last).
+- **Anonymized 18h Forensic & Literature Brief (`docs/research/2026-12-30-blind-qa-telemetry-and-anti-impossible-hard-brakes.md`):** Publishes `[A47]`-`[A57]` synthesis backed by anonymized 18-hour cross-project telemetry (`707` threads, `1,655` runs, `301.07h`, `2.69B` tokens) and Context7-verified fail-fast browser/test recipes in `gsd-companion/templates/profiles/web-ui-e2e.md`.
+
+### Changed
+- **Web Fresh-Chat Turn-2 MCP Activation (`CE-69`, `P65`):** Aligns all active docs, skills (`supervising-cockpit/SKILL.md`, `references/session-handoff.md`, `INSTRUCTIONS-FOR-GEMINI.md`), prompts (`handoff-resume.md`, `handoff-dump.md`, compiled `INDEX.md` and `ALL-WEB-PROMPTS.md` headers), templates, and legacy workflows (`orchestrator/`, `harness/`, `docs/how-to/`) to the two-turn Web bootstrap (Turn 1 project/context lock, Turn 2 `@LocalPC`/`@T3 Code` MCP activation), guarded mechanically by Checks `#19`/`#20` in `gsd-companion/scripts/build-and-check.mjs`.
+- **Question-Verdict & Anti-Impossible Supervisor Upgrade + `v1.6.3` Release Metadata (`gsd-companion/skills/{supervising-cockpit/SKILL.md,auditing-visual-ui/*,INSTRUCTIONS-FOR-GEMINI.md}`, `docs/reference/*`, `docs/releases/v1.6.3.md`, `package.json`, `.agent-harness.json`, `.planning/*`, `README.md`, `docs/README.md`, `docs/research/README.md`, `docs/reference/cli/installer-and-lifecycle.md`, `harness/templates/AGENTS*.md`, `examples/theo-t3-recommended/AGENTS.md`, `scripts/verify-release.mjs`, `tests/*.test.mjs`):** Upgrades `INSTRUCTIONS-FOR-GEMINI.md` Entry 1 (`392 -> 582` chars; `1,624 / 1,800` total) and Web skills for direct `YES/NO/PARTIAL` Question-Verdict and binary-before-delta reporting, records verbatim `P65`-`P67` in `operator-words-part-3.md`, expands `cause-effect-and-operator-words-matrix.md` to `74` rows (`CE-01`..`CE-74`) and `operator-words-compliance-ledger.md` to `103` entries (`32 + 69 + 0 + 2 = 103`, `0` Open), bumps version metadata and managed markers to `1.6.3`, and keeps all historical release notes and test suites passing intact.
+
 ## [1.6.2] - 2026-12-29
 
 Full release notes: [`docs/releases/v1.6.2.md`](docs/releases/v1.6.2.md)
@@ -529,7 +541,8 @@ Full release notes: [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md)
 
 - Enforced zero runtime npm dependencies, symlink-overwrite refusal in `install.mjs` and `inbox-watchdog.mjs`, strict `_handoff/inbox/` slug path-containment validation, atomic lockfile updates, and Terms-of-Service-compliant session rotation (`SECURITY.md`).
 
-[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.6.2...HEAD
+[Unreleased]: https://github.com/punal100/agent-overwatch/compare/v1.6.3...HEAD
+[1.6.3]: https://github.com/punal100/agent-overwatch/releases/tag/v1.6.3
 [1.6.2]: https://github.com/punal100/agent-overwatch/releases/tag/v1.6.2
 [1.6.1]: https://github.com/punal100/agent-overwatch/releases/tag/v1.6.1
 [1.6.0]: https://github.com/punal100/agent-overwatch/releases/tag/v1.6.0

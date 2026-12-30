@@ -15,7 +15,7 @@ const MAX_SKILL_REFERENCE_LINES = 120;
 const MAX_SKILL_REFERENCE_BYTES = 8192;
 const MAX_GLOBAL_SKILL_LINES = 150;
 const MAX_GLOBAL_SKILL_BYTES = 6144;
-const CURRENT_RELEASE_VERSION = "1.6.2";
+const CURRENT_RELEASE_VERSION = "1.6.3";
 const V1310_RELEASE_DOC_REL = "docs/releases/v1.3.10.md";
 const V1310_PROMPT_GUIDE_REL = "docs/how-to/operator-prompting-guide.md";
 const V1310_TEST_SUITE_REL = "tests/v1310-prompt-hygiene-and-t3-efficiency.test.mjs";
@@ -38,6 +38,7 @@ const V150_TEST_SUITE_REL = "tests/v150-gsd-companion.test.mjs";
 const V160_RELEASE_DOC_REL = "docs/releases/v1.6.0.md";
 const V161_RELEASE_DOC_REL = "docs/releases/v1.6.1.md";
 const V162_RELEASE_DOC_REL = "docs/releases/v1.6.2.md";
+const V163_RELEASE_DOC_REL = "docs/releases/v1.6.3.md";
 const V160_TEST_SUITE_REL = "tests/v160-remediation-tracks.test.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -709,6 +710,7 @@ export function verifyReleaseIntegrity({
       [V160_RELEASE_DOC_REL, "v1.6.0 curated release notes"],
       [V161_RELEASE_DOC_REL, "v1.6.1 curated release notes"],
       [V162_RELEASE_DOC_REL, "v1.6.2 curated release notes"],
+      [V163_RELEASE_DOC_REL, "v1.6.3 curated release notes"],
       [V160_TEST_SUITE_REL, "v1.6.0 remediation tracks test suite"],
       ["docs/reference/maintainer-coding-standard.md", "v1.5.1 repository maintainer coding standard"],
       ["docs/reference/requirements/operator-words-part-2.md", "v1.5.1 active operator-words part 2 shard"],
@@ -717,6 +719,7 @@ export function verifyReleaseIntegrity({
       ["docs/reference/operator-words-compliance-ledger.md", "v1.6.0 operator-words compliance ledger"],
       ["docs/research/2026-12-28-9h-unattended-gsd-postmortem-audit.md", "v1.6.0 unattended GSD post-mortem audit"],
       ["docs/research/2026-12-29-delusional-prompting-and-blind-skill-evals.md", "v1.6.2 Track 14 delusional prompting and blind eval research brief"],
+      ["docs/research/2026-12-30-blind-qa-telemetry-and-anti-impossible-hard-brakes.md", "v1.6.3 Track 15 Blind QA telemetry and anti-impossible hard-brakes brief"],
       ["gsd-companion/docs/authoring-guide.md", "v1.6.2 positive GSD companion authoring guide"],
       ["gsd-companion/skills/INSTRUCTIONS-FOR-GEMINI.md", "v1.6.2 Gemini Saved Info instructions"],
       ["gsd-companion/skills/supervising-cockpit/SKILL.md", "v1.6.2 supervising-cockpit Web skill"],
@@ -726,8 +729,10 @@ export function verifyReleaseIntegrity({
       ["gsd-companion/skills/syncing-drive-research/SKILL.md", "v1.6.2 syncing-drive-research Web skill"],
       ["gsd-companion/local-skills/orchestrating-gsd/SKILL.md", "v1.6.2 local orchestrating-gsd skill"],
       ["gsd-companion/local-skills/verifying-live-ui/SKILL.md", "v1.6.2 local verifying-live-ui skill"],
+      ["gsd-companion/local-skills/verifying-live-ui/references/layered-qa-and-telemetry.md", "v1.6.3 Track 15 layered QA and fail-closed telemetry reference"],
       ["gsd-companion/local-skills/improving-autonomously/SKILL.md", "v1.6.2 local improving-autonomously skill"],
       ["gsd-companion/local-skills/improving-autonomously/references/autonomous-loop.md", "v1.6.2 autonomous self-improve loop reference"],
+      ["gsd-companion/local-skills/improving-autonomously/references/feasibility-and-circuit-breakers.md", "v1.6.3 Track 15 feasibility and circuit-breakers reference"],
       ["gsd-companion/templates/testing-and-verification/README.md", "v1.6.0 drop-in testing and verification pack"],
       ["gsd-companion/prompts/web/launch-self-improvement.md", "v1.6.2 launch-self-improvement Web prompt"],
       ["gsd-companion/prompts/web/handoff-dump.md", "v1.6.2 handoff-dump Web prompt"],
@@ -753,6 +758,41 @@ export function verifyReleaseIntegrity({
     ]) {
       if (!fs.existsSync(path.join(repoRoot, rel))) {
         errors.push(`Missing ${label} at "${rel}".`);
+      }
+    }
+    const v163ReleasePath = path.join(repoRoot, V163_RELEASE_DOC_REL);
+    if (fs.existsSync(v163ReleasePath)) {
+      const notes = fs.readFileSync(v163ReleasePath, "utf8");
+      for (const requiredSection of [
+        "## Release Highlights",
+        "## Install & Quickstart",
+        "## Architecture & Subsystem Notes",
+        "## Safety, Governance & Invariants",
+        "## Compatibility & Verification Matrix",
+      ]) {
+        if (!notes.includes(requiredSection)) {
+          errors.push(`${V163_RELEASE_DOC_REL} missing required section "${requiredSection}".`);
+        }
+      }
+      for (const token of [
+        "Turn 2",
+        "P65",
+        "P66",
+        "P67",
+        "CE-69",
+        "CE-70",
+        "CE-74",
+        "layered-qa-and-telemetry.md",
+        "feasibility-and-circuit-breakers.md",
+        "2026-12-30-blind-qa-telemetry-and-anti-impossible-hard-brakes.md",
+        "INSTRUCTIONS-FOR-GEMINI.md",
+        "recorded_clicks > 0",
+        "INFEASIBLE",
+        "K=2",
+        "YES/NO/PARTIAL",
+        "verify-release.mjs --tag v1.6.3 --allow-untagged",
+      ]) {
+        if (!notes.includes(token)) errors.push(`${V163_RELEASE_DOC_REL} missing required token "${token}".`);
       }
     }
     const v162ReleasePath = path.join(repoRoot, V162_RELEASE_DOC_REL);

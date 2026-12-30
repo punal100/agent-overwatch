@@ -1,15 +1,15 @@
 <h1 align="center">Agent Overwatch</h1>
 
 <p align="center">
-  <strong>v1.6.2 GSD Companion Edition: ultra-lean <code>@opengsd/gsd-core</code> Web companion kit plus two-plane context engineering, verification, and autonomous supervision.</strong>
+  <strong>v1.6.3 GSD Companion Edition: ultra-lean <code>@opengsd/gsd-core</code> Web companion kit plus two-plane context engineering, verification, and autonomous supervision.</strong>
 </p>
 
 <p align="center">
-  <a href="https://github.com/punal100/agent-overwatch/releases/tag/v1.6.2"><img alt="Release v1.6.2" src="https://img.shields.io/github/v/release/punal100/agent-overwatch?label=release"></a>
+  <a href="https://github.com/punal100/agent-overwatch/releases/tag/v1.6.3"><img alt="Release v1.6.3" src="https://img.shields.io/github/v/release/punal100/agent-overwatch?label=release"></a>
   <img alt="Node 20+ zero dependencies" src="https://img.shields.io/badge/node-%3E%3D20.0.0%20%7C%20deps-0-brightgreen">
 </p>
 
-## GSD Companion Kit (`v1.6.2` Primary)
+## GSD Companion Kit (`v1.6.3` Primary)
 
 [`gsd-companion/`](gsd-companion/README.md) is the lean companion kit for global `@opengsd/gsd-core` across OpenCode and Antigravity inside T3 Code:
 
@@ -53,7 +53,7 @@ Long coding-agent sessions fail from context rot, self-grading bias, and polling
 | [`harness/skills/`](harness/README.md) | Five global T3 role skills synced opt-in via `skills sync --apply` |
 | [`harness/templates/`](harness/README.md) | Managed `AGENTS.md`/`AGENTS.t3.md`, `.agent-harness.example.json`, `HANDOFF`/`PROMPT` templates, `.agents/skills/` scaffolds (`repo-guardrails`, `repo-ui-audit`) |
 | [`scripts/verify-release.mjs`](scripts/verify-release.mjs) | SemVer, `CHANGELOG.md`, release-notes, and 100% CLI/config doc coverage gate |
-| [`docs/`](docs/README.md) | Diataxis docs, [`releases/`](docs/releases/v1.6.2.md), and evergreen [`research/`](docs/research/README.md) |
+| [`docs/`](docs/README.md) | Diataxis docs, [`releases/`](docs/releases/v1.6.3.md), and evergreen [`research/`](docs/research/README.md) |
 
 ## Unified T3-First MCP & Canonical Skill Roots
 
@@ -89,7 +89,7 @@ Per-project skills live in `<repo>/.agents/skills/` (`repo-guardrails`, optional
 
 Legacy Web supervision uses [`supervisor-workflows`](orchestrator/skills/supervisor-workflows/SKILL.md) with the 20-prompt lean `@skill` catalog (4-part formula + fallback cards < 1,800 chars) in [`orchestrator/workflows/web-supervisor-prompts.md`](orchestrator/workflows/web-supervisor-prompts.md), [`docs/how-to/web-supervisor-prompts.md`](docs/how-to/web-supervisor-prompts.md), and [`docs/how-to/operator-prompting-guide.md`](docs/how-to/operator-prompting-guide.md). Generate prompts via `overwatch.mjs prompt --kind <web-schedule|web-instructions|web-handoff|cron-supervisor|orchestrator-goal|worker-slice|adversarial-verifier>` (`web-handoff` uses [`web-session-handoff`](orchestrator/skills/web-session-handoff/SKILL.md)); upgrades: [`docs/how-to/upgrade-prompts.md`](docs/how-to/upgrade-prompts.md).
 
-v1.6.2 ships the 25-check companion auditor (Tracks 0-14: gerund skills, `10` `references/goals/*.md`, 4-part Delusional Prompting + 10x perf/codebase reduction + host fan-out, safe `planning-config.json`, blind T3 evals, proactive Web skills, runtime `_AI/`, handoff dump, `<= 4 KB` `AGENTS.md`, commit hygiene, `<= 16 KB` checklist, micro-UX), 34 prompts (24 Web `<= 1,800` / 10 T3 `<= 2,400` chars), `<= 650`-char Saved Info, and [`maintainer-coding-standard.md`](docs/reference/maintainer-coding-standard.md), with v1.4.0 Lean Fast-Ship, `swarmRequireVerifier: false`, `fresh-artifact`, Always-ON 15m Supervisor, tool-agnostic Web skills, native `/goal`, de-hardcoded defaults, P29 column-0 `/goal`, and P30 2-tool Remote MCP. Releases: [v1.6.2](docs/releases/v1.6.2.md), [v1.6.1](docs/releases/v1.6.1.md), [v1.6.0](docs/releases/v1.6.0.md), [v1.5.3](docs/releases/v1.5.3.md), [v1.5.2](docs/releases/v1.5.2.md), [v1.5.1](docs/releases/v1.5.1.md), [v1.5.0](docs/releases/v1.5.0.md), [v1.4.0](docs/releases/v1.4.0.md), [v1.3.11](docs/releases/v1.3.11.md), [v1.3.10](docs/releases/v1.3.10.md), [v1.3.9](docs/releases/v1.3.9.md), [v1.3.8](docs/releases/v1.3.8.md), [v1.3.7](docs/releases/v1.3.7.md), [v1.3.6](docs/releases/v1.3.6.md), [v1.3.5](docs/releases/v1.3.5.md), [v1.3.4](docs/releases/v1.3.4.md); all: [docs/README.md](docs/README.md).
+v1.6.3 ships the 25-check auditor (Tracks 0-15: Turn-2 MCP, Blind QA L4/telemetry/hard-brakes, gerund skills, `10` `references/goals/*.md`, 4-part Delusional Prompting + 10x perf/codebase reduction + host fan-out, safe `planning-config.json`, blind T3 evals, runtime `_AI/`, handoff dump, `<= 4 KB` `AGENTS.md`, `<= 16 KB` checklist, micro-UX), 34 prompts (24 Web `<= 1,800` / 10 T3 `<= 2,400`), `<= 650`-char Saved Info, and [`maintainer-coding-standard.md`](docs/reference/maintainer-coding-standard.md), with v1.4.0 Lean Fast-Ship, `swarmRequireVerifier: false`, `fresh-artifact`, Always-ON 15m Supervisor, tool-agnostic Web skills, native `/goal`, de-hardcoded defaults, P29 column-0 `/goal`, and P30 2-tool Remote MCP. Releases: [v1.6.3](docs/releases/v1.6.3.md), [v1.6.2](docs/releases/v1.6.2.md), [v1.6.1](docs/releases/v1.6.1.md), [v1.6.0](docs/releases/v1.6.0.md), [v1.5.3](docs/releases/v1.5.3.md), [v1.5.2](docs/releases/v1.5.2.md), [v1.5.1](docs/releases/v1.5.1.md), [v1.5.0](docs/releases/v1.5.0.md), [v1.4.0](docs/releases/v1.4.0.md), [v1.3.11](docs/releases/v1.3.11.md), [v1.3.10](docs/releases/v1.3.10.md), [v1.3.9](docs/releases/v1.3.9.md), [v1.3.8](docs/releases/v1.3.8.md), [v1.3.7](docs/releases/v1.3.7.md), [v1.3.6](docs/releases/v1.3.6.md), [v1.3.5](docs/releases/v1.3.5.md), [v1.3.4](docs/releases/v1.3.4.md); all: [docs/README.md](docs/README.md).
 
 ## Safety, Governance & Invariants
 
@@ -102,10 +102,10 @@ v1.6.2 ships the 25-check companion auditor (Tracks 0-14: gerund skills, `10` `r
 ## Install
 
 ```bash
-git clone --branch v1.6.2 https://github.com/punal100/agent-overwatch.git
+git clone --branch v1.6.3 https://github.com/punal100/agent-overwatch.git
 cd agent-overwatch && node bin/agent-overwatch.mjs --version
 
-# Verify the v1.6.2 GSD companion kit:
+# Verify the v1.6.3 GSD companion kit:
 node gsd-companion/scripts/build-and-check.mjs
 
 # Two-plane CLI onboarding (preview first; --apply writes):
@@ -132,7 +132,7 @@ node gsd-companion/scripts/build-and-check.mjs
 npm test
 npm run audit:docs
 npm run pack:check
-node scripts/verify-release.mjs --tag v1.6.2 --allow-untagged
+node scripts/verify-release.mjs --tag v1.6.3 --allow-untagged
 ```
 
 Released under the [MIT License](LICENSE).
