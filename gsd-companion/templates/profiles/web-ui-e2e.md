@@ -38,6 +38,14 @@ Starter `templates/planning-config.json` keeps live browser probing keys `false`
 - **Local Media & Tracked Audits:** Keep untracked screenshots, `2x`-`4x` crops, and E2E videos in `.cache/e2e-media/<run-id>/` and write tracked reports in `docs/audits/ui-reviews/YYYY-MM-DD-<scope>/{FINDINGS,FIX-PROPOSALS}.md` (`.planning/ui-reviews/` stays gitignored scratch).
 - **Fix First, Bounded Polish & Continuous Merge:** Land root-cause fixes + permanent wired regression tests BEFORE re-running broad multi-minute E2E sweeps; merge promptly at verified `0 P0 / 0 P1` on current `HEAD`; cap `/gsd-ui-review` polish rounds at **max `2` rounds** before escalating to `/gsd-discuss-phase` or an operator decision; pair with `improving-autonomously` for unattended triage.
 
-## 4. Safety Boundary
+## 4. Fail-Fast & Single-Browser Telemetry Recipes
+
+Apply these stack-specific fail-fast patterns to eliminate detached observers, silent synthetic fallbacks, and wasted multi-minute browser retries:
+
+- **Playwright Preflight & Fail-Fast E2E:** Gate heavy suites behind a fast preflight project (`dependencies: ['setup']`), set `maxFailures: 1` on smoke runs, retain failure bundles (`trace: 'retain-on-failure'`), attach `page.on('response', ...)` assertions that fail immediately on unexpected `HTTP 4xx`/`5xx` API responses, and use visible pointer actionability (`locator.click()`) instead of synthetic `dispatchEvent('click')` or `{ force: true }`.
+- **Single-Browser MCP & Observer Attachment:** Launch `@playwright/mcp` with `--isolated` and `--caps=vision,testing` (using screenshot-first visual checks over repeated raw accessibility-tree YAML dumps). Attach `chrome-devtools-mcp` directly to the exact running browser debugging endpoint via `--browserUrl` (or `--cdp-endpoint`) so observer telemetry and MCP actions share one browser session, inspecting `list_network_requests`, `list_console_messages`, and `performance_start_trace`, and asserting `recorded_clicks > 0` before trusting `0` errors or `0s` hesitation metrics.
+- **Fail-Fast Unit, Smoke & MCP Tool Boundaries:** Run fast unit/contract layers with `Vitest --bail 1` and `pytest -x`, calling `pytest.exit(reason="...", returncode=1)` immediately when backend health, hardware preflight, or real dataset fixture paths fail. Return `{ isError: true }` from `@modelcontextprotocol/sdk` tools on missing real fixtures or detached targets so harnesses fail closed instead of synthesizing placeholder data.
+
+## 5. Safety Boundary
 
 Never claim visual or interactive sign-off from unit tests, static prop checks, narrow spec subsets, skipped regressions, or `could_not_look` results alone, and keep raw screenshot or video binaries untracked outside git.

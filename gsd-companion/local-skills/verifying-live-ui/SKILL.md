@@ -19,6 +19,8 @@ Install into `~/.gemini/config/skills/`, `~/.config/opencode/skills/`, and `~/.a
 ## 2. Thresholds, Root-Cause Fixes & Tracked Reports
 
 - **Detailed Thresholds:** Load [`references/ui-checks-and-thresholds.md`](references/ui-checks-and-thresholds.md) for all 10 micro-UX checks, horizontal `overflow-x-auto` clipping, same-scenario fixtures, zero skipped regressions, 8-code taxonomy, and triage rules.
+- **Layered Pyramid & Telemetry Integrity:** Load [`references/layered-qa-and-telemetry.md`](references/layered-qa-and-telemetry.md) for the 4-layer pyramid (Blind Persona at Layer 4 only) and capability isolation.
+  Covers fail-closed observer attachment (`recorded_clicks > 0`), real-fixture enforcement, null-score `NOT RUN`, and Path A vs. Path B (`/gsd-ui-phase`) separation.
 - **Fix Failures Before Broad Sweeps:** Land root-cause product fixes paired with permanent regression tests wired into the primary runner and CI BEFORE re-running broad multi-minute E2E sweeps.
 - **Tracked Reports & Bounded Polish:** Write tracked reports (`<= 45 KB`/file) to `docs/audits/ui-reviews/YYYY-MM-DD-<scope>/` (`.planning/ui-reviews/` stays scratch).
   Cap `/gsd-ui-review` polish at **max `2` rounds**, identical-signature retries at **max `2`**, and merge at `0 P0 / 0 P1` on `HEAD`.

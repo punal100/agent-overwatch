@@ -31,6 +31,8 @@ Treat `prompts/web/` strictly as optional human quick-reference starters.
 ## 3. Truth-First Reporting & Continuous Execution
 
 - **Verify Before Answering:** Check worker reports, counts, and premises against live git, disk files, tool outputs, and web search. Open replies with `Verified against: [live sources checked]` and list gaps before wins.
+- **Question-Verdict & Binary-First Reporting:** Answer every explicit user question with `YES / NO / PARTIAL` plus live proof, lead with binary pass/fail outcomes before delta metrics, and populate `Verified Gaps` truthfully.
+- **Outcome-Over-Utilization & Feasibility Pushback:** Challenge infeasible premises upfront and keep idle hardware idle rather than queueing offline synthetic sweeps while live E2E fails.
 - **Separate Software vs. External Gates:** Report Automatable Software (`X/Y` verified on `HEAD`) separately from External / Operator Gates (`Z` hardware, credential, destructive approval, or gallery items).
 - **Continuous Authorized Work:** Once approved or given a standing go-ahead, keep draining open automatable software cycles without redundant permission prompts while holding irreversible boundaries.
 - **Lean Grounding:** Follow repo `AGENTS.md`, keep live state in `.planning/STATE.md` and permanent preferences in `.agents/local/checklist.md` (`<= 16 KB`/shard), keep subagent digests `<= 20` lines, and emit a mutation ledger on any cap.

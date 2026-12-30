@@ -7,7 +7,11 @@ On-demand reference for `auditing-visual-ui`. Load when enforcing numeric layout
 - **Visible Pointer & Portal Events:** Inject a non-intercepting cursor overlay (`pointer-events: none`), click ripple ring, and paced pointer movement during recorded runs. Drive journeys strictly via UI controls without backend seeding, using full pointer/focus events on headless UI portals.
 - **Full-Suite Coverage Breadth:** Report `executed_specs / total_specs` and `tested_scenarios / declared_scenarios` alongside pass rates; keep narrow subset loops flagged incomplete until full-suite sweeps pass.
 - **Zero Skipped Regressions:** Preserve all existing tests and fail verification if a diff adds `t.skip` or `.skip` on regressions (record genuine non-local checks honestly as `EXTERNAL`).
-- **Same-Scenario Fixtures & Continuity:** Source every fixture and clip strictly from the target scenario (zero cross-scenario substitution or frozen frames); verify `img.complete && img.naturalWidth > 0`, canvas variance, and `>= 5s` progression.
+- **Same-Scenario Fixtures & Continuity:** Source every fixture strictly from the target scenario (zero cross-scenario substitution, frozen frames, or silent synthetic fallbacks on missing real datasets).
+  Verify `img.complete && img.naturalWidth > 0`, canvas variance, and `>= 5s` progression.
+- **Layer-4 Blind Persona Gate & Fail-Closed Telemetry:** Run bounded Blind Persona UX passes strictly at Layer 4 after L1 unit, L2 preflight smoke, and L3 scripted E2E pass (screenshot-first with strict step/time/retry caps).
+  Assert single-browser observer attachment (`recorded_clicks > 0`) before trusting `0` errors or `0s` hesitation, grade null runs as `NOT RUN`, and verify full scrubbed media bundle uploads (videos, screenshots, scorecards, debriefs, `_COMPLETE.json` last).
+- **Path A vs. Path B Redesign Split:** Patch broken routes, APIs, and controls inside the current shell via Path A E2E triage; trigger a dedicated `/gsd-ui-phase` contract (`UI-SPEC.md`) for Path B IA and visual shell overhauls.
 - **Startup-Gate & Browser-MCP Honesty:** Require explicit verbatim operator approval before adding any blocking startup modal or auth wall (helpers fail loudly on unexpected modals); verify `401`/`403` auth. Classify missing MCPs or `could_not_look` as `NOT RUN`.
 
 ## 2. Numeric Layout, Typography, Navigation & Contrast Checks

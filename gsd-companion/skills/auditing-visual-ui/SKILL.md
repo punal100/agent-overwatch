@@ -12,12 +12,15 @@ Verify every user-facing application against the live compiled backend and built
 1. **Core Journeys First (`Primary 1 -> N`):** Run primary user workflows and error-recovery loops strictly through visible UI controls before secondary settings or admin views.
 2. **Broad Exploratory & Cross-Surface Probing:** Crawl routes, tabs, modals, drawers, and form controls across declared themes, viewports, and roles. Verify every required capability is reachable through the UI and reconcile summary pills against rendered rows.
 3. **3-Way Triangulation:** Compare requested requirements (specs, `UI-SPEC.md`, verbatim `operator-words*.md`) against live captures/DOM metrics and claimed tracker status, reporting disagreements first.
-4. **Fix Failures Before Broad Sweeps:** Land and verify root-cause code fixes paired with permanent wired regression tests BEFORE re-running broad multi-minute E2E sweeps.
+4. **Fix Failures First & Gate Blind QA to Layer 4:** Land root-cause code fixes paired with wired regression tests BEFORE re-running broad E2E sweeps.
+   Reserve bounded Blind Persona UX runs strictly for Layer 4 after L1 unit, L2 smoke, and L3 scripted E2E pass, separating functional fixes (Path A) from `/gsd-ui-phase` IA redesign (Path B).
 5. **Bounded Polish & Continuous Merge:** Cap `/gsd-ui-review` polish rounds at **max `2` rounds** before escalating unresolved subjective questions to `/gsd-discuss-phase` or the operator; merge promptly at verified `0 P0 / 0 P1` on `HEAD`.
 
 ## 2. Captures, Tracked Reports & Web Visual Review
 
-- **Untracked Media (`.cache/e2e-media/<run-id>/`):** Store `.png` screenshots, `2x`-`4x` crops for dense controls or P0/P1 findings, `.webm`/`.mp4` recordings, and a JSON manifest locally outside git (`0` tracked binaries in `git status --short`).
+- **Untracked Media & Full Bundle Closeout (`.cache/e2e-media/<run-id>/`):** Store `.png` screenshots, `2x`-`4x` crops, `.webm`/`.mp4` recordings, scorecards, debriefs, and a JSON manifest outside git (`0` tracked binaries).
+  Mirror the full scrubbed media bundle (beyond summary `.md` files, `_COMPLETE.json` last) at closeout.
+- **Fail-Closed Observer & Fixture Integrity:** Assert single-browser observer attachment (`recorded_clicks > 0` before trusting `0` errors or `0s` hesitation), grade null scores as `NOT RUN`, and fail closed on missing real fixtures.
 - **Tracked Reports (`docs/audits/ui-reviews/YYYY-MM-DD-<scope>/`):** Write tracked Markdown (`<= 45 KB`/file) to `FINDINGS.md`, `FIX-PROPOSALS.md`, `REQUIREMENTS-AUDIT.md`, and `BACKLOG.md`, citing exact capture filenames and timestamps (`.planning/ui-reviews/` stays scratch).
 - **Web Chat Visual Review:** Over the 2-tool remote bridge, ask the operator to attach fresh screenshots, crops, or keyframe strips in chat before signing off visual details.
 - **Opt-In Probing & Missing Tools:** Enable `live_dom_uat`, `deep_verify`, and `ui_interaction_capture` via the repo UI profile when browser MCPs (`tier: "full"`) and `CHROME_BIN` are live; classify missing browser MCPs or `could_not_look` strictly as `NOT RUN`.

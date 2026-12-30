@@ -1,7 +1,7 @@
-// Tracks 0-14 remediation positive-control tests: proves all 25 de-Goodharted checks in
+// Tracks 0-15 remediation positive-control tests: proves all 25 de-Goodharted checks in
 // gsd-companion/scripts/build-and-check.mjs fail closed on real mkdtempSync mutations and
-// recover cleanly, plus verifies recovered O-P31..O-P53, active P49-P65 operator-words shards,
-// and docs/reference matrix (69 CE rows) + compliance ledger (101 rows) parity.
+// recover cleanly, plus verifies recovered O-P31..O-P53, active P49-P67 operator-words shards,
+// and docs/reference matrix (74 CE rows) + compliance ledger (103 rows) parity.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -378,7 +378,7 @@ test("Track 1 CE-08: all 3 recovered operator-words shards exist, stay < 14 KB p
   assert.equal(seen.size, 35, `expected exactly 35 recovered O-P31..O-P53 directives, found ${seen.size}`);
 });
 
-test("Tracks 10-14: active operator-words-part-3.md shard exists, stays <= 14,336 B pure ASCII LF, 0 leaks, and records P49-P65", () => {
+test("Tracks 10-15: active operator-words-part-3.md shard exists, stays <= 14,336 B pure ASCII LF, 0 leaks, and records P49-P67", () => {
   const part3Path = path.join(REPO_ROOT, "docs", "reference", "requirements", "operator-words-part-3.md");
   assert.equal(fs.existsSync(part3Path), true, "operator-words-part-3.md must exist");
   const content = fs.readFileSync(part3Path, "utf8");
@@ -388,35 +388,35 @@ test("Tracks 10-14: active operator-words-part-3.md shard exists, stays <= 14,33
   assert.equal(content.includes("\r"), false, "operator-words-part-3.md must use LF line endings");
   assert.equal(content.endsWith("\n"), true, "operator-words-part-3.md must end with trailing newline");
   assert.deepEqual(scanTextForPrivacy(content, { allowTokens: [], identities: [] }), [], "operator-words-part-3.md must have 0 privacy leaks");
-  for (const id of ["P49", "P50", "P51", "P52", "P53", "P54", "P55", "P56", "P57", "P58", "P59", "P60", "P61", "P62", "P63", "P64", "P65"]) {
+  for (const id of ["P49", "P50", "P51", "P52", "P53", "P54", "P55", "P56", "P57", "P58", "P59", "P60", "P61", "P62", "P63", "P64", "P65", "P66", "P67"]) {
     assert.match(content, new RegExp(`^### ${id}\\b`, "m"), `operator-words-part-3.md must record ${id}`);
   }
 });
 
-test("Track 14 docs/reference parity: cause-effect matrix has 69 CE rows + Track 14 and compliance ledger has 101 rows (66 main + 35 recovered, 0 Open)", () => {
+test("Track 15 docs/reference parity: cause-effect matrix has 74 CE rows + Track 15 and compliance ledger has 103 rows (68 main + 35 recovered, 0 Open)", () => {
   const matrixPath = path.join(REPO_ROOT, "docs", "reference", "cause-effect-and-operator-words-matrix.md");
   const ledgerPath = path.join(REPO_ROOT, "docs", "reference", "operator-words-compliance-ledger.md");
   const matrix = fs.readFileSync(matrixPath, "utf8");
   const ledger = fs.readFileSync(ledgerPath, "utf8");
 
   const ceIds = [...matrix.matchAll(/^\| `(CE-\d{2})` \|/gm)].map((m) => m[1]);
-  assert.equal(ceIds.length, 69, `expected 69 CE rows (CE-01..CE-69), found ${ceIds.length}`);
+  assert.equal(ceIds.length, 74, `expected 74 CE rows (CE-01..CE-74), found ${ceIds.length}`);
   assert.equal(ceIds[0], "CE-01");
-  assert.equal(ceIds[68], "CE-69");
-  assert.equal(new Set(ceIds).size, 69, "CE row IDs must be unique");
-  assert.equal(matrix.includes("Track 14"), true, "cause-effect matrix must include Track 14");
+  assert.equal(ceIds[73], "CE-74");
+  assert.equal(new Set(ceIds).size, 74, "CE row IDs must be unique");
+  assert.equal(matrix.includes("Track 15"), true, "cause-effect matrix must include Track 15");
 
   const mainIds = [...ledger.matchAll(/^\| `((?:P\d{2}|GP-\d{2}))` \|/gm)].map((m) => m[1]);
   const recoveredIds = [...ledger.matchAll(/^\| `(O-P\d{2}[a-z]?)` \|/gm)].map((m) => m[1]);
-  assert.equal(mainIds.length, 66, `expected 66 main ledger rows (P01-P65 + GP-01), found ${mainIds.length}`);
+  assert.equal(mainIds.length, 68, `expected 68 main ledger rows (P01-P67 + GP-01), found ${mainIds.length}`);
   assert.equal(recoveredIds.length, 35, `expected 35 recovered ledger rows (O-P31..O-P53), found ${recoveredIds.length}`);
-  assert.equal(mainIds.length + recoveredIds.length, 101, "compliance ledger must total exactly 101 rows");
-  for (const id of ["P58", "P59", "P60", "P61", "P62", "P63", "P64", "P65"]) {
+  assert.equal(mainIds.length + recoveredIds.length, 103, "compliance ledger must total exactly 103 rows");
+  for (const id of ["P58", "P59", "P60", "P61", "P62", "P63", "P64", "P65", "P66", "P67"]) {
     assert.equal(mainIds.includes(id), true, `compliance ledger must include ${id}`);
   }
   assert.match(
     ledger,
-    /^\| \*\*Grand Total\*\* \| All active, archived, and recovered shards \| \*\*`101`\*\* \| \*\*`30`\*\* \| \*\*`69`\*\* \| \*\*`0`\*\* \| \*\*`2`\*\* \|/m,
-    "compliance ledger Grand Total must reconcile 30 + 69 + 0 + 2 = 101"
+    /^\| \*\*Grand Total\*\* \| All active, archived, and recovered shards \| \*\*`103`\*\* \| \*\*`32`\*\* \| \*\*`69`\*\* \| \*\*`0`\*\* \| \*\*`2`\*\* \|/m,
+    "compliance ledger Grand Total must reconcile 32 + 69 + 0 + 2 = 103"
   );
 });

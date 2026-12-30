@@ -1,7 +1,7 @@
-# Requirements: Agent Overwatch Tracks 13 & 14
+# Requirements: Agent Overwatch Tracks 13, 14 & 15
 
-**Defined:** 2026-12-29
-**Core Value:** Autonomous, low-ceremony, de-Goodharted, hardware-agnostic `@opengsd/gsd-core` companion workflows, clean Drive `_AI/` runtime surfaces, lean handoff context dumps, native host-repo GSD governance, and behavioral blind transcript verification.
+**Defined:** 2026-12-30
+**Core Value:** Autonomous, low-ceremony, de-Goodharted, hardware-agnostic `@opengsd/gsd-core` companion workflows, clean Drive `_AI/` runtime surfaces, lean handoff context dumps, native host-repo GSD governance, fail-closed layered QA telemetry, anti-impossible hard-brakes, and behavioral blind transcript verification.
 
 ## Track 13 Requirements (`CE-52`..`CE-61`)
 
@@ -34,6 +34,14 @@
 - [x] **T14-06** (`CE-67`, `P64`): Enforce execution-host headroom measurement and parallel fan-out across file-disjoint workstreams & concurrent test shards within `sessionCaps` (`supervising-cockpit`, `orchestrating-gsd`, `remote-compute-fleet`), and explicitly distinguish product software performance choking/bottlenecks inside `improving-autonomously` Delusional Prompting targeting measured 10x runtime efficiency AND codebase reduction without losing features, verified by empirical before/after benchmarks + full tests.
 - [x] **T14-07** (`CE-69`, `P65`): Standardize and mechanically enforce Web fresh-chat Turn-2 MCP activation across `gsd-companion/` (skills, prompts, Saved Info, compiled sheets, authoring guide, `build-and-check.mjs`), active `docs/`, `harness/`, `examples/`, and `orchestrator/` (updating all `48+` legacy `Always allow Turn 1` references to `Turn 2`).
 
+## Track 15 Requirements (`CE-70`..`CE-74`, `P66`-`P67`)
+
+- [x] **T15-01** (`CE-70`, `P66`): Enforce the 4-Layer Verification Pyramid (demoting Blind Persona UX runs strictly to Layer 4 after L1 unit, L2 fail-fast preflight smoke, and L3 scripted E2E pass, with screenshot-first perception, step/time/retry caps, and capability-based isolation) plus explicit Path A (functional E2E wiring) vs Path B (`/gsd-ui-phase` IA/visual redesign) separation.
+- [x] **T15-02** (`CE-71`, `P66`): Enforce fail-closed telemetry and oracle integrity across `verifying-live-ui`, `auditing-visual-ui`, and `templates/profiles/web-ui-e2e.md` (single-browser CDP attachment asserted via `recorded_clicks > 0`, null-score = `NOT RUN`, zero silent synthetic fixture fallbacks, Context7-verified fail-fast Playwright/Vitest/pytest/MCP recipes).
+- [x] **T15-03** (`CE-72`, `P67`): Pair 4-part stretch framing in `improving-autonomously` with pre-run feasibility checks, a first-class `INFEASIBLE` / `PREMISES_BROKEN` clean exit verdict, a `K=2` no-progress circuit breaker (`>= 3` repeating action-error loop halt), and strict Outcome-Over-Utilization (keep idle hardware idle over offline synthetic sweeps while live E2E fails).
+- [x] **T15-04** (`CE-73`, `P67`): Enforce Question-Verdict & Binary-First Reporting in `supervising-cockpit` (answer every explicit user question with `YES / NO / PARTIAL` + live proof, lead with binary pass/fail outcomes before delta metrics, populate `Verified Gaps` truthfully, and push back on infeasible premises).
+- [x] **T15-05** (`CE-74`, `P66`, `P67`): Enforce the Unattended Window Closeout Gate (repo `.cache/` media storage, stale `VERIFICATION.md` flush, clean merged worktree prune, `.cache/` graduation check, and full scrubbed media bundle Drive mirror with `_COMPLETE.json` last).
+
 ## Traceability
 
 | Requirement | CE Mapping | Phase | Status |
@@ -55,8 +63,13 @@
 | T14-05 | CE-66, CE-68 | Phase 1 | Complete (3 live blind T3 runs + CE-68 verified) |
 | T14-06 | CE-67 | Phase 1 | Complete |
 | T14-07 | CE-69 | Phase 1 | Complete (host repo, kit, legacy planes & Drive synced) |
+| T15-01 | CE-70 | Phase 1 | Complete (host repo, kit, global skills & Drive synced) |
+| T15-02 | CE-71 | Phase 1 | Complete (host repo, kit, global skills & Drive synced) |
+| T15-03 | CE-72 | Phase 1 | Complete (host repo, kit, global skills & Drive synced) |
+| T15-04 | CE-73 | Phase 1 | Complete (host repo, kit & Drive synced) |
+| T15-05 | CE-74 | Phase 1 | Complete (host repo, kit, global skills & Drive synced) |
 
 **Coverage:**
-- Track 13 + Track 14 requirements: 17 total (`10` Track 13 + `7` Track 14)
-- Mapped to phases: 17
+- Track 13 + Track 14 + Track 15 requirements: 22 total (`10` Track 13 + `7` Track 14 + `5` Track 15)
+- Mapped to phases: 22
 - Unmapped: 0

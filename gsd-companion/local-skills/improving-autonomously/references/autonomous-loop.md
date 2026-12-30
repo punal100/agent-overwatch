@@ -46,5 +46,6 @@ Use strictly non-interactive native commands inside unattended loops (reserving 
 - **Hard Round Bounds & Honest Shortfalls:**
   - Cap identical-signature fix retries at **max `2`** before escalating to `/gsd-debug --diagnose` or a fresh Planner.
   - Cap `/gsd-ui-review` polish rounds at **max `2`**; merge promptly at `0 P0 / 0 P1`.
+  - Load [`feasibility-and-circuit-breakers.md`](feasibility-and-circuit-breakers.md) for pre-run feasibility checks, first-class `INFEASIBLE` exits, `K=2` no-progress halts, outcome-over-utilization, and window closeout hygiene.
   - Honor the caller's cycle/time budget strictly. When a stretch leap fails its external proof bar or a cap hits with gaps open, stop cleanly and report exact verified shortfalls, failing commands, and concrete next steps rather than softening criteria.
   - **Conditional Final Report:** Submit `goal_report` `complete` when registered; otherwise end with a concise summary of Automatable vs External counts and verified `HEAD` proof.
